@@ -1,3 +1,5 @@
+using System.Drawing;
+
 using ASPAssistant.Core.Data;
 using ASPAssistant.Core.Models;
 using ASPAssistant.Core.Services;
@@ -38,6 +40,50 @@ public class BoardRecognizerTests
         (await GarrisonBoardStore.LoadAsync(DataDir)) ?? throw new InvalidOperationException("缺少 garrison_maps.json");
 
     private static byte[] Frame(string name) => File.ReadAllBytes(Path.Combine(FrameDir, name + ".bmp"));
+
+    [Theory]
+    [InlineData(BoardCamera.Expanded)]
+    [InlineData(BoardCamera.Collapsed)]
+    public async Task HighGroundReadsElevatedBadgeWithoutTakingBadgeFromPreviousRow(BoardCamera camera)
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var reader = new LiveFieldReader(data, maps);
+        using var frame = new Bitmap(1920, 1080);
+        using var badge = new Bitmap(Path.Combine(data, "template", "field-tier-1.png"));
+        var projection = maps.Cameras[camera];
+        bool expanded = camera == BoardCamera.Expanded;
+        var readings = new Dictionary<FieldSlot, SlotReading>();
+
+        DrawBadge(row: 1, elevation: 0);
+        Read(BoardCellType.High);
+        Assert.Equal(1, readings[new(3, 1)].BadgeTier);
+        Assert.Equal(0, readings[new(3, 2)].BadgeTier);
+
+        DrawBadge(row: 2, elevation: 42);
+        Read(BoardCellType.Ground);
+        Assert.Equal(0, readings[new(3, 2)].BadgeTier);
+        Read(BoardCellType.High);
+        Assert.Equal(1, readings[new(3, 2)].BadgeTier);
+
+        void DrawBadge(int row, int elevation)
+        {
+            var (x, y) = projection.Project(3.5, row + .5);
+            double tile = (projection.Project(4.5, row + .5).X - x) * frame.Width;
+            int left = (int)Math.Round(x * frame.Width - tile * (expanded ? .4 : .35)) - 20;
+            int top = (int)Math.Round(y * frame.Height) - (expanded ? 110 : 116 - 2 * row) - elevation - 20;
+            using var graphics = Graphics.FromImage(frame);
+            graphics.DrawImage(badge, new Rectangle(left, top, 40, 40));
+        }
+
+        void Read(BoardCellType type)
+        {
+            var map = new GarrisonMap("badge-test", "badge-test", 3,
+                new[,] { { BoardCellType.Blocked }, { BoardCellType.Ground }, { type } }, []);
+            var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+            reader.ReadWithTrace(pixels, new(map, camera, 1, 1), false, true, CancellationToken.None, readings);
+        }
+    }
 
     [Trait("Category", "LocalScreenshot")]
     [Theory]

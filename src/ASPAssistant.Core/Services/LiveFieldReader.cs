@@ -162,8 +162,9 @@ public sealed partial class LiveFieldReader
             var center = projection.Project(cell.Col + .5, cell.Row + .5);
             var right = projection.Project(cell.Col + 1.5, cell.Row + .5);
             double tile = Math.Abs(right.X - center.X) * frame.Width;
+            bool high = type == BoardCellType.High;
             Inspect(new(cell.Col, cell.Row), center.X * frame.Width - tile * (expanded ? .4 : .35),
-                center.Y * frame.Height - (expanded ? 110 : 116 - 2 * cell.Row) * scale, tile);
+                center.Y * frame.Height - (expanded ? 110 : 116 - 2 * cell.Row) * scale, tile, high);
         }
         // A model in the next row can extend over this cell. Compare against the
         // independently detected neighbours before accepting a foreground-only mark.
@@ -178,7 +179,7 @@ public sealed partial class LiveFieldReader
         }
         for (int col = 0; col < 10; col++)
             Inspect(new(col, -1), (expanded ? 254 + col * 121.2 : 170 + col * 149.5) * scale,
-                (expanded ? 609 : 798) * frame.Height / 1080d, (expanded ? 121.2 : 149.5) * scale);
+                (expanded ? 609 : 798) * frame.Height / 1080d, (expanded ? 121.2 : 149.5) * scale, high: false);
         InspectShapes(frame,board,marks,anchors,phantoms,identify,cached,force,cancellation,readings,excluded,knownOperators);
         cancellation.ThrowIfCancellationRequested();
         for (int i=0;i<marks.Count;i++)
@@ -193,7 +194,7 @@ public sealed partial class LiveFieldReader
         }
         return marks;
 
-        void Inspect(FieldSlot slot, double x, double y, double tile)
+        void Inspect(FieldSlot slot, double x, double y, double tile, bool high)
         {
             cancellation.ThrowIfCancellationRequested();
             // The covenant HUD can cover the entire badge in row A. Look for a known
@@ -205,8 +206,8 @@ public sealed partial class LiveFieldReader
             bool city = expanded && !slot.Bench && board.Map.Id == "city";
             bool anchored = false;
             bool foreground = city && ChangedFromEmpty(frame, cx, cy, tile,
-                board.Map.At(new(slot.Col, slot.Row)) == BoardCellType.High, slot.Row == 0, _cityField.Empty[slot.ToString()], out anchored);
-            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, expanded, out var bounds);
+                high, slot.Row == 0, _cityField.Empty[slot.ToString()], out anchored);
+            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, expanded, out var bounds);
             int badgeTier = badge is { Score: >= .76 } ? badge.Tier : 0;
             void Trace(string reason) { if (readings != null) readings[slot] = new(bounds, reason) { BadgeTier = badgeTier }; }
             if (!slot.Bench && (badge != null || expanded && slot.Row == 0))
@@ -497,7 +498,7 @@ public sealed partial class LiveFieldReader
         return false;
     }
 
-    private FieldBadge? ReadBadge(BmpPixels px, int width, int height, double cx, double cy, bool board, bool expanded, out Rectangle bounds)
+    private FieldBadge? ReadBadge(BmpPixels px, int width, int height, double cx, double cy, bool board, bool high, bool expanded, out Rectangle bounds)
     {
         double scale = width / 1920d;
         // 展开商店时第一排角标与盟约栏重叠，只比较角标下半部。
@@ -521,6 +522,8 @@ public sealed partial class LiveFieldReader
             // Search the full vertical interval between the normal and elevated badge.
             int step = board ? 2 : 1;
             int firstY = (int)Math.Round(cy - (board ? 26 * scale : expanded ? 20 * scale : 0)) - actualSize / 2 - radius;
+            // Keep the original coarse sample positions when extending the high-ground window.
+            if (board && high) firstY -= (int)Math.Round(12 * scale / step) * step;
             var area = Rectangle.FromLTRB(Math.Max(0,left-horizontal), Math.Max(0,firstY),
                 Math.Min(width,left+horizontal+actualSize+step-1), Math.Min(height,top+radius+actualSize+step-1));
             bounds = bounds.IsEmpty ? area : Rectangle.Union(bounds, area);
