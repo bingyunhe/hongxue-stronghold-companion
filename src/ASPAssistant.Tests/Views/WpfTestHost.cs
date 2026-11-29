@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
@@ -18,6 +19,7 @@ public sealed class WpfTestHost : IAsyncLifetime
     private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Thread _thread;
     private string? _timedOutScenario;
+    [ThreadStatic] private static bool _failureRecorded;
 
     public WpfTestHost()
     {
@@ -64,7 +66,15 @@ public sealed class WpfTestHost : IAsyncLifetime
             SynchronizationContext.SetSynchronizationContext(null);
             ASPAssistant.App.Windows.WindowUiScale.Initialize(new SidebarAppearance());
             ThemeManager.Apply(GameShopTheme.Terminal, true);
+            _failureRecorded = false;
             try { test(); }
+            catch (Exception error)
+            {
+                if (!_failureRecorded && Application.Current.Windows.Cast<Window>()
+                    .Where(window => window.IsVisible).MaxBy(window => window.IsActive) is { } window)
+                    RecordFailure(error, window, null, SanitizeScenarioName(name));
+                throw;
+            }
             finally
             {
                 foreach (var window in Application.Current.Windows.Cast<Window>().ToArray()) window.Close();
@@ -91,10 +101,11 @@ public sealed class WpfTestHost : IAsyncLifetime
 
     internal static void RecordFailure(Exception failure, Window window, FrameworkElement? target, string scenario)
     {
+        _failureRecorded = true;
         try
         {
             var dpi = VisualTreeHelper.GetDpi(window);
-            var content = (FrameworkElement)window.Content;
+            var content = window.Content as FrameworkElement ?? window;
             var hasCursor = User32.GetCursorPos(out var cursor);
             var connected = PresentationSource.FromVisual(window) is not null;
             var hit = hasCursor && connected
@@ -127,10 +138,16 @@ public sealed class WpfTestHost : IAsyncLifetime
             using var stream = File.Create(path + ".png");
             encoder.Save(stream);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or COMException)
         {
             failure.Data["WPF diagnostics"] = error.Message;
             Console.Error.WriteLine(error);
         }
+    }
+
+    private static string SanitizeScenarioName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        return string.Concat(name.Select(character => invalid.Contains(character) ? '_' : character));
     }
 }
