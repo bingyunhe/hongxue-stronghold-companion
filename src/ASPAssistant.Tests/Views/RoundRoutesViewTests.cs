@@ -227,15 +227,16 @@ internal static class RoundRoutesViewTests
         }
     }
 
-    internal static void VerifyPlayback(bool night)
+    internal static void VerifyPlayback()
     {
-        ThemeManager.Apply(GameShopTheme.Closure, night);
+        ThemeManager.Apply(GameShopTheme.Closure, false);
         string data = GarrisonRoundRoutesTests.DataDirectory;
         var deploy = new DeployView();
         deploy.Initialize(new Dictionary<string, Operator>(), [], GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult(),
             new TrackingViewModel(), new SettingsManager(Path.Combine(Path.GetTempPath(), "route-playback")),
             new DeployPoolState { ManualMap = "desert_cactus" }, false, GarrisonRoundRouteStore.LoadAsync(data).GetAwaiter().GetResult());
-        var surface = new Border { Child = deploy, Background = (Brush)deploy.FindResource("PanelBackgroundBrush") };
+        var surface = new Border { Child = deploy };
+        surface.SetResourceReference(Border.BackgroundProperty, "PanelBackgroundBrush");
         var host = new Window { Content = surface, Width = 280, Height = 660, WindowStyle = WindowStyle.None,
             ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Left = -20000, Top = -20000 };
         host.Show();
@@ -258,7 +259,8 @@ internal static class RoundRoutesViewTests
             var arrow = Assert.Single(canvas.Children.OfType<System.Windows.Shapes.Polygon>());
             for (int i = 0; i < phases; i++)
             {
-                Pump(i == 0 ? 300 : 2000);
+                if (i > 0) WaitForNextPhase();
+                Pump(180);
                 var active = Assert.Single(details.Children.OfType<Border>(), r => r.Background is not null);
                 Assert.Same(details.Children.OfType<Border>().ElementAt(i), active);
                 Assert.Equal(Visibility.Visible, arrow.Visibility);
@@ -266,19 +268,25 @@ internal static class RoundRoutesViewTests
                 var matrix = ((MatrixTransform)arrow.RenderTransform).Matrix;
                 var routeLine = canvas.Children.OfType<Polyline>().First(p => ReferenceEquals(p.Tag, active.Tag));
                 Assert.True((new Point(matrix.OffsetX, matrix.OffsetY) - routeLine.Points[0]).Length > 1);
-                foreach (var scale in new[] { 1d, 1.25 })
+                foreach (bool night in new[] { false, true })
                 {
-                    deploy.LayoutTransform = new ScaleTransform(scale, scale);
-                    host.Width = 280 * scale;
-                    host.Height = 660 * scale;
-                    host.UpdateLayout();
-                    var view = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-                    view.Render(surface);
-                    var png = new PngBitmapEncoder();
-                    png.Frames.Add(BitmapFrame.Create(view));
-                    using var file = File.Create(Path.Combine(TestOutput.Directory, $"gate-{flying}-{night}-{i}-{scale}.png"));
-                    png.Save(file);
-                    Assert.True(active.ActualWidth <= details.ActualWidth + 1);
+                    ThemeManager.Apply(GameShopTheme.Closure, night);
+                    Assert.Same(deploy.FindResource("AccentSoftBrush"), active.Background);
+                    Assert.Same(routeLine.Stroke, arrow.Fill);
+                    foreach (var scale in new[] { 1d, 1.25 })
+                    {
+                        deploy.LayoutTransform = new ScaleTransform(scale, scale);
+                        host.Width = 280 * scale;
+                        host.Height = 660 * scale;
+                        host.UpdateLayout();
+                        var view = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                        view.Render(surface);
+                        var png = new PngBitmapEncoder();
+                        png.Frames.Add(BitmapFrame.Create(view));
+                        using var file = File.Create(Path.Combine(TestOutput.Directory, $"gate-{flying}-{night}-{i}-{scale}.png"));
+                        png.Save(file);
+                        Assert.True(active.ActualWidth <= details.ActualWidth + 1);
+                    }
                 }
             }
             deploy.Visibility = Visibility.Collapsed;
@@ -298,21 +306,26 @@ internal static class RoundRoutesViewTests
         {
             foreach (var row in details.Children.OfType<Border>().Where(r => r.Background != null && r.Child is TextBlock))
                 played.Add(((TextBlock)row.Child).Text);
-            if (played.Count < 2) Pump(2010);
+            if (played.Count < 2) WaitForNextPhase();
         }
         Assert.True(played.Count == 2, $"已播放 {string.Join("、", played)}，地图可见 {canvas.IsVisible}，行数 {details.Children.OfType<Border>().Count()}，箭头 {canvas.Children.OfType<System.Windows.Shapes.Polygon>().Count()}");
-        var bountyView = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-        bountyView.Render(surface);
-        var bountyPng = new PngBitmapEncoder();
-        bountyPng.Frames.Add(BitmapFrame.Create(bountyView));
-        using (var file = File.Create(Path.Combine(TestOutput.Directory, $"bounty-routes-Closure-{night}.png"))) bountyPng.Save(file);
+        foreach (bool night in new[] { false, true })
+        {
+            ThemeManager.Apply(GameShopTheme.Closure, night);
+            host.UpdateLayout();
+            var bountyView = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            bountyView.Render(surface);
+            var bountyPng = new PngBitmapEncoder();
+            bountyPng.Frames.Add(BitmapFrame.Create(bountyView));
+            using (var file = File.Create(Path.Combine(TestOutput.Directory, $"bounty-routes-Closure-{night}.png"))) bountyPng.Save(file);
+        }
         deploy.SetRoundRouteContext(hud with { Round = 4 }, bounty with { BountyLanes = new Dictionary<string,string> { ["遮天面包机"] = "lower" } });
         Assert.Contains("下口", ((TextBlock)Assert.Single(details.Children.OfType<Border>(), r => r.Child is TextBlock).Child).Text);
         Assert.Contains(details.Children.OfType<TextBlock>(), t => t.Text == "上口 · 3 只");
         Assert.Contains(details.Children.OfType<TextBlock>(), t => t.Text == "下口 · 7 只");
         for (int i = 0; i <= 3; i++)
         {
-            Pump(i == 0 ? 250 : 2000);
+            if (i == 0) Pump(180); else WaitForNextPhase();
             var active = Assert.Single(details.Children.OfType<Border>(), r => r.Background != null);
             var route = Assert.IsType<GarrisonRoundRoute>(active.Tag);
             Assert.Equal(i == 2, route.Path.Flying);
@@ -324,6 +337,15 @@ internal static class RoundRoutesViewTests
         deploy.SetRoundRouteContext(hud with { Round = 10 }, null);
         Assert.Empty(details.Children);
         host.Close();
+
+        void WaitForNextPhase()
+        {
+            var number = (TextBlock)deploy.FindName("RoutePhaseNumber");
+            string previous = number.Text;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (number.Text == previous && watch.Elapsed < TimeSpan.FromSeconds(3)) Pump(30);
+            Assert.NotEqual(previous, number.Text);
+        }
 
         static void Pump(int milliseconds)
         {

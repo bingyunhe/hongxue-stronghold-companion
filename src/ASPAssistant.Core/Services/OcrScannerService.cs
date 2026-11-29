@@ -694,8 +694,8 @@ public partial class OcrScannerService : IDisposable
                 if (fieldWallet == null && needsBalance && shopOpenThisScan && EconomyReader != null)
                     fieldWallet = fieldHud with { Money = await EconomyReader.ReadMoneyAsync(screenshot,imgWidth,imgHeight) };
                 var previousRoster = LiveRoster;
-                ObserveField(screenshot, pixels!, boardMatch, fieldRound, rawItems, fieldWallet, shopOpenThisScan, frameTick, runRevision, connection, captureRevision, false, fieldHud.Mode, observedMode != null, false);
-                RecordFieldPurchases(previousRoster, LiveRoster, screenshot, fieldWallet?.Money);
+                if (ObserveField(screenshot, pixels!, boardMatch, fieldRound, rawItems, fieldWallet, shopOpenThisScan, frameTick, runRevision, connection, captureRevision, false, fieldHud.Mode, observedMode != null, false))
+                    RecordFieldPurchases(previousRoster, LiveRoster, screenshot, fieldWallet?.Money);
             }
             else if (!shopOccluded && LiveReader != null && pixels != null && shopOpenThisScan && economy is { IsPreparation:true, Round:int shopRound })
             {
@@ -892,7 +892,8 @@ public partial class OcrScannerService : IDisposable
             _economy.Reset();
             _liveState?.Clear();
             _otherViewState = null;
-            _reviewBoard = null;
+            _reviewBoard = _observedBoard = null;
+            _lastPersonalEvidence = null;
             _reviewNames = null;
             _fieldGame = Guid.NewGuid();
             _fieldObservations = [];

@@ -23,14 +23,27 @@ public partial class DeployView
     private int? _returnMode;
     private BanScreenResult? _runCovenants;
     private IReadOnlySet<string>? _runExcluded;
+    private bool _customRosterConfirmed;
     private OperatorPickerWindow? _openRunPicker;
+
+    private IReadOnlySet<string>? ScannerExclusions()
+    {
+        if (_runExcluded is not { Count: > 0 } && !_customRosterConfirmed) return null;
+        var set = _runExcluded is { Count: > 0 }
+            ? new HashSet<string>(_runExcluded, StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
+        if (_customRosterConfirmed)
+            foreach (var op in _operators.Values)
+                if (op.IsCustom && op.CarriedThisRun == false) set.Add(op.Name);
+        return set.Count > 0 ? set : null;
+    }
 
     internal void SetRunCovenants(BanScreenResult? result, IEnumerable<string> excluded)
     {
-        if (result is not null && ReferenceEquals(result, _runCovenants)) return;
+        if (result is not null && ReferenceEquals(result, _runCovenants) && _runExcluded!.SetEquals(excluded)) return;
         _runCovenants = result;
         _runExcluded = result is null ? null : excluded.ToHashSet(StringComparer.Ordinal);
-        _liveScanner?.SetReviewExclusions(_runExcluded);
+        _liveScanner?.SetReviewExclusions(ScannerExclusions());
         _openRunPicker?.Close();
         HideCorrection();
         if (_ready) RefreshAll();
@@ -39,12 +52,17 @@ public partial class DeployView
     private bool CanChooseOperator(string name) => _operators.TryGetValue(name, out var op)
         && op.IsAvailableForSelection && _runExcluded?.Contains(name) != true;
 
-    private string? PickRunOperator(IEnumerable<Operator> operators, string current, string[]? ranked = null)
+    private bool CanReviewOperator(string name) => _operators.TryGetValue(name, out var op) &&
+        (_roster.Observations.LastOrDefault()?.PersonalBoard != true ||
+         _runExcluded?.Contains(name) != true && !(_customRosterConfirmed && op.IsCustom && op.CarriedThisRun == false));
+
+    private string? PickRunOperator(IEnumerable<Operator> operators, string current, string[]? ranked = null, bool liveReview = false)
     {
-        var choices = operators.Where(op => CanChooseOperator(op.Name)).ToList();
+        Func<string, bool> allowed = liveReview ? CanReviewOperator : CanChooseOperator;
+        var choices = operators.Where(op => allowed(op.Name)).ToList();
         var strategies = choices.Select(o => o.RequiredStrategyId).Where(s => s.Length > 0).ToHashSet();
         var picker = new OperatorPickerWindow(choices, current, strategies,
-            reviewCandidates: ranked?.Where(CanChooseOperator).ToArray(), pickerRun: _runCovenants)
+            reviewCandidates: ranked?.Where(allowed).ToArray(), pickerRun: liveReview && _roster.Observations.LastOrDefault()?.PersonalBoard != true ? null : _runCovenants)
             { Owner = Window.GetWindow(this) };
         picker.ClearSlotButton.Visibility = Visibility.Collapsed;
         _openRunPicker = picker;
@@ -104,7 +122,7 @@ public partial class DeployView
         _editUnit = unit;
         _choicesFrame = observed;
         _pickedChoice = null;
-        _editName = unit?.Name is { } current && CanChooseOperator(current) ? current : null;
+        _editName = unit?.Name is { } current && CanReviewOperator(current) ? current : null;
         var displayed = _editRoster;
         DrawBoard();
         var names = unit == null ? _roster.Unlocated.Select(m => m.Name).Concat(_state.Owned
@@ -129,7 +147,7 @@ public partial class DeployView
         CorrectionPanel.Visibility = Visibility.Visible;
         CorrectionTitle.Text = _editUnit != null ? $"复核 {_editSlot}" : _editSlot != null ? $"补录 {_editSlot}" : "补记持有";
         CorrectionChoices.Children.Clear();
-        var candidates = names.Where(CanChooseOperator).Take(4).ToArray();
+        var candidates = names.Where(CanReviewOperator).Take(4).ToArray();
         _editName ??= candidates.FirstOrDefault();
         foreach (string n in candidates)
         {
@@ -176,7 +194,7 @@ public partial class DeployView
 
     private bool ChooseCorrection()
     {
-        if (PickRunOperator(_operators.Values, _editName ?? "") is not { Length: > 0 } n || _editRoster == null) return false;
+        if (PickRunOperator(_operators.Values, _editName ?? "", liveReview: _editSlot != null) is not { Length: > 0 } n || _editRoster == null) return false;
         _editName = n;
         return true;
     }

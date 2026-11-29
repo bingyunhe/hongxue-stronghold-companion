@@ -60,8 +60,7 @@ internal static class OperatorPickerTests
             var cachedMs=timer.Elapsed.TotalMilliseconds;
             Assert.Contains("蛇屠箱",first);
             scanner.SetReviewExclusions(new HashSet<string> { "蛇屠箱" });
-            Assert.DoesNotContain("蛇屠箱", scanner.GetLiveReviewCandidates(target));
-            Assert.False(scanner.ConfirmLiveReviewName(target, "蛇屠箱"));
+            Assert.Contains("蛇屠箱", scanner.GetLiveReviewCandidates(target));
             scanner.SetReviewExclusions(null);
             Assert.Contains("蛇屠箱", scanner.GetLiveReviewCandidates(target));
             Assert.Equal(1,captures);
@@ -95,6 +94,29 @@ internal static class OperatorPickerTests
                 Assert.Empty(holdings.Owned);
                 Assert.Equal(2,captures);
                 menu.IsOpen = false;
+                ((ListBox)deploy.FindName("ModeList")).SelectedIndex = 0;
+                Pump();
+                var sync = (Button)deploy.FindName("SyncReadFieldButton");
+                Assert.True(sync.IsVisible);
+                sync.BringIntoView();
+                Pump();
+                var card = (FrameworkElement)deploy.FindName("BenchCard");
+                var drawing = new DrawingVisual();
+                using (var brush = drawing.RenderOpen())
+                {
+                    brush.DrawRectangle((Brush)deploy.FindResource("PanelBackgroundBrush"), null, new Rect(card.RenderSize));
+                    brush.DrawRectangle(new VisualBrush(card), null, new Rect(card.RenderSize));
+                }
+                var shot = new RenderTargetBitmap((int)Math.Ceiling(card.ActualWidth), (int)Math.Ceiling(card.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                shot.Render(drawing);
+                var shotEncoder = new PngBitmapEncoder();
+                shotEncoder.Frames.Add(BitmapFrame.Create(shot));
+                using (var file = File.Create(Path.Combine(TestOutput.Directory, $"sync-board-{night}.png"))) shotEncoder.Save(file);
+                sync.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump();
+                Assert.False(sync.IsVisible);
+                Assert.Equal(1, holdings.CountOf("蛇屠箱"));
+                Assert.Equal(2, captures);
                 var actionButton = (Button)deploy.FindName("ReadFieldButton");
                 var ownMenu = actionButton.ContextMenu;
                 ownMenu.PlacementTarget = actionButton;
@@ -116,6 +138,10 @@ internal static class OperatorPickerTests
                 Assert.True(scanner.LiveRoster.Observations[^1].PersonalBoard);
                 Assert.Equal(3,captures);
                 var ownUnit = scanner.LiveRoster.Units.Single(u => u.Mark.Slot.ToString() == "D7");
+                scanner.SetReviewExclusions(new HashSet<string> { "蛇屠箱" });
+                Assert.DoesNotContain("蛇屠箱", scanner.GetLiveReviewCandidates(ownUnit));
+                Assert.False(scanner.ConfirmLiveReviewName(ownUnit, "蛇屠箱"));
+                scanner.SetReviewExclusions(null);
                 Assert.False(scanner.SetLiveIdentity(target, "杰克"));
                 Assert.True(scanner.SetLiveIdentity(ownUnit, "蛇屠箱"));
                 Assert.Equal(1, holdings.CountOf("蛇屠箱"));
@@ -127,6 +153,30 @@ internal static class OperatorPickerTests
                 Task.Run(() => scanner.ReadLiveFieldAsync()).GetAwaiter().GetResult();
                 Assert.False(scanner.LiveRoster.Observations[^1].PersonalBoard);
                 Assert.Equal(4,captures);
+                Pump();
+                var latest = scanner.LiveRoster.Units.Single(u => u.Mark.Slot.ToString() == "D7");
+                var currentTile = (Border)typeof(DeployView).GetMethod("LiveTile", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(deploy, [latest])!;
+                var clearMenu = currentTile.ContextMenu;
+                clearMenu.PlacementTarget = deploy;
+                clearMenu.IsOpen = true;
+                Pump();
+                deadline.Restart();
+                while (!clearMenu.Items.OfType<MenuItem>().Any(i => Equals(i.Header, "确认蛇屠箱")) &&
+                       latest.Name == null && deadline.Elapsed < TimeSpan.FromSeconds(5))
+                {
+                    Pump();
+                    Thread.Sleep(5);
+                }
+                SaveElement(clearMenu, $"mark-empty-{night}.png");
+                clearMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "识别错误，此格为空"))
+                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                clearMenu.IsOpen = false;
+                Assert.DoesNotContain(scanner.LiveRoster.Units, u => u.Mark.Slot == latest.Mark.Slot);
+                Assert.Equal(1, holdings.CountOf("蛇屠箱"));
+                Assert.Equal(4, captures);
+                Assert.True(SpinWait.SpinUntil(() => saved.Any(s => s.Correction?.Chosen == "空格"), 2000));
+                Pump();
                 File.WriteAllText(Path.Combine(TestOutput.Directory,$"quick-review-{night}.txt"),
                     $"D7 {string.Join(' ',first)}; menu {firstMs:F2} ms; cached {cachedMs:F3} ms; manual reads 4; captures {captures}; own board D7 synced; unconfirmed co-op ignored");
             }
@@ -317,8 +367,10 @@ internal static class OperatorPickerTests
     }
 
     private static void SavePicker(OperatorPickerWindow picker, string file)
+        => SaveElement((FrameworkElement)picker.Content, file);
+
+    private static void SaveElement(FrameworkElement surface, string file)
     {
-        var surface = (FrameworkElement)picker.Content;
         var view = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         view.Render(surface);
         var png = new PngBitmapEncoder();

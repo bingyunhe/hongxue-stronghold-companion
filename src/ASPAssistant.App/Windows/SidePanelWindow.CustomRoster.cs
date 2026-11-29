@@ -132,7 +132,10 @@ public partial class SidePanelWindow
         OperatorBrowseVm.LoadOperators(_allOperators.ToList());
         PlannerVm.NotifyOperatorSelectionChanged();
         TrackingView.SetOperators(_allOperators);
-        TrackingView.DeployPage.RefreshCustomRoster();
+        bool confirmed = _customRun.CarriedCustom != null
+            && _customRun.CustomOpeningResult?.EndsWith(":unread", StringComparison.Ordinal) != true
+            && (_customRun.CustomCarryEdited || _customRun.CarriedCustom.Count > 0 || _customRun.CustomOpeningResult == "Prepared:empty-confirmed");
+        TrackingView.DeployPage.RefreshCustomRoster(confirmed);
         SklandView.RefreshRunFit();
         RefreshVisibleCarryAdvice();
     }

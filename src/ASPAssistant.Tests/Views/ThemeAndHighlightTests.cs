@@ -386,11 +386,9 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task RoundRoutes_MapPreview(bool night)
         => ui.RunAsync(() => RoundRoutesViewTests.Verify(night), $"{nameof(RoundRoutes_MapPreview)}-{night}");
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task RoundRoutes_GatePlayback(bool night)
-        => ui.RunAsync(() => RoundRoutesViewTests.VerifyPlayback(night), $"{nameof(RoundRoutes_GatePlayback)}-{night}");
+    [Fact]
+    public Task RoundRoutes_GatePlayback()
+        => ui.RunAsync(RoundRoutesViewTests.VerifyPlayback, nameof(RoundRoutes_GatePlayback));
 
     [Theory]
     [InlineData(false)]
@@ -1004,12 +1002,13 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task SklandCompleteEditor(GameShopTheme theme, bool night)
         => ui.RunAsync(() => SklandCompleteEditorViewTests.Verify(theme, night), nameof(SklandCompleteEditor));
 
-    [Theory]
-    [InlineData(GameShopTheme.Terminal, false)]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    public Task AutoRecommend(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => AutoPlanViewTests.Verify(theme, night), $"AutoRecommend-{theme}-{night}");
+    [Fact]
+    public Task AutoRecommend()
+        => ui.RunAsync(AutoPlanViewTests.Verify, nameof(AutoRecommend));
+
+    [Fact]
+    public Task AutoRecommend_FundingAcrossThemes()
+        => ui.RunAsync(AutoPlanViewTests.VerifyFunding, nameof(AutoRecommend_FundingAcrossThemes));
 
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]

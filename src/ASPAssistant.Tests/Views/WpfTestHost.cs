@@ -1,6 +1,12 @@
+using System.IO;
+using System.Text.Json;
 using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ASPAssistant.App;
+using ASPAssistant.Core.Interop;
 using ASPAssistant.Core.Models;
 
 namespace ASPAssistant.Tests.Views;
@@ -81,5 +87,50 @@ public sealed class WpfTestHost : IAsyncLifetime
         var dispatcher = await _ready.Task;
         await dispatcher.InvokeAsync(() => Application.Current.Shutdown()).Task.WaitAsync(TimeSpan.FromSeconds(10));
         await _stopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    internal static void RecordFailure(Exception failure, Window window, FrameworkElement? target, string scenario)
+    {
+        try
+        {
+            var dpi = VisualTreeHelper.GetDpi(window);
+            var content = (FrameworkElement)window.Content;
+            var hasCursor = User32.GetCursorPos(out var cursor);
+            var connected = PresentationSource.FromVisual(window) is not null;
+            var hit = hasCursor && connected
+                ? window.InputHitTest(window.PointFromScreen(new Point(cursor.X, cursor.Y))) as FrameworkElement
+                : null;
+            var path = Path.Combine(TestOutput.Directory, $"failure-{scenario}");
+            File.WriteAllText(path + ".json", JsonSerializer.Serialize(new
+            {
+                Error = failure.Message, WorkArea = SystemParameters.WorkArea.ToString(),
+                Dpi = new { dpi.PixelsPerInchX, dpi.PixelsPerInchY },
+                Window = new { window.Left, window.Top, window.ActualWidth, window.ActualHeight, window.IsActive },
+                Target = target is null ? null : new { target.Name, Type = target.GetType().Name, Tag = target.Tag as string, target.IsMouseOver },
+                Cursor = hasCursor ? new { cursor.X, cursor.Y } : null,
+                Hit = hit is null ? null : new { hit.Name, Type = hit.GetType().Name, Tag = hit.Tag as string },
+                Focus = Keyboard.FocusedElement is FrameworkElement focused ? $"{focused.GetType().Name}:{focused.Name}" : null
+            }, new JsonSerializerOptions { WriteIndented = true }));
+            if (!connected || content.ActualWidth <= 0 || content.ActualHeight <= 0) return;
+            var drawing = new DrawingVisual();
+            var bounds = new Rect(content.RenderSize);
+            using (var context = drawing.RenderOpen())
+            {
+                context.DrawRectangle(window.Background, null, bounds);
+                context.DrawRectangle(new VisualBrush(content), null, bounds);
+            }
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width * dpi.DpiScaleX),
+                (int)Math.Ceiling(bounds.Height * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            bitmap.Render(drawing);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = File.Create(path + ".png");
+            encoder.Save(stream);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            failure.Data["WPF diagnostics"] = error.Message;
+            Console.Error.WriteLine(error);
+        }
     }
 }

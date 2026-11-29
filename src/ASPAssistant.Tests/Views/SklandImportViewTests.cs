@@ -386,6 +386,7 @@ internal static class SklandImportViewTests
             view.Status.Text.Should().Contain("已加载");
             guide = (SklandBrowseGuide)cards.Items[0];
             panel.Height = Math.Min(690, SystemParameters.WorkArea.Height);
+            panel.IsHitTestVisible = false;
             foreach (var night in new[] { false, true })
             {
                 ThemeManager.Apply(GameShopTheme.Closure, night);
@@ -396,27 +397,35 @@ internal static class SklandImportViewTests
                 panel.UpdateLayout();
                 ToolTip Hover(FrameworkElement owner, string sample)
                 {
-                    owner.BringIntoView();
-                    panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-                    var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
-                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { true }, null)!;
-                    owner.RaiseEvent(opening);
-                    opening.Handled.Should().BeFalse();
-                    var tip = (ToolTip)owner.ToolTip;
-                    tip.PlacementTarget = owner;
-                    tip.IsOpen = true;
-                    panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
-                    tip.UpdateLayout();
-                    tip.Content.Should().NotBeNull();
-                    tip.Placement.Should().Be(System.Windows.Controls.Primitives.PlacementMode.Custom);
-                    var left = tip.PointToScreen(new Point()).X;
-                    var right = tip.PointToScreen(new Point(tip.ActualWidth, 0)).X;
-                    var gap = night ? left - panel.PointToScreen(new Point(panel.ActualWidth, 0)).X
-                        : panel.PointToScreen(new Point()).X - right;
-                    gap.Should().BeApproximately(8 * VisualTreeHelper.GetDpi(panel).DpiScaleX, 2,
-                        $"the {owner.Tag} tooltip should sit next to the sidebar at scale {sidebarScale.ScaleX}");
-                    if (sample.Length > 0) SaveVisual(tip, $"hover-{sample}-{night}");
-                    return tip;
+                    try
+                    {
+                        owner.BringIntoView();
+                        panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                        var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
+                            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { true }, null)!;
+                        owner.RaiseEvent(opening);
+                        opening.Handled.Should().BeFalse();
+                        var tip = (ToolTip)owner.ToolTip;
+                        tip.PlacementTarget = owner;
+                        tip.IsOpen = true;
+                        panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+                        tip.UpdateLayout();
+                        tip.Content.Should().NotBeNull();
+                        tip.Placement.Should().Be(System.Windows.Controls.Primitives.PlacementMode.Custom);
+                        var left = tip.PointToScreen(new Point()).X;
+                        var right = tip.PointToScreen(new Point(tip.ActualWidth, 0)).X;
+                        var gap = night ? left - panel.PointToScreen(new Point(panel.ActualWidth, 0)).X
+                            : panel.PointToScreen(new Point()).X - right;
+                        gap.Should().BeApproximately(8 * VisualTreeHelper.GetDpi(panel).DpiScaleX, 2,
+                            $"the {owner.Tag} tooltip should sit next to the sidebar at scale {sidebarScale.ScaleX}");
+                        if (sample.Length > 0) SaveVisual(tip, $"hover-{sample}-{night}");
+                        return tip;
+                    }
+                    catch (Exception error)
+                    {
+                        WpfTestHost.RecordFailure(error, panel, owner, $"skland-hover-{night}");
+                        throw;
+                    }
                 }
                 var primary = Descendants<Image>(cards).First(i => Equals(i.Tag, "Strategy"));
                 panel.Appearance.UiScale = sidebarScale.ScaleX = sidebarScale.ScaleY = night ? 1 : 1.25;

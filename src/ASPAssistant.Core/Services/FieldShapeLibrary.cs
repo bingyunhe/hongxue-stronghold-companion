@@ -42,7 +42,7 @@ internal sealed partial class FieldShapeLibrary
     }
 
     internal Candidate[] Match(BmpPixels frame, double x, double y, double tile, int tier, CancellationToken cancellation,
-        int fromY=int.MinValue, int untilY=int.MaxValue, IReadOnlySet<string>? known=null)
+        int fromY=int.MinValue, int untilY=int.MaxValue, IReadOnlySet<string>? known=null, IReadOnlySet<string>? excluded=null)
     {
         bool partial=fromY!=int.MinValue || untilY!=int.MaxValue;
         // The camera projection supplies the skeleton origin. Four neighbouring
@@ -70,7 +70,7 @@ internal sealed partial class FieldShapeLibrary
         var ranked=new List<(Pose Pose,double Score)>();
         foreach (var pose in _poses)
         {
-            if (tier!=0 && pose.Tier!=tier) continue;
+            if (tier!=0 && pose.Tier!=tier || excluded?.Contains(pose.Name)==true) continue;
             double best=double.NegativeInfinity;
             foreach (var sample in coarse)
             {

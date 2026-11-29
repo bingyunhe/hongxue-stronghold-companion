@@ -17,64 +17,60 @@ namespace ASPAssistant.Tests.Views;
 /// <summary>规划 tab, 自动 page: candidate cards and the route with 抓位 / 升本 advice, on the real season data.</summary>
 internal static class AutoPlanViewTests
 {
-    public static void Verify(GameShopTheme theme, bool night)
+    public static void Verify()
     {
-        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "TestData", "Regulation"));
-        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
-        var (covenants, _) = data.LoadCovenantsAsync().GetAwaiter().GetResult();
-        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-        var bans = new BanViewModel();
-        var vm = new LineupPlannerViewModel(new LineupPlanner(operators, covenants), operators, bans, EquipmentTestData.Rules)
-            { DebounceMilliseconds = 0, CurrentTerminalLevel = 3 };
-        vm.IsActive = true;
+        var (vm, operators, covenants, bans) = CreatePlanner();
         var timer = System.Diagnostics.Stopwatch.StartNew();
         vm.ShowAutoPageCommand.Execute(null); Complete(vm.PendingAutoPlan!);
         var candidatesMs = timer.Elapsed.TotalMilliseconds;
         var candidateCount = vm.AutoPlans.Count;
         vm.AutoPlans.Should().NotBeEmpty();
         var pending = vm.PendingAutoPlan;
-        foreach (var width in new[] { 280, 400 })
-            Render(vm, theme, night, width, $"{theme}-{night}-list-{width}", view =>
-            {
-                ((Button)view.FindName("AutoTabButton")).Content.Should().Be("自动推荐");
-                ((Button)view.FindName("AutoTabButton")).Tag.Should().Be("Active");
-                ((Button)view.FindName("GoalTabButton")).Tag.Should().NotBe("Active");
-                ((TextBlock)view.FindName("StatusLine")).IsVisible.Should().BeFalse();
-                var search = (TextBox)view.FindName("AutoLockSearchBox");
-                search.Foreground.Should().BeSameAs(view.FindResource("TextPrimaryBrush"));
-                search.Background.Should().BeSameAs(view.FindResource("CardBackgroundBrush"));
-                search.Text = "鸿雪";
-                vm.LockSearchText.Should().Be("鸿雪");
-                var list = (ItemsControl)view.FindName("AutoPlansList");
-                list.IsVisible.Should().BeTrue();
-                var buttons = Descendants<Button>(list).Where(b => b.DataContext is AutoStyleChoice).ToList();
-                buttons.Should().HaveCount(vm.AutoPlans.Count * 2);
-                var replayChoices = buttons.Where(b => b.DataContext is AutoStyleChoice choice && choice.Plan.Source.RouteComparison is not null).ToList();
-                replayChoices.Should().NotBeEmpty();
-                replayChoices.Should().OnlyContain(b => b.ToolTip.ToString()!.Contains("目标 8 人"));
-                buttons.Should().OnlyContain(b => b.ActualWidth >= 85);
-                foreach (var button in buttons)
+        InEachTheme(themeName =>
+        {
+            foreach (var width in new[] { 280, 400 })
+                RenderCurrentTheme(vm, width, $"{themeName}-list-{width}", view =>
                 {
-                    var label = new TextBlock { Text = (string)button.Content, FontFamily = button.FontFamily,
-                        FontSize = button.FontSize, FontWeight = button.FontWeight };
-                    label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                    label.DesiredSize.Width.Should().BeLessThanOrEqualTo(button.ActualWidth - button.Padding.Left - button.Padding.Right - 2);
-                }
-                var autoTab = (Button)view.FindName("AutoTabButton");
-                var goalTab = (Button)view.FindName("GoalTabButton");
-                ((Panel)autoTab.Parent).Children.Cast<Button>().Should().Equal(autoTab, goalTab);
-                autoTab.ActualWidth.Should().BeApproximately(goalTab.ActualWidth, 1);
-                autoTab.Tag.Should().Be("Active");
-                goalTab.Tag.Should().NotBe("Active");
-                ((Button)view.FindName("PlannerNavigationButton")).IsVisible.Should().BeFalse();
-                foreach (var button in new[] { autoTab, goalTab })
-                {
-                    var bounds = button.TransformToAncestor(view).TransformBounds(new Rect(button.RenderSize));
-                    bounds.Left.Should().BeGreaterThanOrEqualTo(0); bounds.Right.Should().BeLessThanOrEqualTo(view.ActualWidth + 1);
-                }
-            });
+                    ((Button)view.FindName("AutoTabButton")).Content.Should().Be("自动推荐");
+                    ((Button)view.FindName("AutoTabButton")).Tag.Should().Be("Active");
+                    ((Button)view.FindName("GoalTabButton")).Tag.Should().NotBe("Active");
+                    ((TextBlock)view.FindName("StatusLine")).IsVisible.Should().BeFalse();
+                    var search = (TextBox)view.FindName("AutoLockSearchBox");
+                    search.Foreground.Should().BeSameAs(view.FindResource("TextPrimaryBrush"));
+                    search.Background.Should().BeSameAs(view.FindResource("CardBackgroundBrush"));
+                    search.Text = "鸿雪";
+                    vm.LockSearchText.Should().Be("鸿雪");
+                    var list = (ItemsControl)view.FindName("AutoPlansList");
+                    list.IsVisible.Should().BeTrue();
+                    var buttons = Descendants<Button>(list).Where(b => b.DataContext is AutoStyleChoice).ToList();
+                    buttons.Should().HaveCount(vm.AutoPlans.Count * 2);
+                    var replayChoices = buttons.Where(b => b.DataContext is AutoStyleChoice choice && choice.Plan.Source.RouteComparison is not null).ToList();
+                    replayChoices.Should().NotBeEmpty();
+                    replayChoices.Should().OnlyContain(b => b.ToolTip.ToString()!.Contains("目标 8 人"));
+                    buttons.Should().OnlyContain(b => b.ActualWidth >= 85);
+                    foreach (var button in buttons)
+                    {
+                        var label = new TextBlock { Text = (string)button.Content, FontFamily = button.FontFamily,
+                            FontSize = button.FontSize, FontWeight = button.FontWeight };
+                        label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                        label.DesiredSize.Width.Should().BeLessThanOrEqualTo(button.ActualWidth - button.Padding.Left - button.Padding.Right - 2);
+                    }
+                    var autoTab = (Button)view.FindName("AutoTabButton");
+                    var goalTab = (Button)view.FindName("GoalTabButton");
+                    ((Panel)autoTab.Parent).Children.Cast<Button>().Should().Equal(autoTab, goalTab);
+                    autoTab.ActualWidth.Should().BeApproximately(goalTab.ActualWidth, 1);
+                    autoTab.Tag.Should().Be("Active");
+                    goalTab.Tag.Should().NotBe("Active");
+                    ((Button)view.FindName("PlannerNavigationButton")).IsVisible.Should().BeFalse();
+                    foreach (var button in new[] { autoTab, goalTab })
+                    {
+                        var bounds = button.TransformToAncestor(view).TransformBounds(new Rect(button.RenderSize));
+                        bounds.Left.Should().BeGreaterThanOrEqualTo(0); bounds.Right.Should().BeLessThanOrEqualTo(view.ActualWidth + 1);
+                    }
+                });
+        });
         vm.SetBossContext("假想敌：茧", 20);
-        Render(vm, theme, night, 280, $"{theme}-{night}-boss-matchup", view =>
+        Render(vm, 280, "boss-matchup", view =>
         {
             var note = Descendants<TextBlock>(view).First(t => t.DataContext is AutoPlanItem p
                 && p.BossNote.Contains("局通关") && t.Text == p.Note);
@@ -91,18 +87,21 @@ internal static class AutoPlanViewTests
             vm.IsActive = true; timer.Restart(); Complete(vm.PlanAutoRouteAsync(style)); routeTimes.Add(timer.Elapsed.TotalMilliseconds);
             vm.RouteStages.Should().HaveCount(5);
             vm.RouteStages.Should().OnlyContain(s => s.HasAdvice);
-            foreach (var width in new[] { 280, 400 })
-                Render(vm, theme, night, width, $"{theme}-{night}-route-{style.Style}-{width}", view =>
-                {
-                    ((ItemsControl)view.FindName("AutoPlansList")).IsVisible.Should().BeFalse();
-                    var heading = (TextBlock)view.FindName("AutoRouteHeading");
-                    heading.IsVisible.Should().BeTrue(); heading.Text.Should().Be(vm.RouteTitle);
-                    heading.TextTrimming.Should().Be(TextTrimming.None);
-                    var stages = (ItemsControl)view.FindName("RouteStagesList");
-                    stages.IsVisible.Should().BeTrue();
-                    var current = vm.RouteStages.Single(s => s.IsCurrent);
-                    Descendants<TextBlock>(stages).Where(t => t.IsVisible).Select(t => t.Text).Should().Contain(current.FocusText);
-                });
+            InEachTheme(themeName =>
+            {
+                foreach (var width in new[] { 280, 400 })
+                    RenderCurrentTheme(vm, width, $"{themeName}-route-{style.Style}-{width}", view =>
+                    {
+                        ((ItemsControl)view.FindName("AutoPlansList")).IsVisible.Should().BeFalse();
+                        var heading = (TextBlock)view.FindName("AutoRouteHeading");
+                        heading.IsVisible.Should().BeTrue(); heading.Text.Should().Be(vm.RouteTitle);
+                        heading.TextTrimming.Should().Be(TextTrimming.None);
+                        var stages = (ItemsControl)view.FindName("RouteStagesList");
+                        stages.IsVisible.Should().BeTrue();
+                        var current = vm.RouteStages.Single(s => s.IsCurrent);
+                        Descendants<TextBlock>(stages).Where(t => t.IsVisible).Select(t => t.Text).Should().Contain(current.FocusText);
+                    });
+            });
         }
         var reserve = vm.RouteStages.FirstOrDefault(s => s.HasReserve);
         Lineup? archived = null; vm.SaveRequested += lineup => archived = lineup; vm.SaveRouteCommand.Execute(null);
@@ -113,7 +112,7 @@ internal static class AutoPlanViewTests
         reopened.OpenSavedAutoRoute(restored).Should().BeNull();
         reopened.PendingAutoPlan.Should().BeNull();
         reopened.TrackRouteCommand.CanExecute(null).Should().BeTrue();
-        Render(reopened, theme, night, 280, $"{theme}-{night}-archive-reopened", view =>
+        Render(reopened, 280, "archive-reopened", view =>
         {
             Descendants<TextBlock>(view).Select(t => t.Text).Should().Contain(reopened.AutoRouteContext).And.Contain(reopened.AutoRouteNotice);
             reopened.RouteStages.Should().HaveCount(5);
@@ -121,37 +120,13 @@ internal static class AutoPlanViewTests
         if (reserve is not null)
         {
             vm.SelectRouteStepCommand.Execute(vm.RouteSteps.Single(s => ReferenceEquals(s.Stage, reserve)));
-            Render(vm, theme, night, 280, $"{theme}-{night}-reserve", view =>
+            Render(vm, 280, "reserve", view =>
                 Descendants<TextBlock>(view).Where(t => t.IsVisible).Select(t => t.Text).Should().Contain(reserve.Reserve[0].Name));
         }
         var mid = vm.RouteStages[2];
         vm.CurrentTerminalLevel = 5;
         vm.SelectRouteStepCommand.Execute(vm.RouteSteps.Single(s => ReferenceEquals(s.Stage, mid)));
-        foreach (var (funds, cost, label) in new (int?, int?, string)[] { (10, 3, "ready"), (1, 3, "short"), (null, null, "unknown") })
-        {
-            vm.SetAutoRunState(new(5, new(7, funds, cost, false, null, true), new HashSet<string>()));
-            foreach (var scale in new[] { 0.75, 1.5 })
-                Render(vm, theme, night, 280, $"{theme}-{night}-five-{label}-{scale}", view =>
-                {
-                    var five = mid.AdviceLevels.Single(l => l.TerminalLevel == 5);
-                    var texts = Descendants<TextBlock>(view).Where(t => t.IsVisible && ReferenceEquals(t.DataContext, five)).ToList();
-                    texts.Select(t => t.Text).Should().Contain(five.PurchaseText).And.Contain(five.EconomyText);
-                    var title = texts.Single(t => t.Text == five.Title);
-                    for (DependencyObject? node = title; node is not null; node = VisualTreeHelper.GetParent(node))
-                        if (node is ScrollViewer scroll)
-                        {
-                            scroll.ScrollToVerticalOffset(scroll.VerticalOffset + title.TranslatePoint(new Point(), scroll).Y);
-                            break;
-                        }
-                    Pump();
-                    foreach (var text in texts)
-                    {
-                        var bounds = text.TransformToAncestor(view).TransformBounds(new Rect(text.RenderSize));
-                        bounds.Left.Should().BeGreaterThanOrEqualTo(0);
-                        bounds.Right.Should().BeLessThanOrEqualTo(view.ActualWidth + 1);
-                    }
-                }, scale, 600);
-        }
+        vm.SetAutoRunState(new(5, new(7, null, null, false, null, true), new HashSet<string>()));
         // Same candidate and route; only advice changes. This timing excludes WPF layout and PNG encoding.
         var routeOperators = mid.Operators;
         vm.IsActive = true;
@@ -178,14 +153,17 @@ internal static class AutoPlanViewTests
             guide.IsExpanded = true; guide.BringIntoView(); Pump();
             var notes = (TextBox)guide.Content;
             notes.Text.Should().BeEmpty();
-            Save((FrameworkElement)editor.Content, $"{theme}-{night}-saved-stage");
+            InEachTheme(label => Save((FrameworkElement)editor.Content, $"{label}-saved-stage"));
             notes.Text = "我改写的成型攻略";
             ((Button)editor.FindName("SourcePageButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
             var sourceText = (TextBlock)editor.FindName("AutoRouteContextText");
-            sourceText.IsVisible.Should().BeTrue();
-            sourceText.Text.Should().Be(reopened.AutoRouteContext);
-            Descendants<TextBlock>(editor).Should().Contain(t => t.IsVisible && t.Text == "来源：软件自动推荐");
-            Save((FrameworkElement)editor.Content, $"{theme}-{night}-saved-source");
+            InEachTheme(label =>
+            {
+                sourceText.IsVisible.Should().BeTrue();
+                sourceText.Text.Should().Be(reopened.AutoRouteContext);
+                Descendants<TextBlock>(editor).Should().Contain(t => t.IsVisible && t.Text == "来源：软件自动推荐");
+                Save((FrameworkElement)editor.Content, $"{label}-saved-source");
+            });
             var edited = System.Text.Json.JsonSerializer.Deserialize<Lineup>(System.Text.Json.JsonSerializer.Serialize(editorVm.ToLineup()))!;
             var editedVm = new LineupEditorViewModel(edited, operators, [], calculator);
             editedVm.CurrentStage.OperationIdea.Should().Be("我改写的成型攻略");
@@ -196,7 +174,7 @@ internal static class AutoPlanViewTests
         var side = new SidePanelWindow(browse, new EquipmentBrowseViewModel(), tracking, new GameStateViewModel(), bans, new EnemyViewModel(),
             new LineupViewModel(new LineupStore(Path.Combine(folder, "lineups"), calculator.EquipmentRules), calculator),
             new LineupShareService(calculator.EquipmentRules, Path.Combine(folder, "share")), operators, [], [], new SettingsManager(folder),
-            theme, new SidePanelPositionSettings(), covenants: covenants);
+            GameShopTheme.Terminal, new SidePanelPositionSettings(), covenants: covenants);
         try
         {
             var bound = side.PlannerVm; bound.DebounceMilliseconds = 0; bound.IsActive = true;
@@ -214,7 +192,7 @@ internal static class AutoPlanViewTests
             Complete(side.LineupVm.AddOrUpdateAsync(restored));
             side.ShowActivated = false; side.ShowInTaskbar = false; side.Opacity = 0;
             side.Left = -20000; side.Top = -20000; side.Height = 700;
-            side.ShowLineupsSegment(planner: false); side.Show(); Pump(); ThemeManager.Apply(theme, night);
+            side.ShowLineupsSegment(planner: false); side.Show(); Pump();
             tracking.TrackLineup(restored);
             var deploy = ((TrackingView)side.FindName("TrackingView")).DeployPage;
             ((Button)deploy.FindName("MapGuideButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
@@ -234,9 +212,12 @@ internal static class AutoPlanViewTests
             other.Id = "other-guide"; other.Name = "另一个追踪阵容";
             tracking.TrackLineup(other);
             side.ShowTrackingGuide(toggle: true); Pump();
-            notesBox.Text.Should().Be("打完本回合再升本");
-            ((TextBlock)guideWindow.FindName("Following")).Text.Should().Contain(other.Name);
-            Save((FrameworkElement)guideWindow.Content, $"{theme}-{night}-tracking-guide-draft");
+            InEachTheme(label =>
+            {
+                notesBox.Text.Should().Be("打完本回合再升本");
+                ((TextBlock)guideWindow.FindName("Following")).Text.Should().Contain(other.Name);
+                Save((FrameworkElement)guideWindow.Content, $"{label}-tracking-guide-draft");
+            });
             ((Button)guideWindow.FindName("FollowButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
             notesBox.Text.Should().BeEmpty();
             var otherDrafts = (Button)guideWindow.FindName("OtherDrafts");
@@ -284,45 +265,117 @@ internal static class AutoPlanViewTests
             var brokenButton = Descendants<Button>(list).Single(b => Equals(b.Content, "查看自动路线")
                 && b.DataContext is LineupCardItem card && card.Lineup.Id == broken.Id);
             brokenButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
-            ((TextBlock)side.FindName("ToastText")).Text.Should().Contain("阵容仍可编辑和追踪");
-            var toast = (Border)side.FindName("ToastBorder"); toast.BeginAnimation(UIElement.OpacityProperty, null); toast.Opacity = 1;
-            var content = (FrameworkElement)side.Content;
-            var drawing = new DrawingVisual();
-            using (var context = drawing.RenderOpen())
+            InEachTheme(label =>
             {
-                context.DrawRectangle(side.Background, null, new Rect(content.RenderSize));
-                context.DrawRectangle(new VisualBrush(content), null, new Rect(content.RenderSize));
-            }
-            var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(drawing); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using var screenshot = File.Create(Path.Combine(TestOutput.Directory, "auto-plan", $"{theme}-{night}-archive-error.png"));
-            encoder.Save(screenshot);
+                ((TextBlock)side.FindName("ToastText")).Text.Should().Contain("阵容仍可编辑和追踪");
+                var toast = (Border)side.FindName("ToastBorder"); toast.BeginAnimation(UIElement.OpacityProperty, null); toast.Opacity = 1;
+                var content = (FrameworkElement)side.Content;
+                var drawing = new DrawingVisual();
+                using (var context = drawing.RenderOpen())
+                {
+                    context.DrawRectangle(side.Background, null, new Rect(content.RenderSize));
+                    context.DrawRectangle(new VisualBrush(content), null, new Rect(content.RenderSize));
+                }
+                var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(drawing); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using var screenshot = File.Create(Path.Combine(TestOutput.Directory, "auto-plan", $"{label}-archive-error.png"));
+                encoder.Save(screenshot);
+            });
         }
         finally { side.Close(); }
         vm.CloseRouteCommand.Execute(null);
-        Render(vm, theme, night, 400, $"{theme}-{night}-back", view => ((ItemsControl)view.FindName("AutoPlansList")).IsVisible.Should().BeTrue());
+        Render(vm, 400, "back", view => ((ItemsControl)view.FindName("AutoPlansList")).IsVisible.Should().BeTrue());
         vm.PendingAutoPlan.Should().BeSameAs(pending, "returning to the cached list does not recalculate candidates");
-        foreach (var scale in new[] { 0.75, 1.5 })
-            Render(vm, theme, night, 280, $"{theme}-{night}-scale-{scale}", view =>
-            {
-                var search = (TextBox)view.FindName("AutoLockSearchBox");
-                search.Text = "鸿雪";
-                search.IsVisible.Should().BeTrue();
-            }, scale);
+        InEachTheme(themeName =>
+        {
+            foreach (var scale in new[] { 0.75, 1.5 })
+                RenderCurrentTheme(vm, 280, $"{themeName}-scale-{scale}", view =>
+                {
+                    var search = (TextBox)view.FindName("AutoLockSearchBox");
+                    search.Text = "鸿雪";
+                    search.IsVisible.Should().BeTrue();
+                }, scale);
+        });
         vm.IsActive = true;
         bans.SetCovenantBans(covenants.Where(c => c.BondType == "SEASON").Select(c => c.Name));
         Complete(vm.PendingAutoPlan!);
         vm.AutoPlans.Should().BeEmpty();
-        Render(vm, theme, night, 280, $"{theme}-{night}-empty", view =>
+        Render(vm, 280, "empty", view =>
             ((TextBlock)view.FindName("AutoStatusTextBlock")).Text.Should().Contain("没有找到"));
-        File.WriteAllText(Path.Combine(TestOutput.Directory, $"auto-{theme}-{night}-performance.json"),
+        File.WriteAllText(Path.Combine(TestOutput.Directory, "auto-workflow-performance.json"),
             System.Text.Json.JsonSerializer.Serialize(new { Candidates = candidateCount, CandidatesMs = candidatesMs, RouteMs = routeTimes,
                 AdviceRefreshCount = refreshNotifications, AdviceRefreshMs = refreshMs, AdviceRefreshBytes = refreshBytes, CandidateSearchesDuringRefresh = 0 }));
     }
 
-    private static void Render(LineupPlannerViewModel vm, GameShopTheme theme, bool night, int width, string name, Action<LineupPlannerView> verify, double scale = 1, int height = 900)
+    public static void VerifyFunding()
     {
-        ThemeManager.Apply(theme, night);
+        var vm = CreatePlanner().Planner;
+        vm.ShowAutoPageCommand.Execute(null);
+        Complete(vm.PendingAutoPlan!);
+        Complete(vm.PlanAutoRouteAsync(vm.AutoPlans[0].Styles.Last()));
+        var mid = vm.RouteStages[2];
+        vm.CurrentTerminalLevel = 5;
+        vm.SelectRouteStepCommand.Execute(vm.RouteSteps.Single(s => ReferenceEquals(s.Stage, mid)));
+        InEachTheme(themeName =>
+        {
+            foreach (var (funds, cost, label) in new (int?, int?, string)[] { (10, 3, "ready"), (1, 3, "short"), (null, null, "unknown") })
+            {
+                vm.SetAutoRunState(new(5, new(7, funds, cost, false, null, true), new HashSet<string>()));
+                foreach (var scale in new[] { 0.75, 1.5 })
+                    RenderCurrentTheme(vm, 280, $"{themeName}-five-{label}-{scale}", view =>
+                    {
+                        var five = mid.AdviceLevels.Single(l => l.TerminalLevel == 5);
+                        var texts = Descendants<TextBlock>(view).Where(t => t.IsVisible && ReferenceEquals(t.DataContext, five)).ToList();
+                        texts.Select(t => t.Text).Should().Contain(five.PurchaseText).And.Contain(five.EconomyText);
+                        var title = texts.Single(t => t.Text == five.Title);
+                        for (DependencyObject? node = title; node is not null; node = VisualTreeHelper.GetParent(node))
+                            if (node is ScrollViewer scroll)
+                            {
+                                scroll.ScrollToVerticalOffset(scroll.VerticalOffset + title.TranslatePoint(new Point(), scroll).Y);
+                                break;
+                            }
+                        Pump();
+                        foreach (var text in texts)
+                        {
+                            var bounds = text.TransformToAncestor(view).TransformBounds(new Rect(text.RenderSize));
+                            bounds.Left.Should().BeGreaterThanOrEqualTo(0);
+                            bounds.Right.Should().BeLessThanOrEqualTo(view.ActualWidth + 1);
+                        }
+                    }, scale, 600);
+            }
+        });
+    }
+
+    private static (LineupPlannerViewModel Planner, List<Operator> Operators, List<CovenantInfo> Covenants, BanViewModel Bans) CreatePlanner()
+    {
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "TestData", "Regulation"));
+        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var (covenants, _) = data.LoadCovenantsAsync().GetAwaiter().GetResult();
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var bans = new BanViewModel();
+        var vm = new LineupPlannerViewModel(new LineupPlanner(operators, covenants), operators, bans, EquipmentTestData.Rules)
+            { DebounceMilliseconds = 0, CurrentTerminalLevel = 3 };
+        vm.IsActive = true;
+        return (vm, operators, covenants, bans);
+    }
+
+    private static void InEachTheme(Action<string> verify)
+    {
+        var current = (ThemeManager.Theme, ThemeManager.IsNight);
+        var themes = new[] { (GameShopTheme.Terminal, false), (GameShopTheme.Closure, false), (GameShopTheme.Closure, true) };
+        foreach (var (theme, night) in themes.OrderByDescending(pair => pair == current))
+        {
+            if ((theme, night) != current) ThemeManager.Apply(theme, night);
+            Pump();
+            verify($"{theme}-{night}");
+        }
+    }
+
+    private static void Render(LineupPlannerViewModel vm, int width, string state, Action<LineupPlannerView> verify)
+        => InEachTheme(label => RenderCurrentTheme(vm, width, $"{label}-{state}", verify));
+
+    private static void RenderCurrentTheme(LineupPlannerViewModel vm, int width, string name, Action<LineupPlannerView> verify, double scale = 1, int height = 900)
+    {
         var view = new LineupPlannerView { DataContext = vm };
         var surface = new Grid();
         surface.SetResourceReference(Panel.BackgroundProperty, "PanelBackgroundBrush");

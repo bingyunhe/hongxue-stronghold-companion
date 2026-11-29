@@ -48,10 +48,6 @@ public class ApplicationExitTests
             if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
             throw new TimeoutException($"Close behavior probe '{action}' timed out. {await output}{await error}", ex);
         }
-        finally
-        {
-            if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(); }
-        }
     }
 }
 
@@ -101,7 +97,8 @@ internal static class AppExitProbe
 
         private void CreateWindows()
         {
-            Console.Error.WriteLine("Creating test windows.");
+            var stage = "creating windows";
+            Console.Error.WriteLine(stage);
             var calculator = new CovenantCalculator([], [], new Dictionary<string, string>());
             var panel = new SidePanelWindow(new(), new(), new(), new(), new(), new(),
                 new(new LineupStore(Path.Combine(folder, "lineups"), calculator.EquipmentRules), calculator),
@@ -115,10 +112,17 @@ internal static class AppExitProbe
             overlay.Show(); overlay.Hide();
             _tray = new AssistantTray(panel, overlay);
             var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            timeout.Tick += (_, _) => { timeout.Stop(); Shutdown(24); };
+            timeout.Tick += (_, _) =>
+            {
+                timeout.Stop();
+                Console.Error.WriteLine($"Exit timed out while {stage}; active={panel.IsActive}, hidden={panel.IsAssistantHidden}, workArea={SystemParameters.WorkArea}.");
+                Shutdown(24);
+            };
             timeout.Start();
             Dispatcher.BeginInvoke(() =>
             {
+                stage = $"requesting {action} exit";
+                Console.Error.WriteLine(stage);
                 if (action == "dialog")
                     Dispatcher.BeginInvoke(() =>
                     {
@@ -143,21 +147,27 @@ internal static class AppExitProbe
                     var menu = (ContextMenu)typeof(AssistantTray).GetField("_menu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(_tray)!;
                     void OpenFromTray(int notification, Action next) => Dispatcher.BeginInvoke(() =>
                     {
-                        Console.Error.WriteLine($"Opening tray menu via {notification:X}.");
-                        User32.SendMessage(hwnd, 0x8000 + 73, IntPtr.Zero, (IntPtr)notification);
-                        Console.Error.WriteLine("Tray callback returned.");
-                        Dispatcher.BeginInvoke(() =>
+                        stage = $"opening tray menu ({notification:X})";
+                        Console.Error.WriteLine(stage);
+                        void WhenOpened(object sender, RoutedEventArgs args)
                         {
-                            if (!panel.IsAssistantHidden || !menu.IsOpen || !menu.IsLoaded || menu.ActualWidth <= 0
-                                || Math.Abs(menu.LayoutTransform.Value.M11 - 1.25) > .02)
+                            menu.Opened -= WhenOpened;
+                            Dispatcher.BeginInvoke(() =>
                             {
-                                Console.Error.WriteLine($"notification={notification:X}, hidden={panel.IsAssistantHidden}, open={menu.IsOpen}, loaded={menu.IsLoaded}, width={menu.ActualWidth}, scale={menu.LayoutTransform.Value.M11}");
-                                Shutdown(30);
-                                return;
-                            }
-                            Console.Error.WriteLine("Tray menu layout verified.");
-                            next();
-                        }, DispatcherPriority.ApplicationIdle);
+                                if (!panel.IsAssistantHidden || !menu.IsOpen || !menu.IsLoaded || menu.ActualWidth <= 0
+                                    || Math.Abs(menu.LayoutTransform.Value.M11 - 1.25) > .02)
+                                {
+                                    Console.Error.WriteLine($"notification={notification:X}, hidden={panel.IsAssistantHidden}, open={menu.IsOpen}, loaded={menu.IsLoaded}, width={menu.ActualWidth}, scale={menu.LayoutTransform.Value.M11}");
+                                    Shutdown(30);
+                                    return;
+                                }
+                                stage = $"selecting command from tray menu ({notification:X})";
+                                Console.Error.WriteLine(stage);
+                                next();
+                            }, DispatcherPriority.ApplicationIdle);
+                        }
+                        menu.Opened += WhenOpened;
+                        User32.SendMessage(hwnd, 0x8000 + 73, IntPtr.Zero, (IntPtr)notification);
                     }, DispatcherPriority.ApplicationIdle);
                     OpenFromTray(0x7B, () =>
                     {

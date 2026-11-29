@@ -89,7 +89,12 @@ public sealed partial class LiveFieldReader
         }
     }
     private Dictionary<FieldSlot, FieldMark> _previous = [];
+    private HashSet<string>? _previousExcluded;
+    private HashSet<string>? _previousKnown;
     private string? _map;
+
+    private static bool SameExcluded(IReadOnlySet<string>? a, IReadOnlySet<string>? b) =>
+        (a?.Count ?? 0) == (b?.Count ?? 0) && (a == null || b == null || a.SetEquals(b));
 
     internal Point CellCenter(FieldSlot slot, BoardCamera camera, BmpPixels pixels)
     {
@@ -134,14 +139,16 @@ public sealed partial class LiveFieldReader
             }
         return green>=55;
     }
-    public List<FieldMark> Read(BmpPixels frame, BoardMatch board, bool identify, bool force = false, CancellationToken cancellation = default)
-        => ReadWithTrace(frame, board, identify, force, cancellation, null);
+    public List<FieldMark> Read(BmpPixels frame, BoardMatch board, bool identify, bool force = false, CancellationToken cancellation = default,
+        IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? knownOperators = null)
+        => ReadWithTrace(frame, board, identify, force, cancellation, null, null, excluded, knownOperators);
 
     internal List<FieldMark> ReadWithTrace(BmpPixels frame, BoardMatch board, bool identify, bool force,
         CancellationToken cancellation, Dictionary<FieldSlot, SlotReading>? readings,
-        IReadOnlyDictionary<FieldSlot, FieldMark>? unchanged = null)
+        IReadOnlyDictionary<FieldSlot, FieldMark>? unchanged = null,
+        IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? knownOperators = null)
     {
-        var cached = force ? unchanged : _previous;
+        var cached = SameExcluded(_previousExcluded, excluded) && SameExcluded(_previousKnown, knownOperators) ? (force ? unchanged : _previous) : null;
         var marks = new List<FieldMark>();
         var unanchored = new HashSet<FieldSlot>();
         var phantoms = new HashSet<FieldSlot>();
@@ -172,12 +179,18 @@ public sealed partial class LiveFieldReader
         for (int col = 0; col < 10; col++)
             Inspect(new(col, -1), (expanded ? 254 + col * 121.2 : 170 + col * 149.5) * scale,
                 (expanded ? 609 : 798) * frame.Height / 1080d, (expanded ? 121.2 : 149.5) * scale);
-        InspectShapes(frame,board,marks,anchors,phantoms,identify,cached,force,cancellation,readings);
+        InspectShapes(frame,board,marks,anchors,phantoms,identify,cached,force,cancellation,readings,excluded,knownOperators);
         cancellation.ThrowIfCancellationRequested();
         for (int i=0;i<marks.Count;i++)
             if (marks[i].MemoryPatch.Length==0 && marks[i].Portrait.Length!=0)
                 marks[i]=marks[i] with { MemoryPatch=FieldMemoryAppearance.Sample(frame,marks[i]),Camera=board.Camera };
-        if (identify) { _previous = marks.ToDictionary(m => m.Slot); _map = board.Map.Id; }
+        if (identify)
+        {
+            _previous = marks.ToDictionary(m => m.Slot);
+            _previousExcluded = excluded is { Count: > 0 } ? excluded.ToHashSet(StringComparer.Ordinal) : null;
+            _previousKnown = knownOperators is { Count: > 0 } ? knownOperators.ToHashSet(StringComparer.Ordinal) : null;
+            _map = board.Map.Id;
+        }
         return marks;
 
         void Inspect(FieldSlot slot, double x, double y, double tile)
@@ -199,20 +212,20 @@ public sealed partial class LiveFieldReader
             if (!slot.Bench && (badge != null || expanded && slot.Row == 0))
             {
                 boardLook = MatchBoardAppearance(_boardAppearances, frame, cx, cy, tile,
-                    expanded && slot.Row == 0 ? null : badge?.Tier, out boardError);
+                    expanded && slot.Row == 0 ? null : badge?.Tier, out boardError, excluded);
                 if (boardLook != null && badge?.Tier != boardLook.Tier)
                     badge = null;
             }
             if (badge is null && boardLook is null)
             {
                 if (!foreground) { Trace("角标与已知棋盘外观均未匹配"); return; }
-                boardLook = MatchBoardAppearance(_boardAppearances, frame, cx, cy, tile, null, out boardError);
+                boardLook = MatchBoardAppearance(_boardAppearances, frame, cx, cy, tile, null, out boardError, excluded);
             }
             if (badge != null && (badge.X + 90 * scale >= frame.Width || badge.Y + 151 * scale >= frame.Height ||
                 slot.Bench && HasSummonCount(frame, badge, scale))) { Trace("超出取样边界或整备区召唤物"); return; }
             var foot = new Point((int)((badge?.X ?? x) + 35 * scale), (int)((badge?.Y ?? y) + (slot.Bench ? 132 : 112) * scale));
             if (identify && slot.Bench)
-                boardLook = MatchBoardAppearance(_benchAppearances, frame, foot.X, foot.Y, tile, badge!.Tier, out boardError);
+                boardLook = MatchBoardAppearance(_benchAppearances, frame, foot.X, foot.Y, tile, badge!.Tier, out boardError, excluded);
             if (!slot.Bench && badge is { Score: >= .76 })
             {
                 double dx=(foot.X-cx)/tile+.085,dy=(foot.Y-cy)/tile+.11;
@@ -229,9 +242,9 @@ public sealed partial class LiveFieldReader
             if (!slot.Bench && tier == 4 && IsPhantom(frame, foot, tile)) { phantoms.Add(slot); Trace("幻影过滤"); return; }
             if (city && boardLook == null && (foreground || tier is 1 or 3))
             {
-                boardLook = MatchBoardAppearance(_cityField.Looks, frame, cx, cy, tile, badge?.Tier, out boardError);
+                boardLook = MatchBoardAppearance(_cityField.Looks, frame, cx, cy, tile, badge?.Tier, out boardError, excluded);
                 if (boardLook == null && slot.Row == 0)
-                    boardLook = MatchBoardAppearance(_cityField.TopRowLooks, frame, cx, cy, tile, badge?.Tier, out boardError);
+                    boardLook = MatchBoardAppearance(_cityField.TopRowLooks, frame, cx, cy, tile, badge?.Tier, out boardError, excluded);
                 if (boardLook != null) tier = boardLook.Tier;
             }
             if (foreground && !anchored && boardLook == null && badge == null) unanchored.Add(slot);
@@ -263,7 +276,7 @@ public sealed partial class LiveFieldReader
                 marks.Add(new(slot, tier, foot, appearance, null) { Tile = tile, Portrait = portrait });
                 return;
             }
-            var name = _sprites.Value.Match(frame,foot,tile,tier,slot.Bench,out var scores,out var patch);
+            var name = _sprites.Value.Match(frame,foot,tile,tier,slot.Bench,out var scores,out var patch,excluded);
             if (obscured && (name == null || scores[name] > 23))
             {
                 if (anchored)
@@ -326,7 +339,7 @@ public sealed partial class LiveFieldReader
                     Trace("整备席角标与人物轮廓相符");
                     return true;
                 }
-                var fits=_shapes.Value.Match(frame,foot.X+.05*tile,foot.Y+.039*tile,tile,tier,cancellation);
+                var fits=_shapes.Value.Match(frame,foot.X+.05*tile,foot.Y+.039*tile,tile,tier,cancellation,known:knownOperators,excluded:excluded);
                 if (fits.Length<2 || fits[0].Score<.65 || fits[0].Score-fits[1].Score<.11) return false;
                 marks.Add(new(slot,tier,foot,BodySample(frame,foot,tile,false),null)
                 {
@@ -437,14 +450,14 @@ public sealed partial class LiveFieldReader
         for (int i = 0; i < rgb.Length; i++) rgb[i] /= length;
     }
 
-    private static BoardAppearance? MatchBoardAppearance(BoardAppearance[] appearances, BmpPixels pixels, double cx, double cy, double tile, int? tier, out double best)
+    private static BoardAppearance? MatchBoardAppearance(BoardAppearance[] appearances, BmpPixels pixels, double cx, double cy, double tile, int? tier, out double best, IReadOnlySet<string>? excluded = null)
     {
         best = 22;
         BoardAppearance? match = null;
         int step = Math.Max(1, (int)Math.Round(tile * .035));
         foreach (var look in appearances)
         {
-            if (tier.HasValue && tier != look.Tier) continue;
+            if (tier.HasValue && tier != look.Tier || excluded?.Contains(look.Name) == true) continue;
             for (int dy = -step; dy <= step; dy += step)
             for (int dx = -2 * step; dx <= 2 * step; dx += step)
             {

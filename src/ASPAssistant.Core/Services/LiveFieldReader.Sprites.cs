@@ -27,7 +27,7 @@ public sealed partial class LiveFieldReader
             }
         }
 
-        public string? Match(BmpPixels pixels, Point foot, double tile, int tier, bool bench, out IReadOnlyDictionary<string,double> result, out int[] patch)
+        public string? Match(BmpPixels pixels, Point foot, double tile, int tier, bool bench, out IReadOnlyDictionary<string,double> result, out int[] patch, IReadOnlySet<string>? excluded = null)
         {
             // Quantise the local crop once. All skins, facing directions and poses reuse its pixels.
             const int width = 161, height = 150;
@@ -42,6 +42,7 @@ public sealed partial class LiveFieldReader
             if (!_tiers.TryGetValue(tier, out var poses)) return null;
             foreach (var pose in poses)
             {
+                if (excluded?.Contains(pose.Name) == true) continue;
                 var samples = pose.Samples;
                 double best = scores.GetValueOrDefault(pose.Name, double.MaxValue);
                 foreach (int flip in Directions)

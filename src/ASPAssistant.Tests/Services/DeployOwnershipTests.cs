@@ -72,6 +72,55 @@ public class DeployOwnershipTests
     }
 
     [Fact]
+    public void SyncOfAlreadyReviewedNameOverridesAnEarlierManualZero()
+    {
+        var pool = new DeployPoolState();
+        var sync = new DeployOwnership(pool);
+        sync.SetManualCount("烈夏", 1);
+        sync.SetManualCount("烈夏", 0);
+        var unit = Unit(1, "烈夏", 3) with { Final = true, Manual = true };
+        Assert.True(sync.Observe(Board(unit) with { SyncReviewedNames = true }));
+        Assert.Equal(1, pool.CountOf("烈夏"));
+    }
+
+    [Fact]
+    public void ClearingFalseOccupantKeepsPurchasedCopyAndAllowsRealRedeployment()
+    {
+        var pool = new DeployPoolState();
+        var sync = new DeployOwnership(pool);
+        var real = Unit(10, "杰克", 3);
+        var wrong = Unit(11, "杰克", 4);
+        sync.Purchase("杰克", DateTimeOffset.UtcNow, 8);
+        sync.Observe(Board(real, wrong));
+        Assert.Equal(2, pool.CountOf("杰克"));
+        var clear = Board(real) with { ConfirmedTrack = wrong.Id, PreviousName = wrong.Name, ClearedSlot = true };
+        Assert.True(sync.Observe(clear));
+        Assert.False(sync.Observe(clear));
+        Assert.Equal(1, pool.CountOf("杰克"));
+        sync.Observe(Board(real, wrong with { Id = 12 }));
+        Assert.Equal(2, pool.CountOf("杰克"));
+    }
+
+    [Fact]
+    public void ExclusionsRetractUnseenVisualCopiesAndKeepExplicitEvidence()
+    {
+        var pool = new DeployPoolState();
+        var sync = new DeployOwnership(pool);
+        var reviewed = Unit(1, "杰克", 3);
+        var bought = Unit(3, "烈夏", 5);
+        sync.Observe(Board(reviewed, Unit(2, "杰克", 4), bought, Unit(4, "维伊", 6)));
+        var own = Board(reviewed with { Final = true, Manual = true });
+        sync.Observe(own with { Frame = own.Frame with { PersonalRoster = true } });
+        sync.Purchase("烈夏", DateTimeOffset.UtcNow, 8);
+        var excluded = Board() with { Excluded = new HashSet<string> { "杰克", "烈夏", "维伊" } };
+        Assert.True(sync.Observe(excluded));
+        Assert.False(sync.Observe(excluded));
+        Assert.Equal(1, pool.CountOf("杰克"));
+        Assert.Equal(1, pool.CountOf("烈夏"));
+        Assert.Equal(0, pool.CountOf("维伊"));
+    }
+
+    [Fact]
     public void PeerUnknownAndReviewCandidatesHaveNoEffect()
     {
         var pool = new DeployPoolState();

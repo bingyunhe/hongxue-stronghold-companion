@@ -33,7 +33,7 @@ internal sealed partial class FieldShapeLibrary
         return low.ToArray();
     }
 
-    internal Candidate? MatchLowPose(BmpPixels frame,double x,double floor,double tile,int tier,bool crowded)
+    internal Candidate? MatchLowPose(BmpPixels frame,double x,double floor,double tile,int tier,bool crowded,IReadOnlySet<string>? excluded=null)
     {
         // The shape pack uses offsets of at most .8 tiles on either side of the foot.
         if (x-tile<0 || x+tile>=frame.Width || floor-1.8*tile<0 || floor+.5*tile>=frame.Height) return null;
@@ -41,7 +41,7 @@ internal sealed partial class FieldShapeLibrary
         string? competing=null;
         foreach (var shape in _lowPoses)
         {
-            if (tier!=0 && tier!=shape.Pose.Tier) continue;
+            if (tier!=0 && tier!=shape.Pose.Tier || excluded?.Contains(shape.Pose.Name)==true) continue;
             foreach (int facing in new[]{-1,1})
             {
                 var anchor=shape.Anchor;

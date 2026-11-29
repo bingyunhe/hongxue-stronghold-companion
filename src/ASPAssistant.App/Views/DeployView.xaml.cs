@@ -366,8 +366,10 @@ public partial class DeployView : UserControl
     private Page _page = Page.Main;
     private bool _pickingMap;
 
-    public void RefreshCustomRoster()
+    public void RefreshCustomRoster(bool confirmed = false)
     {
+        _customRosterConfirmed = confirmed;
+        _liveScanner?.SetReviewExclusions(ScannerExclusions());
         if (!_ready) return;
         RefreshAll();
         ScheduleReplan();
@@ -424,10 +426,11 @@ public partial class DeployView : UserControl
         MapSubline.Text = $"{level}{camera}" + (finals.Count > 0 ? " · " + string.Join(" + ", covs) : " · 还没有追踪阵容");
         if (ShowingLive) { SetLiveSummary(); return; }
         LastFieldRead.Visibility = Visibility.Collapsed;
+        SyncReadFieldButton.Visibility = Visibility.Collapsed;
         PoolMeta.ToolTip = null;
         int owned = Candidates().Count;
         PoolSummary.Text = _plan is null ? "整备区" : $"整备区 · {_plan.Bench.Count} 人";
-        PoolMeta.Text = _plan is null ? (owned == 0 ? "先在干员状态标记已获取" : $"已获取 {owned} 名") : $"上场 {_plan.Placed.Count} · 已获取 {owned} 名";
+        PoolMeta.Text = _plan is null ? (owned == 0 ? "先在干员状态标记已获取" : $"已获取 {owned} 名") : $"上场 {_plan.Placed.Count} · 参与推荐 {_plan.Placed.Count + _plan.Bench.Count}";
     }
 
     private static readonly Dictionary<string, BitmapImage?> Thumbs = [];

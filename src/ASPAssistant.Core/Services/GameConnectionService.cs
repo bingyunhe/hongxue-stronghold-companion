@@ -314,7 +314,7 @@ public sealed class GameConnectionService : IDisposable
         => SendAdbGesture((width, height) => ((int)(width * .35), (int)(height * .72),
             (int)(width * .35), (int)(height * .64), 200));
 
-    internal bool ScrollEnemyPanel(System.Drawing.Point point, System.Drawing.Size frame, long revision)
+    internal bool ScrollEnemyPanel(System.Drawing.Point point, System.Drawing.Size frame, long revision, int pulses)
     {
         if (IsAdb)
             return SendAdbGesture((w, h) =>
@@ -327,7 +327,7 @@ public sealed class GameConnectionService : IDisposable
             || Math.Abs(bounds.Width * (double)frame.Height / frame.Width - bounds.Height) > 2) return false;
         var client = new System.Drawing.Point(point.X * bounds.Width / frame.Width, point.Y * bounds.Height / frame.Height);
         return User32.CheckClickTarget(window, bounds.Left + client.X, bounds.Top + client.Y) == ClickResult.Sent
-            && new MaaScrollService().TryScrollAtPoint(window, -480, client);
+            && new MaaScrollService().TryScrollAtPoint(window, -480, client, pulses);
     }
 
     internal bool CanRetryCapturedPoint(System.Drawing.Point point, int width, int height)

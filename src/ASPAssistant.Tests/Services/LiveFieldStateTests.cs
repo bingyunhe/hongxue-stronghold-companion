@@ -288,6 +288,23 @@ public class LiveFieldStateTests
         Assert.Equal("陨星",Assert.Single(state.Roster.Units).Name);
     }
 
+    [Fact]
+    public void EmptyCorrectionHidesOnlyTheMatchingAppearanceAndExpiresAfterRedeployment()
+    {
+        var state = State();
+        var ghost = Mark(2, 1, 1, 80);
+        var other = ghost with { Slot = new(3, 1) };
+        state.Observe("city", 9, [ghost, other], 0);
+        var old = state.Roster.Units.Single(u => u.Mark.Slot == ghost.Slot);
+        Assert.True(state.MarkEmpty(old));
+        Assert.Single(state.Roster.Units);
+        state.Observe("city", 9, [ghost, other], 1);
+        Assert.Equal(other.Slot, Assert.Single(state.Roster.Units).Mark.Slot);
+        state.Observe("city", 9, [Mark(2, 1, 1, 145), other], 2);
+        Assert.Equal(2, state.Roster.Units.Count);
+        Assert.False(state.MarkEmpty(old));
+    }
+
     private static LiveFieldState State() => new(new Dictionary<string,int> { ["砾"]=2, ["陨星"]=1, ["烈夏"]=1, ["地灵"]=1 });
     private static FieldMark Mark(int col,int row,int tier,byte shade,string? sprite=null) =>
         new(new(col,row),tier,new(50,80),Enumerable.Repeat(shade,90).ToArray(),sprite);

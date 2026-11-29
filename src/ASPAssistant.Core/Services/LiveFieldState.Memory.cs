@@ -50,6 +50,7 @@ internal sealed partial class LiveFieldState
         foreach (var mark in marks)
         foreach (var member in _members.Values)
         {
+            if (_excluded?.Contains(member.Name) == true) continue;
             // A learned pose can outvote all of the base sprites. Keep that competing
             // label when the base sprites also support it, including board-specific looks.
             if (mark.StandaloneName is string label && label!=member.Name &&
@@ -117,7 +118,7 @@ internal sealed partial class LiveFieldState
         for(int i=0;i<units.Count;i++)
         {
             var u=units[i] with { Suggestion=null };
-            if (u.NameOnlySample==null && _memoryChoices.TryGetValue(u.Mark.Slot,out var choice) && choice.Strong)
+            if (!u.Final && u.NameOnlySample==null && _memoryChoices.TryGetValue(u.Mark.Slot,out var choice) && choice.Strong)
                 u=u with { Name=choice.Member.Name, MemberId=choice.Member.Id, NeedsReview=false };
             if (u.MemberId is long id)
             {
@@ -137,7 +138,7 @@ internal sealed partial class LiveFieldState
         foreach (var member in _members.Values)
         {
             int copies=_confirmedCopies.GetValueOrDefault(member.Name);
-            if (member.Map!=map || located.Contains(member.Id) ||
+            if (_excluded?.Contains(member.Name) == true || member.Map!=map || located.Contains(member.Id) ||
                 copies>1 && copies>1+units.Count(u=>u.Name==member.Name && u.MemberId.HasValue) ||
                 _members.Values.Any(m=>m!=member && m.Name==member.Name && !located.Contains(m.Id)) ||
                 units.Any(u=>u.Suggestion?.Id==member.Id || u.Name==member.Name && u.MemberId==null)) continue;

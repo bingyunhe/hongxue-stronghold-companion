@@ -85,6 +85,8 @@ jobs:
             ${{ runner.temp }}/test-results/*.json
             ${{ runner.temp }}/test-results/*.trx
             ${{ runner.temp }}/test-results/*.log
+            ${{ runner.temp }}/test-results/ui/failure-*.json
+            ${{ runner.temp }}/test-results/ui/failure-*.png
           retention-days: 14
           if-no-files-found: warn
 

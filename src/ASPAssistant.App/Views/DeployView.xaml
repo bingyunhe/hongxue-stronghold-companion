@@ -199,6 +199,9 @@
                             </DockPanel>
                             <TextBlock x:Name="LastFieldRead" FontSize="10" Margin="0,2,0,0" Visibility="Collapsed"
                                        Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <Button x:Name="SyncReadFieldButton" Content="用这次识别同步我的棋盘" Visibility="Collapsed"
+                                    HorizontalAlignment="Left" Margin="0,3,0,0" Style="{StaticResource SmallActionButton}"
+                                    Click="OnSyncReadField" />
                             <UniformGrid x:Name="BenchRow" Columns="2" Margin="0,4,0,0" />
                         </StackPanel>
                     </Border>

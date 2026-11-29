@@ -98,8 +98,12 @@ public partial class OcrScannerService
     public RoundEnemyReader? RoundEnemyReader { get; init; }
     internal Func<GameConnectionService, Point, Size, long, ClickResult> SendCapturedClick { get; init; } =
         static (connection, point, size, revision) => connection.ClickCapturedPoint(point, size.Width, size.Height, revision);
-    internal Func<GameConnectionService, Point, Size, long, bool> RoundEnemyScroll { get; init; } =
-        static (connection, point, size, revision) => connection.ScrollEnemyPanel(point, size, revision);
+    internal Func<GameConnectionService, Point, Size, long, int, bool> RoundEnemyScroll { get; init; } =
+        static (connection, point, size, revision, pulses) => connection.ScrollEnemyPanel(point, size, revision, pulses);
+
+    // The thumb travels one thumb height per viewport of content. Keep overlap between OCR reads.
+    internal static int NextWheelPulses(int pulses, int thumbHeight, int travel) =>
+        travel <= 0 || thumbHeight <= 0 ? 1 : Math.Clamp((int)Math.Round(pulses * .45 * thumbHeight / travel), 1, 8);
     public event Action? RoundEnemiesChanged;
     public RoundEnemyInfo? CurrentRoundEnemies { get { lock (_runLock) return _roundEnemyState.Info; } }
 
@@ -341,6 +345,7 @@ public partial class OcrScannerService
             bool SameScrollPosition(RoundEnemyReader.Layout current) => lastLayout.ThumbBottom > 0 &&
                 current.ThumbTop == lastLayout.ThumbTop && current.ThumbBottom == lastLayout.ThumbBottom;
             int scrolls = 0, captures = 0, pageReads = 1, lineRetries = read?.Retries ?? 0;
+            int wheelPulses = 1;
             bool complete, returnToBoard, ownedReturn;
             lock (_runLock)
             {
@@ -370,7 +375,9 @@ public partial class OcrScannerService
             RoundEnemiesChanged?.Invoke();
             if (!complete && returnToBoard && connection is not null && read is { HasNames: true })
             {
-                for (int page = 0; page < 5 && !read.EndsAtBottom; page++)
+                int furthestThumbTop = layout.ThumbTop;
+                bool advancingOnDesktop = false;
+                for (int page = 0; (page < 5 || advancingOnDesktop) && !read.EndsAtBottom; page++)
                 {
                     if (!CurrentPanelRead() || _captureScreen() is not { } before) break;
                     captures++;
@@ -382,7 +389,7 @@ public partial class OcrScannerService
                     if (!visibleHud.IsPreparation || visibleHud.Round != round || !CurrentPanelRead()) break;
                     var target = new Point(beforeLayout.Names.Left + beforeLayout.Names.Width / 2,
                         beforeLayout.Names.Top + beforeLayout.Names.Height * 2 / 3);
-                    if (!RoundEnemyScroll(connection, target, beforeFrame.Size, captureRevision)) break;
+                    if (!RoundEnemyScroll(connection, target, beforeFrame.Size, captureRevision, wheelPulses)) break;
                     scrolls++;
                     RoundEnemyReader.Layout? movingLayout = null;
                     ulong? moving = null;
@@ -412,6 +419,11 @@ public partial class OcrScannerService
                         pageReads++;
                         lineRetries += next?.Retries ?? 0;
                         stamp = freshStamp;
+                        advancingOnDesktop = !connection.IsAdb && freshLayout.ThumbTop > furthestThumbTop;
+                        furthestThumbTop = Math.Max(furthestThumbTop, freshLayout.ThumbTop);
+                        if (!connection.IsAdb && beforeLayout.ThumbBottom > 0 && freshLayout.ThumbBottom > 0)
+                            wheelPulses = NextWheelPulses(wheelPulses, beforeLayout.ThumbBottom - beforeLayout.ThumbTop,
+                                freshLayout.ThumbTop - beforeLayout.ThumbTop);
                         lastLayout = freshLayout;
                         break;
                     }

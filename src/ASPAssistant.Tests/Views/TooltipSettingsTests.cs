@@ -43,6 +43,8 @@ public partial class ThemeAndHighlightTests
             IsHitTestVisible = false
         };
         var dirShots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "tooltip-settings")).FullName;
+        Window observedWindow = panel;
+        FrameworkElement? observedTarget = null;
         void Pump() => panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         void WaitForRender()
         {
@@ -60,6 +62,8 @@ public partial class ThemeAndHighlightTests
         }
         void Hover(FrameworkElement owner, Window window, bool right = true)
         {
+            observedWindow = window;
+            observedTarget = owner;
             owner.BringIntoView();
             Pump();
             ToolTipService.GetInitialShowDelay(owner).Should().Be(250);
@@ -120,6 +124,8 @@ public partial class ThemeAndHighlightTests
             Opening(other).Handled.Should().BeTrue(); Opening(panel.SettingsButton).Handled.Should().BeTrue();
             ((ToolTip)other.ToolTip).ClearValue(ToolTip.PlacementTargetProperty);
             picker.Close();
+            observedWindow = panel;
+            observedTarget = null;
             var saved = Task.Run(settings.LoadSidePanelPositionAsync).GetAwaiter().GetResult();
             saved.HoverEnabled.Should().BeFalse(); saved.HoverOnRight.Should().BeTrue();
             panel.HoverSide.IsEnabled.Should().BeFalse();
@@ -148,6 +154,11 @@ public partial class ThemeAndHighlightTests
             reference.PinnedLabel.Text.Should().Be("已固定");
             panel.HoverEnabledToggle.IsChecked = false; Saved();
             reference.DetailsPopup.IsOpen.Should().BeFalse();
+        }
+        catch (Exception error)
+        {
+            WpfTestHost.RecordFailure(error, observedWindow, observedTarget, $"tooltip-settings-{night}");
+            throw;
         }
         finally
         {

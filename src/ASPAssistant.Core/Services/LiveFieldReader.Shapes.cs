@@ -8,7 +8,7 @@ public sealed partial class LiveFieldReader
     private void InspectShapes(BmpPixels frame, BoardMatch board, List<FieldMark> marks,
         List<(double X,double Y)> anchors, HashSet<FieldSlot> phantoms, bool identify,
         IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, CancellationToken cancellation,
-        Dictionary<FieldSlot,SlotReading>? readings)
+        Dictionary<FieldSlot,SlotReading>? readings, IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? known = null)
     {
         var projection=_maps.Cameras[board.Camera];
         double dx=0,dy=0;
@@ -32,7 +32,7 @@ public sealed partial class LiveFieldReader
             bool high=type==BoardCellType.High;
             double floor=y-(high?.18:0)*tile;
             bool crowded=marks.Exists(m=>m.Slot==new FieldSlot(slot.Col,slot.Row+1));
-            if (mark?.StandaloneName==null && _shapes.Value.MatchLowPose(frame,x,floor,tile,mark?.Tier??0,crowded) is { } low)
+            if (mark?.StandaloneName==null && _shapes.Value.MatchLowPose(frame,x,floor,tile,mark?.Tier??0,crowded,excluded) is { } low)
             {
                 var lowFoot=new Point((int)Math.Round(x-.085*tile),(int)Math.Round(floor-.11*tile));
                 mark??=new(slot,low.Tier,lowFoot,BodySample(frame,lowFoot,tile,false),null)
@@ -73,7 +73,7 @@ public sealed partial class LiveFieldReader
                     continue;
                 }
             }
-            var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,mark?.Tier??0,cancellation) : [];
+            var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,mark?.Tier??0,cancellation,known:known,excluded:excluded) : [];
             var best=Accepted(ranked);
             bool visibleShape=ranked.Length>=2 && ranked[0].Score>=.60 && ranked[0].Score-ranked[1].Score>=.08;
             if (!occupied && !visibleShape) continue;
@@ -98,7 +98,7 @@ public sealed partial class LiveFieldReader
             var m=marks[i];
             if (!m.Slot.Bench || m.StandaloneName!=null || m.ShapeCandidates.Length>0) continue;
             cancellation.ThrowIfCancellationRequested();
-            var ranked=_shapes.Value.Match(frame,m.Foot.X+.05*m.Tile,m.Foot.Y+.039*m.Tile,m.Tile,m.Tier,cancellation);
+            var ranked=_shapes.Value.Match(frame,m.Foot.X+.05*m.Tile,m.Foot.Y+.039*m.Tile,m.Tile,m.Tier,cancellation,known:known,excluded:excluded);
             marks[i]=m with { StandaloneName=Accepted(ranked)?.Name, ShapeCandidates=ranked };
         }
     }
@@ -118,7 +118,8 @@ public sealed partial class LiveFieldReader
         return supported.OrderByDescending(c=>c.Score+(known.Contains(c.Name)?.025:0)).Select(c=>c.Name).Distinct().ToArray();
     }
 
-    internal string? ReviewVisibleBody(BmpPixels frame, FieldMark mark, int badgeTier, IEnumerable<FieldSlot> occupied)
+    internal string? ReviewVisibleBody(BmpPixels frame, FieldMark mark, int badgeTier, IEnumerable<FieldSlot> occupied,
+        IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? known = null)
     {
         if (mark.Slot.Bench || mark.Tile <= 0) return null;
         bool above = mark.Slot.Row > 0 && occupied.Contains(new(mark.Slot.Col, mark.Slot.Row - 1));
@@ -129,13 +130,16 @@ public sealed partial class LiveFieldReader
         var (x, y) = mark.ShapeCenter ?? (mark.Foot.X + .05 * mark.Tile, mark.Foot.Y + .039 * mark.Tile);
         int top = (int)Math.Round(mark.Foot.Y - mark.Tile * (above ? .92 : 1.20));
         int bottom = (int)Math.Round(mark.Foot.Y + mark.Tile * (below ? -.10 : .19));
-        var visible = _shapes.Value.Match(frame, x, y, mark.Tile, badgeTier, CancellationToken.None, top, bottom);
+        var visible = _shapes.Value.Match(frame, x, y, mark.Tile, badgeTier, CancellationToken.None, top, bottom, known, excluded);
         return visible is [var best, var next, ..] && best.Score >= .65 && best.Score - next.Score >= .065
             ? best.Name : null;
     }
 
     private static FieldShapeLibrary.Candidate? Accepted(FieldShapeLibrary.Candidate[] ranked) =>
-        ranked.Length>=2 && ranked[0].Score>=.70 && ranked[0].Score-ranked[1].Score>=.065 ? ranked[0] : null;
+        ranked.Length >= 2 && ranked[0].Score >= .60 &&
+        (ranked[0].Score >= .70 && ranked[0].Score - ranked[1].Score >= .065 ||
+         ranked[0].Score - ranked[1].Score >= .11)
+            ? ranked[0] : null;
 
     private static bool FieldBody(BmpPixels frame,double cx,double cy,double tile,out bool arrow)
     {

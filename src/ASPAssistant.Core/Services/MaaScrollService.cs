@@ -9,7 +9,7 @@ public sealed class MaaScrollService
     public bool TryScrollAtWindowCenter(IntPtr hwnd, int dy)
         => TryScrollAtPoint(hwnd, dy, null);
 
-    internal bool TryScrollAtPoint(IntPtr hwnd, int dy, System.Drawing.Point? client)
+    internal bool TryScrollAtPoint(IntPtr hwnd, int dy, System.Drawing.Point? client, int pulses = 1)
     {
         if (hwnd == IntPtr.Zero || !Interop.User32.IsWindow(hwnd)) return false;
         if (Interop.User32.GetForegroundWindow() != hwnd)
@@ -48,13 +48,18 @@ public sealed class MaaScrollService
             var point = client ?? new System.Drawing.Point(rect.Value.Width / 2, rect.Value.Height / 2);
             if (client.HasValue && Interop.User32.CheckClickTarget(hwnd, rect.Value.Left + point.X, rect.Value.Top + point.Y) != Interop.ClickResult.Sent)
                 return false;
-            var status = ((IMaaTasker)tasker).AppendAction("Scroll", JsonSerializer.Serialize(new
-                { target = new[] { point.X, point.Y }, dx = 0, dy })).Wait();
+            var action = JsonSerializer.Serialize(new { target = new[] { point.X, point.Y }, dx = 0, dy });
+            for (int i = 0; i < pulses; i++)
+            {
+                if (Interop.User32.GetForegroundWindow() != hwnd) return false;
+                if (((IMaaTasker)tasker).AppendAction("Scroll", action).Wait() != MaaJobStatus.Succeeded) return false;
+                if (i + 1 < pulses) Thread.Sleep(35);
+            }
             if (!Interop.User32.GetCursorPos(out var atWheel)) return false;
-            AppLogger.Info("InformationScroll", $"PC wheel dy={dy}, status={status}, target=({rect.Value.Left + point.X},{rect.Value.Top + point.Y}), cursor=({atWheel.X},{atWheel.Y})");
+            AppLogger.Info("InformationScroll", $"PC wheel dy={dy}, pulses={pulses}, target=({rect.Value.Left + point.X},{rect.Value.Top + point.Y}), cursor=({atWheel.X},{atWheel.Y})");
             // Keep the pointer over the panel until the game has processed the wheel event.
             Thread.Sleep(250);
-            return status == MaaJobStatus.Succeeded;
+            return true;
         }
         finally { Interop.User32.SetCursorPos(previous.X, previous.Y); }
     }
