@@ -245,6 +245,14 @@ internal static class TrackingWorkflowViewTests
         initialExtension.Content!.ToString().Should().StartWith("▾");
         initialExtension.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var exportPreviews = Environment.GetEnvironmentVariable("ASPASSISTANT_EXPORT_TRACKING_PREVIEWS") == "1";
+        void Preview(string name, int width)
+        {
+            if (!exportPreviews) return;
+            var settle = Task.Delay(240);
+            while (!settle.IsCompleted) Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Layout(view, width);
+            Save(view, name);
+        }
         foreach (var theme in Enum.GetValues<GameShopTheme>())
         foreach (var night in new[] { false, true })
         foreach (var width in new[] { 280, 310, 400 })
@@ -258,7 +266,7 @@ internal static class TrackingWorkflowViewTests
                 var bounds = button.TransformToAncestor(view).TransformBounds(new Rect(button.RenderSize));
                 bounds.Right.Should().BeLessThanOrEqualTo(width + 0.1);
             }
-            if (exportPreviews) Save(view, $"{theme}-{night}-{width}-shopping");
+            Preview($"{theme}-{night}-{width}-shopping", width);
             pages.SelectedIndex = 1;
             Layout(view, width);
             view.DeployPage.ActualWidth.Should().BeApproximately(width, 0.1);
@@ -269,13 +277,13 @@ internal static class TrackingWorkflowViewTests
             Layout(view, width);
             extension = Descendants<Button>(pool).Single(b => b.Content is string text && text.Contains("扩展池"));
             extension.Content!.ToString().Should().StartWith("▾");
-            if (exportPreviews) Save(view, $"{theme}-{night}-{width}-status-partial");
+            Preview($"{theme}-{night}-{width}-status-partial", width);
             state.SetOwned("魔王", true);
             state.SetOwned("冻河", true);
             vm.SyncDeployPool();
             Layout(view, width);
             view.DeployPage.ActualWidth.Should().BeApproximately(width, 0.1);
-            if (exportPreviews) Save(view, $"{theme}-{night}-{width}-status-owned");
+            Preview($"{theme}-{night}-{width}-status-owned", width);
             extension = Descendants<Button>(pool).Single(b => b.Content is string text && text.Contains("扩展池"));
             extension.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             state.SetOwned("魔王", false);
@@ -284,7 +292,7 @@ internal static class TrackingWorkflowViewTests
             pages.SelectedIndex = 2;
             Layout(view, width);
             ((Border)view.DeployPage.FindName("MapFooter")).Visibility.Should().Be(Visibility.Visible);
-            if (exportPreviews) Save(view, $"{theme}-{night}-{width}-no-map");
+            Preview($"{theme}-{night}-{width}-no-map", width);
         }
         vm.ClearAllTracking();
         state.IsOwned("塔露拉").Should().BeTrue();
@@ -322,10 +330,11 @@ internal static class TrackingWorkflowViewTests
     private static void Layout(FrameworkElement view, double width)
     {
         if (Window.GetWindow(view) is { } host) host.Width = width;
-        var settle = Task.Delay(240);
-        while (!settle.IsCompleted) Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         view.Measure(new Size(width, 1000));
         view.Arrange(new Rect(0, 0, width, 1000));
+        view.UpdateLayout();
+        view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         view.UpdateLayout();
     }
 }

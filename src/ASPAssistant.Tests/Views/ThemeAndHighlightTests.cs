@@ -699,15 +699,9 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task MirrorChyanSettings_MasksAndSavesAtBothScales() =>
         ui.RunAsync(UpdateAndTrayTests.VerifyMirrorChyanSettings, nameof(MirrorChyanSettings_MasksAndSavesAtBothScales));
 
-    [Theory]
-    [InlineData(GameShopTheme.Terminal, false)]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    [InlineData(GameShopTheme.Terminal, true)]
-    [InlineData(GameShopTheme.Ursus, true)]
-    [InlineData(GameShopTheme.Ursus, false)]
-    public Task Tracking_StageSelection(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => TrackingStageViewTests.Verify(theme, night), $"{nameof(Tracking_StageSelection)}-{theme}-{night}");
+    [Fact]
+    public Task Tracking_StageSelection()
+        => ui.RunAsync(TrackingStageViewTests.Verify, nameof(Tracking_StageSelection));
 
     [Fact]
     public Task Tracking_RendersAcrossThemesAndWidths() => ui.RunAsync(TrackingWorkflowViewTests.Verify, nameof(Tracking_RendersAcrossThemesAndWidths));
@@ -996,11 +990,9 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
         }
     }
 
-    [Theory]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    public Task SklandCompleteEditor(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => SklandCompleteEditorViewTests.Verify(theme, night), nameof(SklandCompleteEditor));
+    [Fact]
+    public Task SklandCompleteEditor()
+        => ui.RunAsync(SklandCompleteEditorViewTests.Verify, nameof(SklandCompleteEditor));
 
     [Fact]
     public Task AutoRecommend()
