@@ -1,11 +1,12 @@
 // Modified for ASP Assistant Arknights on 2026-11-11; see NOTICE.
 using ASPAssistant.Core.Interop;
 using ASPAssistant.Core.Models;
-using System.Text.Json.Nodes;
 using MaaFramework.Binding;
-using MaaFramework.Binding.Buffers;
 
 namespace ASPAssistant.Core.Services;
+
+public enum GameConnectionState { Pc, Connecting, Connected, Failed }
+public sealed record GameConnectionStatus(GameConnectionState State, string Message, string? CaptureDetails = null);
 
 /// <summary>Shares the selected screenshot source and desktop viewport with all consumers.</summary>
 public sealed class GameConnectionService : IDisposable
@@ -14,23 +15,28 @@ public sealed class GameConnectionService : IDisposable
     private readonly object _windowLock = new();
     private static long _nextRevision;
     private long _captureRevision = Interlocked.Increment(ref _nextRevision);
-    private MaaAdbController? _controller;
-    private MaaAdbController? _shopController;
-    private long _shopControllerRevision = -1;
-    private DateTime _retryAfter;
+    private IGameAdbController? _controller;
+    private MuMuCaptureConfig? _enhancedConfig;
+    private string? _enhancedFailure;
+    private DateTimeOffset _enhancedRetryAfter;
+    private DateTimeOffset _retryAfter;
     private IntPtr _window;
     private uint _windowProcessId;
     private bool _disposed;
-    private string _status = "PC 窗口截图";
+    private GameConnectionStatus _status = new(GameConnectionState.Pc, "PC 窗口截图");
     private int _screenWidth;
     private int _screenHeight;
     private string _windowTitle;
     private IntPtr _lastForeground;
     private int _refreshDisplay;
-    private DateTime _nextDisplayRead;
+    private DateTimeOffset _nextDisplayRead;
     private AdbGameDisplay? _display;
+    private bool _uniquePackage;
     private readonly Func<GameConnectionSettings, IReadOnlyList<AdbGameDisplay>> _findDisplays;
-    private Task<AdbGameDisplay>? _displayRead;
+    private readonly Func<string, string, (MuMuCaptureConfig? Config, string Reason)> _findMuMuConfig;
+    private readonly Func<GameConnectionSettings, AdbGameDisplay, MuMuCaptureConfig?, IGameAdbController> _connect;
+    private readonly TimeProvider _clock;
+    private Task<(AdbGameDisplay Display, bool UniquePackage)>? _displayRead;
     private long _displayReadRevision;
     private IntPtr _confirmedWindow;
     private bool _awaitingFocusedDisplay;
@@ -41,16 +47,26 @@ public sealed class GameConnectionService : IDisposable
 
     public GameConnectionSettings Settings { get; private set; }
     public bool IsAdb => Settings.Source == GameCaptureSource.Adb;
-    public string Status => Volatile.Read(ref _status);
+    public GameConnectionStatus ConnectionStatus => Volatile.Read(ref _status);
+    public string Status => ConnectionStatus.Message;
+    internal bool IsUsingMuMuEnhancedCapture => Volatile.Read(ref _enhancedConfig) is not null
+        && ConnectionStatus.State == GameConnectionState.Connected;
 
     public GameConnectionService(GameConnectionSettings? settings = null, IntPtr selectedWindow = default)
         : this(settings ?? new(), selectedWindow, AdbGameScreens.Find) { }
 
     internal GameConnectionService(GameConnectionSettings settings, IntPtr selectedWindow,
-        Func<GameConnectionSettings, IReadOnlyList<AdbGameDisplay>> findDisplays)
+        Func<GameConnectionSettings, IReadOnlyList<AdbGameDisplay>> findDisplays,
+        Func<string, string, (MuMuCaptureConfig? Config, string Reason)>? findMuMuConfig = null,
+        Func<GameConnectionSettings, AdbGameDisplay, MuMuCaptureConfig?, IGameAdbController>? connect = null,
+        TimeProvider? clock = null)
     {
         Settings = settings;
         _findDisplays = findDisplays;
+        _findMuMuConfig = findMuMuConfig ?? ((path, serial) =>
+            (EmulatorDiscovery.FindMuMuCaptureConfig(path, serial, out var reason), reason));
+        _connect = connect ?? GameAdbController.Connect;
+        _clock = clock ?? TimeProvider.System;
         _windowTitle = Settings.WindowTitle;
         _window = selectedWindow;
         if (_window != IntPtr.Zero)
@@ -58,7 +74,7 @@ public sealed class GameConnectionService : IDisposable
             User32.GetWindowThreadProcessId(_window, out _windowProcessId);
             _windowTitle = User32.GetWindowTitle(_window);
         }
-        if (IsAdb) _status = "等待 ADB 连接";
+        if (IsAdb) _status = new(GameConnectionState.Connecting, "等待 ADB 连接");
     }
 
     public IntPtr FindGameWindow() => FindGameWindow(User32.GetForegroundWindow());
@@ -110,17 +126,22 @@ public sealed class GameConnectionService : IDisposable
         lock (_captureLock)
         {
             if (_disposed) return false;
-            if (_displayRead is null && (_display is null || DateTime.UtcNow >= _nextDisplayRead || Volatile.Read(ref _refreshDisplay) != 0))
+            if (_displayRead is null && (_display is null || _clock.GetUtcNow() >= _nextDisplayRead || Volatile.Read(ref _refreshDisplay) != 0))
             {
                 Interlocked.Exchange(ref _refreshDisplay, 0);
                 var settings = Settings;
                 _displayReadRevision = CaptureRevision;
-                _displayRead = Task.Run(() => AdbGameScreens.Select(_findDisplays(settings), settings));
+                _displayRead = Task.Run(() =>
+                {
+                    var displays = _findDisplays(settings);
+                    var selected = AdbGameScreens.Select(displays, settings);
+                    return (selected, displays.Count(display => display.PackageName == selected.PackageName) == 1);
+                });
             }
             if (_displayRead is { } read && (read.IsCompleted || waitForInitialDisplay))
             {
                 _displayRead = null;
-                var display = read.GetAwaiter().GetResult();
+                var (display, uniquePackage) = read.GetAwaiter().GetResult();
                 lock (_windowLock)
                 {
                     if (_displayReadRevision != CaptureRevision)
@@ -128,20 +149,22 @@ public sealed class GameConnectionService : IDisposable
                         Interlocked.Exchange(ref _refreshDisplay, 1);
                         return false;
                     }
-                    _nextDisplayRead = DateTime.UtcNow.AddSeconds(1);
+                    _nextDisplayRead = _clock.GetUtcNow().AddSeconds(1);
                     if (_awaitingFocusedDisplay && (!display.IsFocused || _display is not null && _confirmedWindow != _window
                         && _display.DisplayId == display.DisplayId && _display.PackageName == display.PackageName && _display.PhysicalDisplayId == display.PhysicalDisplayId))
                     {
-                        _status = "窗口已关联，等待 Android 焦点切换…";
+                        _status = new(GameConnectionState.Connecting, "窗口已关联，等待 Android 焦点切换…");
                         return false;
                     }
                     if (_display is null || _display.DisplayId != display.DisplayId || _display.PackageName != display.PackageName
-                        || _display.PhysicalDisplayId != display.PhysicalDisplayId)
+                        || _display.PhysicalDisplayId != display.PhysicalDisplayId
+                        || Settings.PreferMuMuEnhancedCapture && _uniquePackage != uniquePackage)
                     {
-                        _controller?.Dispose(); _controller = null;
+                        ResetController();
                         Interlocked.Exchange(ref _captureRevision, Interlocked.Increment(ref _nextRevision));
                     }
                     _display = display;
+                    _uniquePackage = uniquePackage;
                     _confirmedWindow = _window;
                     _awaitingFocusedDisplay = false;
                     if (_window != IntPtr.Zero) _windowTitle = User32.GetWindowTitle(_window);
@@ -150,7 +173,7 @@ public sealed class GameConnectionService : IDisposable
             }
             if (_awaitingFocusedDisplay || _display is null)
             {
-                _status = "窗口已关联，正在后台确认游戏屏幕…";
+                _status = new(GameConnectionState.Connecting, "窗口已关联，正在后台确认游戏屏幕…");
                 return false;
             }
             return true;
@@ -185,12 +208,16 @@ public sealed class GameConnectionService : IDisposable
             ? WindowGeometry.FitAspectRatio(rect, 16, 9) : null;
     }
 
+    public Task<byte[]?> CaptureForConnectionTestAsync(int maxWidth)
+        => Task.Run(() => CaptureAdbScreen(maxWidth, waitForInitialDisplay: true));
+
     /// <summary>Captures the selected ADB device; its dimensions also bound information-panel scrolling.</summary>
     public byte[]? CaptureAdbScreen(int maxWidth, bool waitForInitialDisplay = false)
     {
         lock (_captureLock)
         {
-            if (_disposed || !IsAdb || DateTime.UtcNow < _retryAfter) return null;
+            if (_disposed || !IsAdb || _clock.GetUtcNow() < _retryAfter) return null;
+            string? fallback = null;
             try
             {
                 FindGameWindow();
@@ -203,56 +230,110 @@ public sealed class GameConnectionService : IDisposable
                 }
                 if (!RefreshDisplay(waitForInitialDisplay)) return null;
                 var captureRevision = CaptureRevision;
-                if (_controller is null)
+                var display = _display!;
+                AdbCaptureFrame? frame = null;
+                if (Settings.PreferMuMuEnhancedCapture)
                 {
-                    _status = "正在连接游戏屏幕…";
-                    _controller = new MaaAdbController(Settings.AdbPath, Settings.AdbSerial,
-                        AdbScreencapMethods.Encode, AdbInputMethods.AdbShell, AdbGameScreens.ControllerConfig(_display!),
-                        agentPath: Path.Combine(AppContext.BaseDirectory, "MaaAgentBinary"), link: LinkOption.None);
-                    if (_controller.LinkStart().Wait() != MaaJobStatus.Succeeded)
-                        throw new IOException("ADB 连接失败，请检查设备与连接地址");
-                    _controller.SetOption_ScreenshotUseRawSize(true);
+                    fallback = (Settings.Emulator, display.DisplayId, _uniquePackage) switch
+                    {
+                        (not EmulatorKind.MuMu, _, _) => "当前设备不是 MuMu",
+                        (_, not 0, _) => "增强截图仅支持屏幕 0",
+                        (_, _, false) => "存在同包名的多个游戏屏幕",
+                        _ when _clock.GetUtcNow() < _enhancedRetryAfter => $"{_enhancedFailure}，冷却中",
+                        _ => null,
+                    };
+                    if (fallback is null) frame = CaptureEnhanced(display, maxWidth, out fallback);
+                }
+                if (frame is null)
+                {
+                    if (_enhancedConfig is not null) ResetController();
+                    frame = ReadFrame(display, null, maxWidth);
                 }
 
-                if (_controller.Screencap().Wait() != MaaJobStatus.Succeeded)
-                    throw new IOException("ADB 截图失败，请检查模拟器与连接地址");
-                using var image = new MaaImageBuffer();
-                if (!_controller.GetCachedImage(image) || image.IsEmpty)
-                    throw new IOException("ADB 未返回有效画面");
-                var width = image.Width;
-                var height = image.Height;
-                _screenWidth = width;
-                _screenHeight = height;
-                if (!WindowGeometry.IsSupportedGameAspectRatio(width, height))
+                var (png, width, height, elapsedMs) = frame;
+                var method = _enhancedConfig is not null ? "MuMu 增强截图" : "普通 ADB";
+                var details = fallback is null ? method : $"{method}（{fallback}）";
+                details += $" · 截图耗时 · {elapsedMs} ms";
+                if (png is null)
                 {
-                    _status = $"当前画面 {width}×{height}，请设置为横屏 16∶9";
+                    _status = new(GameConnectionState.Failed, $"当前画面 {width}×{height}，请设置为横屏 16∶9", details);
                     return null;
                 }
-                if (width > maxWidth)
-                    image.TryResize(maxWidth, (int)Math.Round(height * (double)maxWidth / width));
-                if (!image.TryGetEncodedData(out byte[]? png) || png is null)
-                    throw new IOException("ADB 画面编码失败");
                 FindGameWindow();
                 if (captureRevision != CaptureRevision) return null;
-                _status = $"ADB 已连接 · {_display!.Label} · {width}×{height}";
+                _screenWidth = width;
+                _screenHeight = height;
+                _status = new(GameConnectionState.Connected, $"ADB 已连接 · {display.Label} · {width}×{height} · {method}", details);
                 _retryAfter = default;
                 return png;
             }
             catch (Exception ex)
             {
-                _status = waitForInitialDisplay ? ex.Message : $"{ex.Message}（5 秒后重试）";
-                AppLogger.Warn("AdbCapture", _status);
-                _controller?.Dispose();
-                _controller = null;
+                var message = waitForInitialDisplay ? ex.Message : $"{ex.Message}（5 秒后重试）";
+                _status = new(GameConnectionState.Failed, message, fallback is null ? null : $"普通 ADB（{fallback}）");
+                AppLogger.Warn("AdbCapture", message);
+                ResetController();
                 if (_display is not null)
                 {
                     _display = null;
                     Interlocked.Exchange(ref _captureRevision, Interlocked.Increment(ref _nextRevision));
                 }
-                _retryAfter = DateTime.UtcNow.AddSeconds(5);
+                _retryAfter = _clock.GetUtcNow().AddSeconds(5);
                 return null;
             }
         }
+    }
+
+    private AdbCaptureFrame? CaptureEnhanced(AdbGameDisplay display, int maxWidth, out string? fallback)
+    {
+        fallback = null;
+        var config = _enhancedConfig;
+        if (config is null)
+        {
+            (config, fallback) = _findMuMuConfig(Settings.AdbPath, Settings.AdbSerial);
+            if (config is not null) ResetController();
+        }
+        if (config is not null)
+        {
+            for (var attempt = 1; attempt <= 2; attempt++)
+            {
+                try
+                {
+                    var frame = ReadFrame(display, config, maxWidth);
+                    if (frame.Png is null)
+                        throw new IOException($"增强截图返回了 {frame.Width}×{frame.Height}，预期横屏 16∶9");
+                    fallback = null;
+                    return frame;
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("AdbCapture", $"MuMu 增强截图第 {attempt} 次失败：{ex.Message}");
+                    ResetController();
+                }
+            }
+            fallback = "MuMu 增强截图重连后仍失败";
+        }
+        _enhancedFailure = fallback;
+        _enhancedRetryAfter = _clock.GetUtcNow().AddMinutes(1);
+        return null;
+    }
+
+    private AdbCaptureFrame ReadFrame(AdbGameDisplay display, MuMuCaptureConfig? config, int maxWidth)
+    {
+        if (_controller is null)
+        {
+            _status = new(GameConnectionState.Connecting, "正在连接游戏屏幕…");
+            _controller = _connect(Settings, display, config);
+            Volatile.Write(ref _enhancedConfig, config);
+        }
+        return _controller.Capture(maxWidth);
+    }
+
+    private void ResetController()
+    {
+        _controller?.Dispose();
+        _controller = null;
+        Volatile.Write(ref _enhancedConfig, null);
     }
 
     public void Dispose()
@@ -260,53 +341,7 @@ public sealed class GameConnectionService : IDisposable
         lock (_captureLock)
         {
             _disposed = true;
-            _shopController?.Dispose();
-            _shopController = null;
-            _controller?.Dispose();
-            _controller = null;
-        }
-    }
-
-    internal byte[]? CaptureMuMuShopFrame(int maxWidth)
-    {
-        lock (_captureLock)
-        {
-            if (_disposed || !IsAdb || Settings.Emulator != EmulatorKind.MuMu) return null;
-            FindGameWindow();
-            // MAA can fall back to display zero when a package has no renderer.
-            // Other Android displays must keep using their explicit physical display capture.
-            if (!RefreshDisplay() || _display is not { DisplayId: 0, IsFocused: true } display) return null;
-            long revision = CaptureRevision;
-            if (_shopControllerRevision != revision)
-            {
-                _shopController?.Dispose();
-                _shopController = null;
-                _shopControllerRevision = revision;
-                using var devices = MaaToolkit.Shared.AdbDevice.Find();
-                foreach (var device in devices)
-                {
-                    if (device.AdbSerial != Settings.AdbSerial) continue;
-                    var config = JsonNode.Parse(device.Config);
-                    if (config?["extras"]?["mumu"] is not JsonObject mumu || mumu["enable"]?.GetValue<bool>() != true) continue;
-                    mumu["app_package"] = display.PackageName;
-                    var controller = new MaaAdbController(Settings.AdbPath, Settings.AdbSerial, AdbScreencapMethods.EmulatorExtras,
-                        AdbInputMethods.AdbShell, config.ToJsonString(), Path.Combine(AppContext.BaseDirectory, "MaaAgentBinary"), LinkOption.None);
-                    if (controller.LinkStart().Wait() == MaaJobStatus.Succeeded)
-                    {
-                        controller.SetOption_ScreenshotUseRawSize(true);
-                        _shopController = controller;
-                    }
-                    else controller.Dispose();
-                    break;
-                }
-            }
-            if (_shopController == null) return null;
-            using var image = new MaaImageBuffer();
-            if (_shopController.Screencap().Wait() != MaaJobStatus.Succeeded || !_shopController.GetCachedImage(image)
-                || image.Width != _screenWidth || image.Height != _screenHeight) return null;
-            if (image.Width > maxWidth && !image.TryResize(maxWidth, (int)Math.Round(image.Height * (double)maxWidth / image.Width))) return null;
-            FindGameWindow();
-            return revision == CaptureRevision && image.TryGetEncodedData(out byte[]? bytes) ? bytes : null;
+            ResetController();
         }
     }
 
@@ -371,7 +406,7 @@ public sealed class GameConnectionService : IDisposable
                 return false;
             }
             var (x1, y1, x2, y2, duration) = gesture(_screenWidth, _screenHeight);
-            return _controller.Swipe(x1, y1, x2, y2, duration).Wait() == MaaJobStatus.Succeeded;
+            return _controller.Swipe(x1, y1, x2, y2, duration);
         }
     }
 }

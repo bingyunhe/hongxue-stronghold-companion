@@ -27,7 +27,6 @@ public partial class OcrScannerService : IDisposable
     private readonly Timer _scanTimer;
     private readonly int _normalScanIntervalMs;
     private bool _purchaseShopOpen;
-    public Func<byte[]?>? CaptureShopFrame { get; init; }
     private readonly Timer _shopFrameTimer = new(200);
     private sealed record ShopFrame(byte[] Bytes, long Tick, long Revision, int Run, byte[] Money);
     private readonly List<ShopFrame> _shopFrames = [];
@@ -214,7 +213,7 @@ public partial class OcrScannerService : IDisposable
             ? Math.Min(_normalScanIntervalMs, (int)_purchaseSpeed) : _normalScanIntervalMs;
         if (_scanTimer.Interval != interval) _scanTimer.Interval = interval;
         _shopFrameTimer.Enabled = _scanTimer.Enabled && _automaticPurchaseTracking && _purchaseShopOpen
-            && CaptureShopFrame != null && _getConnection?.Invoke() is { IsAdb: true, Settings.Emulator: EmulatorKind.MuMu };
+            && _getConnection?.Invoke()?.IsUsingMuMuEnhancedCapture == true;
         if (!_shopFrameTimer.Enabled)
         {
             _shopFrames.Clear();
@@ -230,16 +229,17 @@ public partial class OcrScannerService : IDisposable
         lock (_runLock)
         {
             if (_disposed || _capturingShop || _manualField != 0 || !_purchaseShopOpen || !_automaticPurchaseTracking ||
-                _pauseBanScreenDetection || _banScreenActive || CaptureShopFrame == null) return;
-            _capturingShop = true;
+                _pauseBanScreenDetection || _banScreenActive) return;
             connection = _getConnection?.Invoke();
-            revision = connection?.CaptureRevision ?? 0;
+            if (connection?.IsUsingMuMuEnhancedCapture != true) return;
+            _capturingShop = true;
+            revision = connection.CaptureRevision;
             run = _runRevision;
             tick = Environment.TickCount64;
         }
         try
         {
-            var bytes = CaptureShopFrame();
+            var bytes = _captureScreen();
             if (bytes == null) return;
             var money = EconomyReader?.SampleMoneyPixels(BmpPixels.TryRead(ImageBytes.ToBmp(bytes))!);
             lock (_runLock)
@@ -380,9 +380,7 @@ public partial class OcrScannerService : IDisposable
             // Older observations are only evidence for purchases. Never drive a game click,
             // board overlay or live shelf from a queued picture of a previous shelf.
             catchingUp = bufferedShop != null && Environment.TickCount64 - frameTick > 350;
-            bool fastCapture;
-            lock (_runLock) fastCapture = _shopFrameTimer.Enabled;
-            var screenshot = bufferedShop?.Bytes ?? (fastCapture ? CaptureShopFrame?.Invoke() : null) ?? _captureScreen();
+            var screenshot = bufferedShop?.Bytes ?? _captureScreen();
             if (bufferedShop != null) capturedAt = DateTimeOffset.Now.AddMilliseconds(frameTick - Environment.TickCount64);
             var captureMs = elapsed.ElapsedMilliseconds - stageStart;
             if (!IsCurrentCapture(connection, captureRevision)) return;
@@ -617,7 +615,7 @@ public partial class OcrScannerService : IDisposable
                 {
                     var confirmationTime = Stopwatch.StartNew();
                     var bufferedCheck = TakeShopFrame(captureRevision, runRevision, frameTick, peek: true);
-                    var confirmation = bufferedCheck?.Bytes ?? (fastCapture ? CaptureShopFrame?.Invoke() : null) ?? _captureScreen();
+                    var confirmation = bufferedCheck?.Bytes ?? _captureScreen();
                     var recheckCaptureMs = confirmationTime.ElapsedMilliseconds;
                     long? recheckHudMs = null;
                     bool sameShop = false;

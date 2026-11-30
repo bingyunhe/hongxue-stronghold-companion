@@ -178,6 +178,9 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task EmulatorFix_ConnectionLayoutAcrossThemes() => ui.RunAsync(EmulatorFixViewTests.VerifyConnectionLayout, nameof(EmulatorFix_ConnectionLayoutAcrossThemes));
 
     [Fact]
+    public Task EmulatorFix_ConnectionStatusReadability() => ui.RunAsync(EmulatorFixViewTests.VerifyConnectionStatus, nameof(EmulatorFix_ConnectionStatusReadability));
+
+    [Fact]
     public Task RecognizedEquipment_ShowsAcquiredInShoppingListAndReloads() => ui.RunAsync(EmulatorFixViewTests.VerifyEquipmentPurchase, nameof(RecognizedEquipment_ShowsAcquiredInShoppingListAndReloads));
 
     [Theory]

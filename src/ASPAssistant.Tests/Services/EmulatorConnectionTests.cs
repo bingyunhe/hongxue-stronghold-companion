@@ -16,30 +16,27 @@ public class EmulatorConnectionTests
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var queries = 0;
-        using var connection = new GameConnectionService(new() { Source = GameCaptureSource.Adb }, IntPtr.Zero, _ =>
+        using var connection = new GameConnectionService(new()
+        {
+            Source = GameCaptureSource.Adb, AdbPath = typeof(EmulatorConnectionTests).Assembly.Location, AdbSerial = "test",
+        }, IntPtr.Zero, _ =>
         {
             Interlocked.Increment(ref queries);
             started.SetResult();
             finish.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
             return [display];
-        });
+        }, connect: (_, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 12)));
 
         connection.RefreshDisplay().Should().BeFalse();
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var captureStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var test = Task.Run(() =>
-        {
-            captureStarted.SetResult();
-            return connection.RefreshDisplay(waitForInitialDisplay: true);
-        });
+        var test = connection.CaptureForConnectionTestAsync(1920);
         try
         {
-            await captureStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             (await Task.WhenAny(test, Task.Delay(100))).Should().NotBeSameAs(test);
         }
         finally { finish.SetResult(); }
 
-        (await test.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+        (await test.WaitAsync(TimeSpan.FromSeconds(5))).Should().Equal([1]);
         connection.CurrentDisplay.Should().Be(display);
         queries.Should().Be(1);
     }

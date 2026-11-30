@@ -3,10 +3,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using ASPAssistant.Core.Data;
-using ASPAssistant.Core.Interop;
 using ASPAssistant.Core.Models;
 using ASPAssistant.Core.Services;
 using MaaFramework.Binding;
@@ -30,14 +28,14 @@ public partial class GameConnectionWindow : Window
     /// <summary>An ADB connection that passed the test for the current fields.</summary>
     private GameConnectionService? _tested;
 
-    private sealed record DeviceChoice(AdbDeviceInfo Device)
+    internal sealed record DeviceChoice(AdbDeviceInfo Device)
     {
         public string Name => Device.Name;
         public string Serial => Device.AdbSerial;
         public EmulatorKind Kind => EmulatorDiscovery.Kind(Device.Name, Device.AdbPath);
     }
 
-    private sealed record WindowChoice(DesktopWindowInfo Window)
+    internal sealed record WindowChoice(DesktopWindowInfo Window)
     {
         public string Label => $"{(GameConnectionService.GetWindowKind(Window.Handle) == EmulatorKind.LDPlayer ? "雷电" : "MuMu")} · {Window.Name}";
     }
@@ -48,12 +46,11 @@ public partial class GameConnectionWindow : Window
         _settings = settings;
         InitializeComponent();
         WindowUiScale.PrepareCentered(this);
-        SourceInitialized += (_, _) => FitWorkArea(Owner ?? this);
-        DpiChanged += (_, _) => Dispatcher.BeginInvoke(() => FitWorkArea(this));
         var saved = capture.Connection.Settings;
         AdbPathBox.Text = saved.AdbPath;
         AdbSerialBox.Text = saved.AdbSerial;
         FollowFocusedGameToggle.IsChecked = saved.FollowFocusedGame;
+        MuMuEnhancedCaptureToggle.IsChecked = saved.PreferMuMuEnhancedCapture;
         // A saved manual address is only visible in the manual section, so open it.
         ManualToggle.IsChecked = !string.IsNullOrWhiteSpace(saved.AdbSerial);
         RefreshWindows();
@@ -61,24 +58,31 @@ public partial class GameConnectionWindow : Window
         AdbMode.IsChecked = capture.Connection.IsAdb;
         _loading = false;
         UpdateMode();
-        if (capture.Connection.IsAdb) SetStatus(Tone.Neutral, "当前连接", capture.Connection.Status);
+        if (capture.Connection.IsAdb)
+        {
+            var status = capture.Connection.ConnectionStatus;
+            SetStatus(Tone.Neutral, "当前连接", status.CaptureDetails is { } details ? $"{status.Message}\n{details}" : status.Message);
+        }
         Closing += (_, e) => e.Cancel = _busy;
         Closed += (_, _) => { if (DialogResult != true) _tested?.Dispose(); };
     }
 
     private bool IsAdb => AdbMode.IsChecked == true;
 
-    private void FitWorkArea(Window reference)
+    internal void FitContentHeight(double scale)
     {
-        var hwnd = new WindowInteropHelper(reference).Handle;
-        var bounds = User32.ReadWindowRect(hwnd);
-        var work = User32.GetMonitorGeometry(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2).WorkArea;
-        MaxHeight = Math.Floor(work.Height / User32.GetWindowDpiScale(hwnd));
+        var unconstrained = new Size(double.PositiveInfinity, double.PositiveInfinity);
+        ConnectionTitleBar.Measure(unconstrained);
+        ConnectionFooter.Measure(unconstrained);
+        ConnectionBody.MaxHeight = Math.Max(0,
+            (MaxHeight - 2) / scale - ConnectionTitleBar.DesiredSize.Height - ConnectionFooter.DesiredSize.Height);
     }
 
     private void OnTitleBarDrag(object sender, MouseButtonEventArgs e)
     {
-        if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+        if (e.ButtonState != MouseButtonState.Pressed) return;
+        DragMove();
+        WindowUiScale.RefitContentWindow(this);
     }
 
     private void OnCancel(object sender, RoutedEventArgs e)
@@ -97,6 +101,7 @@ public partial class GameConnectionWindow : Window
         AdbSettings.Visibility = IsAdb ? Visibility.Visible : Visibility.Collapsed;
         PcSettings.Visibility = IsAdb ? Visibility.Collapsed : Visibility.Visible;
         NoDevicesText.Visibility = DeviceSelector.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateMuMuToggle();
         if (IsAdb)
         {
             ApplyButton.Content = _tested is null ? "测试并应用" : "应用";
@@ -155,10 +160,19 @@ public partial class GameConnectionWindow : Window
         if (sender == AdbPathBox || sender == AdbSerialBox)
         {
             _manualEdited = true;
+            DeviceSelector.SelectedItem = null;
             DisplaySelector.ItemsSource = null;
             RefreshWindows(reset: true);
         }
+        UpdateMuMuToggle();
     }
+
+    private void UpdateMuMuToggle()
+        => MuMuEnhancedCaptureToggle.Visibility = IsAdb &&
+            ((DeviceSelector.SelectedItem as DeviceChoice)?.Kind == EmulatorKind.MuMu ||
+             EmulatorDiscovery.Kind("", AdbPathBox.Text) == EmulatorKind.MuMu ||
+             WindowSelector.SelectedItem is WindowChoice choice && GameConnectionService.GetWindowKind(choice.Window.Handle) == EmulatorKind.MuMu)
+            ? Visibility.Visible : Visibility.Collapsed;
 
     private void OnManualToggled(object sender, RoutedEventArgs e)
         => ManualPanel.Visibility = ManualToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -198,8 +212,9 @@ public partial class GameConnectionWindow : Window
 
     private async void OnDeviceSelected(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || _busy || DeviceSelector.SelectedItem is not DeviceChoice choice) return;
-        await UseDeviceAsync(choice);
+        if (_loading || _busy) return;
+        if (DeviceSelector.SelectedItem is DeviceChoice choice) await UseDeviceAsync(choice);
+        else UpdateMuMuToggle();
     }
 
     private async Task UseDeviceAsync(DeviceChoice choice)
@@ -243,6 +258,7 @@ public partial class GameConnectionWindow : Window
             if (named.Count == 1) WindowSelector.SelectedItem = named[0];
         }
         if (WindowSelector.SelectedItem is null && choices.Count == 1) WindowSelector.SelectedIndex = 0;
+        UpdateMuMuToggle();
     }
 
     private async void OnRefreshDisplays(object sender, RoutedEventArgs e) => await RefreshDisplaysAsync();
@@ -287,10 +303,12 @@ public partial class GameConnectionWindow : Window
         AdbPath = AdbPathBox.Text.Trim(),
         AdbSerial = AdbSerialBox.Text.Trim(),
         WindowTitle = window?.Name ?? _capture.Connection.Settings.WindowTitle,
-        Emulator = window is null ? EmulatorKind.Unknown : GameConnectionService.GetWindowKind(window.Handle),
+        Emulator = window is not null ? GameConnectionService.GetWindowKind(window.Handle)
+            : (DeviceSelector.SelectedItem as DeviceChoice)?.Kind ?? EmulatorDiscovery.Kind("", AdbPathBox.Text),
         AndroidPackageName = (DisplaySelector.SelectedItem as AdbGameDisplay)?.PackageName ?? "",
         AndroidDisplayId = (DisplaySelector.SelectedItem as AdbGameDisplay)?.DisplayId,
         FollowFocusedGame = FollowFocusedGameToggle.IsChecked == true,
+        PreferMuMuEnhancedCapture = MuMuEnhancedCaptureToggle.IsChecked == true,
     };
 
     private GameConnectionService NewCandidate(bool adb, DesktopWindowInfo? window)
@@ -330,14 +348,15 @@ public partial class GameConnectionWindow : Window
         SetStatus(Tone.Busy, "正在连接并读取画面", "首次连接需要几秒");
         try
         {
-            var png = await Task.Run(() => candidate.CaptureAdbScreen(_capture.MaxCaptureWidth, waitForInitialDisplay: true));
+            var png = await candidate.CaptureForConnectionTestAsync(_capture.MaxCaptureWidth);
             if (png is null) throw new IOException(candidate.Status);
             if (candidate.FindGameWindow() == IntPtr.Zero || candidate.GetViewport(window.Handle) is null)
                 throw new IOException("游戏显示区域不可用，请恢复对应模拟器窗口后重试。");
             var (preview, width, height) = Decode(png);
             _tested = candidate;
-            SetStatus(Tone.Ok, "已读到画面",
-                preview is null ? candidate.Status : $"{candidate.CurrentDisplay?.Label} · {width}×{height} · 点「应用」开始使用", preview);
+            var status = candidate.ConnectionStatus;
+            var summary = preview is null ? status.Message : $"{candidate.CurrentDisplay?.Label} · {width}×{height}";
+            SetStatus(Tone.Ok, "已读到画面", $"{summary} · 点「应用」开始使用\n{status.CaptureDetails}", preview);
             ApplyButton.Content = "应用";
         }
         catch (Exception ex)

@@ -325,7 +325,6 @@ public partial class App : Application
             RoundEnemyReader = new RoundEnemyReader(ocrEngine, roundRoutes,
                 Views.CodexBounty.Load().Select(b => b.Title).ToHashSet(StringComparer.Ordinal)),
             CaptureEnemyPanelFrame = captureService.CaptureEnemyPanelFrame,
-            CaptureShopFrame = captureService.CaptureShopFrame,
             StartupInformationEnabled = await _settingsManager.LoadStartupInformationAsync(),
             AutomaticRoundEnemies = await _settingsManager.LoadAutomaticRoundEnemiesAsync(),
             AutomaticPurchaseTracking = await _settingsManager.LoadAutomaticPurchaseTrackingAsync(),
@@ -466,7 +465,7 @@ public partial class App : Application
                 {
                     _lastShopItems = [];
                     overlay.UpdateShopItems([]);
-                    sidePanel.UpdateGameConnectionStatus(captureService.Connection.IsAdb, captureService.Connection.Status);
+                    sidePanel.UpdateGameConnectionStatus(captureService.Connection.ConnectionStatus);
                 }
             }
             finally { _informationScanGate.Release(); }
@@ -475,7 +474,7 @@ public partial class App : Application
         {
             Interval = TimeSpan.FromSeconds(1),
         };
-        _connectionStatusTimer.Tick += (_, _) => sidePanel.UpdateGameConnectionStatus(captureService.Connection.IsAdb, captureService.Connection.Status);
+        _connectionStatusTimer.Tick += (_, _) => sidePanel.UpdateGameConnectionStatus(captureService.Connection.ConnectionStatus);
         _connectionStatusTimer.Start();
 
         void UpdateOverlayPosition(bool refreshShopItems)

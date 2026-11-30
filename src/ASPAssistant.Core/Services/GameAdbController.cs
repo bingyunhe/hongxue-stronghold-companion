@@ -1,0 +1,60 @@
+using System.Diagnostics;
+using ASPAssistant.Core.Models;
+using MaaFramework.Binding;
+using MaaFramework.Binding.Buffers;
+
+namespace ASPAssistant.Core.Services;
+
+internal sealed record AdbCaptureFrame(byte[]? Png, int Width, int Height, long ElapsedMs);
+
+internal interface IGameAdbController : IDisposable
+{
+    AdbCaptureFrame Capture(int maxWidth);
+    bool Swipe(int x1, int y1, int x2, int y2, int duration);
+}
+
+internal sealed class GameAdbController(MaaAdbController controller) : IGameAdbController
+{
+    public static GameAdbController Connect(GameConnectionSettings settings, AdbGameDisplay display, MuMuCaptureConfig? config)
+    {
+        var candidate = new MaaAdbController(settings.AdbPath, settings.AdbSerial,
+            config is null ? AdbScreencapMethods.Encode : AdbScreencapMethods.EmulatorExtras,
+            AdbInputMethods.AdbShell, AdbGameScreens.ControllerConfig(display, config),
+            agentPath: Path.Combine(AppContext.BaseDirectory, "MaaAgentBinary"), link: LinkOption.None);
+        try
+        {
+            if (candidate.LinkStart().Wait() != MaaJobStatus.Succeeded)
+                throw new IOException("ADB 连接失败，请检查设备与连接地址");
+            candidate.SetOption_ScreenshotUseRawSize(true);
+            return new(candidate);
+        }
+        catch
+        {
+            candidate.Dispose();
+            throw;
+        }
+    }
+
+    public AdbCaptureFrame Capture(int maxWidth)
+    {
+        var watch = Stopwatch.StartNew();
+        if (controller.Screencap().Wait() != MaaJobStatus.Succeeded)
+            throw new IOException("ADB 截图失败，请检查模拟器与连接地址");
+        using var image = new MaaImageBuffer();
+        if (!controller.GetCachedImage(image) || image.IsEmpty)
+            throw new IOException("ADB 未返回有效画面");
+        var (width, height) = (image.Width, image.Height);
+        if (!WindowGeometry.IsSupportedGameAspectRatio(width, height))
+            return new(null, width, height, watch.ElapsedMilliseconds);
+        if (width > maxWidth && !image.TryResize(maxWidth, (int)Math.Round(height * (double)maxWidth / width)))
+            throw new IOException("ADB 画面缩放失败");
+        if (!image.TryGetEncodedData(out byte[]? png) || png is null)
+            throw new IOException("ADB 画面编码失败");
+        return new(png, width, height, watch.ElapsedMilliseconds);
+    }
+
+    public bool Swipe(int x1, int y1, int x2, int y2, int duration)
+        => controller.Swipe(x1, y1, x2, y2, duration).Wait() == MaaJobStatus.Succeeded;
+
+    public void Dispose() => controller.Dispose();
+}

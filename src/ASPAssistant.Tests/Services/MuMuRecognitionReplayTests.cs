@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using ASPAssistant.Core.Data;
 using ASPAssistant.Core.GameModes.GarrisonProtocol;
+using ASPAssistant.Core.Models;
 using ASPAssistant.Core.Services;
 
 namespace ASPAssistant.Tests.Services;
@@ -28,22 +29,28 @@ public class MuMuRecognitionReplayTests
         var names = fixture.Names.ToHashSet();
         var data = Path.Combine(AppContext.BaseDirectory, "data");
         var maps = (await GarrisonBoardStore.LoadAsync(data))!;
-        using var connection = new GameConnectionService(new() { Source = ASPAssistant.Core.Models.GameCaptureSource.Adb,
-            Emulator = ASPAssistant.Core.Models.EmulatorKind.MuMu });
+        using var connection = new GameConnectionService(new()
+        {
+            Source = GameCaptureSource.Adb, Emulator = EmulatorKind.MuMu, PreferMuMuEnhancedCapture = true,
+            AdbPath = typeof(MuMuRecognitionReplayTests).Assembly.Location, AdbSerial = "replay",
+        }, IntPtr.Zero, _ => [new(0, null, "com.hypergryph.arknights", true)],
+            (_, _) => (new("replay", 0, null), ""),
+            (_, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 35)));
+        Assert.NotNull(await connection.CaptureForConnectionTestAsync(1280));
         var time = new Stopwatch();
         var events = new List<(string Name, double At, DateTimeOffset Offer)>();
         var trace = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        byte[] Capture(string kind, int delay)
+        byte[] Capture()
         {
             var index = Math.Min((int)(time.ElapsedMilliseconds / 100), frames.Length - 1);
-            trace.Enqueue($"{time.ElapsedMilliseconds} {kind} {index}");
-            Thread.Sleep(delay);
+            trace.Enqueue($"{time.ElapsedMilliseconds} enhanced {index}");
+            Thread.Sleep(35);
             return frames[index];
         }
-        using var scanner = new OcrScannerService(() => Capture("ADB", 510), new GarrisonOcrStrategy(),
+        using var scanner = new OcrScannerService(Capture, new GarrisonOcrStrategy(),
             fixture.Reader, fixture.Engine, new(), fixture.Names, intervalMs: 500, getConnection: () => connection)
         {
-            CaptureShopFrame = () => Capture("buffer", 35), PurchaseTargets = () => names, AutomaticPurchaseTracking = true,
+            PurchaseTargets = () => names, AutomaticPurchaseTracking = true,
             BoardRecognizer = new(maps), EconomyReader = new(fixture.Engine)
         };
         scanner.PurchasesDetected += (purchased, _, _) =>
