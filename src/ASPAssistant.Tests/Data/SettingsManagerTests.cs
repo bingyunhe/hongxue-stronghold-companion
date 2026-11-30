@@ -78,8 +78,23 @@ public class SettingsManagerTests : IDisposable
             WithoutLineups = GameStartPlannerPage.Goals, FixedTarget = fixedTarget };
         await _manager.SaveGameStartSettingsAsync(settings);
         (await new SettingsManager(_tempDir).LoadGameStartSettingsAsync()).Should().Be(settings);
-        await _manager.SaveGameStartSettingsAsync(settings with { FixedTarget = GameStartFixedTarget.None });
+        var disabled = settings with { AutoNavigate = false };
+        await _manager.SaveGameStartSettingsAsync(disabled);
+        (await new SettingsManager(_tempDir).LoadGameStartSettingsAsync()).Should().Be(disabled);
         File.Exists(Path.Combine(_tempDir, "game-start.json.bak")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GameStartSettings_ExistingFileDefaultsToAutomaticNavigation()
+    {
+        Directory.CreateDirectory(_tempDir);
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "game-start.json"),
+            """{"WithLineups":1,"WithoutLineups":1,"FixedTarget":2}""");
+        (await _manager.LoadGameStartSettingsAsync()).Should().Be(new GameStartSettings
+        {
+            AutoNavigate = true, WithLineups = GameStartLineupPage.Pending,
+            WithoutLineups = GameStartPlannerPage.Goals, FixedTarget = GameStartFixedTarget.Planner,
+        });
     }
 
     [Theory]

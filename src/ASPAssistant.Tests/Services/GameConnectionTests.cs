@@ -184,10 +184,11 @@ public sealed class GameConnectionTests : IDisposable
             { PreferMuMuEnhancedCapture = kind != EmulatorKind.MuMu || prefer, PreferLDPlayerEnhancedCapture = prefer },
             IntPtr.Zero, _ => screens,
             (_, _, _) => throw new InvalidOperationException("Ineligible path must not query enhanced capture discovery"),
-            (_, selected, config, _) =>
+            (_, selected, config, _, screencap) =>
             {
                 selected.Should().Be(screen);
                 config.Should().BeNull();
+                screencap.Should().Be(id == 0 ? MainScreencapMethods : AdbScreencapMethods.Encode);
                 return new StubGameAdbController(() => new([1], 1280, 720, 23));
             });
         (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([1]);
@@ -213,8 +214,9 @@ public sealed class GameConnectionTests : IDisposable
         int initialCaptures = 0;
         using var connection = new GameConnectionService(ConnectionSettings(kind), IntPtr.Zero, _ => [screen],
             (requestedKind, _, _) => { requestedKind.Should().Be(kind); return (config, ""); },
-            (_, _, requested, _) =>
+            (_, _, requested, _, screencap) =>
             {
+                screencap.Should().Be(requested is null ? MainScreencapMethods : AdbScreencapMethods.EmulatorExtras);
                 var index = opens.Count;
                 var controller = new StubGameAdbController(() => index switch
                 {
@@ -267,7 +269,7 @@ public sealed class GameConnectionTests : IDisposable
         using var connection = new GameConnectionService(ConnectionSettings(kind), IntPtr.Zero, _ => displays,
             (_, _, _) => (kind == EmulatorKind.MuMu
                 ? new MuMuCaptureConfig("installation", 1, "capture.dll") : new LDPlayerCaptureConfig("installation", 1, 42, "capture.dll"), ""),
-            (_, _, config, _) => config is null ? plain : enhanced, clock);
+            (_, _, config, _, _) => config is null ? plain : enhanced, clock);
         (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([2]);
         long revision = connection.CaptureRevision;
         displays = [screen, screen with { DisplayId = 3, IsFocused = false }];
@@ -293,7 +295,7 @@ public sealed class GameConnectionTests : IDisposable
         StubGameAdbController? maatouch = null;
         using var connection = new GameConnectionService(ConnectionSettings(EmulatorKind.LDPlayer), IntPtr.Zero, _ => [display],
             (_, _, _) => (enhanced, ""),
-            (_, selected, config, input) =>
+            (_, selected, config, input, _) =>
             {
                 selected.Should().Be(display);
                 config.Should().Be(displayId == 0 ? enhanced : null);
@@ -317,6 +319,84 @@ public sealed class GameConnectionTests : IDisposable
         gestures.Should().Equal(swipeFails ? [sent with { Item1 = AdbInputMethods.Maatouch }, sent, sent] : [sent, sent]);
         if (swipeFails) maatouch!.Disposed.Should().BeTrue();
         connection.ConnectionStatus.CaptureDetails.Should().Contain(displayId == 0 ? "雷电增强截图" : "普通 ADB");
+    }
+
+    private const AdbScreencapMethods MainScreencapMethods = AdbScreencapMethods.Default & ~AdbScreencapMethods.EmulatorExtras;
+
+    [Fact]
+    public void DefaultAdbCaptureOffersRawGzipWithoutRequestingEmulatorExtras()
+    {
+        var main = new AdbGameDisplay(0, null, "com.hypergryph.arknights", true);
+        var ordinary = GameAdbController.ChooseScreencapMethods(main, null);
+        ordinary.Should().Be(MainScreencapMethods);
+        ordinary.HasFlag(AdbScreencapMethods.RawWithGzip).Should().BeTrue();
+        ordinary.HasFlag(AdbScreencapMethods.Encode).Should().BeTrue();
+        ordinary.HasFlag(AdbScreencapMethods.EmulatorExtras).Should().BeFalse();
+        GameAdbController.ChooseScreencapMethods(main, null, forceEncode: true).Should().Be(AdbScreencapMethods.Encode);
+        GameAdbController.ChooseScreencapMethods(main with { DisplayId = 2 }, null).Should().Be(AdbScreencapMethods.Encode);
+        GameAdbController.ChooseScreencapMethods(main, new MuMuCaptureConfig("MuMu", 1, "capture.dll"), forceEncode: true)
+            .Should().Be(AdbScreencapMethods.EmulatorExtras);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MainCaptureFallsBackToEncodeAfterConnectionOrScreenshotFailure(bool linkFails)
+    {
+        var clock = new CaptureClock();
+        const string officialPackage = "com.hypergryph.arknights";
+        var display = new AdbGameDisplay(0, null, officialPackage, true);
+        var opens = new List<(AdbScreencapMethods Capture, AdbInputMethods Input)>();
+        var workingEncode = new StubGameAdbController(() => new([2], 1280, 720, 15));
+        var reconnected = new StubGameAdbController(() => new([3], 1280, 720, 12));
+        int attempts = 0;
+        var initial = new StubGameAdbController(() => ++attempts == 1 ? new([1], 1280, 720, 11) : throw new MaaException("raw screenshot unavailable"));
+        using var connection = new GameConnectionService(ConnectionSettings(EmulatorKind.Unknown), IntPtr.Zero, _ => [display],
+            connect: (_, selected, _, input, capture) =>
+            {
+                opens.Add((capture, input));
+                if (selected.PackageName != officialPackage) return reconnected;
+                if (capture == AdbScreencapMethods.Encode) return workingEncode;
+                return linkFails ? null : initial;
+            }, clock: clock);
+
+        if (!linkFails) (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([1]);
+        (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([2]);
+        (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([2]);
+        connection.ConnectionStatus.State.Should().Be(GameConnectionState.Connected);
+        opens.Should().Equal(linkFails
+            ? [(MainScreencapMethods, AdbInputMethods.Maatouch), (MainScreencapMethods, AdbInputMethods.AdbShell), (AdbScreencapMethods.Encode, AdbInputMethods.Maatouch)]
+            : [(MainScreencapMethods, AdbInputMethods.Maatouch), (AdbScreencapMethods.Encode, AdbInputMethods.Maatouch)]);
+        initial.Disposed.Should().Be(!linkFails);
+
+        display = display with { PackageName = "com.hypergryph.arknights.bilibili" };
+        clock.Advance(TimeSpan.FromSeconds(1));
+        (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([3]);
+        opens[^1].Should().Be((MainScreencapMethods, AdbInputMethods.Maatouch));
+        workingEncode.Disposed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task LosingTheEncodeFallbackClearsItButPreservesTheInputFallback()
+    {
+        var clock = new CaptureClock();
+        var display = new AdbGameDisplay(0, null, "com.hypergryph.arknights", true);
+        var opens = new List<(AdbScreencapMethods Capture, AdbInputMethods Input)>();
+        bool disconnected = true;
+        using var connection = new GameConnectionService(ConnectionSettings(EmulatorKind.Unknown), IntPtr.Zero, _ => [display],
+            connect: (_, _, _, input, capture) =>
+            {
+                opens.Add((capture, input));
+                return input == AdbInputMethods.Maatouch ? null : new StubGameAdbController(() => disconnected
+                    ? throw new IOException("device disconnected") : new([1], 1280, 720, 11));
+            }, clock: clock);
+        (await connection.CaptureForConnectionTestAsync(1920)).Should().BeNull();
+        connection.ConnectionStatus.State.Should().Be(GameConnectionState.Failed);
+        disconnected = false;
+        clock.Advance(TimeSpan.FromSeconds(5));
+        (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([1]);
+        opens.Should().Equal((MainScreencapMethods, AdbInputMethods.Maatouch), (MainScreencapMethods, AdbInputMethods.AdbShell),
+            (AdbScreencapMethods.Encode, AdbInputMethods.AdbShell), (MainScreencapMethods, AdbInputMethods.AdbShell));
     }
 
     private static GameConnectionSettings ConnectionSettings(EmulatorKind kind = EmulatorKind.MuMu) => new()

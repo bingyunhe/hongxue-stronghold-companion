@@ -27,7 +27,7 @@ public class EmulatorConnectionTests
             started.SetResult();
             finish.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
             return [display];
-        }, connect: (_, _, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 12)));
+        }, connect: (_, _, _, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 12)));
 
         connection.RefreshDisplay().Should().BeFalse();
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));

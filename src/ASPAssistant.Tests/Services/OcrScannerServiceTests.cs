@@ -53,7 +53,7 @@ public class OcrScannerServiceTests
             Source = GameCaptureSource.Adb, Emulator = kind, PreferMuMuEnhancedCapture = true, PreferLDPlayerEnhancedCapture = true,
             AdbPath = typeof(OcrScannerServiceTests).Assembly.Location, AdbSerial = "replay"
         }, IntPtr.Zero, _ => [new(0, null, "com.hypergryph.arknights", true)],
-            (_, _, _) => (config, ""), (_, _, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 20)));
+            (_, _, _) => (config, ""), (_, _, _, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 20)));
         Assert.NotNull(await connection.CaptureForConnectionTestAsync(1280));
         using var scanner = new OcrScannerService(() => _screenshot, new GarrisonOcrStrategy(),
             new ShopReader(_ocr.Object, _names) { Theme = GameShopTheme.Closure }, _ocr.Object, new(), _names,

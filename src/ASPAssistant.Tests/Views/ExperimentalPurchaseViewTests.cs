@@ -43,7 +43,8 @@ internal static class ExperimentalPurchaseViewTests
             hint.Text.Should().Contain("按连接方式与画面状态自动调整识别节奏");
             toggle.IsChecked.Should().BeFalse(); events.Should().BeEmpty();
             toggle.Style.Should().BeSameAs(peer.Style);
-            System.Windows.Automation.AutomationProperties.GetName(toggle).Should().Be("自动标记购买（实验性）");
+            System.Windows.Automation.AutomationProperties.GetName(toggle).Should().Be("自动标记购买");
+            Desc<TextBlock>((DockPanel)toggle.Parent).Select(text => text.Text).Should().Contain("自动标记购买");
             foreach (var width in new[] { 280, 360, 400 })
             {
                 panel.Width = width * scale;

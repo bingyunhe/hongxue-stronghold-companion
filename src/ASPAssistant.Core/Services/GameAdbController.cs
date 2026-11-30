@@ -17,12 +17,20 @@ internal sealed class GameAdbController(MaaAdbController controller) : IGameAdbC
 {
     private const int Cv8Uc3 = 16;
 
+    internal static AdbScreencapMethods ChooseScreencapMethods(AdbGameDisplay display,
+        EmulatorCaptureConfig? config, bool forceEncode = false)
+    {
+        if (config is not null) return AdbScreencapMethods.EmulatorExtras;
+        return display.DisplayId == 0 && !forceEncode
+            ? AdbScreencapMethods.Default & ~AdbScreencapMethods.EmulatorExtras
+            : AdbScreencapMethods.Encode;
+    }
+
     public static GameAdbController? TryConnect(GameConnectionSettings settings, AdbGameDisplay display,
-        EmulatorCaptureConfig? config, AdbInputMethods input)
+        EmulatorCaptureConfig? config, AdbInputMethods input, AdbScreencapMethods screencap)
     {
         var candidate = new MaaAdbController(settings.AdbPath, settings.AdbSerial,
-            config is null ? AdbScreencapMethods.Encode : AdbScreencapMethods.EmulatorExtras,
-            input, AdbGameScreens.ControllerConfig(display, config),
+            screencap, input, AdbGameScreens.ControllerConfig(display, config),
             agentPath: Path.Combine(AppContext.BaseDirectory, "MaaAgentBinary"), link: LinkOption.None);
         try
         {

@@ -18,6 +18,7 @@ public sealed class GameConnectionService : IDisposable
     private IGameAdbController? _controller;
     private EmulatorCaptureConfig? _enhancedConfig;
     private bool _useAdbShell;
+    private bool _forceEncode;
     private string? _enhancedFailure;
     private DateTimeOffset _enhancedRetryAfter;
     private DateTimeOffset _retryAfter;
@@ -35,7 +36,7 @@ public sealed class GameConnectionService : IDisposable
     private bool _uniquePackage;
     private readonly Func<GameConnectionSettings, IReadOnlyList<AdbGameDisplay>> _findDisplays;
     private readonly Func<EmulatorKind, string, string, (EmulatorCaptureConfig? Config, string Reason)> _findEnhancedConfig;
-    private readonly Func<GameConnectionSettings, AdbGameDisplay, EmulatorCaptureConfig?, AdbInputMethods, IGameAdbController?> _connect;
+    private readonly Func<GameConnectionSettings, AdbGameDisplay, EmulatorCaptureConfig?, AdbInputMethods, AdbScreencapMethods, IGameAdbController?> _connect;
     private readonly TimeProvider _clock;
     private Task<(AdbGameDisplay Display, bool UniquePackage)>? _displayRead;
     private long _displayReadRevision;
@@ -61,7 +62,7 @@ public sealed class GameConnectionService : IDisposable
     internal GameConnectionService(GameConnectionSettings settings, IntPtr selectedWindow,
         Func<GameConnectionSettings, IReadOnlyList<AdbGameDisplay>> findDisplays,
         Func<EmulatorKind, string, string, (EmulatorCaptureConfig? Config, string Reason)>? findEnhancedConfig = null,
-        Func<GameConnectionSettings, AdbGameDisplay, EmulatorCaptureConfig?, AdbInputMethods, IGameAdbController?>? connect = null,
+        Func<GameConnectionSettings, AdbGameDisplay, EmulatorCaptureConfig?, AdbInputMethods, AdbScreencapMethods, IGameAdbController?>? connect = null,
         TimeProvider? clock = null)
     {
         Settings = settings;
@@ -167,9 +168,10 @@ public sealed class GameConnectionService : IDisposable
                         _status = new(GameConnectionState.Connecting, "窗口已关联，等待 Android 焦点切换…");
                         return false;
                     }
-                    if (_display is null || _display.DisplayId != display.DisplayId || _display.PackageName != display.PackageName
-                        || _display.PhysicalDisplayId != display.PhysicalDisplayId
-                        || EnhancedCaptureName is not null && _uniquePackage != uniquePackage)
+                    bool changedDisplay = _display is null || _display.DisplayId != display.DisplayId || _display.PackageName != display.PackageName
+                        || _display.PhysicalDisplayId != display.PhysicalDisplayId;
+                    if (changedDisplay) _forceEncode = false;
+                    if (changedDisplay || EnhancedCaptureName is not null && _uniquePackage != uniquePackage)
                     {
                         ResetController();
                         Interlocked.Exchange(ref _captureRevision, Interlocked.Increment(ref _nextRevision));
@@ -258,7 +260,7 @@ public sealed class GameConnectionService : IDisposable
                 if (frame is null)
                 {
                     if (_enhancedConfig is not null) ResetController();
-                    frame = ReadFrame(display, null, maxWidth);
+                    frame = CaptureOrdinary(display, maxWidth);
                 }
 
                 var (bytes, width, height, elapsedMs) = frame;
@@ -284,6 +286,7 @@ public sealed class GameConnectionService : IDisposable
                 _status = new(GameConnectionState.Failed, message, fallback is null ? null : $"普通 ADB（{fallback}）");
                 AppLogger.Warn("AdbCapture", message);
                 ResetController();
+                _forceEncode = false;
                 if (_display is not null)
                 {
                     _display = null;
@@ -329,6 +332,21 @@ public sealed class GameConnectionService : IDisposable
         return null;
     }
 
+    private AdbCaptureFrame CaptureOrdinary(AdbGameDisplay display, int maxWidth)
+    {
+        try
+        {
+            return ReadFrame(display, null, maxWidth);
+        }
+        catch (Exception ex) when (display.DisplayId == 0 && !_forceEncode && ex is IOException or MaaException)
+        {
+            AppLogger.Warn("AdbCapture", $"主屏 ADB 自动择优失败，切换到 Encode：{ex.Message}");
+            _forceEncode = true;
+            ResetController();
+            return ReadFrame(display, null, maxWidth);
+        }
+    }
+
     private AdbCaptureFrame ReadFrame(AdbGameDisplay display, EmulatorCaptureConfig? config, int maxWidth)
     {
         if (_controller is null)
@@ -341,11 +359,12 @@ public sealed class GameConnectionService : IDisposable
 
     private void ConnectController(AdbGameDisplay display, EmulatorCaptureConfig? config)
     {
+        var screencap = GameAdbController.ChooseScreencapMethods(display, config, _forceEncode);
         var tryMaaTouch = display.DisplayId == 0 && !_useAdbShell;
-        var controller = tryMaaTouch ? _connect(Settings, display, config, AdbInputMethods.Maatouch) : null;
+        var controller = tryMaaTouch ? _connect(Settings, display, config, AdbInputMethods.Maatouch, screencap) : null;
         if (controller is null)
         {
-            controller = _connect(Settings, display, config, AdbInputMethods.AdbShell)
+            controller = _connect(Settings, display, config, AdbInputMethods.AdbShell, screencap)
                 ?? throw new IOException("ADB 连接失败，请检查设备与连接地址");
             if (tryMaaTouch)
             {

@@ -137,7 +137,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     [InlineData(GameShopTheme.Closure, true, 1.5)]
     [InlineData(GameShopTheme.Ursus, false, 1.0)]
     [InlineData(GameShopTheme.Ursus, true, 1.0)]
-    public Task AutomaticPurchases_ExperimentalSettingAcrossThemes(GameShopTheme theme, bool night, double scale)
+    public Task AutomaticPurchases_SettingAcrossThemes(GameShopTheme theme, bool night, double scale)
         => ui.RunAsync(() => ExperimentalPurchaseViewTests.Verify(theme, night, scale), $"AutomaticPurchases-{theme}-{night}-{scale}");
 
     [Fact]
@@ -1013,6 +1013,14 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     [InlineData(GameShopTheme.Closure, true)]
     public Task GameStartSettingsAndScaleRestore(GameShopTheme theme, bool night)
         => ui.RunAsync(() => GameStartSettingsViewTests.Verify(theme, night), $"GameStartSettings-{theme}-{night}");
+
+    [Theory]
+    [InlineData(false, 1.0)]
+    [InlineData(true, 1.0)]
+    [InlineData(false, 1.5)]
+    [InlineData(true, 1.5)]
+    public Task GameStartAutoNavigateLayout(bool night, double scale)
+        => ui.RunAsync(() => GameStartSettingsViewTests.VerifyAutoNavigateLayout(night, scale), $"GameStartAutoNavigate-{night}-{scale}");
 
     [Theory]
     [InlineData(false)]

@@ -35,7 +35,7 @@ public class MuMuRecognitionReplayTests
             AdbPath = typeof(MuMuRecognitionReplayTests).Assembly.Location, AdbSerial = "replay",
         }, IntPtr.Zero, _ => [new(0, null, "com.hypergryph.arknights", true)],
             (_, _, _) => (new MuMuCaptureConfig("replay", 0, null), ""),
-            (_, _, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 35)));
+            (_, _, _, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 35)));
         Assert.NotNull(await connection.CaptureForConnectionTestAsync(1280));
         var time = new Stopwatch();
         var events = new List<(string Name, double At, DateTimeOffset Offer)>();

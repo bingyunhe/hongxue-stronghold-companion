@@ -21,10 +21,22 @@ public partial class SidePanelWindow
     private void SyncGameStartControls()
     {
         _syncingGameStart = true;
+        var enabled = _gameStartSettings.AutoNavigate;
+        GameStartAutoNavigateToggle.IsChecked = enabled;
         GameStartWithLineups.SelectedIndex = (int)_gameStartSettings.WithLineups;
         GameStartWithoutLineups.SelectedIndex = (int)_gameStartSettings.WithoutLineups;
         GameStartFixLineups.IsChecked = _gameStartSettings.FixedTarget == GameStartFixedTarget.Lineups;
         GameStartFixPlanner.IsChecked = _gameStartSettings.FixedTarget == GameStartFixedTarget.Planner;
+        GameStartWithLineups.IsEnabled = GameStartWithoutLineups.IsEnabled = enabled;
+        GameStartFixLineups.IsEnabled = GameStartFixPlanner.IsEnabled = enabled;
+        GameStartFixLineups.Opacity = GameStartFixPlanner.Opacity = enabled ? 1 : .65;
+        _syncingGameStart = false;
+        if (!enabled)
+        {
+            GameStartEffectiveTitle.Text = "已关闭自动跳转";
+            GameStartEffectiveHint.Text = "游戏开始录入后保持当前页面，不再自动跳转。";
+            return;
+        }
         var lineup = _gameStartSettings.WithLineups == GameStartLineupPage.Available ? "本局可用" : "待确认";
         var planner = _gameStartSettings.WithoutLineups == GameStartPlannerPage.Automatic ? "自动推荐" : "目标";
         GameStartEffectiveTitle.Text = _gameStartSettings.FixedTarget switch
@@ -36,7 +48,13 @@ public partial class SidePanelWindow
         GameStartEffectiveHint.Text = _gameStartSettings.FixedTarget == GameStartFixedTarget.None
             ? "本局可用或待确认至少有一套时进入我的阵容，否则进入规划。"
             : "无论是否有可用阵容，识别成功后均进入此页。";
-        _syncingGameStart = false;
+    }
+
+    private async void OnGameStartAutoNavigateClick(object sender, RoutedEventArgs e)
+    {
+        _gameStartSettings = _gameStartSettings with { AutoNavigate = GameStartAutoNavigateToggle.IsChecked == true };
+        SyncGameStartControls();
+        await SavePreferenceAsync(() => _settingsManager.SaveGameStartSettingsAsync(_gameStartSettings), GameStartCard);
     }
 
     private async void OnGameStartPageChanged(object sender, SelectionChangedEventArgs e)
@@ -64,6 +82,7 @@ public partial class SidePanelWindow
     public void NavigateAfterGameStart()
     {
         UpdateLineupRunInfo();
+        if (!_gameStartSettings.AutoNavigate) return;
         bool lineups = _gameStartSettings.FixedTarget == GameStartFixedTarget.Lineups
             || (_gameStartSettings.FixedTarget == GameStartFixedTarget.None
                 && LineupVm.Recommendations.Any(r => r.Kind is RecommendationKind.Usable or RecommendationKind.BannedButFine or RecommendationKind.NeedsRepair));

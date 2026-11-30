@@ -156,11 +156,13 @@ internal static class GameStartSettingsViewTests
             var without = (ComboBox)panel.FindName("GameStartWithoutLineups");
             var fixedLineups = (ToggleButton)panel.FindName("GameStartFixLineups");
             var fixedPlanner = (ToggleButton)panel.FindName("GameStartFixPlanner");
+            var autoNavigate = (CheckBox)panel.FindName("GameStartAutoNavigateToggle");
             var card = (Border)panel.FindName("GameStartCard");
             void Saved() => Wait(() => card.IsEnabled);
             void Fix(ToggleButton button) { button.IsChecked = button.IsChecked != true; button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Saved(); }
             int Segment() => ((ListBox)panel.FindName("LineupsSegment")).SelectedIndex;
             void Navigate() { panel.NavigateAfterGameStart(); Pump(); }
+            autoNavigate.IsChecked.Should().BeTrue();
             with.SelectedIndex.Should().Be(0); without.SelectedIndex.Should().Be(0);
             File.Exists(Path.Combine(directory, "game-start.json")).Should().BeFalse("initializing controls must not overwrite preferences");
             var themeList = (ListBox)panel.FindName("GameThemeSelector");
@@ -193,6 +195,29 @@ internal static class GameStartSettingsViewTests
             var usable = new Lineup { Id = "usable", Name = "可用阵容", Slots = [new() { OperatorName = "火2" }, new() { OperatorName = "火3" }, new() { OperatorName = "火4" }], TargetCovenants = [new() { Name = "炎" }] };
             var pending = new Lineup { Id = "pending", Name = "待确认阵容", Slots = [new() { OperatorName = "火1" }, new() { OperatorName = "火2" }, new() { OperatorName = "火3" }], TargetCovenants = [new() { Name = "炎" }] };
             panel.LineupVm.Lineups.Add(usable); panel.LineupVm.Lineups.Add(pending); panel.BanVm.SetBans(["火1"]);
+            var tabs = (TabControl)panel.FindName("MainTabs");
+            var segment = (ListBox)panel.FindName("LineupsSegment");
+            var priorRules = Complete(settings.LoadGameStartSettingsAsync());
+            autoNavigate.IsChecked = false;
+            autoNavigate.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Saved();
+            Complete(settings.LoadGameStartSettingsAsync()).Should().Be(priorRules with { AutoNavigate = false });
+            with.IsEnabled.Should().BeFalse(); without.IsEnabled.Should().BeFalse();
+            fixedLineups.IsEnabled.Should().BeFalse(); fixedPlanner.IsEnabled.Should().BeFalse();
+            fixedPlanner.IsChecked.Should().BeTrue();
+            ((TextBlock)panel.FindName("GameStartEffectiveTitle")).Text.Should().Be("已关闭自动跳转");
+            ((TextBlock)panel.FindName("GameStartEffectiveHint")).Text.Should().Contain("保持当前页面");
+            tabs.SelectedItem = runTab;
+            segment.SelectedIndex = 0;
+            Navigate(); tabs.SelectedItem.Should().BeSameAs(runTab); Segment().Should().Be(0);
+            tabs.SelectedItem = panel.FindName("LineupsTab");
+            Navigate(); Segment().Should().Be(0, "disabled navigation also preserves the current subpage");
+            autoNavigate.IsChecked = true;
+            autoNavigate.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Saved();
+            Complete(settings.LoadGameStartSettingsAsync()).Should().Be(priorRules);
+            with.IsEnabled.Should().BeTrue(); without.IsEnabled.Should().BeTrue();
+            fixedLineups.IsEnabled.Should().BeTrue(); fixedPlanner.IsEnabled.Should().BeTrue();
+            with.SelectedIndex.Should().Be(1); without.SelectedIndex.Should().Be(1);
+            ((TextBlock)panel.FindName("GameStartEffectiveTitle")).Text.Should().Contain("规划 · 目标");
             Navigate(); Segment().Should().Be(1); panel.PlannerVm.ShowGoals.Should().BeTrue("fixed planning ignores available saved lineups");
             Fix(fixedPlanner); Navigate(); Segment().Should().Be(0);
             panel.LineupVm.SelectedAvailabilityFilter.Should().Be(LineupAvailabilityFilter.Pending);
@@ -271,6 +296,79 @@ internal static class GameStartSettingsViewTests
             Save(panel, $"{theme}-{night}-save-error");
         }
         finally { current?.Close(); Directory.Delete(directory, true); }
+    }
+
+    public static void VerifyAutoNavigateLayout(bool night, double scale)
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var directory = Directory.CreateTempSubdirectory("game-start-layout-").FullName;
+        var settings = new SettingsManager(directory);
+        var calculator = new CovenantCalculator([], [], new Dictionary<string, string>());
+        var panel = new SidePanelWindow(new(), new(), new(), new(), new(), new(),
+            new(new LineupStore(Path.Combine(directory, "lineups"), calculator.EquipmentRules), calculator),
+            new(calculator.EquipmentRules, Path.Combine(directory, "share")), [], [], [], settings,
+            GameShopTheme.Closure, new SidePanelPositionSettings { FreeMovement = true },
+            appearance: new SidebarAppearance { Theme = GameShopTheme.Closure, UiScale = scale })
+        { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Height = 720 };
+        try
+        {
+            panel.Show(); ThemeManager.Apply(GameShopTheme.Closure, night); OpenSettings(panel);
+            var root = (Border)panel.FindName("SidebarRoot");
+            ((ScaleTransform)root.LayoutTransform).ScaleX.Should().BeApproximately(scale, .01);
+            var card = (Border)panel.FindName("GameStartCard");
+            var scroll = (ScrollViewer)panel.FindName("SettingsScroll");
+            var toggle = (CheckBox)panel.FindName("GameStartAutoNavigateToggle");
+            var title = (TextBlock)panel.FindName("GameStartEffectiveTitle");
+            var hint = (TextBlock)panel.FindName("GameStartEffectiveHint");
+            System.Windows.Automation.AutomationProperties.GetName(toggle).Should().Be("开局自动跳转");
+            toggle.ApplyTemplate();
+            var knob = (Border)toggle.Template.FindName("knob", toggle);
+            foreach (var width in new[] { 280, 400 })
+            foreach (var enabled in new[] { true, false })
+            {
+                panel.Width = width * scale;
+                panel.InitGameStartSettings(new() { AutoNavigate = enabled, FixedTarget = GameStartFixedTarget.Planner });
+                card.BringIntoView();
+                Wait(() => Math.Abs(((TranslateTransform)knob.RenderTransform).X - (enabled ? 16 : 0)) < .01);
+                Pump();
+                var bounds = card.TransformToAncestor(scroll).TransformBounds(new Rect(card.RenderSize));
+                bounds.Top.Should().BeGreaterThanOrEqualTo(-1);
+                bounds.Bottom.Should().BeLessThanOrEqualTo(scroll.ActualHeight + 1);
+                foreach (var element in Desc<TextBlock>(card).Where(t => t.IsVisible))
+                {
+                    var textBounds = element.TransformToAncestor(card).TransformBounds(new Rect(element.RenderSize));
+                    textBounds.Right.Should().BeLessThanOrEqualTo(card.ActualWidth + 1);
+                    textBounds.Bottom.Should().BeLessThanOrEqualTo(card.ActualHeight + 1);
+                }
+                Save(panel, $"Closure-{night}-{scale * 100:F0}-{width}-auto-{enabled}");
+            }
+            var cardBackground = Composite((SolidColorBrush)card.Background, ((SolidColorBrush)root.Background).Color);
+            var status = (Border)((StackPanel)title.Parent).Parent;
+            var background = Composite((SolidColorBrush)status.Background, cardBackground);
+            double titleContrast = Contrast(((SolidColorBrush)title.Foreground).Color, background);
+            double hintContrast = Contrast(((SolidColorBrush)hint.Foreground).Color, background);
+            titleContrast.Should().BeGreaterThanOrEqualTo(4.5);
+            hintContrast.Should().BeGreaterThanOrEqualTo(4.5);
+            File.WriteAllText(Path.Combine(TestOutput.Directory, "game-start-settings", $"contrast-Closure-{night}-{scale * 100:F0}.json"),
+                JsonSerializer.Serialize(new { Title = titleContrast, Hint = hintContrast }));
+        }
+        finally { panel.Close(); Directory.Delete(directory, true); }
+    }
+
+    private static Color Composite(SolidColorBrush overlay, Color background)
+    {
+        var foreground = overlay.Color;
+        var alpha = foreground.A / 255d * overlay.Opacity;
+        byte Channel(byte front, byte back) => (byte)Math.Round(front * alpha + back * (1 - alpha));
+        return Color.FromRgb(Channel(foreground.R, background.R), Channel(foreground.G, background.G), Channel(foreground.B, background.B));
+    }
+
+    private static double Contrast(Color foreground, Color background)
+    {
+        static double Channel(byte value) { var n = value / 255d; return n <= .04045 ? n / 12.92 : Math.Pow((n + .055) / 1.055, 2.4); }
+        static double Luminance(Color color) => .2126 * Channel(color.R) + .7152 * Channel(color.G) + .0722 * Channel(color.B);
+        var a = Luminance(foreground); var b = Luminance(background);
+        return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
     }
 
     private static void OpenSettings(SidePanelWindow panel)
