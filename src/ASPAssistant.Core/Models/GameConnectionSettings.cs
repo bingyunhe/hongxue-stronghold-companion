@@ -20,6 +20,7 @@ public sealed record GameConnectionSettings
     public int? AndroidDisplayId { get; init; }
     public bool FollowFocusedGame { get; init; } = true;
     public bool PreferMuMuEnhancedCapture { get; init; }
+    public bool PreferLDPlayerEnhancedCapture { get; init; }
 }
 
 public sealed record AdbGameDisplay(int DisplayId, string? PhysicalDisplayId, string PackageName, bool IsFocused)

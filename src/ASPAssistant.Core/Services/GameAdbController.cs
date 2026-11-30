@@ -17,16 +17,20 @@ internal sealed class GameAdbController(MaaAdbController controller) : IGameAdbC
 {
     private const int Cv8Uc3 = 16;
 
-    public static GameAdbController Connect(GameConnectionSettings settings, AdbGameDisplay display, MuMuCaptureConfig? config)
+    public static GameAdbController? TryConnect(GameConnectionSettings settings, AdbGameDisplay display,
+        EmulatorCaptureConfig? config, AdbInputMethods input)
     {
         var candidate = new MaaAdbController(settings.AdbPath, settings.AdbSerial,
             config is null ? AdbScreencapMethods.Encode : AdbScreencapMethods.EmulatorExtras,
-            AdbInputMethods.AdbShell, AdbGameScreens.ControllerConfig(display, config),
+            input, AdbGameScreens.ControllerConfig(display, config),
             agentPath: Path.Combine(AppContext.BaseDirectory, "MaaAgentBinary"), link: LinkOption.None);
         try
         {
             if (candidate.LinkStart().Wait() != MaaJobStatus.Succeeded)
-                throw new IOException("ADB 连接失败，请检查设备与连接地址");
+            {
+                candidate.Dispose();
+                return null;
+            }
             candidate.SetOption_ScreenshotUseRawSize(true);
             return new(candidate);
         }

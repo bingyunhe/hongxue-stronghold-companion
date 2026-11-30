@@ -3,6 +3,7 @@ using ASPAssistant.Core.Interop;
 using ASPAssistant.Core.Models;
 using ASPAssistant.Core.Services;
 using FluentAssertions;
+using MaaFramework.Binding;
 using System.Text.Json;
 
 namespace ASPAssistant.Tests.Services;
@@ -26,7 +27,7 @@ public class EmulatorConnectionTests
             started.SetResult();
             finish.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
             return [display];
-        }, connect: (_, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 12)));
+        }, connect: (_, _, _, _) => new StubGameAdbController(() => new([1], 1280, 720, 12)));
 
         connection.RefreshDisplay().Should().BeFalse();
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -213,6 +214,75 @@ public class EmulatorConnectionTests
             .Should().Equal("{ADB}", "-s", "{ADB_SERIAL}", "shell", "input swipe {X1} {Y1} {X2} {Y2} {DURATION}");
         config.RootElement.GetProperty("command").GetProperty("ScreencapEncode")[4].GetString()
             .Should().Be(physicalDisplayId is null ? "screencap -p" : $"screencap -p -d {physicalDisplayId}");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("custom.dll")]
+    public void LDPlayerExtrasUseValidatedInstanceAndLibrary(string? explicitLibrary)
+    {
+        var folder = Directory.CreateTempSubdirectory("ld-extras-");
+        try
+        {
+            var path = folder.FullName;
+            var library = Path.Combine(path, explicitLibrary ?? "ldopengl64.dll");
+            File.WriteAllBytes(library, []);
+            var device = LDPlayerDevice(path, library: explicitLibrary is null ? null : library);
+            var other = LDPlayerDevice(Path.Combine(path, "other"));
+            var otherSerial = LDPlayerDevice(path, serial: "emulator-5556");
+            AdbDeviceInfo[] devices = [device, other, otherSerial];
+            var expected = new LDPlayerCaptureConfig(path, 0, 10, library);
+            EmulatorDiscovery.ResolveLDPlayerCaptureConfig(devices, device.AdbPath, device.AdbSerial, out var reason).Should().Be(expected);
+            reason.Should().BeEmpty();
+            TcpListenerOwner[] listeners = [new("0.0.0.0", 5555, 10), new("127.0.0.1", 5555, 20)];
+            EmulatorDiscovery.ResolveLDPlayerCaptureConfig(devices, device.AdbPath, "127.0.0.2:5555", out reason, listeners)
+                .Should().Be(expected);
+            reason.Should().BeEmpty();
+            EmulatorDiscovery.ResolveLDPlayerCaptureConfig([device, device], device.AdbPath, device.AdbSerial, out reason).Should().BeNull();
+            reason.Should().Contain("唯一");
+
+            var screen = new AdbGameDisplay(0, null, "com.hypergryph.arknights", true);
+            using var config = JsonDocument.Parse(AdbGameScreens.ControllerConfig(screen, expected));
+            using var plain = JsonDocument.Parse(AdbGameScreens.ControllerConfig(screen));
+            config.RootElement.GetProperty("command").GetRawText().Should().Be(plain.RootElement.GetProperty("command").GetRawText());
+            var extras = config.RootElement.GetProperty("extras");
+            extras.TryGetProperty("mumu", out _).Should().BeFalse();
+            var ld = extras.GetProperty("ld");
+            ld.GetProperty("enable").GetBoolean().Should().BeTrue();
+            ld.GetProperty("path").GetString().Should().Be(path);
+            ld.GetProperty("lib").GetString().Should().Be(library);
+            ld.GetProperty("index").GetInt32().Should().Be(0);
+            ld.GetProperty("pid").GetInt32().Should().Be(10);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(false, 0, 10, null, "未启用")]
+    [InlineData(true, -1, 10, null, "实例编号")]
+    [InlineData(true, 0, 0, null, "进程编号")]
+    [InlineData(true, 0, -1, null, "进程编号")]
+    [InlineData(true, 0, 10, null, "ldopengl64.dll")]
+    [InlineData(true, 0, 10, "relative.dll", "截图库路径无效")]
+    public void InvalidLDPlayerExtrasExplainWhyEnhancedCaptureIsUnavailable(bool enabled, int index, int pid, string? library, string details)
+    {
+        var folder = Directory.CreateTempSubdirectory("ld-extras-");
+        try
+        {
+            var device = LDPlayerDevice(folder.FullName, enabled, index, pid, library);
+            EmulatorDiscovery.ResolveLDPlayerCaptureConfig([device], device.AdbPath, device.AdbSerial, out var reason).Should().BeNull();
+            reason.Should().Contain(details);
+        }
+        finally { folder.Delete(); }
+    }
+
+    private static AdbDeviceInfo LDPlayerDevice(string path, bool enabled = true, int index = 0, int pid = 10,
+        string? library = null, string serial = "emulator-5554")
+    {
+        var ld = new Dictionary<string, object> { ["enable"] = enabled, ["path"] = path, ["index"] = index, ["pid"] = pid };
+        if (library is not null) ld["lib"] = library;
+        return new("LDPlayer", Path.Combine(path, "adb.exe"), serial, AdbScreencapMethods.EmulatorExtras,
+            AdbInputMethods.AdbShell, JsonSerializer.Serialize(new { extras = new { ld } }), "");
     }
 
     [Theory]

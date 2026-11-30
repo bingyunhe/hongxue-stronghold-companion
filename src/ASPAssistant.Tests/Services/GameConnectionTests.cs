@@ -22,11 +22,14 @@ public sealed class GameConnectionTests : IDisposable
         connection.IsAdb.Should().BeFalse();
         connection.Settings.Source.Should().Be(GameCaptureSource.Pc);
         settings.PreferMuMuEnhancedCapture.Should().BeFalse();
+        settings.PreferLDPlayerEnhancedCapture.Should().BeFalse();
         connection.ConnectionStatus.State.Should().Be(GameConnectionState.Pc);
     }
 
-    [Fact]
-    public async Task AdbSettingsRoundTripWithoutPersistingWindowHandles()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AdbSettingsRoundTripWithoutPersistingWindowHandles(bool preferMuMu, bool preferLDPlayer)
     {
         var manager = new SettingsManager(_directory);
         var expected = new GameConnectionSettings
@@ -35,11 +38,18 @@ public sealed class GameConnectionTests : IDisposable
             AdbPath = @"C:\模拟器\shell\adb.exe",
             AdbSerial = "127.0.0.1:16384",
             WindowTitle = "MuMu 自定义窗口",
-            PreferMuMuEnhancedCapture = true,
+            PreferMuMuEnhancedCapture = preferMuMu,
+            PreferLDPlayerEnhancedCapture = preferLDPlayer,
         };
         await manager.SaveGameConnectionAsync(expected);
         (await manager.LoadGameConnectionAsync()).Should().Be(expected);
         File.Exists(Path.Combine(_directory, "game-connection.json.tmp")).Should().BeFalse();
+        await File.WriteAllTextAsync(Path.Combine(_directory, "game-connection.json"), """
+            {"Source":"Adb","Emulator":"MuMu","PreferMuMuEnhancedCapture":true}
+            """);
+        var legacy = await manager.LoadGameConnectionAsync();
+        legacy.PreferMuMuEnhancedCapture.Should().BeTrue();
+        legacy.PreferLDPlayerEnhancedCapture.Should().BeFalse();
     }
 
     [Theory]
@@ -147,7 +157,7 @@ public sealed class GameConnectionTests : IDisposable
         var screen = new AdbGameDisplay(0, null, "com.hypergryph.arknights.bilibili", true);
         using var plain = JsonDocument.Parse(AdbGameScreens.ControllerConfig(screen));
         plain.RootElement.TryGetProperty("extras", out _).Should().BeFalse();
-        using var enhanced = JsonDocument.Parse(AdbGameScreens.ControllerConfig(screen, new("installation", 2, library)));
+        using var enhanced = JsonDocument.Parse(AdbGameScreens.ControllerConfig(screen, new MuMuCaptureConfig("installation", 2, library)));
         enhanced.RootElement.GetProperty("command").GetRawText().Should().Be(plain.RootElement.GetProperty("command").GetRawText());
         var mumu = enhanced.RootElement.GetProperty("extras").GetProperty("mumu");
         mumu.GetProperty("enable").GetBoolean().Should().BeTrue();
@@ -160,17 +170,21 @@ public sealed class GameConnectionTests : IDisposable
 
     [Theory]
     [InlineData(false, EmulatorKind.MuMu, 0, false, null)]
-    [InlineData(true, EmulatorKind.LDPlayer, 0, false, "不是 MuMu")]
+    [InlineData(false, EmulatorKind.LDPlayer, 0, false, null)]
+    [InlineData(true, EmulatorKind.Unknown, 0, false, null)]
     [InlineData(true, EmulatorKind.MuMu, 2, false, "屏幕 0")]
     [InlineData(true, EmulatorKind.MuMu, 0, true, "多个游戏屏幕")]
+    [InlineData(true, EmulatorKind.LDPlayer, 2, false, "屏幕 0")]
+    [InlineData(true, EmulatorKind.LDPlayer, 0, true, "多个游戏屏幕")]
     public async Task IneligibleEnhancementUsesOrdinaryAdb(bool prefer, EmulatorKind kind, int id, bool duplicate, string? reason)
     {
         var screen = new AdbGameDisplay(id, id == 0 ? null : "2345", "com.hypergryph.arknights", true);
         AdbGameDisplay[] screens = duplicate ? [screen, screen with { DisplayId = 3, IsFocused = false }] : [screen];
-        using var connection = new GameConnectionService(ConnectionSettings() with { Emulator = kind, PreferMuMuEnhancedCapture = prefer },
+        using var connection = new GameConnectionService(ConnectionSettings(kind) with
+            { PreferMuMuEnhancedCapture = kind != EmulatorKind.MuMu || prefer, PreferLDPlayerEnhancedCapture = prefer },
             IntPtr.Zero, _ => screens,
-            (_, _) => throw new InvalidOperationException("Ineligible path must not query MuMu discovery"),
-            (_, selected, config) =>
+            (_, _, _) => throw new InvalidOperationException("Ineligible path must not query enhanced capture discovery"),
+            (_, selected, config, _) =>
             {
                 selected.Should().Be(screen);
                 config.Should().BeNull();
@@ -184,18 +198,22 @@ public sealed class GameConnectionTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RunningEnhancementReconnectsOnceAndFallsBackUntilCooldownExpires(bool reconnectWorks)
+    [InlineData(EmulatorKind.MuMu, true)]
+    [InlineData(EmulatorKind.MuMu, false)]
+    [InlineData(EmulatorKind.LDPlayer, true)]
+    [InlineData(EmulatorKind.LDPlayer, false)]
+    public async Task RunningEnhancementReconnectsOnceAndFallsBackUntilCooldownExpires(EmulatorKind kind, bool reconnectWorks)
     {
         var clock = new CaptureClock();
         var screen = new AdbGameDisplay(0, null, "com.hypergryph.arknights", true);
-        var config = new MuMuCaptureConfig("installation", 1, "capture.dll");
-        var opens = new List<(MuMuCaptureConfig? Config, StubGameAdbController Controller)>();
+        EmulatorCaptureConfig config = kind == EmulatorKind.MuMu
+            ? new MuMuCaptureConfig("installation", 1, "capture.dll") : new LDPlayerCaptureConfig("installation", 1, 42, "capture.dll");
+        var name = kind == EmulatorKind.MuMu ? "MuMu 增强截图" : "雷电增强截图";
+        var opens = new List<(EmulatorCaptureConfig? Config, StubGameAdbController Controller)>();
         int initialCaptures = 0;
-        using var connection = new GameConnectionService(ConnectionSettings(), IntPtr.Zero, _ => [screen],
-            (_, _) => (config, ""),
-            (_, _, requested) =>
+        using var connection = new GameConnectionService(ConnectionSettings(kind), IntPtr.Zero, _ => [screen],
+            (requestedKind, _, _) => { requestedKind.Should().Be(kind); return (config, ""); },
+            (_, _, requested, _) =>
             {
                 var index = opens.Count;
                 var controller = new StubGameAdbController(() => index switch
@@ -209,14 +227,15 @@ public sealed class GameConnectionTests : IDisposable
             }, clock);
 
         (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([2]);
-        connection.ConnectionStatus.CaptureDetails.Should().Contain("MuMu 增强截图").And.Contain("17 ms");
+        connection.Status.Should().Contain(name);
+        connection.ConnectionStatus.CaptureDetails.Should().Contain(name).And.Contain("17 ms");
         (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([reconnectWorks ? (byte)2 : (byte)1]);
         opens[0].Controller.Disposed.Should().BeTrue();
         opens[1].Config.Should().Be(config);
         if (reconnectWorks)
         {
             opens.Should().HaveCount(2);
-            connection.IsUsingMuMuEnhancedCapture.Should().BeTrue();
+            connection.IsUsingMuMuEnhancedCapture.Should().Be(kind == EmulatorKind.MuMu);
             return;
         }
         opens.Should().HaveCount(3);
@@ -232,20 +251,23 @@ public sealed class GameConnectionTests : IDisposable
         opens.Should().HaveCount(4);
         opens[2].Controller.Disposed.Should().BeTrue();
         connection.ConnectionStatus.State.Should().Be(GameConnectionState.Connected);
-        connection.IsUsingMuMuEnhancedCapture.Should().BeTrue();
+        connection.IsUsingMuMuEnhancedCapture.Should().Be(kind == EmulatorKind.MuMu);
     }
 
-    [Fact]
-    public async Task ChangedPackageUniquenessResetsTheControllerForTheSameDisplay()
+    [Theory]
+    [InlineData(EmulatorKind.MuMu)]
+    [InlineData(EmulatorKind.LDPlayer)]
+    public async Task ChangedPackageUniquenessResetsTheControllerForTheSameDisplay(EmulatorKind kind)
     {
         var clock = new CaptureClock();
         var screen = new AdbGameDisplay(0, null, "com.hypergryph.arknights", true);
         AdbGameDisplay[] displays = [screen];
         var enhanced = new StubGameAdbController(() => new([2], 1280, 720, 10));
         var plain = new StubGameAdbController(() => new([1], 1280, 720, 30));
-        using var connection = new GameConnectionService(ConnectionSettings(), IntPtr.Zero, _ => displays,
-            (_, _) => (new("installation", 1, "capture.dll"), ""),
-            (_, _, config) => config is null ? plain : enhanced, clock);
+        using var connection = new GameConnectionService(ConnectionSettings(kind), IntPtr.Zero, _ => displays,
+            (_, _, _) => (kind == EmulatorKind.MuMu
+                ? new MuMuCaptureConfig("installation", 1, "capture.dll") : new LDPlayerCaptureConfig("installation", 1, 42, "capture.dll"), ""),
+            (_, _, config, _) => config is null ? plain : enhanced, clock);
         (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([2]);
         long revision = connection.CaptureRevision;
         displays = [screen, screen with { DisplayId = 3, IsFocused = false }];
@@ -256,11 +278,53 @@ public sealed class GameConnectionTests : IDisposable
         connection.ConnectionStatus.CaptureDetails.Should().Contain("多个游戏屏幕");
     }
 
-    private static GameConnectionSettings ConnectionSettings() => new()
+    [Theory]
+    [InlineData(0, false, false, AdbInputMethods.Maatouch)]
+    [InlineData(0, true, false, AdbInputMethods.AdbShell)]
+    [InlineData(0, false, true, AdbInputMethods.AdbShell)]
+    [InlineData(2, false, false, AdbInputMethods.AdbShell)]
+    public async Task GesturesPreferMaaTouchOnMainDisplayAndKeepShellAfterFailure(int displayId,
+        bool linkFails, bool swipeFails, AdbInputMethods workingInput)
     {
-        Source = GameCaptureSource.Adb, Emulator = EmulatorKind.MuMu,
+        var display = new AdbGameDisplay(displayId, displayId == 0 ? null : "2345", "com.hypergryph.arknights", true);
+        var enhanced = new LDPlayerCaptureConfig("installation", 0, 42, "ldopengl64.dll");
+        var opens = new List<AdbInputMethods>();
+        var gestures = new List<(AdbInputMethods Input, int X1, int Y1, int X2, int Y2, int Duration)>();
+        StubGameAdbController? maatouch = null;
+        using var connection = new GameConnectionService(ConnectionSettings(EmulatorKind.LDPlayer), IntPtr.Zero, _ => [display],
+            (_, _, _) => (enhanced, ""),
+            (_, selected, config, input) =>
+            {
+                selected.Should().Be(display);
+                config.Should().Be(displayId == 0 ? enhanced : null);
+                opens.Add(input);
+                if (input == AdbInputMethods.Maatouch && linkFails) return null;
+                var controller = new StubGameAdbController(() => new([1], 1280, 720, 17), (x1, y1, x2, y2, duration) =>
+                {
+                    gestures.Add((input, x1, y1, x2, y2, duration));
+                    return input != AdbInputMethods.Maatouch || !swipeFails;
+                });
+                if (input == AdbInputMethods.Maatouch) maatouch = controller;
+                return controller;
+            });
+        (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([1]);
+        connection.ScrollInformationPanelDown().Should().BeTrue();
+        (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([1]);
+        connection.ScrollInformationPanelDown().Should().BeTrue();
+        opens.Should().Equal(displayId == 0 && workingInput == AdbInputMethods.AdbShell
+            ? [AdbInputMethods.Maatouch, AdbInputMethods.AdbShell] : [workingInput]);
+        var sent = (workingInput, 448, 518, 448, 460, 200);
+        gestures.Should().Equal(swipeFails ? [sent with { Item1 = AdbInputMethods.Maatouch }, sent, sent] : [sent, sent]);
+        if (swipeFails) maatouch!.Disposed.Should().BeTrue();
+        connection.ConnectionStatus.CaptureDetails.Should().Contain(displayId == 0 ? "雷电增强截图" : "普通 ADB");
+    }
+
+    private static GameConnectionSettings ConnectionSettings(EmulatorKind kind = EmulatorKind.MuMu) => new()
+    {
+        Source = GameCaptureSource.Adb, Emulator = kind,
         AdbPath = typeof(GameConnectionTests).Assembly.Location, AdbSerial = "probe",
-        WindowTitle = "Test ADB connection", PreferMuMuEnhancedCapture = true,
+        WindowTitle = "Test ADB connection", PreferMuMuEnhancedCapture = kind == EmulatorKind.MuMu,
+        PreferLDPlayerEnhancedCapture = kind == EmulatorKind.LDPlayer,
     };
 
     private static AdbDeviceInfo MuMuDevice(string path, string? library = null)
@@ -309,10 +373,11 @@ public sealed class GameConnectionTests : IDisposable
     }
 }
 
-internal sealed class StubGameAdbController(Func<AdbCaptureFrame> capture) : IGameAdbController
+internal sealed class StubGameAdbController(Func<AdbCaptureFrame> capture,
+    Func<int, int, int, int, int, bool>? swipe = null) : IGameAdbController
 {
     public bool Disposed { get; private set; }
     public AdbCaptureFrame Capture(int maxWidth) => capture();
-    public bool Swipe(int x1, int y1, int x2, int y2, int duration) => throw new NotSupportedException();
+    public bool Swipe(int x1, int y1, int x2, int y2, int duration) => swipe!(x1, y1, x2, y2, duration);
     public void Dispose() => Disposed = true;
 }

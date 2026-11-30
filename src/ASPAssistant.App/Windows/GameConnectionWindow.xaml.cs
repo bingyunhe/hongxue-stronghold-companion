@@ -51,6 +51,7 @@ public partial class GameConnectionWindow : Window
         AdbSerialBox.Text = saved.AdbSerial;
         FollowFocusedGameToggle.IsChecked = saved.FollowFocusedGame;
         MuMuEnhancedCaptureToggle.IsChecked = saved.PreferMuMuEnhancedCapture;
+        LDPlayerEnhancedCaptureToggle.IsChecked = saved.PreferLDPlayerEnhancedCapture;
         // A saved manual address is only visible in the manual section, so open it.
         ManualToggle.IsChecked = !string.IsNullOrWhiteSpace(saved.AdbSerial);
         RefreshWindows();
@@ -101,7 +102,7 @@ public partial class GameConnectionWindow : Window
         AdbSettings.Visibility = IsAdb ? Visibility.Visible : Visibility.Collapsed;
         PcSettings.Visibility = IsAdb ? Visibility.Collapsed : Visibility.Visible;
         NoDevicesText.Visibility = DeviceSelector.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        UpdateMuMuToggle();
+        UpdateEnhancedCaptureOptions();
         if (IsAdb)
         {
             ApplyButton.Content = _tested is null ? "测试并应用" : "应用";
@@ -164,15 +165,21 @@ public partial class GameConnectionWindow : Window
             DisplaySelector.ItemsSource = null;
             RefreshWindows(reset: true);
         }
-        UpdateMuMuToggle();
+        UpdateEnhancedCaptureOptions();
     }
 
-    private void UpdateMuMuToggle()
-        => MuMuEnhancedCaptureToggle.Visibility = IsAdb &&
-            ((DeviceSelector.SelectedItem as DeviceChoice)?.Kind == EmulatorKind.MuMu ||
-             EmulatorDiscovery.Kind("", AdbPathBox.Text) == EmulatorKind.MuMu ||
-             WindowSelector.SelectedItem is WindowChoice choice && GameConnectionService.GetWindowKind(choice.Window.Handle) == EmulatorKind.MuMu)
-            ? Visibility.Visible : Visibility.Collapsed;
+    private EmulatorKind DeviceKind => DeviceSelector.SelectedItem is DeviceChoice { Kind: not EmulatorKind.Unknown } device
+        ? device.Kind : EmulatorDiscovery.Kind("", AdbPathBox.Text);
+
+    private EmulatorKind SelectedKind(DesktopWindowInfo? window)
+        => window is null ? DeviceKind : GameConnectionService.GetWindowKind(window.Handle);
+
+    private void UpdateEnhancedCaptureOptions()
+    {
+        var kind = IsAdb ? SelectedKind((WindowSelector.SelectedItem as WindowChoice)?.Window) : EmulatorKind.Unknown;
+        MuMuEnhancedCaptureToggle.Visibility = kind == EmulatorKind.MuMu ? Visibility.Visible : Visibility.Collapsed;
+        LDPlayerEnhancedCaptureToggle.Visibility = kind == EmulatorKind.LDPlayer ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void OnManualToggled(object sender, RoutedEventArgs e)
         => ManualPanel.Visibility = ManualToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -214,7 +221,7 @@ public partial class GameConnectionWindow : Window
     {
         if (_loading || _busy) return;
         if (DeviceSelector.SelectedItem is DeviceChoice choice) await UseDeviceAsync(choice);
-        else UpdateMuMuToggle();
+        else UpdateEnhancedCaptureOptions();
     }
 
     private async Task UseDeviceAsync(DeviceChoice choice)
@@ -245,8 +252,9 @@ public partial class GameConnectionWindow : Window
         var previous = reset ? IntPtr.Zero : (WindowSelector.SelectedItem as WindowChoice)?.Window.Handle
             ?? _capture.Connection.FindGameWindow();
         var device = DeviceSelector.SelectedItem as DeviceChoice;
-        var kind = !_manualEdited && device is not null ? device.Kind
-            : !_manualEdited ? _capture.Connection.Settings.Emulator : EmulatorKind.Unknown;
+        var kind = DeviceKind;
+        if (!_manualEdited && device is null && kind == EmulatorKind.Unknown)
+            kind = _capture.Connection.Settings.Emulator;
         var choices = GameConnectionService.FindGameWindows()
             .Where(w => kind == EmulatorKind.Unknown || GameConnectionService.GetWindowKind(w.Handle) == kind)
             .Select(w => new WindowChoice(w)).ToList();
@@ -258,7 +266,7 @@ public partial class GameConnectionWindow : Window
             if (named.Count == 1) WindowSelector.SelectedItem = named[0];
         }
         if (WindowSelector.SelectedItem is null && choices.Count == 1) WindowSelector.SelectedIndex = 0;
-        UpdateMuMuToggle();
+        UpdateEnhancedCaptureOptions();
     }
 
     private async void OnRefreshDisplays(object sender, RoutedEventArgs e) => await RefreshDisplaysAsync();
@@ -303,12 +311,12 @@ public partial class GameConnectionWindow : Window
         AdbPath = AdbPathBox.Text.Trim(),
         AdbSerial = AdbSerialBox.Text.Trim(),
         WindowTitle = window?.Name ?? _capture.Connection.Settings.WindowTitle,
-        Emulator = window is not null ? GameConnectionService.GetWindowKind(window.Handle)
-            : (DeviceSelector.SelectedItem as DeviceChoice)?.Kind ?? EmulatorDiscovery.Kind("", AdbPathBox.Text),
+        Emulator = SelectedKind(window),
         AndroidPackageName = (DisplaySelector.SelectedItem as AdbGameDisplay)?.PackageName ?? "",
         AndroidDisplayId = (DisplaySelector.SelectedItem as AdbGameDisplay)?.DisplayId,
         FollowFocusedGame = FollowFocusedGameToggle.IsChecked == true,
         PreferMuMuEnhancedCapture = MuMuEnhancedCaptureToggle.IsChecked == true,
+        PreferLDPlayerEnhancedCapture = LDPlayerEnhancedCaptureToggle.IsChecked == true,
     };
 
     private GameConnectionService NewCandidate(bool adb, DesktopWindowInfo? window)

@@ -79,11 +79,14 @@ internal static class EmulatorFixViewTests
         var adbMode = (RadioButton)dialog.FindName("AdbMode");
         var manual = (System.Windows.Controls.Primitives.ToggleButton)dialog.FindName("ManualToggle");
         var path = (TextBox)dialog.FindName("AdbPathBox");
-        var enhanced = (CheckBox)dialog.FindName("MuMuEnhancedCaptureToggle");
+        var mumuEnhanced = (CheckBox)dialog.FindName("MuMuEnhancedCaptureToggle");
+        var ldEnhanced = (CheckBox)dialog.FindName("LDPlayerEnhancedCaptureToggle");
+        var options = (StackPanel)dialog.FindName("EnhancedCaptureOptions");
         var adbPanel = (StackPanel)dialog.FindName("AdbSettings");
         var children = adbPanel.Children;
-        children[children.IndexOf(enhanced) - 1].Should().BeSameAs(dialog.FindName("ManualPanel"));
-        ((DockPanel)children[children.IndexOf(enhanced) + 1]).Children.OfType<TextBlock>().Should().Contain(t => t.Text == "游戏窗口");
+        children[children.IndexOf(options) - 1].Should().BeSameAs(dialog.FindName("ManualPanel"));
+        ((DockPanel)children[children.IndexOf(options) + 1]).Children.OfType<TextBlock>().Should().Contain(t => t.Text == "游戏窗口");
+        options.Children.Cast<CheckBox>().Should().Equal(mumuEnhanced, ldEnhanced);
         var body = (ScrollViewer)dialog.FindName("ConnectionBody");
         var windows = (ComboBox)dialog.FindName("WindowSelector");
         using var emulator = new HwndSource(new HwndSourceParameters("连接测试实例")
@@ -91,15 +94,36 @@ internal static class EmulatorFixViewTests
         using var emulatorDisplay = new HwndSource(new HwndSourceParameters("nemudisplay")
             { ParentWindow = emulator.Handle, Width = 640, Height = 360, WindowStyle = 0x40000000 });
         var windowChoice = new GameConnectionWindow.WindowChoice(new DesktopWindowInfo(emulator.Handle, "连接测试实例", "", default, default, default));
+        using var ldEmulator = new HwndSource(new HwndSourceParameters("雷电连接测试实例")
+            { Width = 640, Height = 360, PositionX = -20000, PositionY = -20000, WindowStyle = unchecked((int)0x80000000) });
+        using var ldDisplay = new HwndSource(new HwndSourceParameters("TheRender")
+            { ParentWindow = ldEmulator.Handle, Width = 640, Height = 360, WindowStyle = 0x40000000 });
+        var ldWindowChoice = new GameConnectionWindow.WindowChoice(new DesktopWindowInfo(ldEmulator.Handle, "雷电连接测试实例", "", default, default, default));
         var devices = (ListBox)dialog.FindName("DeviceSelector");
         adbMode.IsChecked = true;
-        var discovered = new GameConnectionWindow.DeviceChoice(new("MuMu · 连接测试实例", "", "127.0.0.1:16384", default, default, "{}", ""));
-        devices.ItemsSource = new[] { discovered };
+        devices.ItemsSource = new GameConnectionWindow.DeviceChoice[]
+        {
+            new(new("MuMu · 连接测试实例", "", "127.0.0.1:16384", default, default, "{}", "")),
+            new(new("LDPlayer · 连接测试实例", "", "emulator-5554", default, default, "{}", "")),
+            new(new("未知设备", "", "127.0.0.1:5555", default, default, "{}", "")),
+        };
         devices.SelectedIndex = 0;
         windows.SelectedIndex = -1;
-        enhanced.Visibility.Should().Be(Visibility.Visible);
+        AssertOptions(EmulatorKind.MuMu);
+        mumuEnhanced.IsChecked = true;
+        devices.SelectedIndex = 1;
+        windows.SelectedIndex = -1;
+        AssertOptions(EmulatorKind.LDPlayer);
+        ldEnhanced.IsChecked.Should().BeFalse();
+        ldEnhanced.IsChecked = true;
+        devices.SelectedIndex = 0;
+        mumuEnhanced.IsChecked.Should().BeTrue();
+        mumuEnhanced.IsChecked = false;
+        devices.SelectedIndex = 2;
+        windows.SelectedIndex = -1;
+        AssertOptions(EmulatorKind.Unknown);
         devices.SelectedIndex = -1;
-        enhanced.Visibility.Should().Be(Visibility.Collapsed);
+        devices.ItemsSource = devices.Items.Cast<GameConnectionWindow.DeviceChoice>().Take(2).ToArray();
         manual.IsChecked = false;
         var measurements = new List<object>();
         foreach (var scale in new[] { 1.0, 1.25, 1.5 })
@@ -110,21 +134,27 @@ internal static class EmulatorFixViewTests
             WindowUiScale.Refresh(appearance);
             Layout();
             double pcHeight = dialog.ActualHeight;
-            enhanced.Visibility.Should().Be(Visibility.Collapsed);
+            AssertOptions(EmulatorKind.Unknown);
 
             adbMode.IsChecked = true;
             windows.SelectedIndex = -1;
-            enhanced.Visibility.Should().Be(Visibility.Collapsed);
-            windows.ItemsSource = new[] { windowChoice };
+            AssertOptions(EmulatorKind.Unknown);
+            windows.ItemsSource = new[] { windowChoice, ldWindowChoice };
             windows.SelectedIndex = 0;
-            enhanced.Visibility.Should().Be(Visibility.Visible);
+            AssertOptions(EmulatorKind.MuMu);
+            windows.SelectedIndex = 1;
+            AssertOptions(EmulatorKind.LDPlayer);
+            ldEnhanced.IsChecked.Should().BeTrue();
             path.Text = @"C:\LDPlayer\adb.exe";
             windows.SelectedIndex = -1;
-            enhanced.Visibility.Should().Be(Visibility.Collapsed);
+            AssertOptions(EmulatorKind.LDPlayer);
             path.Text = @"C:\MuMu Player\adb.exe";
-            enhanced.Visibility.Should().Be(Visibility.Visible);
-            windows.ItemsSource = new[] { windowChoice };
+            AssertOptions(EmulatorKind.MuMu);
+            mumuEnhanced.IsChecked.Should().BeFalse();
+            path.Text = @"C:\LDPlayer\adb.exe";
+            windows.ItemsSource = new[] { ldWindowChoice };
             windows.SelectedIndex = 0;
+            ldEnhanced.IsChecked.Should().BeTrue();
             var displays = (ComboBox)dialog.FindName("DisplaySelector");
             displays.ItemsSource = new[] { new AdbGameDisplay(0, null, "com.hypergryph.arknights", true) };
             displays.SelectedIndex = 0;
@@ -135,7 +165,7 @@ internal static class EmulatorFixViewTests
             var bounds = User32.ReadWindowRect(new WindowInteropHelper(dialog).Handle);
             var work = User32.GetMonitorGeometry(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2).WorkArea;
             WindowGeometry.ClampBounds(bounds, work).Should().Be(bounds);
-            foreach (var name in new[] { "DeviceSelector", "MuMuEnhancedCaptureToggle", "WindowSelector", "DisplaySelector", "FollowFocusedGameToggle", "StatusStrip" })
+            foreach (var name in new[] { "DeviceSelector", "LDPlayerEnhancedCaptureToggle", "WindowSelector", "DisplaySelector", "FollowFocusedGameToggle", "StatusStrip" })
             {
                 var element = (FrameworkElement)dialog.FindName(name);
                 element.IsVisible.Should().BeTrue();
@@ -152,11 +182,13 @@ internal static class EmulatorFixViewTests
             {
                 ASPAssistant.App.ThemeManager.Apply(GameShopTheme.Closure, night);
                 Layout();
-                var box = (Border)enhanced.Template.FindName("box", enhanced);
+                var box = (Border)ldEnhanced.Template.FindName("box", ldEnhanced);
                 var surface = ((SolidColorBrush)dialog.Background).Color;
                 var outline = Composite(((SolidColorBrush)box.BorderBrush).Color, surface);
                 Contrast(outline, surface).Should().BeGreaterThanOrEqualTo(3);
-                Save($"Connection-Closure-{night}-{scale * 100:0}.png");
+                Contrast(((SolidColorBrush)ldEnhanced.Foreground).Color, surface).Should().BeGreaterThanOrEqualTo(4.5);
+                Bounds(ldEnhanced).Right.Should().BeLessThanOrEqualTo(Bounds(body).Right + 1);
+                Save($"Connection-LD-Closure-{night}-{scale * 100:0}.png");
             }
         }
         File.WriteAllText(Path.Combine(output, "measurements.json"), System.Text.Json.JsonSerializer.Serialize(measurements));
@@ -239,6 +271,18 @@ internal static class EmulatorFixViewTests
         }
         dialog.Close();
 
+        void AssertOptions(EmulatorKind kind)
+        {
+            mumuEnhanced.Visibility.Should().Be(kind == EmulatorKind.MuMu ? Visibility.Visible : Visibility.Collapsed);
+            ldEnhanced.Visibility.Should().Be(kind == EmulatorKind.LDPlayer ? Visibility.Visible : Visibility.Collapsed);
+            if (kind == EmulatorKind.MuMu) mumuEnhanced.Content.Should().Be("优先使用 MuMu 增强截图");
+            if (kind == EmulatorKind.LDPlayer)
+            {
+                ldEnhanced.Content.Should().Be("优先使用雷电增强截图");
+                ((string)ldEnhanced.ToolTip).Should().Contain("主屏幕 0").And.Contain("自动回退普通 ADB");
+            }
+        }
+
         Rect Bounds(FrameworkElement element) => element.TransformToAncestor(content).TransformBounds(new Rect(element.RenderSize));
         void Layout()
         {
@@ -280,11 +324,16 @@ internal static class EmulatorFixViewTests
             (new(GameConnectionState.Connecting, "正在连接游戏屏幕…"), "…"),
             (new(GameConnectionState.Connected, "ADB 已连接 · 官服 · 屏幕 0 · 1280×720 · MuMu 增强截图", "MuMu 增强截图 · 截图耗时 · 34 ms"), "✓"),
             (new(GameConnectionState.Connected, "ADB 已连接 · B服 · 屏幕 0 · 1280×720 · 普通 ADB", "普通 ADB（MuMu 增强截图重连后仍失败） · 截图耗时 · 480 ms"), "✓"),
+            (new(GameConnectionState.Connected, "ADB 已连接 · 官服 · 屏幕 0 · 1280×720 · 雷电增强截图", "雷电增强截图 · 截图耗时 · 17 ms"), "✓"),
+            (new(GameConnectionState.Connected, "ADB 已连接 · 官服 · 屏幕 0 · 1280×720 · 普通 ADB", "普通 ADB（雷电增强截图重连后仍失败） · 截图耗时 · 480 ms"), "✓"),
             (new(GameConnectionState.Failed, "ADB 截图失败，请检查模拟器与连接地址（5 秒后重试）"), "!"),
         };
+        var scaleSlider = (Slider)panel.FindName("UiScaleSlider");
+        foreach (var scale in new[] { 100, 150 })
         foreach (var night in new[] { false, true })
         foreach (var (example, index) in examples.Select((value, index) => (value, index)))
         {
+            scaleSlider.Value = scale;
             ASPAssistant.App.ThemeManager.Apply(GameShopTheme.Closure, night);
             panel.UpdateGameConnectionStatus(example.Status);
             card.BringIntoView();
@@ -302,20 +351,21 @@ internal static class EmulatorFixViewTests
                 bounds.Right.Should().BeLessThanOrEqualTo(card.ActualWidth);
                 bounds.Bottom.Should().BeLessThanOrEqualTo(card.ActualHeight);
                 var ratio = Contrast(((SolidColorBrush)label.Foreground).Color, surface);
-                contrast[$"{night}-{index}-{label.Name}"] = ratio;
+                contrast[$"{scale}-{night}-{index}-{label.Name}"] = ratio;
                 ratio.Should().BeGreaterThanOrEqualTo(4.5);
             }
-            SaveConnection(root, panel.Background, Path.Combine(output, $"Sidebar-Closure-{night}-{index}.png"));
+            SaveConnection(root, panel.Background, Path.Combine(output, $"Sidebar-Closure-{night}-{scale}-{index}.png"), scale / 100.0);
         }
         File.WriteAllText(Path.Combine(output, "sidebar-contrast.json"), System.Text.Json.JsonSerializer.Serialize(contrast));
         panel.Close();
     }
 
-    private static void SaveConnection(FrameworkElement content, Brush background, string path)
+    private static void SaveConnection(FrameworkElement content, Brush background, string path, double scale = 1)
     {
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        var size = new Size(content.ActualWidth * scale, content.ActualHeight * scale);
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);
         var surface = new DrawingVisual();
-        using (var drawing = surface.RenderOpen()) drawing.DrawRectangle(background, null, new Rect(content.RenderSize));
+        using (var drawing = surface.RenderOpen()) drawing.DrawRectangle(background, null, new Rect(size));
         bitmap.Render(surface);
         bitmap.Render(content);
         var encoder = new PngBitmapEncoder();

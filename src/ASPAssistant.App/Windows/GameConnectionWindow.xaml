@@ -211,10 +211,16 @@
                         </StackPanel>
                     </Border>
 
-                    <CheckBox x:Name="MuMuEnhancedCaptureToggle" Content="优先使用 MuMu 增强截图" Margin="0,6,0,0"
-                              Visibility="Collapsed" Checked="OnInputChanged" Unchecked="OnInputChanged"
-                              Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource TextSecondaryBrush}"
-                              ToolTip="适用于 MuMu 主屏幕上的单个同包名游戏。增强截图不可用时会使用普通 ADB。" />
+                    <StackPanel x:Name="EnhancedCaptureOptions">
+                        <CheckBox x:Name="MuMuEnhancedCaptureToggle" Content="优先使用 MuMu 增强截图" Margin="0,6,0,0"
+                                  Visibility="Collapsed" Checked="OnInputChanged" Unchecked="OnInputChanged"
+                                  Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource TextSecondaryBrush}"
+                                  ToolTip="适用于 MuMu 主屏幕上的单个同包名游戏。增强截图不可用时会使用普通 ADB。" />
+                        <CheckBox x:Name="LDPlayerEnhancedCaptureToggle" Content="优先使用雷电增强截图" Margin="0,6,0,0"
+                                  Visibility="Collapsed" Checked="OnInputChanged" Unchecked="OnInputChanged"
+                                  Foreground="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource TextSecondaryBrush}"
+                                  ToolTip="仅支持雷电主屏幕 0 上的单个同包名游戏。增强截图不可用时自动回退普通 ADB。" />
+                    </StackPanel>
 
                     <DockPanel Margin="0,10,0,4">
                         <TextBlock DockPanel.Dock="Right" Text="叠加层跟随它移动、缩放" Style="{StaticResource Hint}" VerticalAlignment="Center" />
