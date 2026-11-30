@@ -126,8 +126,7 @@ public class ScreenCaptureService
                 return null;
             }
 
-            // Downscale if the window is wider than MaxCaptureWidth. This reduces PNG
-            // encode cost here and all MAA decode/processing costs in callers.
+            // Downscale wide windows to reduce the frame size and recognition work.
             Bitmap output = raw;
             bool scaled = captureWidth > MaxCaptureWidth;
             if (scaled)
@@ -144,10 +143,9 @@ public class ScreenCaptureService
 
             try
             {
-                // BMP, not PNG: see ImageBytes (encode + every OCR decode become near memory copies).
-                var png = ImageBytes.Encode(output);
-                AppLogger.Info("ScreenCapture", $"Captured {captureWidth}x{captureHeight} ({png.Length} bytes)");
-                return png;
+                var bmp = ImageBytes.Encode(output);
+                AppLogger.Info("ScreenCapture", $"Captured {captureWidth}x{captureHeight} ({bmp.Length} bytes)");
+                return bmp;
             }
             finally
             {
