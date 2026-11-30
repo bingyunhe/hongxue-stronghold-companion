@@ -5,6 +5,7 @@ namespace ASPAssistant.Core.Services;
 public sealed record BoardMatch(GarrisonMap Map, BoardCamera Camera, double Score, double Margin)
 {
     public BoardProjection? OverlayProjection { get; init; }
+    internal BoardProjection? FieldProjection { get; init; }
 }
 
 /// <summary>
@@ -37,7 +38,10 @@ public sealed class BoardRecognizer
         return pixels is null ? null : Recognize(pixels);
     }
 
-    public BoardMatch? Recognize(BmpPixels pixels)
+    public BoardMatch? Recognize(BmpPixels pixels) =>
+        RecognizeStandard(pixels) ?? RecognizeSnowBoss(pixels);
+
+    private BoardMatch? RecognizeStandard(BmpPixels pixels)
     {
         if (_data.Fingerprints.Count == 0) return null;
         var samples = new Dictionary<BoardCamera, byte[][]>();
@@ -93,6 +97,60 @@ public sealed class BoardRecognizer
     }
 
     private BoardProjection? _pannedShop;
+    private BoardProjection? _pannedSnow;
+
+    private BoardMatch? RecognizeSnowBoss(BmpPixels pixels)
+    {
+        const BoardCamera camera = BoardCamera.Expanded;
+        const string mapId = "snow";
+        if (!HasBossHealthBar(pixels) || !_data.Cameras.TryGetValue(camera, out var projection) ||
+            !_data.Fingerprints.TryGetValue(mapId, out var refs) || !refs.TryGetValue(camera, out var reference))
+            return null;
+
+        // The snow boss staging camera translates the whole board. Keep the
+        // normal camera first, and require agreement away from the boss.
+        _pannedSnow ??= new BoardProjection(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
+        {
+            var (x, y) = projection.Project(grid.Item1, grid.Item2);
+            return (grid, (x + .029, y));
+        }).ToArray());
+        var sample = Sample(pixels, _pannedSnow);
+        var (_, wholeTrimmed) = Distance(sample, reference, .55);
+        if (wholeTrimmed > MaxScore) return null;
+        var left = LeftSamples(sample);
+        var (full, trimmed) = Distance(left, LeftSamples(reference));
+        if (trimmed > MaxScore) return null;
+        double margin = _data.Fingerprints.Where(kv => kv.Key != mapId && kv.Value.ContainsKey(camera))
+            .Select(kv => Distance(left, LeftSamples(kv.Value[camera])).Full - full).DefaultIfEmpty(0).Min();
+        return margin < MinMargin ? null : new BoardMatch(_data.Find(mapId)!, camera, trimmed, margin)
+            { FieldProjection = _pannedSnow, OverlayProjection = _pannedSnow };
+    }
+
+    private static byte[][] LeftSamples(byte[][] samples)
+    {
+        const int rowSamples = (LastColumn - FirstColumn + 1) * 2;
+        return samples.Where((_, index) => index % rowSamples < 12).ToArray();
+    }
+
+    internal static bool HasBossHealthBar(BmpPixels pixels)
+    {
+        int matchedRows = 0;
+        int step = Math.Max(1, pixels.Width / 640);
+        for (int y = pixels.Height * 45 / 100; y < pixels.Height * 49 / 100; y += Math.Max(1, pixels.Height / 360))
+        {
+            int run = 0;
+            for (int x = pixels.Width * 67 / 100; x < pixels.Width * 87 / 100; x += step)
+            {
+                int rgb = pixels.Color(x, y);
+                int red = rgb >> 16, green = rgb >> 8 & 255, blue = rgb & 255;
+                run = red >= 150 && red * 5 >= green * 8 && red * 5 >= blue * 8 ? run + step : 0;
+                if (run < pixels.Width * 12 / 100) continue;
+                if (++matchedRows == 2) return true;
+                break;
+            }
+        }
+        return false;
+    }
 
     // The desert boss staging camera pans the board horizontally while leaving the shop fixed.
     // Only use this calibration for overlay drawing; operator and badge crops use their own camera model.

@@ -461,6 +461,7 @@ public partial class OcrScannerService
 
     public async Task<string> ReadLiveFieldAsync(LiveUnit? target = null, bool ownBoard = false)
     {
+        if (_runEnded) return RunEndedMessage;
         if (Interlocked.CompareExchange(ref _manualField, 1, 0) != 0) return "正在识别阵容";
         using var deadline = new CancellationTokenSource();
         if (target is null) deadline.CancelAfter(ManualRecognitionLimit);
@@ -625,7 +626,7 @@ public partial class OcrScannerService
                     : new(current.Foot.X+(int)Math.Round(current.Tile*.06),current.Foot.Y-(int)Math.Round(current.Tile*.30));
                 // A unit immediately behind the target can intercept the torso tap before its name is known.
                 if (!current.Slot.Bench && marks.Any(m => !m.Slot.Bench && m.Slot.Col == current.Slot.Col && m.Slot.Row == current.Slot.Row - 1))
-                    click = LiveReader.CellCenter(current.Slot, same.Camera, freshPixels);
+                    click = LiveReader.CellCenter(current.Slot, same, freshPixels);
             }
             if (click is Point point && (!Current() || SendCapturedClick(connection, point, new Size(size.Width,size.Height), revision) != ClickResult.Sent))
             {
@@ -668,7 +669,7 @@ public partial class OcrScannerService
                         var marks = LiveReader.Read(freshFrame,board,false);
                         var current = marks.FirstOrDefault(m => m.Slot == unit.Mark.Slot && m.Tier == beforeClick!.Tier);
                         if (current == null || LiveFieldState.Difference(beforeClick!.Appearance,current.Appearance) >= 24) break;
-                        var alternate = LiveReader.CellCenter(current.Slot,board.Camera,freshFrame);
+                        var alternate = LiveReader.CellCenter(current.Slot,board,freshFrame);
                         if (alternate == click)
                             alternate = new(current.Foot.X,current.Foot.Y-(int)Math.Round(current.Tile*.16));
                         if (!Current()) break;

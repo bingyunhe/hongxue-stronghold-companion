@@ -6,11 +6,11 @@ namespace ASPAssistant.Core.Services;
 public sealed partial class LiveFieldReader
 {
     private void InspectShapes(BmpPixels frame, BoardMatch board, List<FieldMark> marks,
-        List<(double X,double Y)> anchors, HashSet<FieldSlot> phantoms, bool identify,
+        List<(double X,double Y)> anchors, HashSet<FieldSlot> summons, bool identify,
         IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, CancellationToken cancellation,
         Dictionary<FieldSlot,SlotReading>? readings, IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? known = null)
     {
-        var projection=_maps.Cameras[board.Camera];
+        var projection=board.FieldProjection??_maps.Cameras[board.Camera];
         double dx=0,dy=0;
         if (anchors.Count>=2)
         {
@@ -21,7 +21,7 @@ public sealed partial class LiveFieldReader
         {
             if (cell.Row>=4 || !GarrisonMap.CanDeploy(type,false)) continue;
             var slot=new FieldSlot(cell.Col,cell.Row);
-            if (phantoms.Contains(slot)) continue;
+            if (summons.Contains(slot)) continue;
             int index=marks.FindIndex(m=>m.Slot==slot);
             FieldMark? mark=index<0?null:marks[index];
             if (mark?.StandaloneName!=null && mark.Scores?.Count==1 || mark?.ShapeCandidates.Length>0 || !identify && mark!=null) continue;

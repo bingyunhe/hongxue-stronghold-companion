@@ -1341,8 +1341,8 @@ public partial class SidePanelWindow : Window
     }
 
     /// <summary>Shows what the board recognizer currently sees under the overlay toggle.</summary>
-    public void SetBoardStatus(string? mapName, bool shopOpen) =>
-        BoardStatusText.Text = mapName is null
+    public void SetBoardStatus(string? mapName, bool shopOpen, bool runEnded) =>
+        BoardStatusText.Text = runEnded ? "本局已结束，等待新对局。" : mapName is null
             ? "在游戏内标出地面、特殊地面和高台。"
             : $"当前地图：{mapName} · 商店{(shopOpen ? "展开" : "收起")}";
 

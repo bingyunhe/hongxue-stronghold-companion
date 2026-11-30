@@ -96,16 +96,16 @@ public sealed partial class LiveFieldReader
     private static bool SameExcluded(IReadOnlySet<string>? a, IReadOnlySet<string>? b) =>
         (a?.Count ?? 0) == (b?.Count ?? 0) && (a == null || b == null || a.SetEquals(b));
 
-    internal Point CellCenter(FieldSlot slot, BoardCamera camera, BmpPixels pixels)
+    internal Point CellCenter(FieldSlot slot, BoardMatch board, BmpPixels pixels)
     {
-        var center = _maps.Cameras[camera].Project(slot.Col + .5, slot.Row + .5);
+        var center = (board.FieldProjection ?? _maps.Cameras[board.Camera]).Project(slot.Col + .5, slot.Row + .5);
         return new((int)Math.Round(center.X * pixels.Width), (int)Math.Round(center.Y * pixels.Height));
     }
 
     internal FieldMark SampleManualSlot(BmpPixels frame, BoardMatch board, FieldSlot slot, int tier)
     {
-        var projection = _maps.Cameras[board.Camera];
-        var center = CellCenter(slot, board.Camera, frame);
+        var projection = board.FieldProjection ?? _maps.Cameras[board.Camera];
+        var center = CellCenter(slot, board, frame);
         var scale = frame.Width / 1920d;
         bool expanded = board.Camera == BoardCamera.Expanded;
         double tile = slot.Bench ? (expanded ? 121.2 : 149.5) * scale
@@ -151,11 +151,11 @@ public sealed partial class LiveFieldReader
         var cached = SameExcluded(_previousExcluded, excluded) && SameExcluded(_previousKnown, knownOperators) ? (force ? unchanged : _previous) : null;
         var marks = new List<FieldMark>();
         var unanchored = new HashSet<FieldSlot>();
-        var phantoms = new HashSet<FieldSlot>();
+        var summons = new HashSet<FieldSlot>();
         var anchors = new List<(double X,double Y)>();
         double scale = frame.Width / 1920d;
         bool expanded = board.Camera == BoardCamera.Expanded;
-        var projection = _maps.Cameras[board.Camera];
+        var projection = board.FieldProjection ?? _maps.Cameras[board.Camera];
         foreach (var (cell, type) in board.Map.AllCells())
         {
             if (cell.Row >= 4 || !GarrisonMap.CanDeploy(type, false)) continue;
@@ -180,7 +180,7 @@ public sealed partial class LiveFieldReader
         for (int col = 0; col < 10; col++)
             Inspect(new(col, -1), (expanded ? 254 + col * 121.2 : 170 + col * 149.5) * scale,
                 (expanded ? 609 : 798) * frame.Height / 1080d, (expanded ? 121.2 : 149.5) * scale, high: false);
-        InspectShapes(frame,board,marks,anchors,phantoms,identify,cached,force,cancellation,readings,excluded,knownOperators);
+        InspectShapes(frame,board,marks,anchors,summons,identify,cached,force,cancellation,readings,excluded,knownOperators);
         cancellation.ThrowIfCancellationRequested();
         for (int i=0;i<marks.Count;i++)
             if (marks[i].MemoryPatch.Length==0 && marks[i].Portrait.Length!=0)
@@ -240,7 +240,13 @@ public sealed partial class LiveFieldReader
                 if (!TryBenchShape()) Trace(city ? SlotReading.Uncertain : "身体特征不足");
                 return;
             }
-            if (!slot.Bench && tier == 4 && IsPhantom(frame, foot, tile)) { phantoms.Add(slot); Trace("幻影过滤"); return; }
+            if (!slot.Bench && tier == 4 && IsPhantom(frame, foot, tile)) { summons.Add(slot); Trace("幻影过滤"); return; }
+            if (!slot.Bench && tier == 5 && boardLook == null && IsTypewriter(frame, foot, tile))
+            {
+                summons.Add(slot);
+                Trace("鸿雪打字机过滤");
+                return;
+            }
             if (city && boardLook == null && (foreground || tier is 1 or 3))
             {
                 boardLook = MatchBoardAppearance(_cityField.Looks, frame, cx, cy, tile, badge?.Tier, out boardError, excluded);
@@ -398,7 +404,7 @@ public sealed partial class LiveFieldReader
     internal string[] RankReviewCandidates(BmpPixels pixels, BoardMatch board, FieldSlot slot, IReadOnlySet<string>? excluded = null)
     {
         if (slot.Bench || board.Map.Id != "city" || board.Camera != BoardCamera.Expanded || _reviewHeads.Length == 0) return [];
-        var projection = _maps.Cameras[board.Camera];
+        var projection = board.FieldProjection ?? _maps.Cameras[board.Camera];
         var center = projection.Project(slot.Col + .5, slot.Row + .5);
         double tile = (projection.Project(slot.Col + 1.5, slot.Row + .5).X - center.X) * pixels.Width;
         int step = Math.Max(1, (int)Math.Round(tile * .035));
@@ -646,6 +652,38 @@ public sealed partial class LiveFieldReader
                 if (r < 95 && g < 80 && b < 80) dark++;
             }
         return orange >= 23 && dark >= 4;
+    }
+
+    internal static bool IsTypewriter(BmpPixels frame, Point foot, double tile)
+    {
+        // The summon inherits 鸿雪's tier V badge. Below its badge-derived
+        // foot, the silver carriage, dark rails and brass keys form this patch.
+        ReadOnlySpan<int> colors =
+        [
+            0xbac0cb, 0x9b999e, 0xc7c6c9, 0xd7d8da, 0x9f998f,
+            0xbfb9af, 0x727173, 0x636165, 0x5c5a5c, 0x6a696c,
+            0x5c6c7e, 0x574e43, 0x736e70, 0x665c50, 0x9fa3b0,
+            0x45474a, 0x746f67, 0xaeaaa8, 0x8a898b, 0x474a55,
+        ];
+        ReadOnlySpan<int> columns = [-10, -2, 7, 15, 23];
+        int radius = Math.Max(1, (int)Math.Round(tile / 70));
+        for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            int error = 0;
+            for (int row = 0; row < 4; row++)
+            for (int col = 0; col < columns.Length; col++)
+            {
+                int x = foot.X + (int)Math.Round((columns[col] + dx * 2) * tile / 70);
+                int y = foot.Y + (int)Math.Round((-1 + row * 6 + dy * 2) * tile / 70);
+                var pixel = frame.Mean(x, y, radius);
+                int color = colors[row * columns.Length + col];
+                error += Math.Abs(pixel[0] - (color >> 16)) + Math.Abs(pixel[1] - (color >> 8 & 255)) +
+                    Math.Abs(pixel[2] - (color & 255));
+            }
+            if (error <= colors.Length * 3 * 14) return true;
+        }
+        return false;
     }
 
     private static bool HasUnitEvidence(BmpPixels px, FieldBadge badge, double width, double height, bool board)

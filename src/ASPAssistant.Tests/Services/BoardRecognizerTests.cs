@@ -41,6 +41,75 @@ public class BoardRecognizerTests
 
     private static byte[] Frame(string name) => File.ReadAllBytes(Path.Combine(FrameDir, name + ".bmp"));
 
+    [Fact]
+    public async Task SnowBossCameraRequiresBothVisibleTerrainAndTheHealthBar()
+    {
+        var data = await LoadAsync();
+        var reader = new BoardRecognizer(data);
+        using var frame = new Bitmap(1280, 720);
+        using var graphics = Graphics.FromImage(frame);
+        var projection = data.Cameras[BoardCamera.Expanded];
+        var actual = new BoardProjection(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
+        {
+            var (x, y) = projection.Project(grid.Item1, grid.Item2);
+            return (grid, (x + .029, y));
+        }).ToArray());
+        graphics.Clear(Color.FromArgb(2, 3, 5));
+        int index = 0;
+        var reference = data.Fingerprints["snow"][BoardCamera.Expanded];
+        for (int row = 0; row < 5; row++)
+        for (int col = -1; col <= 7; col++)
+        foreach (var (dx, dy) in new[] { (.32, .72), (.72, .32) })
+        {
+            var (x, y) = actual.Project(col + dx, row + dy);
+            int radius = Math.Max(2, (int)((actual.Project(col + dx + .1, row + dy).X - x) * frame.Width));
+            var rgb = reference[index++];
+            using var brush = new SolidBrush(Color.FromArgb(rgb[0], rgb[1], rgb[2]));
+            graphics.FillRectangle(brush, (int)(x * frame.Width) - radius, (int)(y * frame.Height) - radius,
+                radius * 2 + 1, radius * 2 + 1);
+        }
+        graphics.FillRectangle(Brushes.SaddleBrown, 882, 130, 215, 210);
+        Assert.Null(reader.Recognize(ImageBytes.Encode(frame)));
+
+        graphics.FillRectangle(Brushes.Red, 890, 338, 186, 5);
+        var match = reader.Recognize(ImageBytes.Encode(frame));
+        Assert.NotNull(match);
+        Assert.Equal("snow", match.Map.Id);
+        Assert.Equal(BoardCamera.Expanded, match.Camera);
+        Assert.Same(match.OverlayProjection, match.FieldProjection);
+        Assert.Equal(actual.Project(4.5, 2.5).X, match.FieldProjection!.Project(4.5, 2.5).X, 8);
+
+        graphics.Clear(Color.FromArgb(2, 3, 5));
+        graphics.FillRectangle(Brushes.Red, 890, 338, 186, 5);
+        Assert.Null(reader.Recognize(ImageBytes.Encode(frame)));
+    }
+
+    [Fact]
+    public void TypewriterPatchRequiresTheCarriageAndKeys()
+    {
+        using var frame = new Bitmap(140, 140);
+        using var graphics = Graphics.FromImage(frame);
+        int[] colors =
+        [
+            0xbac0cb, 0x9b999e, 0xc7c6c9, 0xd7d8da, 0x9f998f,
+            0xbfb9af, 0x727173, 0x636165, 0x5c5a5c, 0x6a696c,
+            0x5c6c7e, 0x574e43, 0x736e70, 0x665c50, 0x9fa3b0,
+            0x45474a, 0x746f67, 0xaeaaa8, 0x8a898b, 0x474a55,
+        ];
+        int[] columns = [-10, -2, 7, 15, 23];
+        var foot = new Point(64, 64);
+        for (int row = 0; row < 4; row++)
+        for (int col = 0; col < columns.Length; col++)
+        {
+            using var brush = new SolidBrush(Color.FromArgb(unchecked((int)0xff000000) | colors[row * 5 + col]));
+            graphics.FillRectangle(brush, foot.X + columns[col] - 1, foot.Y - 2 + row * 6, 3, 3);
+        }
+
+        Assert.True(LiveFieldReader.IsTypewriter(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 70));
+        graphics.FillRectangle(Brushes.DarkSlateGray, 54, 68, 34, 16);
+        Assert.False(LiveFieldReader.IsTypewriter(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 70));
+    }
+
     [Theory]
     [InlineData(BoardCamera.Expanded)]
     [InlineData(BoardCamera.Collapsed)]

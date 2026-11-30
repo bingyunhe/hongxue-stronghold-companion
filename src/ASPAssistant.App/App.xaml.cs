@@ -597,7 +597,7 @@ public partial class App : Application
         deploy.ShowInGameChanged += _ => DrawGameOverlay(_ocrScanner.CurrentBoard);
         _ocrScanner.BoardChanged += match => Dispatcher.Invoke(() =>
         {
-            sidePanel.SetBoardStatus(match?.Map.Name, match?.Camera == Core.Models.BoardCamera.Expanded);
+            sidePanel.SetBoardStatus(match?.Map.Name, match?.Camera == Core.Models.BoardCamera.Expanded, _ocrScanner.RunEnded);
             deploy.SetRecognizedBoard(match);
             DrawGameOverlay(match);
         });

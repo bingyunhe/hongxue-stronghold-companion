@@ -7,6 +7,50 @@ namespace ASPAssistant.Tests.Services;
 
 public sealed class RoundEnemyReaderTests
 {
+    [Theory]
+    [InlineData("假想敌：胃")]
+    [InlineData("假想敌:胃")]
+    public async Task LeaderDescriptionCanBridgeToTheEnemyPage(string rawLeader)
+    {
+        using var topImage = new Bitmap(1280, 720);
+        using (var graphics = Graphics.FromImage(topImage))
+            graphics.FillRectangle(Brushes.White, 862, 126, 108, 18);
+        byte[] topFrame = ImageBytes.Encode(topImage), midFrame = ImageBytes.Encode(topImage);
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.Is<byte[]>(b => ReferenceEquals(b, topFrame)), 769, 62, 82, 442))
+            .ReturnsAsync([new("领袖", (798, 79, 36, 25))]);
+        ocr.Setup(e => e.RecognizeRegionAsync(It.Is<byte[]>(b => ReferenceEquals(b, midFrame)), 769, 62, 82, 442))
+            .ReturnsAsync([new(",", (769, 62, 82, 442))]);
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 263, 396))
+            .ReturnsAsync([new(rawLeader, (14, 15, 101, 22))]);
+        var reader = new RoundEnemyReader(ocr.Object);
+        var layout = new RoundEnemyReader.Layout(new(769, 62, 82, 44), new(833, 108, 277, 396), null, false, false, true)
+            { ThumbTop = 75, ThumbBottom = 247 };
+
+        var top = await reader.ReadAsync(topFrame, topImage, layout);
+        Assert.NotNull(top);
+        Assert.Equal("假想敌：胄", Assert.Single(top.Leaders));
+        var mid = await reader.ReadAsync(midFrame, topImage, layout with { Scrolled = true, ThumbTop = 157, ThumbBottom = 330 }, top);
+        Assert.NotNull(mid);
+        Assert.True(mid.HasProgress);
+        Assert.False(mid.HasNames);
+        Assert.False(mid.HasUnreadRows);
+        Assert.False(RoundEnemyReadResult.OverlapsLeader(top, .40, .64));
+
+        var state = new RoundEnemyState();
+        state.Observe(14);
+        state.ApplyRead(top);
+        state.ApplyRead(mid);
+        Assert.False(state.Info!.HasCompleteList);
+        state.ApplyRead(new(["宿主重装士兵", "重装防御组长"], [], false, true, false, "敌人", 0)
+            { LeaderContinuation = true, ScrollTop = .407, ScrollBottom = .646 });
+        Assert.True(state.Info!.HasCompleteList);
+        Assert.Equal(["宿主重装士兵", "重装防御组长", "假想敌：胄"], state.Info.RouteNames);
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        var route = routes.Find("snow", "规程等级13", 14, state.Info.RouteNames);
+        Assert.Contains(route.Routes.SelectMany(line => line.Sources), source => source.Level == "level_act3autochess_h07_01_s");
+    }
+
     [Fact]
     public async Task CarryoverBountyDoesNotChangeTheRouteRoster()
     {

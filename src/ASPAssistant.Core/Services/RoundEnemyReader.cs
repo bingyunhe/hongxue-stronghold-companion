@@ -267,6 +267,12 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         string? inherited = layout.Scrolled ? previousPage?.LastSection : null;
         bool clippedBounty = layout.Scrolled && layout.HasBountyHeading && sections.FirstOrDefault().Name == "敌人" && bountyNames is not null;
         bool continuation = inherited is not null || clippedBounty;
+        double scrollTop = layout.ThumbTop / (double)frame.Height, scrollBottom = layout.ThumbBottom / (double)frame.Height;
+        bool leaderContinuation = layout.Scrolled && inherited == "领袖" &&
+            RoundEnemyReadResult.OverlapsLeader(previousPage, scrollTop, scrollBottom);
+        if (sections.Length == 0 && leaderContinuation)
+            return new([], [], false, false, false, "领袖", 0)
+                { ScrollTop = scrollTop, ScrollBottom = scrollBottom, LeaderContinuation = true };
         if (sections.Length == 0 && !continuation) return null;
         // Bounties precede the enemy section. Only its heading at the top of a fresh panel
         // identifies an ordinary roster; a scrolled bounty continuation can also say “敌人”.
@@ -347,6 +353,9 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             if (stillRequested?.Invoke() == false) return null;
             while (section + 1 < sections.Length && sections[section + 1].Box.Y + sections[section + 1].Box.H / 2 < area.Top + top)
                 section++;
+            // The leading portion of an overlapping scrolled page can be
+            // the preceding leader's description, with no name or heading.
+            if (section < 0 && leaderContinuation) continue;
             if (section < 0 && !continuation) { unread = true; continue; }
             var band = words.Where(t => t.Box.Y + t.Box.H / 2 >= top && t.Box.Y + t.Box.H / 2 <= bottom)
                 .OrderBy(t => t.Box.X).ToArray();
@@ -396,7 +405,9 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             singlePage || !layout.MoreBelow && !layout.BottomUnknown,
             unread || sections.Any(s => s.Name == "敌人") && !readEnemySection,
             sections.Length > 0 ? sections[^1].Name : inherited, retries)
-        { BountyLanes = LocateBountyLanes(frame, bounties), Leaders = leaders.Distinct().ToArray(), UnreadTailAnchor = unread && !validAfterUnread && enemies.Count > 0
+        { BountyLanes = LocateBountyLanes(frame, bounties), Leaders = leaders.Distinct().ToArray(),
+            ScrollTop = scrollTop, ScrollBottom = scrollBottom, LeaderContinuation = leaderContinuation,
+            UnreadTailAnchor = unread && !validAfterUnread && enemies.Count > 0
                 ? enemies[^1] : null };
     }
 
@@ -452,15 +463,20 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         return label.Length == 3 && label[1..] is "敌人" or "悬赏" or "领袖" ? label[1..] : label;
     }
 
-    private static string Normalize(string text) => text.Trim().Replace(" ", "") switch
+    private static string Normalize(string text)
     {
-        "磨茗" => "磨砻",
-        "残党乐团圓号手" => "残党乐团圆号手",
-        "异质裂兽·a" => "异质裂兽·α",
-        "余音" or "“余音" or "余音”" => "“余音”",
-        var boss when boss.StartsWith("假想敌:") => boss.Replace(":", "："),
-        var other => other
-    };
+        text = text.Trim().Replace(" ", "");
+        if (text.StartsWith("假想敌:", StringComparison.Ordinal)) text = text.Replace(":", "：");
+        return text switch
+        {
+            "磨茗" => "磨砻",
+            "残党乐团圓号手" => "残党乐团圆号手",
+            "异质裂兽·a" => "异质裂兽·α",
+            "余音" or "“余音" or "余音”" => "“余音”",
+            "假想敌：胃" or "假想敌：岗" => "假想敌：胄",
+            _ => text
+        };
+    }
 
     private async Task<string> ReadNameLineAsync(Bitmap frame, Rectangle area, Bitmap mask, int top, int bottom, double scale)
     {
@@ -510,4 +526,15 @@ internal sealed record RoundEnemyReadResult(string[] Names, string[] Bounties,
     public string[] Leaders { get; init; } = [];
     public string? UnreadTailAnchor { get; init; }
     internal bool HasNames => Names.Length > 0 || Bounties.Length > 0 || Leaders.Length > 0;
+    internal bool HasProgress => HasNames || LeaderContinuation;
+    internal bool LeaderContinuation { get; init; }
+    internal double ScrollTop { get; init; }
+    internal double ScrollBottom { get; init; }
+
+    internal static bool OverlapsLeader(RoundEnemyReadResult? previous, double top, double bottom) =>
+        previous is { LastSection: "领袖" } &&
+        (previous.LeaderContinuation || previous.Leaders.Any(name => name.StartsWith("假想敌：", StringComparison.Ordinal))) &&
+        previous.ScrollBottom > previous.ScrollTop && bottom > top &&
+        top >= previous.ScrollTop - .002 && top < previous.ScrollBottom &&
+        Math.Abs((bottom - top) - (previous.ScrollBottom - previous.ScrollTop)) < .02;
 }

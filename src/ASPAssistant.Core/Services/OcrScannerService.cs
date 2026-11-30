@@ -201,7 +201,6 @@ public partial class OcrScannerService : IDisposable
 
     public void Start()
     {
-        if (CaptureEnemyPanelFrame is not null) _panelProbeTimer.Start();
         lock (_runLock) { _scanTimer.Start(); UpdateScanInterval(); }
     }
 
@@ -209,10 +208,11 @@ public partial class OcrScannerService : IDisposable
     private void UpdateScanInterval()
     {
         if (_disposed) return;
-        var interval = _automaticPurchaseTracking && _purchaseShopOpen
+        var interval = _runEnded ? Math.Max(_normalScanIntervalMs, 2000) : _automaticPurchaseTracking && _purchaseShopOpen
             ? Math.Min(_normalScanIntervalMs, (int)_purchaseSpeed) : _normalScanIntervalMs;
         if (_scanTimer.Interval != interval) _scanTimer.Interval = interval;
-        _shopFrameTimer.Enabled = _scanTimer.Enabled && _automaticPurchaseTracking && _purchaseShopOpen
+        _panelProbeTimer.Enabled = _scanTimer.Enabled && !_runEnded && CaptureEnemyPanelFrame is not null;
+        _shopFrameTimer.Enabled = _scanTimer.Enabled && !_runEnded && _automaticPurchaseTracking && _purchaseShopOpen
             && _getConnection?.Invoke()?.IsUsingMuMuEnhancedCapture == true;
         if (!_shopFrameTimer.Enabled)
         {
@@ -346,7 +346,6 @@ public partial class OcrScannerService : IDisposable
                 _lastConnection = connection;
                 _lastCaptureRevision = captureRevision;
                 _board = new();
-                BoardChanged?.Invoke(null);
                 ResetTerminalLevel();
                 _stabilizer.Reset();
                 _themeCandidate = null;
@@ -356,6 +355,7 @@ public partial class OcrScannerService : IDisposable
                 _banScreenAbsentTicks = 0;
                 ResetRegulationLevel();
                 ResetEconomy();
+                BoardChanged?.Invoke(null);
                 _gameState.ShopItems = [];
                 GameStateUpdated?.Invoke(_gameState);
             }
@@ -386,6 +386,7 @@ public partial class OcrScannerService : IDisposable
             if (!IsCurrentCapture(connection, captureRevision)) return;
             if (screenshot == null)
             {
+                if (_runEnded) return;
                 bool cancelledEnemyRead;
                 lock (_runLock)
                 {
@@ -414,10 +415,48 @@ public partial class OcrScannerService : IDisposable
                 return;
             }
 
-            var samples = RecognitionDiagnostics.Samples;
-            samples.Observe(screenshot, CurrentEconomy?.Round, capturedAt);
             BmpPixels? scenePixels = null;
             BmpPixels? Pixels() => scenePixels ??= BmpPixels.TryRead(ImageBytes.ToBmp(screenshot));
+            bool? openingEvidence = null;
+            if (bufferedShop is null && !_pauseBanScreenDetection && Pixels() is { } resultPixels)
+            {
+                bool resultButton = RunEndScreenDetector.HasHomeButton(resultPixels);
+                if (_runEnded)
+                {
+                    diagnosticFrame = null;
+                    if (resultButton && await RunEndScreenDetector.ReadHomeButtonAsync(
+                        _ocrEngine, resultPixels.EncodedFrame, imgWidth, imgHeight)) return;
+                    openingEvidence = await _informationDetector.IsOpeningScreenAsync(screenshot, imgWidth, imgHeight);
+                    if (openingEvidence != true)
+                    {
+                        if (BoardRecognizer?.Recognize(resultPixels) is null || EconomyReader is null ||
+                            await EconomyReader.ReadPreparationAsync(screenshot, imgWidth, imgHeight)
+                                is not { IsPreparation: true, Round: not null }) return;
+                        if (!IsCurrentCapture(connection, captureRevision) || RunRevision != runRevision) return;
+                        ResetEconomy();
+                        runRevision = RunRevision;
+                    }
+                    else
+                    {
+                        if (!IsCurrentCapture(connection, captureRevision) || RunRevision != runRevision) return;
+                        _runEnded = false;
+                    }
+                    BoardChanged?.Invoke(null);
+                    diagnosticFrame = screenshot;
+                }
+                else if (resultButton && BoardRecognizer?.Recognize(resultPixels) is null &&
+                    await RunEndScreenDetector.ConfirmAsync(_ocrEngine, resultPixels.EncodedFrame, imgWidth, imgHeight))
+                {
+                    if (!IsCurrentCapture(connection, captureRevision) || RunRevision != runRevision) return;
+                    EndRun();
+                    diagnosticStatus = RunEndedMessage;
+                    return;
+                }
+            }
+            if (_runEnded) { diagnosticFrame = null; return; }
+
+            var samples = RecognitionDiagnostics.Samples;
+            samples.Observe(screenshot, CurrentEconomy?.Round, capturedAt);
             if (bufferedShop == null && LiveReader != null && !_pauseBanScreenDetection && _fieldOpeningRevision != runRevision && LiveRoster.Map == null &&
                 Pixels() is { } opening && OpeningWithoutCards(opening))
             {
@@ -460,7 +499,7 @@ public partial class OcrScannerService : IDisposable
             // Ban screen detection runs every tick unless explicitly paused
             // (e.g. when app-owned overlays cover the game window).
             if (!catchingUp && !_pauseBanScreenDetection)
-                await DetectBanScreenAsync(screenshot, imgWidth, imgHeight, connection, captureRevision);
+                await DetectBanScreenAsync(screenshot, imgWidth, imgHeight, connection, captureRevision, openingEvidence);
 
             if (!IsCurrentCapture(connection, captureRevision)) return;
 
@@ -883,6 +922,7 @@ public partial class OcrScannerService : IDisposable
     {
         lock (_runLock)
         {
+            _runEnded = false;
             _runRevision++;
             _shopFrames.Clear();
             _lastShopMoney = [];
@@ -935,9 +975,10 @@ public partial class OcrScannerService : IDisposable
 
     public bool TryStartNewRun(bool bansChanged) => _informationState.TryStartNewRun(bansChanged);
 
-    private async Task DetectBanScreenAsync(byte[] screenshot, int width, int height, GameConnectionService? connection, long captureRevision)
+    private async Task DetectBanScreenAsync(byte[] screenshot, int width, int height, GameConnectionService? connection, long captureRevision,
+        bool? openingEvidence = null)
     {
-        bool opening = await _informationDetector.IsOpeningScreenAsync(screenshot, width, height);
+        bool opening = openingEvidence ?? await _informationDetector.IsOpeningScreenAsync(screenshot, width, height);
         bool canRearm = !opening && _informationState.IsConsumed
             && (await _informationDetector.IsGameplayAsync(screenshot, width, height)
                 || await _informationDetector.IsRunLobbyAsync(screenshot, width, height));

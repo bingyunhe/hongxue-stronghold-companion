@@ -23,6 +23,76 @@ namespace ASPAssistant.Tests.Views;
 public partial class ThemeAndHighlightTests
 {
     [Theory]
+    [InlineData(false, 1.0)]
+    [InlineData(false, 1.5)]
+    [InlineData(true, 1.0)]
+    [InlineData(true, 1.5)]
+    public Task OverlayOptionsKeepTwoRowsAcrossHints(bool night, double scale) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        var maps = GarrisonBoardStore.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data")).GetAwaiter().GetResult()!;
+        var snow = maps.Find("snow")!;
+        var view = new DeployView { LayoutTransform = new ScaleTransform(scale, scale) };
+        view.Initialize(new Dictionary<string, Operator>(), [], maps, new TrackingViewModel(),
+            new SettingsManager(Path.Combine(Path.GetTempPath(), $"overlay-options-{Guid.NewGuid():N}")),
+            new DeployPoolState { ManualMap = "snow" }, false);
+        var root = new Border { Child = view };
+        root.SetResourceReference(Border.BackgroundProperty, "PanelBackgroundBrush");
+        var host = new Window { Content = root, Width = 330 * scale, Height = 620 * scale, Opacity = 0,
+            ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None };
+        host.Show();
+        var footer = (Border)view.FindName("MapFooter");
+        var placements = (CheckBox)view.FindName("InGameToggle");
+        var routes = (CheckBox)view.FindName("EnemyRouteToggle");
+        var hint = (TextBlock)view.FindName("InGameHint");
+        var plan = typeof(DeployView).GetField("_plan", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "overlay-options")).FullName;
+
+        view.UpdateLayout();
+        double height = footer.ActualHeight, routeTop = routes.TranslatePoint(new Point(), footer).Y;
+        Capture("off", "格子 · 名字 · 朝向");
+        placements.IsChecked = true;
+        Capture("waiting-board", "等待己方棋盘");
+        view.SetRecognizedBoard(new(snow, BoardCamera.Expanded, 1, 10));
+        Capture("waiting-plan", "等待推荐站位");
+        SetPlan(maps.Find("palace")!);
+        Capture("wrong-map", "等待方案对应的地图");
+        SetPlan(snow);
+        Capture("matched", "格子 · 名字 · 朝向");
+        host.Close();
+
+        void SetPlan(GarrisonMap map)
+        {
+            plan.SetValue(view, new PlacementPlan
+            {
+                Map = map, Placed = [new("泡泡", new(2, 1), Facing.Right, PlacementRole.Tank, false, [], "泡泡")],
+                Bench = [], ActiveCovenants = [], Checks = []
+            });
+            view.SetRecognizedBoard(new(snow, BoardCamera.Expanded, 1, 10));
+        }
+
+        void Capture(string state, string text)
+        {
+            view.UpdateLayout();
+            Assert.Equal(text, hint.Text);
+            Assert.InRange(Math.Abs(footer.ActualHeight - height), 0, .1);
+            Assert.InRange(Math.Abs(routes.TranslatePoint(new Point(), footer).Y - routeTop), 0, .1);
+            Assert.True(routeTop >= placements.TranslatePoint(new Point(), footer).Y + placements.ActualHeight);
+            var glyphs = new FormattedText(text, System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
+                FlowDirection.LeftToRight, new Typeface(hint.FontFamily, hint.FontStyle, hint.FontWeight, hint.FontStretch),
+                hint.FontSize, hint.Foreground, VisualTreeHelper.GetDpi(hint).PixelsPerDip);
+            Assert.True(hint.ActualWidth >= glyphs.Width, $"Hint clipped at {scale}: {hint.ActualWidth:F1} < {glyphs.Width:F1}");
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight),
+                96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(root);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.Combine(output, $"{night}-{scale * 100:F0}-{state}.png"));
+            png.Save(file);
+        }
+    }, $"{nameof(OverlayOptionsKeepTwoRowsAcrossHints)}-{night}-{scale}");
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public Task ManualMapFollowsRecognitionOnlyAfterNewRunOrDifferentExplicitRead(bool newRun)
@@ -62,8 +132,12 @@ public partial class ThemeAndHighlightTests
             Assert.Equal(Visibility.Collapsed, follow.Visibility);
             Assert.Equal(snow.Name, label.Text);
             Assert.Equal("自动识别地图", source.Text);
-            Assert.True(SpinWait.SpinUntil(() =>
-                settings.LoadDeployPoolAsync().GetAwaiter().GetResult().ManualMap is null, TimeSpan.FromSeconds(2)));
+            // Wait for the in-flight save before opening the file it atomically replaces.
+            var saveLock = (SemaphoreSlim)typeof(SettingsManager).GetField("_deployPoolLock",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(settings)!;
+            Assert.True(saveLock.Wait(TimeSpan.FromSeconds(2)));
+            saveLock.Release();
+            Assert.Null(settings.LoadDeployPoolAsync().GetAwaiter().GetResult().ManualMap);
         }, nameof(ManualMapFollowsRecognitionOnlyAfterNewRunOrDifferentExplicitRead));
 
     [Trait("Category", "LocalScreenshot")]

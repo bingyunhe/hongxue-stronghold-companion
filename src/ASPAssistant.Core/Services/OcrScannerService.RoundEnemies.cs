@@ -32,7 +32,7 @@ public partial class OcrScannerService
         long capture;
         lock (_runLock)
         {
-            if (_disposed || _scanning == 0 || _probeBusy || _pauseBanScreenDetection || _banScreenActive ||
+            if (_disposed || _runEnded || _scanning == 0 || _probeBusy || _pauseBanScreenDetection || _banScreenActive ||
                 _economy.Current is not { IsPreparation: true, Round: int current } ||
                 EconomyReader is null || RoundEnemyReader is null || CaptureEnemyPanelFrame is null ||
                 _getConnection?.Invoke() is not { IsAdb: false } pc) return;
@@ -125,6 +125,7 @@ public partial class OcrScannerService
     {
         lock (_runLock)
         {
+            if (_runEnded) return RunEndedMessage;
             if (_disposed || _pauseBanScreenDetection || _banScreenActive ||
                 _economy.Current is not { Round: int round, IsPreparation: true })
                 return "请回到游戏整备阶段，等助手确认回合后再识别小怪。";
@@ -354,7 +355,7 @@ public partial class OcrScannerService
                 if (!RequestCurrent()) { samples.Step(sampleId, "请求已结束，忽略迟到的名单"); return; }
                 manual = _roundEnemyState.Info.IsReading || _roundEnemyState.ManualContinuation;
                 returnToBoard = manual || retrying || _roundEnemyState.CanClosePanel;
-                if (read is not { HasNames: true } && !retrying && (manual || AutomaticRoundEnemies && _roundEnemyState.CanClosePanel))
+                if (read is not { HasProgress: true } && !retrying && (manual || AutomaticRoundEnemies && _roundEnemyState.CanClosePanel))
                 {
                     // Retain ownership until a subsequent main scan sees the panel or the player leaves it.
                     samples.Step(sampleId, "未读到名单，等待下一帧");
@@ -362,18 +363,18 @@ public partial class OcrScannerService
                     AppLogger.Info("RoundEnemy", $"round={round} empty-read-retry=scheduled elapsed={readTimer.ElapsedMilliseconds}ms");
                     return;
                 }
-                if (read is { HasNames: true }) _roundEnemyState.ApplyRead(read);
+                if (read is { HasProgress: true }) _roundEnemyState.ApplyRead(read);
                 else _roundEnemyState.Fail("未读到小怪，可以点击「识别小怪」重试。");
                 complete = _roundEnemyState.Info.HasCompleteList;
                 ownedReturn = complete && !buffered && _roundEnemyState.OpenedPanel == (connection, captureRevision);
                 returnToBoard |= ownedReturn;
                 requestedReturn = returnToBoard;
                 _roundEnemyState.EndConfirmation();
-                if (returnToBoard && read is { HasNames: true } && !complete)
+                if (returnToBoard && read is { HasProgress: true } && !complete)
                     _roundEnemyState.ContinuePartial(manual);
             }
             RoundEnemiesChanged?.Invoke();
-            if (!complete && returnToBoard && connection is not null && read is { HasNames: true })
+            if (!complete && returnToBoard && connection is not null && read is { HasProgress: true })
             {
                 int furthestThumbTop = layout.ThumbTop;
                 bool advancingOnDesktop = false;
@@ -427,7 +428,7 @@ public partial class OcrScannerService
                         lastLayout = freshLayout;
                         break;
                     }
-                    if (next is not { HasNames: true }) break;
+                    if (next is not { HasProgress: true }) break;
                     lock (_runLock)
                     {
                         if (!CurrentPanelRead()) return;
@@ -458,6 +459,7 @@ public partial class OcrScannerService
             string summary = $"名单{(complete ? "完整" : "待补全")} · {string.Join("、", info?.RouteNames ?? [])} · 悬赏 {string.Join("、", info?.Bounties ?? [])}";
             samples.Step(sampleId, summary);
             if (!returnToBoard || !CurrentPanelRead() || !manual && read is not { HasNames: true }) return;
+            if (!complete && read is { LeaderContinuation: true, HasNames: false }) return;
             var returnTimer = Stopwatch.StartNew();
             if (connection is null || !IsCurrentCapture(connection, captureRevision) || _captureScreen() is not { } latest)
             {
@@ -700,7 +702,8 @@ internal sealed class RoundEnemyState
         bool overlaps = _connectedPage is { } page && (read.Names.Intersect(page.Names, StringComparer.Ordinal).Any() ||
             read.Bounties.Intersect(page.Bounties, StringComparer.Ordinal).Any() || read.Leaders.Intersect(page.Leaders).Any());
         // A partly clipped final row is resolved when the next page includes its preceding name.
-        bool connected = read.StartsAtTop || overlaps &&
+        bool connected = read.StartsAtTop || read.LeaderContinuation &&
+            RoundEnemyReadResult.OverlapsLeader(_connectedPage, read.ScrollTop, read.ScrollBottom) || overlaps &&
             (_connectedPage?.UnreadTailAnchor is not { } anchor ||
                 Array.IndexOf(read.Names, anchor) is var at && at >= 0 && at + 1 < read.Names.Length);
         bool covered = connected && (!read.HasUnreadRows || read.UnreadTailAnchor is not null);
