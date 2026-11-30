@@ -1,16 +1,43 @@
 // Modified for ASP Assistant Arknights on 2026-11-12; see NOTICE.
+using System.Buffers.Binary;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 
 namespace ASPAssistant.Core.Services;
 
 /// <summary>
-/// Encoded frames passed between capture, OCR and the readers. Frames are BMP: encoding and decoding an
+/// Encoded frames passed between capture, OCR and the readers. With BMP, encoding and decoding an
 /// uncompressed bitmap is close to a memory copy, where PNG cost tens of milliseconds per step and every OCR
 /// call decoded the frame again. Pixels are identical, so recognition results do not change.
 /// </summary>
 public static class ImageBytes
 {
+    /// <summary>Copies a continuous, top-down BGR24 buffer into a bottom-up 24-bit BMP.</summary>
+    internal static byte[] EncodeBgr24Bmp(IntPtr rawData, int width, int height)
+    {
+        const int headerSize = 54;
+        int rowBytes = checked(width * 3);
+        int stride = checked(rowBytes + 3) & ~3;
+        int pixelBytes = checked(stride * height);
+        var bmp = new byte[checked(headerSize + pixelBytes)];
+
+        bmp[0] = (byte)'B';
+        bmp[1] = (byte)'M';
+        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(2), bmp.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(10), headerSize);
+        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(14), 40); // BITMAPINFOHEADER
+        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(18), width);
+        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(22), height);
+        BinaryPrimitives.WriteInt16LittleEndian(bmp.AsSpan(26), 1); // planes
+        BinaryPrimitives.WriteInt16LittleEndian(bmp.AsSpan(28), 24);
+        BinaryPrimitives.WriteInt32LittleEndian(bmp.AsSpan(34), pixelBytes);
+
+        for (int y = 0; y < height; y++)
+            Marshal.Copy(rawData + y * rowBytes, bmp, headerSize + (height - 1 - y) * stride, rowBytes);
+        return bmp;
+    }
+
     /// <summary>Encodes as 24-bit BMP (what MAA / OpenCV and GDI+ both read natively).</summary>
     public static byte[] Encode(Bitmap bitmap)
     {
@@ -54,7 +81,7 @@ public static class ImageBytes
         return output.ToArray();
     }
 
-    /// <summary>BMP copy of a frame (ADB captures arrive as PNG); BMP input is returned as is.</summary>
+    /// <summary>BMP copy of a frame. BMP input is returned as is.</summary>
     public static byte[] ToBmp(byte[] image)
     {
         if (image.Length >= 2 && image[0] == (byte)'B' && image[1] == (byte)'M') return image;

@@ -5,7 +5,7 @@ using MaaFramework.Binding.Buffers;
 
 namespace ASPAssistant.Core.Services;
 
-internal sealed record AdbCaptureFrame(byte[]? Png, int Width, int Height, long ElapsedMs);
+internal sealed record AdbCaptureFrame(byte[]? Bytes, int Width, int Height, long ElapsedMs);
 
 internal interface IGameAdbController : IDisposable
 {
@@ -15,6 +15,8 @@ internal interface IGameAdbController : IDisposable
 
 internal sealed class GameAdbController(MaaAdbController controller) : IGameAdbController
 {
+    private const int Cv8Uc3 = 16;
+
     public static GameAdbController Connect(GameConnectionSettings settings, AdbGameDisplay display, MuMuCaptureConfig? config)
     {
         var candidate = new MaaAdbController(settings.AdbPath, settings.AdbSerial,
@@ -48,9 +50,19 @@ internal sealed class GameAdbController(MaaAdbController controller) : IGameAdbC
             return new(null, width, height, watch.ElapsedMilliseconds);
         if (width > maxWidth && !image.TryResize(maxWidth, (int)Math.Round(height * (double)maxWidth / width)))
             throw new IOException("ADB 画面缩放失败");
-        if (!image.TryGetEncodedData(out byte[]? png) || png is null)
+        var bytes = EncodeFrame(image);
+        return new(bytes, width, height, watch.ElapsedMilliseconds);
+    }
+
+    internal static byte[] EncodeFrame(MaaImageBuffer image)
+    {
+        if (image.TryGetRawData(out var rawData, out var width, out var height, out var type) &&
+            type == Cv8Uc3 && rawData != IntPtr.Zero && width > 0 && height > 0)
+            return ImageBytes.EncodeBgr24Bmp(rawData, width, height);
+
+        if (!image.TryGetEncodedData(out byte[]? encoded) || encoded is null)
             throw new IOException("ADB 画面编码失败");
-        return new(png, width, height, watch.ElapsedMilliseconds);
+        return encoded;
     }
 
     public bool Swipe(int x1, int y1, int x2, int y2, int duration)

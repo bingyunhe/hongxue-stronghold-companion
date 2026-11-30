@@ -9,6 +9,7 @@ using System.Text.Json;
 
 namespace ASPAssistant.Tests.Services;
 
+[Collection("Native OCR")]
 public sealed class GameConnectionTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"asp_connection_{Guid.NewGuid():N}");

@@ -7,6 +7,7 @@ using System.Text.Json;
 
 namespace ASPAssistant.Tests.Services;
 
+[Collection("Native OCR")]
 public class EmulatorConnectionTests
 {
     [Fact]

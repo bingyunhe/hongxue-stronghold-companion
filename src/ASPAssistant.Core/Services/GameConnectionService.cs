@@ -250,11 +250,11 @@ public sealed class GameConnectionService : IDisposable
                     frame = ReadFrame(display, null, maxWidth);
                 }
 
-                var (png, width, height, elapsedMs) = frame;
+                var (bytes, width, height, elapsedMs) = frame;
                 var method = _enhancedConfig is not null ? "MuMu 增强截图" : "普通 ADB";
                 var details = fallback is null ? method : $"{method}（{fallback}）";
                 details += $" · 截图耗时 · {elapsedMs} ms";
-                if (png is null)
+                if (bytes is null)
                 {
                     _status = new(GameConnectionState.Failed, $"当前画面 {width}×{height}，请设置为横屏 16∶9", details);
                     return null;
@@ -265,7 +265,7 @@ public sealed class GameConnectionService : IDisposable
                 _screenHeight = height;
                 _status = new(GameConnectionState.Connected, $"ADB 已连接 · {display.Label} · {width}×{height} · {method}", details);
                 _retryAfter = default;
-                return png;
+                return bytes;
             }
             catch (Exception ex)
             {
@@ -300,7 +300,7 @@ public sealed class GameConnectionService : IDisposable
                 try
                 {
                     var frame = ReadFrame(display, config, maxWidth);
-                    if (frame.Png is null)
+                    if (frame.Bytes is null)
                         throw new IOException($"增强截图返回了 {frame.Width}×{frame.Height}，预期横屏 16∶9");
                     fallback = null;
                     return frame;

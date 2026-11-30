@@ -132,7 +132,7 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
         if (Recognition is { Frame.Length: > 0 } snapshot)
         {
             using var image = zip.CreateEntry("识别画面.png", CompressionLevel.NoCompression).Open();
-            image.Write(snapshot.Frame);
+            image.Write(ImageBytes.ToPng(snapshot.Frame));
         }
     }
 

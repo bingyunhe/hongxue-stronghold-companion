@@ -85,6 +85,30 @@ public sealed class FeedbackReportTests : IDisposable
     }
 
     [Fact]
+    public void BmpSnapshotExportsAsPngWithoutChangingPixels()
+    {
+        using var bitmap = new Bitmap(2, 2, PixelFormat.Format24bppRgb);
+        bitmap.SetPixel(0, 0, Color.Red);
+        bitmap.SetPixel(1, 0, Color.Lime);
+        bitmap.SetPixel(0, 1, Color.Blue);
+        bitmap.SetPixel(1, 1, Color.White);
+        var frame = ImageBytes.Encode(bitmap);
+        var report = new FeedbackReport("测试", "", new(DateTimeOffset.Now, "ADB 商店识别", frame, "{}"));
+        var path = Path.Combine(_directory, "bmp-snapshot.zip");
+        report.Export(path, "识别有误", "", "", true);
+        using var zip = ZipFile.OpenRead(path);
+        using var image = zip.GetEntry("识别画面.png")!.Open();
+        using var bytes = new MemoryStream();
+        image.CopyTo(bytes);
+        bytes.Position = 0;
+        using var png = new Bitmap(bytes);
+        Assert.Equal(ImageFormat.Png.Guid, png.RawFormat.Guid);
+        for (int y = 0; y < bitmap.Height; y++)
+        for (int x = 0; x < bitmap.Width; x++)
+            Assert.Equal(bitmap.GetPixel(x, y), png.GetPixel(x, y));
+    }
+
+    [Fact]
     public void BothFeedbackArchivesKeepTheConnectionCauseAfterLogTruncation()
     {
         var missing = Path.Combine(_directory, "missing-adb.exe");
