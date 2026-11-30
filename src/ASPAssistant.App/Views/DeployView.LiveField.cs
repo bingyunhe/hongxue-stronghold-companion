@@ -51,8 +51,20 @@ public partial class DeployView
         SaveState();
     }
 
-    internal void ShowLiveRoster(LiveRoster roster)
+    internal void ShowLiveRoster(LiveRoster roster, bool explicitRead = false)
     {
+        if (explicitRead && _state.ManualMap is { } manual && roster.Map is { } map && map != manual)
+        {
+            _state.ManualMap = null;
+            _pickingMap = false;
+            if (_recognized?.Map.Id != map) _recognized = null;
+            _lastSeen = _board?.Find(map);
+            _roster = roster;
+            _recommendationRoster = null;
+            SaveState();
+            OnMapChanged();
+            return;
+        }
         if (_recommendationRoster is not null)
         {
             _roster = roster;
@@ -383,9 +395,11 @@ public partial class DeployView
         {
             LiveMessage.Text = await _liveScanner.ReadLiveFieldAsync(unit, ownBoard);
             var roster = _liveScanner.LiveRoster;
-            ShowLiveRoster(roster);
-            if (IsVisible && unit == null && roster.Observations.LastOrDefault() is { } observed && !ReferenceEquals(previous, observed)
-                && LiveMessage.Text.StartsWith("上场", StringComparison.Ordinal))
+            var observed = roster.Observations.LastOrDefault();
+            bool explicitRead = unit == null && observed is not null && !ReferenceEquals(previous, observed)
+                && LiveMessage.Text.StartsWith("上场", StringComparison.Ordinal);
+            ShowLiveRoster(roster, explicitRead);
+            if (IsVisible && explicitRead && observed is not null)
             {
                 var unknown = roster.Units.FirstOrDefault(u => u.Name == null);
                 if (unknown != null) OpenSlot(unknown.Mark.Slot);

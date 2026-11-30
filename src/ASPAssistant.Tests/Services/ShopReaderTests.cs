@@ -98,6 +98,37 @@ public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopRead
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshControlAtTheRightOfFiveCardsIsNotAnOperator(bool detectSlots)
+    {
+        using var frame = new Bitmap(1920, 1080, PixelFormat.Format24bppRgb);
+        if (detectSlots)
+        {
+            using var graphics = Graphics.FromImage(frame);
+            for (int x = 440; x <= 1650; x += 242)
+                graphics.FillRectangle(Brushes.White, x, 830, 3, 112);
+            graphics.FillRectangle(Brushes.White, 440, 974, 1210, 4);
+        }
+
+        string[] names = ["灰喉", "宴", "伺夜", "拜松", "地灵"];
+        var words = names.Select((name, i) => new OcrTextResult(name, (944 + i * 484, 390, 56, 56))).ToArray();
+        OcrTextResult[] controls = [new("山", (3216, 390, 56, 56)), new("收起", (3468, 370, 200, 76))];
+        if (detectSlots) controls = [.. controls, new("左", (420, 390, 56, 56))];
+        var ocr = new Mock<IOcrEngine>();
+        ocr.SetupSequence(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, 540))
+            .ReturnsAsync((IReadOnlyList<OcrTextResult>)[.. words[..^1], .. controls])
+            .ReturnsAsync((IReadOnlyList<OcrTextResult>)[.. words, .. controls]);
+        var catalogue = names.Concat(["山", "左"]).ToArray();
+        var reader = new ShopReader(ocr.Object, catalogue) { Theme = GameShopTheme.Closure };
+
+        var cards = await reader.ReadAsync(ImageBytes.Encode(frame), 1920, 1080, catalogue);
+
+        cards.Select(c => c.Name).Should().Equal(names);
+        ocr.Verify(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, 540), Times.Exactly(2));
+    }
+
+    [Theory]
     [InlineData("shop-tier2-color.png", GameShopTheme.Closure)]
     [InlineData("shop-frontier-tier1-color.png", GameShopTheme.Ursus)]
     [InlineData("shop-terminal-tier1-color.png", GameShopTheme.Terminal)]

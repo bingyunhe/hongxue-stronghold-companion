@@ -22,6 +22,50 @@ namespace ASPAssistant.Tests.Views;
 
 public partial class ThemeAndHighlightTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ManualMapFollowsRecognitionOnlyAfterNewRunOrDifferentExplicitRead(bool newRun)
+        => ui.RunAsync(() =>
+        {
+            var data = Path.Combine(AppContext.BaseDirectory, "data");
+            var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult()!;
+            var settings = new SettingsManager(Path.Combine(Path.GetTempPath(), $"map-auto-{Guid.NewGuid():N}"));
+            var state = new DeployPoolState { ManualMap = "desert_crates" };
+            settings.SaveDeployPoolAsync(state).GetAwaiter().GetResult();
+            var view = new DeployView();
+            view.Initialize(new Dictionary<string, Operator>(), [], maps, new TrackingViewModel(), settings, state, false);
+            var follow = (Button)view.FindName("FollowRecognitionButton");
+            var label = (TextBlock)view.FindName("MapName");
+            var source = (TextBlock)view.FindName("MapSourceText");
+            var snow = maps.Find("snow")!;
+            var desert = maps.Find("desert_crates")!;
+
+            view.SetRecognizedBoard(new(snow, BoardCamera.Expanded, 1, 1));
+            view.ShowLiveRoster(new("snow", 1, []));
+            view.ShowLiveRoster(new("desert_crates", 1, []), explicitRead: true);
+            Assert.Equal("desert_crates", state.ManualMap);
+            Assert.Equal(Visibility.Visible, follow.Visibility);
+            Assert.Equal(desert.Name, label.Text);
+            if (newRun)
+            {
+                view.StartNewRunAsync().GetAwaiter().GetResult();
+                view.SetRecognizedBoard(new(snow, BoardCamera.Expanded, 1, 1));
+            }
+            else
+            {
+                view.SetRecognizedBoard(new(desert, BoardCamera.Expanded, 1, 1));
+                view.ShowLiveRoster(new("snow", 1, []), explicitRead: true);
+            }
+
+            Assert.Null(state.ManualMap);
+            Assert.Equal(Visibility.Collapsed, follow.Visibility);
+            Assert.Equal(snow.Name, label.Text);
+            Assert.Equal("自动识别地图", source.Text);
+            Assert.True(SpinWait.SpinUntil(() =>
+                settings.LoadDeployPoolAsync().GetAwaiter().GetResult().ManualMap is null, TimeSpan.FromSeconds(2)));
+        }, nameof(ManualMapFollowsRecognitionOnlyAfterNewRunOrDifferentExplicitRead));
+
     [Trait("Category", "LocalScreenshot")]
     [Theory]
     [InlineData(false, 400)]

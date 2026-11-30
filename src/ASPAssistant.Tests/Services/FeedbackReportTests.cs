@@ -258,7 +258,7 @@ public sealed class FeedbackReportTests : IDisposable
     {
         var history = new RecognitionSampleHistory();
         var id = history.Begin("干员复核 · D8", 8);
-        history.Step(id, "点击前", [0x42, 0x4d, 1]);
+        history.Step(id, "点击前", [0x89, 0x50, 1]);
         history.Step(id, "目标 D8 · 点击 900,390");
         history.Step(id, "选中 D9", [0x89, 0x50, 2]);
         var selected = Assert.Single(history.Freeze());
@@ -287,6 +287,60 @@ public sealed class FeedbackReportTests : IDisposable
                 Assert.Equal(selected.Frames[i].Image, bytes.ToArray());
                 Assert.EndsWith(selected.Frames[i].Extension, pathInZip);
             }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SampleArchiveConvertsBmpAndKeepsPngAndJpegBytes(bool batch)
+    {
+        using var bitmap = new Bitmap(16, 10, PixelFormat.Format24bppRgb);
+        bitmap.SetPixel(7, 3, Color.OrangeRed);
+        var bmp = ImageBytes.Encode(bitmap);
+        var png = ImageBytes.ToPng(bmp);
+        using var jpeg = new MemoryStream();
+        bitmap.Save(jpeg, ImageFormat.Jpeg);
+        var jpg = jpeg.ToArray();
+        var now = DateTimeOffset.Now;
+        var sample = new RecognitionSample(4, "小怪名单", "完整", now,
+            [new(now, "BMP", bmp), new(now, "PNG", png), new(now, "JPEG", jpg)]);
+        var report = new FeedbackReport("本机版本", "", null) { Selected = sample };
+        IReadOnlyList<RecognitionSample>? records = null;
+        if (batch)
+        {
+            FieldFeedback.Save(_directory, Guid.NewGuid(), sample);
+            records = Assert.Single(FieldFeedback.LoadGames(_directory)).GameRecords;
+        }
+        var path = Path.Combine(_directory, "sample-formats.zip");
+        report.Export(path, "识别有误", "", "", true, records);
+
+        using var zip = ZipFile.OpenRead(path);
+        var entry = Assert.Single(zip.Entries, e => e.Name == "recognition.json");
+        var folder = entry.FullName[..^entry.Name.Length];
+        using var manifest = JsonDocument.Parse(entry.Open());
+        var files = manifest.RootElement.GetProperty("frames").EnumerateArray()
+            .Select(f => f.GetProperty("file").GetString()!).ToArray();
+        Assert.EndsWith("01.png", files[0]);
+        Assert.EndsWith("02.png", files[1]);
+        Assert.EndsWith("03.jpg", files[2]);
+        Assert.DoesNotContain(zip.Entries, e => e.Name.EndsWith(".bmp"));
+        using var converted = Read(files[0]);
+        using var image = new Bitmap(converted);
+        Assert.Equal(ImageFormat.Png, image.RawFormat);
+        Assert.Equal(bitmap.GetPixel(7, 3), image.GetPixel(7, 3));
+        using var copyPng = Read(files[1]);
+        using var copyJpg = Read(files[2]);
+        Assert.Equal(png, copyPng.ToArray());
+        Assert.Equal(jpg, copyJpg.ToArray());
+
+        MemoryStream Read(string file)
+        {
+            using var source = zip.GetEntry(folder + file)!.Open();
+            var bytes = new MemoryStream();
+            source.CopyTo(bytes);
+            bytes.Position = 0;
+            return bytes;
         }
     }
 

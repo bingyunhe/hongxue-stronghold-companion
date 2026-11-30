@@ -108,19 +108,17 @@ public partial class DeployView : UserControl
         _replanTimer.Stop();
         _planCts?.Cancel();
         _pins.Clear();
-        _working.Clear();
-        _selected = null;
-        _dirty = false;
-        _plan = _recommended = null;
         _recognized = null;
         _state.MapLineupId = null;
+        _state.ManualMap = null;
+        _pickingMap = false;
         _lastSeen = null;
         _roster = new(null, null, []);
         _recommendationRoster = null;
         _frozenCandidates = null;
         _tracking!.StartNewRun();
         SetStatus(null);
-        RefreshAll();
+        OnMapChanged();
         PublishPlan();
         await _settings!.SaveDeployPoolAsync(_state);
     }
@@ -378,6 +376,7 @@ public partial class DeployView : UserControl
     private void RefreshAll()
     {
         if (!_ready) return;
+        FollowRecognitionButton.Visibility = _state.ManualMap is not null ? Visibility.Visible : Visibility.Collapsed;
         var page = _page == Page.Pool ? Page.Pool : DisplayMap is null || _pickingMap ? Page.NoMap : Page.Main;
         if (page != _shownPage)
         {
@@ -411,7 +410,7 @@ public partial class DeployView : UserControl
         var map = DisplayMap;
         MapName.Text = map?.Name ?? "未识别地图";
         bool manual = _state.ManualMap is not null;
-        bool stale = !manual && _recognized is null && _lastSeen is not null;
+        bool stale = !manual && _recognized is null && DisplayRoster.Map is null && _lastSeen is not null;
         MapSourceText.Text = manual ? "手动" : stale ? "上次识别" : "自动识别地图";
         MapSourceDot.Fill = (Brush)FindResource(manual ? "TextSecondaryBrush" : stale ? "WarningBrush" : "SuccessBrush");
         MapThumb.Source = map is null ? null : Thumbnail(map.Id);
@@ -1330,7 +1329,6 @@ public partial class DeployView : UserControl
         NoMapHint.Text = hasMap ? "选一张地图手动规划；识别到的地图会被手动选择覆盖，直到改回自动识别。"
             : "进入休整期、能看到完整棋盘时会自动识别。也可以先手动选：";
         NoMapBack.Visibility = hasMap ? Visibility.Visible : Visibility.Collapsed;
-        FollowRecognitionButton.Visibility = _state.ManualMap is not null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ── Pool page ──────────────────────────────────────────────────────────

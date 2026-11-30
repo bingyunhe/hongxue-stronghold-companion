@@ -78,21 +78,6 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
             control.Box.W / (2.0 * width), control.Box.H / (2.0 * height));
         IsShopOpen = true;
 
-        // Anchor the name line to actual text, or to the adjacent shop control
-        // when freezing has hidden every catalogue name from the first pass.
-        var items = MatchNames(texts.Where(t => Math.Abs(t.Box.Y + t.Box.H / 2.0
-            - control.Box.Y - control.Box.H / 2.0) < control.Box.H * 1.5).ToList(),
-            width, height, canvasTop, _names).ToList();
-        var centers = items.Select(i => (i.OcrRegion.Y * height - canvasTop
-            + i.OcrRegion.Height * height / 2) * 2).Order().ToArray();
-        var heights = items.Select(i => i.OcrRegion.Height * height * 2).Order().ToArray();
-        double nameCenter = centers.Length == 0 ? control.Box.Y + control.Box.H * 1.1 : centers[centers.Length / 2];
-        double textHeight = heights.Length == 0 ? control.Box.H * .8 : heights[heights.Length / 2];
-        bool IsOnNameRow(ShopItem item) => Math.Abs((item.OcrRegion.Y * height - canvasTop
-            + item.OcrRegion.Height * height / 2) * 2 - nameCenter) <= textHeight * .65;
-        items.RemoveAll(item => !IsOnNameRow(item));
-        int nameTop = Math.Max(0, (int)(nameCenter - textHeight * .65));
-        int nameHeight = Math.Min(strip.Height - nameTop, (int)Math.Ceiling(textHeight * 1.3));
         // Repeated vertical card edges provide the pitch at the current UI size.
         // Portrait details vary by row; a card border persists across most rows.
         var edges = new List<double>();
@@ -137,6 +122,35 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
             pitch *= width / (double)source.Width;
         }
         _cardSlots = cardLefts.Select(left => (left / (double)width, pitch / width)).ToArray();
+
+        // Refresh and collapse share the space to the right of the cards. OCR can merge
+        // a card name and the button label, so locate the label within its text box.
+        string controlText = control.Text.Replace(" ", "");
+        double limit = (control.Box.X + control.Box.W * controlText.IndexOf("收起", StringComparison.Ordinal)
+            / (double)controlText.Length - height * .25) / 2;
+        bool IsMerchandise(ShopItem item)
+        {
+            double center = (item.OcrRegion.X + item.OcrRegion.Width / 2) * width;
+            return center < limit && (cardLefts.Count == 0 ||
+                center >= cardLefts[0] - pitch * .1 && center < cardLefts[^1] + pitch * 1.1);
+        }
+
+        // Anchor the name line to eligible text, or to the adjacent control
+        // when freezing has hidden every catalogue name from the first pass.
+        var items = MatchNames(texts.Where(t => Math.Abs(t.Box.Y + t.Box.H / 2.0
+            - control.Box.Y - control.Box.H / 2.0) < control.Box.H * 1.5).ToList(),
+            width, height, canvasTop, _names).Where(IsMerchandise).ToList();
+        var centers = items.Select(i => (i.OcrRegion.Y * height - canvasTop
+            + i.OcrRegion.Height * height / 2) * 2).Order().ToArray();
+        var heights = items.Select(i => i.OcrRegion.Height * height * 2).Order().ToArray();
+        double nameCenter = centers.Length == 0 ? control.Box.Y + control.Box.H * 1.1 : centers[centers.Length / 2];
+        double textHeight = heights.Length == 0 ? control.Box.H * .8 : heights[heights.Length / 2];
+        bool IsOnNameRow(ShopItem item) => Math.Abs((item.OcrRegion.Y * height - canvasTop
+            + item.OcrRegion.Height * height / 2) * 2 - nameCenter) <= textHeight * .65;
+        items.RemoveAll(item => !IsOnNameRow(item));
+        int nameTop = Math.Max(0, (int)(nameCenter - textHeight * .65));
+        int nameHeight = Math.Min(strip.Height - nameTop, (int)Math.Ceiling(textHeight * 1.3));
+
         bool complete = cardLefts.Count > 0;
         int covered = 0;
         foreach (var left in cardLefts)
@@ -192,7 +206,7 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         var mapped = recovered.Select(t => t.Box.Y + t.Box.H / 2.0 < nameTop
             ? t with { Box = (t.Box.X, t.Box.Y + nameTop
                 - (t.Box.Y + t.Box.H / 2.0 < 170 ? 60 : 200), t.Box.W, t.Box.H) } : t).ToList();
-        foreach (var item in MatchNames(mapped, width, height, canvasTop, _names).Where(IsOnNameRow))
+        foreach (var item in MatchNames(mapped, width, height, canvasTop, _names).Where(i => IsOnNameRow(i) && IsMerchandise(i)))
         {
             // The two OCR passes can leave a few pixels between boxes for the same label.
             if (items.Any(i => i.Name == item.Name
@@ -219,7 +233,8 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
                     DiagnosticText += $"\n单行区域 {lineLeft},{nameTop},{lineWidth},{nameHeight}：" + string.Join("; ", lines.Select(t => t.Text));
                     var matches = MatchNames(lines.Select(t => new OcrTextResult(
                         t.Text.Replace("斯卡菜", "斯卡蒂").Replace("复泰", "复奏"),
-                        (lineLeft, nameTop, lineWidth, nameHeight))).ToList(), width, height, canvasTop, _names).Where(IsOnNameRow).ToList();
+                        (lineLeft, nameTop, lineWidth, nameHeight))).ToList(), width, height, canvasTop, _names)
+                        .Where(i => IsOnNameRow(i) && IsMerchandise(i)).ToList();
                     if (matches.Count == 0) continue;
                     items.AddRange(matches);
                     break;

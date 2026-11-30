@@ -276,8 +276,9 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
 
         double scale = Math.Min(frame.Width / 1920d, frame.Height / 1080d);
         var area = layout.Names;
-        // Align with the text column even when the panel uses a larger in-game UI size.
-        int textLeft = sections.Length > 0 ? sections[0].Box.X + (int)(74 * scale) : area.X;
+        // A heading box can include the count or portrait to its left. It may move
+        // the name column right for a larger UI, but must not pull it into portraits.
+        int textLeft = sections.Length > 0 ? Math.Max(area.X, sections[0].Box.X + (int)(74 * scale)) : area.X;
         area.Width = area.Right - textLeft;
         area.X = textLeft;
         if (layout.Scrolled)
@@ -339,7 +340,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         var enemies = new List<string>();
         var leaders = new List<string>();
         var bounties = new List<string>();
-        bool unread = false, validAfterUnread = false;
+        bool unread = false, validAfterUnread = false, readEnemySection = false;
         int retries = 0, section = -1;
         foreach (var (top, bottom) in bands)
         {
@@ -361,12 +362,15 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             }
             var kind = section >= 0 ? sections[section].Name
                 : clippedBounty && (inherited is null || bountyNames!.Contains(name)) ? "悬赏" : inherited;
+            bool RegularEnemy(string value) => candidates!.Contains(value) ||
+                // This named summon appears as its own panel entry in 管's battle, outside the spawn table.
+                value == "“余音”" && candidates.Contains("假想敌：管");
+            bool CarryoverBounty(string value) => kind == "敌人" && candidates is { Count: > 0 } &&
+                !RegularEnemy(value) && bountyNames?.Contains(value) == true;
             bool Known(string value) => kind switch
             {
                 "悬赏" when bountyNames is not null => bountyNames.Contains(value),
-                // This named summon appears as its own panel entry in 管's battle, outside the spawn table.
-                "敌人" when candidates is { Count: > 0 } => candidates.Contains(value) ||
-                    value == "“余音”" && candidates.Contains("假想敌：管"),
+                "敌人" when candidates is { Count: > 0 } => RegularEnemy(value) || CarryoverBounty(value),
                 _ => true
             };
             string PanelName(string value)
@@ -383,13 +387,14 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             }
             if (name.Length == 0 || !Known(name)) { unread = true; continue; }
             validAfterUnread |= unread;
-            (kind == "悬赏" ? bounties : kind == "领袖" ? leaders : enemies).Add(name);
+            readEnemySection |= kind == "敌人";
+            (kind == "悬赏" || CarryoverBounty(name) ? bounties : kind == "领袖" ? leaders : enemies).Add(name);
         }
         return new(enemies.Distinct(StringComparer.Ordinal).ToArray(), bounties.Distinct(StringComparer.Ordinal).ToArray(),
             singlePage || (!layout.Scrolled || clippedBounty && bounties.Count > 0 &&
                 layout.ThumbTop - title.Top < 64 * scale && layout.ThumbBottom - layout.ThumbTop > .8 * title.Height) && !layout.BottomUnknown,
             singlePage || !layout.MoreBelow && !layout.BottomUnknown,
-            unread || sections.Any(s => s.Name == "敌人") && enemies.Count == 0,
+            unread || sections.Any(s => s.Name == "敌人") && !readEnemySection,
             sections.Length > 0 ? sections[^1].Name : inherited, retries)
         { BountyLanes = LocateBountyLanes(frame, bounties), Leaders = leaders.Distinct().ToArray(), UnreadTailAnchor = unread && !validAfterUnread && enemies.Count > 0
                 ? enemies[^1] : null };
