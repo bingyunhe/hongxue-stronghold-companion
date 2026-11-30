@@ -328,7 +328,6 @@ public partial class App : Application
             StartupInformationEnabled = await _settingsManager.LoadStartupInformationAsync(),
             AutomaticRoundEnemies = await _settingsManager.LoadAutomaticRoundEnemiesAsync(),
             AutomaticPurchaseTracking = await _settingsManager.LoadAutomaticPurchaseTrackingAsync(),
-            PurchaseSpeed = await _settingsManager.LoadPurchaseRecognitionSpeedAsync(),
             BoardRecognizer = boardData is null ? null : new BoardRecognizer(boardData),
             PurchaseTargets = () => purchaseNames,
             LiveReader = boardData == null ? null : new LiveFieldReader(dataDir, boardData),
@@ -361,8 +360,6 @@ public partial class App : Application
         sidePanel.StartupInformationChanged += enabled => { if (!enabled) _ocrScanner.CancelStartupInformation(); };
         sidePanel.InitAutomaticRoundEnemies(_ocrScanner.AutomaticRoundEnemies);
         sidePanel.AutomaticRoundEnemiesChanged += enabled => _ocrScanner.AutomaticRoundEnemies = enabled;
-        sidePanel.InitPurchaseRecognitionSpeed(_ocrScanner.PurchaseSpeed);
-        sidePanel.PurchaseRecognitionSpeedChanged += speed => _ocrScanner.PurchaseSpeed = speed;
         _ocrScanner.GameThemeDetected += theme => Dispatcher.Invoke(() => sidePanel.ApplyDetectedGameTheme(theme));
         var overlay = _overlay = new OverlayWindow()
         {
@@ -379,24 +376,25 @@ public partial class App : Application
         {
             var connection = captureService.Connection;
             var revision = connection.CaptureRevision;
-            var image = await CaptureInformationScreenAsync(false);
+            var (image, _) = await CaptureInformationScreenAsync(false);
             if (image == null) return null;
             var result = await Task.Run(async () => BmpPixels.TryRead(ImageBytes.ToBmp(image)) is { } pixels
                 ? await customReader.ReadAsync(image, pixels, false) : null);
             return ReferenceEquals(connection,captureService.Connection) && revision == connection.CaptureRevision ? result : null;
         };
-        async Task<byte[]?> CaptureInformationScreenAsync(bool scrollDown)
+        async Task<(byte[]? Frame, bool Settled)> CaptureInformationScreenAsync(bool scrollDown)
         {
             var connection = captureService.Connection;
+            var revision = connection.CaptureRevision;
+            bool Current() => ReferenceEquals(connection, captureService.Connection) && revision == connection.CaptureRevision;
+            Task<byte[]?> Capture() => Task.Run(captureService.CaptureScreen);
             if (connection.IsAdb)
             {
-                if (scrollDown)
-                {
-                    if (!await Task.Run(connection.ScrollInformationPanelDown)) return null;
-                    await Task.Delay(250);
-                }
-                if (!ReferenceEquals(connection, captureService.Connection)) return null;
-                return await Task.Run(captureService.CaptureScreen);
+                if (!scrollDown) return Current() ? (await Capture(), true) : (null, false);
+                var before = await Capture();
+                if (before is null || !Current() || !await Task.Run(connection.ScrollInformationPanelDown))
+                    return (null, false);
+                return await BanScreenAnalyzer.WaitForScrolledFrameAsync(before, Capture, Current);
             }
             var visibility = await Dispatcher.InvokeAsync(() =>
             {
@@ -412,19 +410,18 @@ public partial class App : Application
                 Core.Interop.User32.SetForegroundWindow(game);
                 return before;
             });
-            if (!visibility.Allowed) return null;
+            if (!visibility.Allowed) return (null, false);
             try
             {
                 // CopyFromScreen sees desktop pixels, including our attached panel.
                 // Give the compositor time to display the game after hiding it.
                 await Task.Delay(150);
-                if (scrollDown)
-                {
-                    if (!ReferenceEquals(connection, captureService.Connection)) return null;
-                    if (!await Task.Run(() => informationScroll.TryScrollAtWindowCenter(visibility.Game, -120))) return null;
-                }
-                if (!ReferenceEquals(connection, captureService.Connection)) return null;
-                return await Task.Run(captureService.CaptureScreen);
+                if (!Current()) return (null, false);
+                var before = await Capture();
+                if (!scrollDown) return (before, true);
+                if (before is null || !Current() || !await Task.Run(() => informationScroll.TryScrollAtWindowCenter(visibility.Game, -120)))
+                    return (null, false);
+                return await BanScreenAnalyzer.WaitForScrolledFrameAsync(before, Capture, Current);
             }
             finally
             {
@@ -443,7 +440,7 @@ public partial class App : Application
         }
 
         _banScreenAnalyzer = new BanScreenAnalyzer(
-            () => CaptureInformationScreenAsync(false), ocrEngine, garrisonMode.OcrStrategy,
+            async () => (await CaptureInformationScreenAsync(false)).Frame, ocrEngine, garrisonMode.OcrStrategy,
             enemyRecognizer, operators,
             coreCovenantNames, additionalCovenantNames);
         _banScreenAnalyzer.ScrollInformationPanelAsync = () => CaptureInformationScreenAsync(true);

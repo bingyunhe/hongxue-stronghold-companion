@@ -99,7 +99,7 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
             prepares.Should().Be(0);
             scrolls++;
             shot = after;
-            return Task.FromResult<byte[]?>(after);
+            return Task.FromResult(((byte[]?)after, true));
         };
         analyzer.AnalysisCompleted += results.Add;
         analyzer.AnalysisFailed += failures.Add;
@@ -158,7 +158,7 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
         var analyzer = await CreateAnalyzerAsync(bytes, ocr.Object);
         var scrolls = 0;
         var publications = 0;
-        analyzer.ScrollInformationPanelAsync = () => { scrolls++; return Task.FromResult<byte[]?>(bytes); };
+        analyzer.ScrollInformationPanelAsync = () => { scrolls++; return Task.FromResult(((byte[]?)bytes, true)); };
         analyzer.AnalysisCompleted += _ => publications++;
         await analyzer.RunAnalysisAsync();
         scrolls.Should().Be(0);
@@ -211,7 +211,7 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
         {
             results.Should().BeEmpty();
             prepares.Should().Be(0);
-            return Task.FromResult<byte[]?>(++scrolls == 1 ? middle : full);
+            return Task.FromResult(((byte[]?)(++scrolls == 1 ? middle : full), true));
         };
         analyzer.AnalysisCompleted += results.Add;
         analyzer.AnalysisFailed += failures.Add;
@@ -249,7 +249,7 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
             scrolls++;
             publications.Should().Be(0);
             prepares.Should().Be(0);
-            return Task.FromResult<byte[]?>(after);
+            return Task.FromResult(((byte[]?)after, true));
         };
         analyzer.AnalysisCompleted += _ => publications++;
         analyzer.PrepareNewRunAsync = _ => { prepares++; return Task.CompletedTask; };
@@ -284,7 +284,7 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
             prepares.Should().Be(0, "a partial Ban set must not clear progress");
             scrolls++;
             shot = after;
-            return Task.FromResult<byte[]?>(shot);
+            return Task.FromResult(((byte[]?)shot, true));
         };
         analyzer.PrepareNewRunAsync = _ => { prepares++; return Task.CompletedTask; };
         analyzer.ScrollRequired += _ => prompts++;
@@ -314,7 +314,7 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
         var publications = 0;
         var prepares = 0;
         var busy = false;
-        analyzer.ScrollInformationPanelAsync = () => { scrolls++; return Task.FromResult(captureFails ? null : (byte[]?)bytes); };
+        analyzer.ScrollInformationPanelAsync = () => { scrolls++; return Task.FromResult((captureFails ? null : (byte[]?)bytes, !captureFails)); };
         analyzer.AnalysisBusyChanged += value => busy = value;
         analyzer.PrepareNewRunAsync = _ => { prepares++; return Task.CompletedTask; };
         analyzer.AnalysisCompleted += _ => publications++;

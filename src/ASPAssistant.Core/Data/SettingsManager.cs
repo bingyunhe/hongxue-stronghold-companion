@@ -334,28 +334,6 @@ public class SettingsManager
         await SavePreferenceAsync("automatic-purchases.json", JsonSerializer.Serialize(enabled));
     }
 
-    public async Task<PurchaseRecognitionSpeed> LoadPurchaseRecognitionSpeedAsync()
-    {
-        try
-        {
-            var value = JsonSerializer.Deserialize<string>(await File.ReadAllTextAsync(Path.Combine(_settingsDir, "purchase-recognition-speed.json")));
-            if (Enum.TryParse<PurchaseRecognitionSpeed>(value, out var speed) && Enum.IsDefined(speed)) return speed;
-            AppLogger.Warn("Settings", "购买识别速度无效，恢复标准档");
-        }
-        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return PurchaseRecognitionSpeed.Standard;
-        }
-        catch (JsonException ex)
-        {
-            AppLogger.Warn("Settings", $"购买识别速度读取失败，恢复标准档：{ex.Message}");
-        }
-        return PurchaseRecognitionSpeed.Standard;
-    }
-
-    public Task SavePurchaseRecognitionSpeedAsync(PurchaseRecognitionSpeed speed) =>
-        SavePreferenceAsync("purchase-recognition-speed.json", JsonSerializer.Serialize(speed.ToString()));
-
     public async Task<bool> LoadAutomaticRoundEnemiesAsync()
     {
         try

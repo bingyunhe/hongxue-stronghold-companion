@@ -43,7 +43,7 @@ public sealed class BanScreenAnalyzer
     public event Action<string>? AnalysisFailed;
     /// <summary>Awaits progress preparation for a validated opening or a changed complete Ban set.</summary>
     public Func<bool, Task>? PrepareNewRunAsync { get; set; }
-    public Func<Task<byte[]?>>? ScrollInformationPanelAsync { get; set; }
+    public Func<Task<(byte[]? Frame, bool Settled)>>? ScrollInformationPanelAsync { get; set; }
     public Func<long> CaptureRevisionProvider { get; set; } = () => 0;
     public event Action<string>? ScrollRequired;
     private bool _scrollReminderShown;
@@ -162,6 +162,7 @@ public sealed class BanScreenAnalyzer
 
             BanCovenantReadResult read;
             BanCovenantReadResult? completeCore = null;
+            bool settled = true;
             for (var scrolls = 0; ; scrolls++)
             {
                 read = await BanCovenantReader.ReadAsync(_ocr, _ocrStrategy, shot, imgWidth, imgHeight,
@@ -194,14 +195,15 @@ public sealed class BanScreenAnalyzer
                 diagnosticResult = new { Status = "本局信息读取中；包含滚动合并的盟约结果，截图对应最后一帧", Read = read, Scrolls = scrolls };
                 if (!read.NeedsScroll) break;
                 scrollMessage = "附加盟约未完整显示。请向下滚动左侧盟约面板，确保最后一行图标和名称完整可见后，再点击“重新录入”。";
-                if (scrolls == 3 || ScrollInformationPanelAsync is not { } scroll
+                if (!settled || scrolls == 3 || ScrollInformationPanelAsync is not { } scroll
                     || !await _informationDetector.IsOpeningScreenAsync(shot, imgWidth, imgHeight))
                 {
                     AppLogger.Warn("BanAnalyzer", scrollMessage);
                     AnalysisFailed?.Invoke(scrollMessage);
                     return false;
                 }
-                var next = await scroll();
+                var (next, nextSettled) = await scroll();
+                settled = nextSettled;
                 if (captureRevision != CaptureRevisionProvider()) return false;
                 if (next is null)
                 {
@@ -321,6 +323,29 @@ public sealed class BanScreenAnalyzer
                 ScrollRequired?.Invoke(scrollMessage);
             }
         }
+    }
+
+    public static async Task<(byte[]? Frame, bool Settled)> WaitForScrolledFrameAsync(
+        byte[] before, Func<Task<byte[]?>> capture, Func<bool> current)
+    {
+        var stability = new InformationScrollStability(before);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        byte[]? latest = null;
+        while (clock.ElapsedMilliseconds < 850)
+        {
+            await Task.Delay(70);
+            if (!current()) return (null, false);
+            if (clock.ElapsedMilliseconds >= 850) break;
+            var frame = await capture();
+            if (!current()) return (null, false);
+            if (frame is null) continue;
+            latest = frame;
+            if (clock.ElapsedMilliseconds >= 850) break;
+            var result = stability.Observe(frame, clock.ElapsedMilliseconds);
+            if (result.HasValue) return (latest, result.Value);
+        }
+        // The final image still gets the normal completeness check. It cannot authorize another scroll.
+        return (latest, false);
     }
 
     private async Task ShowTimedGameOverlayMessageAsync(string message, int durationMs)

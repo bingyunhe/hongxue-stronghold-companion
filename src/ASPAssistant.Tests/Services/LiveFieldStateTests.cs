@@ -326,8 +326,8 @@ public class LiveFieldStateTests
         long originalId = Assert.Single(state.Roster.Units).Id;
         state.Observe("city",4,[original],1000);
         var filler = Card("装备",.25);
-        state.Shop(frame,[filler,Card("烈夏",.53)],Hud(2) with { Round = 4 },true,1100);
-        state.Shop(frame,[filler],Hud(0) with { Round = 4 },true,1200);
+        state.Shop(frame,[filler,Card("烈夏",.53)],Hud(2) with { Round = 4 },true,1050);
+        ConfirmShop(state,frame,[filler],Hud(0) with { Round = 4 },1200);
         long? purchasedId = null;
         if (observeBench)
         {
@@ -367,7 +367,7 @@ public class LiveFieldStateTests
         var s=State();
         s.Observe("map",1,[],0);
         s.Shop(pixels,[Card("杰克",.25),Card("陨星",.4),Card("烈夏",.53)],Hud(4),true,100);
-        s.Shop(pixels,[Card("杰克",.25)],Hud(0),true,1000);
+        ConfirmShop(s,pixels,[Card("杰克",.25)],Hud(0),1000);
         s.Observe("map",1,[Mark(8,-1,1,180),Mark(9,-1,1,20)],1000);
         Assert.Equal(new[]{"陨星","烈夏"},s.Roster.Bought);
         Assert.All(s.Roster.Units,u=>Assert.Null(u.Name));
@@ -376,7 +376,7 @@ public class LiveFieldStateTests
         Assert.Equal("烈夏",s.Roster.Units[0].Name); Assert.Equal("陨星",s.Roster.Units[1].Name);
         s.Clear();
         s.Shop(pixels,[Card("杰克",.25),Card("砾",.4),Card("砾",.53)],Hud(6),true,10);
-        s.Shop(pixels,[Card("杰克",.25)],Hud(0),true,600);
+        ConfirmShop(s,pixels,[Card("杰克",.25)],Hud(0),600);
         s.Observe("map",1,[],610);
         Assert.Equal(new[]{"砾","砾"},s.Roster.Bought);
     }
@@ -412,13 +412,47 @@ public class LiveFieldStateTests
         Assert.Empty(s.Roster.Bought);
     }
 
+    [Fact]
+    public void ShelfDebitNeedsDistinctEmptyObservationsBeforePublishingABuy()
+    {
+        using var black = new Bitmap(320,180);
+        var pixels = BmpPixels.TryRead(ImageBytes.Encode(black))!;
+        var state = State();
+        var keep = Card("装备",.25);
+        state.Observe("map",1,[],0);
+        state.Shop(pixels,[keep,Card("烈夏",.53)],Hud(2),true,100);
+        state.Shop(pixels,[keep],Hud(0),true,200);
+        state.Observe("map",1,[],210);
+        Assert.Empty(state.Roster.Bought);
+        state.Shop(DistinctShopFrame(pixels),[keep],Hud(0),true,319);
+        state.Shop(pixels,[keep],Hud(0),true,340);
+        state.Observe("map",1,[],350);
+        Assert.Empty(state.Roster.Bought);
+        state.Shop(DistinctShopFrame(pixels),[keep],Hud(0),true,400);
+        state.Observe("map",1,[],410);
+        Assert.Equal("烈夏", Assert.Single(state.Roster.Bought));
+    }
+
+    private static BmpPixels DistinctShopFrame(BmpPixels frame)
+    {
+        var bytes = frame.EncodedFrame.ToArray();
+        bytes[BitConverter.ToInt32(bytes, 10)] ^= 1;
+        return BmpPixels.TryRead(bytes)!;
+    }
+
+    private static void ConfirmShop(LiveFieldState state, BmpPixels frame, ShopItem[] remaining, ShopEconomy wallet, long at)
+    {
+        state.Shop(frame,remaining,wallet,true,at-120);
+        state.Shop(DistinctShopFrame(frame),remaining,wallet,true,at);
+    }
+
     private static LiveFieldState BuyPair(BmpPixels frame, string second = "烈夏", params FieldMark[] original)
     {
         var state = State();
         state.Observe("map", 1, original.ToList(), 0);
         var survivor = Card("装备", .25);
-        state.Shop(frame, [survivor, Card("陨星", .40), Card(second, .53)], Hud(4), true, 100);
-        state.Shop(frame, [survivor], Hud(0), true, 200);
+        state.Shop(frame, [survivor, Card("陨星", .40), Card(second, .53)], Hud(4), true, 60);
+        ConfirmShop(state,frame,[survivor],Hud(0),200);
         return state;
     }
 
@@ -517,10 +551,10 @@ public class LiveFieldStateTests
         var second = Card("陨星",.40);
         state.Observe("map",1,[],1);
         state.Shop(frame,[survivor,second,Card("烈夏",.53)],Hud(4),true,10);
-        state.Shop(frame,[survivor,second],Hud(2),true,20);
-        state.Observe("map",1,[Mark(9,-1,1,30)],21);
-        state.Shop(frame,[survivor],Hud(0),true,30);
-        state.Observe("map",1,[Mark(8,-1,1,200),Mark(0,3,1,33)],32);
+        ConfirmShop(state,frame,[survivor,second],Hud(2),160);
+        state.Observe("map",1,[Mark(9,-1,1,30)],161);
+        ConfirmShop(state,frame,[survivor],Hud(0),320);
+        state.Observe("map",1,[Mark(8,-1,1,200),Mark(0,3,1,33)],322);
         Assert.Equal("烈夏",state.Roster.Units.Single(u=>!u.Mark.Slot.Bench).Name);
         Assert.Equal("陨星",state.Roster.Units.Single(u=>u.Mark.Slot.Bench).Name);
     }
@@ -556,9 +590,9 @@ public class LiveFieldStateTests
         state.Observe("map",1,[old,left,right],301);
         Assert.All(state.Roster.Units.Where(u=>u.Mark.Slot.Row==3),u=>Assert.Null(u.Name));
         Assert.Equal("地灵",state.Roster.Units.Single(u=>u.Mark.Slot==old.Slot).Name);
-        state.Shop(frame,[filler],Hud(0),true,310);
-        state.Observe("map",1,[old,left,right],311);
-        state.Observe("map",1,[old,left,right],410);
+        ConfirmShop(state,frame,[filler],Hud(0),430);
+        state.Observe("map",1,[old,left,right],431);
+        state.Observe("map",1,[old,left,right],450);
         Assert.All(state.Roster.Units.Where(u=>u.Mark.Slot.Row==3),u=>Assert.Null(u.Name));
         var different = left with { Appearance=Enumerable.Repeat((byte)68,90).ToArray(),
             Scores=new Dictionary<string,double>{["陨星"]=46,["烈夏"]=62} };
@@ -617,9 +651,9 @@ public class LiveFieldStateTests
         state.Observe("map",1,[frost,shark],0);
         state.Confirm(state.Roster.Units[1].Id,shark.Slot,"幽灵鲨",false);
         var item = Card("装备",.25);
-        state.Shop(frame,[item,Card("摆渡人",.4),Card("褐果",.53)],Hud(4),true,50);
-        state.Shop(frame,[item],Hud(0),true,100);
-        state.Observe("map",1,[frost,chestnut,ferry,shark],150);
+        state.Shop(frame,[item,Card("摆渡人",.4),Card("褐果",.53)],Hud(4),true,20);
+        ConfirmShop(state,frame,[item],Hud(0),160);
+        state.Observe("map",1,[frost,chestnut,ferry,shark],170);
         var ids = state.Roster.Units.ToDictionary(u=>u.Mark.Slot,u=>u.Id);
         state.Observe("map",1,[frost,shark],230);
         Assert.Equal(2,state.Roster.Units.Count);

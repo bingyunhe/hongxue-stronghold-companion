@@ -80,6 +80,7 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
     private ShopEconomy? _wallet;
     private HashSet<string>? _awaitingDebit;
     private readonly List<FieldPurchase> _pending = [];
+    private (List<ShopItem> Cards, int Money, PurchaseFrameEvidence Frame)? _pendingShelfPurchase;
     private long _purchaseAt, _earlyDebitAt;
     private long? _hiddenAt;
     private int? _boughtRound;
@@ -116,7 +117,8 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
         }).Take(3).Select(c=>c.Name).ToArray();
     }
     public void HideShop(long now) => _hiddenAt ??= now;
-    private void CloseShop() { _shop.Clear(); _wallet = null; _awaitingDebit = null; _earlyDebitAt = 0; _hiddenAt = null; }
+    internal void CancelShelfConfirmation() => _pendingShelfPurchase = null;
+    private void CloseShop() { _shop.Clear(); _wallet = null; _awaitingDebit = null; _earlyDebitAt = 0; _hiddenAt = null; CancelShelfConfirmation(); }
     public void Shop(BmpPixels frame, IReadOnlyList<ShopItem> cards, ShopEconomy? current, bool open, long now)
     {
         if (!open) HideShop(now);
@@ -141,11 +143,24 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
             var lost = _shop.Where(p => !cards.Any(c => Same(c,p)) && ShopPurchaseDetector.IsEmpty(frame,p)).ToList();
             if (lost.Count == 0 || _wallet.Money <= current.Money)
             {
+                CancelShelfConfirmation();
                 var pendingNames = _shop.Where(p => tiers.ContainsKey(p.Name) && !cards.Any(c => Same(c,p))).Select(p=>p.Name).ToHashSet();
                 if (_awaitingDebit == null || !_awaitingDebit.SetEquals(pendingNames)) _purchasesChanged = true;
                 _awaitingDebit = pendingNames;
                 return;
             }
+            if (cards.Count > 0)
+            {
+                if (_pendingShelfPurchase is not { } pending || pending.Money != current.Money || !pending.Cards.SequenceEqual(lost))
+                {
+                    _pendingShelfPurchase = (lost, current.Money.Value, new(now, frame.EncodedFrame));
+                    _awaitingDebit = lost.Where(card => tiers.ContainsKey(card.Name)).Select(card => card.Name).ToHashSet();
+                    _purchasesChanged = true;
+                    return;
+                }
+                if (!pending.Frame.IsFollowUp(now, frame.EncodedFrame)) return;
+            }
+            CancelShelfConfirmation();
             _awaitingDebit = null;
             if (now - _purchaseAt > 4000) _pending.Clear();
             if (cards.Count > 0 && _offerBaseline is { Map: not null } before && before.Round == current.Round)
@@ -177,6 +192,7 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
             _earlyDebitAt = 0;
             return;
         }
+        CancelShelfConfirmation();
         if (_wallet?.Round == current.Round && _wallet.Mode == current.Mode && _wallet.Money > current.Money &&
             cards.Count == _shop.Count && cards.All(c=>_shop.Any(p=>Same(c,p))))
         {

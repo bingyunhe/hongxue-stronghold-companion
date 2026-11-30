@@ -129,14 +129,16 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
         => ui.RunAsync(() => StrategySupportSearchViewTests.Verify(theme, night), $"StrategySupportSearch-{theme}-{night}");
 
     [Theory]
-    [InlineData(GameShopTheme.Terminal, false)]
-    [InlineData(GameShopTheme.Terminal, true)]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    [InlineData(GameShopTheme.Ursus, false)]
-    [InlineData(GameShopTheme.Ursus, true)]
-    public Task AutomaticPurchases_ExperimentalSettingAcrossThemes(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => ExperimentalPurchaseViewTests.Verify(theme, night), $"AutomaticPurchases-{theme}-{night}");
+    [InlineData(GameShopTheme.Terminal, false, 1.0)]
+    [InlineData(GameShopTheme.Terminal, true, 1.0)]
+    [InlineData(GameShopTheme.Closure, false, 1.0)]
+    [InlineData(GameShopTheme.Closure, true, 1.0)]
+    [InlineData(GameShopTheme.Closure, false, 1.5)]
+    [InlineData(GameShopTheme.Closure, true, 1.5)]
+    [InlineData(GameShopTheme.Ursus, false, 1.0)]
+    [InlineData(GameShopTheme.Ursus, true, 1.0)]
+    public Task AutomaticPurchases_ExperimentalSettingAcrossThemes(GameShopTheme theme, bool night, double scale)
+        => ui.RunAsync(() => ExperimentalPurchaseViewTests.Verify(theme, night, scale), $"AutomaticPurchases-{theme}-{night}-{scale}");
 
     [Fact]
     public Task EmulatorFix_PickerScopeAndExcludedPools() => ui.RunAsync(EmulatorFixViewTests.VerifyPicker, nameof(EmulatorFix_PickerScopeAndExcludedPools));

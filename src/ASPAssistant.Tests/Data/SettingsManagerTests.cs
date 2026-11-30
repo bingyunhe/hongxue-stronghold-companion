@@ -28,27 +28,16 @@ public class SettingsManagerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(PurchaseRecognitionSpeed.Standard)]
-    [InlineData(PurchaseRecognitionSpeed.Fast)]
-    [InlineData(PurchaseRecognitionSpeed.Fastest)]
-    public async Task PurchaseSpeedRoundTripsWithoutChangingAutomaticPurchases(PurchaseRecognitionSpeed speed)
-    {
-        (await _manager.LoadPurchaseRecognitionSpeedAsync()).Should().Be(PurchaseRecognitionSpeed.Standard);
-        await _manager.SaveAutomaticPurchaseTrackingAsync(true);
-        await _manager.SavePurchaseRecognitionSpeedAsync(speed);
-        (await new SettingsManager(_tempDir).LoadPurchaseRecognitionSpeedAsync()).Should().Be(speed);
-        (await _manager.LoadAutomaticPurchaseTrackingAsync()).Should().BeTrue();
-    }
-
-    [Theory]
-    [InlineData("null")]
+    [InlineData("\"Fastest\"")]
     [InlineData("{")]
-    [InlineData("\"Unknown\"")]
-    [InlineData("123")]
-    public async Task InvalidPurchaseSpeedReturnsToStandard(string json)
+    public async Task LegacyPurchaseSpeedDoesNotAffectTheAutomaticSwitch(string json)
     {
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "purchase-recognition-speed.json"), json);
-        (await _manager.LoadPurchaseRecognitionSpeedAsync()).Should().Be(PurchaseRecognitionSpeed.Standard);
+        var path = Path.Combine(_tempDir, "purchase-recognition-speed.json");
+        await File.WriteAllTextAsync(path, json);
+        (await _manager.LoadAutomaticPurchaseTrackingAsync()).Should().BeFalse();
+        await _manager.SaveAutomaticPurchaseTrackingAsync(true);
+        (await new SettingsManager(_tempDir).LoadAutomaticPurchaseTrackingAsync()).Should().BeTrue();
+        (await File.ReadAllTextAsync(path)).Should().Be(json);
     }
 
     [Theory]

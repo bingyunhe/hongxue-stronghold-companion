@@ -141,23 +141,26 @@ public class AppLoggerTests : IDisposable
         var funds = new ShopEconomy(1, 2, 5, false, "规程等级7", true);
         var targets = new HashSet<string> { "坚守盾牌" };
         var detector = new ShopPurchaseDetector();
-        detector.Observe(occupied, cards, true, funds, targets);
-        detector.Observe(occupied, cards, true, funds, targets);
+        long tick = 0;
+        detector.Observe(occupied, cards, true, funds, targets, tick += 200);
+        detector.Observe(occupied, cards, true, funds, targets, tick += 200);
         var stable = File.ReadAllText(LogPath);
         stable.Split("Baseline established:").Should().HaveCount(2);
         stable.Split("Baseline stable:").Should().HaveCount(2);
-        for (var i = 0; i < 1000; i++) detector.Observe(occupied, cards, true, funds, targets);
+        for (var i = 0; i < 1000; i++) detector.Observe(occupied, cards, true, funds, targets, tick += 200);
         File.ReadAllText(LogPath).Should().Be(stable);
 
-        detector.Observe(empty, [], true, funds, targets).Should().BeEmpty();
+        detector.Observe(empty, [], true, funds, targets, tick += 200).Should().BeEmpty();
         var waiting = File.ReadAllText(LogPath);
         waiting.Should().Contain("reason=funds-not-decreased").And.Contain("money=2->2").And.Contain("坚守盾牌@0.330");
-        for (var i = 0; i < 100; i++) detector.Observe(empty, [], true, funds, targets).Should().BeEmpty();
+        for (var i = 0; i < 100; i++) detector.Observe(empty, [], true, funds, targets, tick += 200).Should().BeEmpty();
         File.ReadAllText(LogPath).Should().Be(waiting);
-        detector.Observe(occupied, [], true, funds with { Money = 1 }, targets).Should().BeEmpty();
+        detector.Observe(occupied, [], true, funds with { Money = 1 }, targets, tick += 200).Should().BeEmpty();
         File.ReadAllText(LogPath).Should().Contain("reason=slot-not-empty");
-        detector.Observe(empty, [], true, funds with { Money = 1 }, targets).Should().BeEmpty();
-        detector.Observe(empty, [], true, funds with { Money = 1 }, targets).Should().Equal("坚守盾牌");
+        detector.Observe(empty, [], true, funds with { Money = 1 }, targets, tick += 200).Should().BeEmpty();
+        image.SetPixel(0, 0, Color.Red);
+        var independent = ImageBytes.Encode(image);
+        detector.Observe(independent, [], true, funds with { Money = 1 }, targets, tick += 200).Should().Equal("坚守盾牌");
         File.ReadAllText(LogPath).Should().Contain("reason=awaiting-second-empty-frame").And.Contain("Confirmed [坚守盾牌], money=2->1");
         detector.Reset("source-changed");
         var reset = File.ReadAllText(LogPath);
@@ -180,13 +183,14 @@ public class AppLoggerTests : IDisposable
         ShopItem[] cards = [new() { Name = "坚守盾牌", OcrRegion = (.33, .94, .06, .025) }];
         var funds = new ShopEconomy(1, 2, 5, false, "规程等级7", true);
         var detector = new ShopPurchaseDetector();
-        detector.Observe(frame, cards, true, funds, new HashSet<string> { "坚守盾牌" });
+        long tick = 0;
+        detector.Observe(frame, cards, true, funds, new HashSet<string> { "坚守盾牌" }, tick += 200);
         var invalid = change switch { "missing" => null, "round" => funds with { Round = null },
             "preparation" => funds with { IsPreparation = false }, _ => funds };
-        detector.Observe(frame, cards, change != "closed", invalid, new HashSet<string>()).Should().BeEmpty();
+        detector.Observe(frame, cards, change != "closed", invalid, new HashSet<string>(), tick += 200).Should().BeEmpty();
         var cleared = File.ReadAllText(LogPath);
         cleared.Should().Contain($"Baseline cleared: reason={reason}");
-        detector.Observe(frame, cards, change != "closed", invalid, new HashSet<string>()).Should().BeEmpty();
+        detector.Observe(frame, cards, change != "closed", invalid, new HashSet<string>(), tick += 200).Should().BeEmpty();
         File.ReadAllText(LogPath).Should().Be(cleared);
     }
 

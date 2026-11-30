@@ -528,22 +528,9 @@
                                                       AutomationProperties.Name="自动标记购买（实验性）" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                                 <TextBlock Text="自动标记购买（实验性）" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="自动记录干员与装备的购买，未追踪也会识别" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock x:Name="AutomaticPurchaseTrackingHint" Text="自动记录干员与装备的购买。商店展开时，按连接方式与画面状态自动调整识别节奏。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
-                                        <!-- Deployment grid overlay: retired (the placement labels are enough); kept hidden for its handlers. -->
-                                        <StackPanel x:Name="PurchaseSpeedControls" Margin="0,10,0,0">
-                                            <TextBlock Text="购买识别速度" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6" />
-                                            <ListBox x:Name="PurchaseSpeedSelector" Style="{StaticResource SegmentedListBox}" SelectedIndex="0"
-                                                     IsEnabled="{Binding IsChecked, ElementName=AutomaticPurchaseTrackingToggle}"
-                                                     AutomationProperties.Name="购买识别速度">
-                                                <ListBoxItem Content="标准" />
-                                                <ListBoxItem Content="快速" />
-                                                <ListBoxItem Content="极速" />
-                                            </ListBox>
-                                            <TextBlock x:Name="PurchaseSpeedHint" Text="商店展开时生效；速度越快，处理器占用可能越高。" FontSize="11" TextWrapping="Wrap"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0" />
-                                        </StackPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
                                         <DockPanel>
                                             <CheckBox x:Name="AutomaticRoundEnemiesToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"

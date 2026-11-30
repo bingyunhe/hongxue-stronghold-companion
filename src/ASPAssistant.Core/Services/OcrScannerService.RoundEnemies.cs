@@ -392,27 +392,26 @@ public partial class OcrScannerService
                         beforeLayout.Names.Top + beforeLayout.Names.Height * 2 / 3);
                     if (!RoundEnemyScroll(connection, target, beforeFrame.Size, captureRevision, wheelPulses)) break;
                     scrolls++;
-                    RoundEnemyReader.Layout? movingLayout = null;
-                    ulong? moving = null;
+                    var settle = new RoundEnemyScrollStability(stamp, lastLayout.ThumbTop, lastLayout.ThumbBottom);
+                    var settleClock = Stopwatch.StartNew();
                     RoundEnemyReadResult? next = null;
-                    for (int sample = 0; sample < 4; sample++)
+                    while (settleClock.ElapsedMilliseconds < 850)
                     {
                         await Task.Delay(120);
+                        if (settleClock.ElapsedMilliseconds >= 850) break;
                         if (!CurrentPanelRead() || _captureScreen() is not { } fresh) break;
                         captures++;
+                        if (settleClock.ElapsedMilliseconds >= 850) break;
                         using var freshStream = new MemoryStream(fresh);
                         using var freshFrame = new Bitmap(freshStream);
                         var freshLayout = RoundEnemyReader.Inspect(freshFrame, false);
-                        if (freshLayout.Title.IsEmpty) break;
-                        var freshStamp = RoundEnemyReader.PageStamp(freshFrame, freshLayout);
-                        if (freshStamp == stamp || SameScrollPosition(freshLayout)) continue;
-                        if (moving != freshStamp && !(freshLayout.ThumbBottom > 0 && movingLayout is { } prior &&
-                            prior.ThumbTop == freshLayout.ThumbTop && prior.ThumbBottom == freshLayout.ThumbBottom))
+                        if (freshLayout.Title.IsEmpty)
                         {
-                            moving = freshStamp;
-                            movingLayout = freshLayout;
+                            if (!settle.TolerateMissingTitle()) break;
                             continue;
                         }
+                        var freshStamp = RoundEnemyReader.PageStamp(freshFrame, freshLayout);
+                        if (!settle.Observe(freshStamp, freshLayout.ThumbTop, freshLayout.ThumbBottom, settleClock.ElapsedMilliseconds)) continue;
                         var freshHud = await economyReader.ReadPreparationAsync(fresh, freshFrame.Width, freshFrame.Height);
                         if (!freshHud.IsPreparation || freshHud.Round != round || !CurrentPanelRead()) break;
                         next = await reader.ReadAsync(fresh, freshFrame, freshLayout, read, mode, round, manualRequest ? StillRequested : null);

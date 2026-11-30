@@ -52,6 +52,8 @@ public sealed class GameConnectionService : IDisposable
     public string Status => ConnectionStatus.Message;
     internal bool IsUsingMuMuEnhancedCapture => Volatile.Read(ref _enhancedConfig) is MuMuCaptureConfig
         && ConnectionStatus.State == GameConnectionState.Connected;
+    internal bool IsUsingEnhancedCapture => Volatile.Read(ref _enhancedConfig) is not null
+        && ConnectionStatus.State == GameConnectionState.Connected;
 
     public GameConnectionService(GameConnectionSettings? settings = null, IntPtr selectedWindow = default)
         : this(settings ?? new(), selectedWindow, AdbGameScreens.Find) { }

@@ -16,19 +16,19 @@ namespace ASPAssistant.Tests.Services;
 public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopReaderFixture>
 {
     [Fact]
-    public async Task PurchaseSpeedMeasuresNativeOcrSchedulingAndResourceCost()
+    public async Task AdaptivePurchaseSchedulingMeasuresNativeOcrResourceCost()
     {
         var bytes = File.ReadAllBytes(fixture.Sample("shop-tier2-color.png"));
         var results = new List<object>();
         var scanGate = typeof(OcrScannerService).GetField("_scanning", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        foreach (var speed in new[] { PurchaseRecognitionSpeed.Standard, PurchaseRecognitionSpeed.Fast, PurchaseRecognitionSpeed.Fastest })
+        foreach (var automatic in new[] { false, true })
         {
             var captures = 0;
             var engine = new CountingOcr(fixture.Engine);
             var reader = new ShopReader(engine, fixture.Names) { Theme = GameShopTheme.Closure };
             using var scanner = new OcrScannerService(() => { Interlocked.Increment(ref captures); return bytes; },
                 new GarrisonOcrStrategy(), reader, engine, new(), fixture.Names, intervalMs: 500)
-                { AutomaticPurchaseTracking = true, PurchaseSpeed = speed };
+                { AutomaticPurchaseTracking = automatic };
             await scanner.ScanNowAsync(); reader.IsShopOpen.Should().BeTrue();
             captures = 0; engine.Calls = 0;
             using var process = Process.GetCurrentProcess();
@@ -49,7 +49,7 @@ public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopRead
             var cpuSeconds = (process.TotalProcessorTime - cpu).TotalSeconds;
             captures.Should().BeGreaterThan(0);
             engine.MaximumActive.Should().Be(1, "faster scheduling never overlaps native recognition");
-            results.Add(new { Speed = speed.ToString(), TargetIntervalMs = (int)speed, Captures = captures, OcrCalls = engine.Calls,
+            results.Add(new { AutomaticPurchases = automatic, TargetIntervalMs = automatic ? 300 : 500, Captures = captures, OcrCalls = engine.Calls,
                 MaximumConcurrentOcr = engine.MaximumActive, WallSeconds = wall.Elapsed.TotalSeconds,
                 ScansPerSecond = captures / wall.Elapsed.TotalSeconds, CpuSeconds = cpuSeconds,
                 CpuPercentOfOneCore = cpuSeconds / wall.Elapsed.TotalSeconds * 100,
