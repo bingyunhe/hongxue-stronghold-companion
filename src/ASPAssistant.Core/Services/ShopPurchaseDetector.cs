@@ -92,7 +92,7 @@ public sealed class ShopPurchaseDetector
 
     public IReadOnlyList<string> Observe(byte[] image, IReadOnlyList<ShopItem> cards, bool shopOpen,
         ShopEconomy? economy, IReadOnlySet<string> targets, long frameTick, bool freshFunds = true,
-        DateTimeOffset? capturedAt = null, bool mayConfirm = true, bool attemptedFunds = false)
+        DateTimeOffset? capturedAt = null, bool attemptedFunds = false)
     {
         // The purchase animation can hide the shop before either empty-slot observation.
         bool stableOffers = _stable >= 2 && !_purchasePending && _confirmedFunds.HasValue;
@@ -206,7 +206,7 @@ public sealed class ShopPurchaseDetector
                 _pendingMoney = economy.Money;
                 return [];
             }
-            if (!mayConfirm || !first.IsFollowUp(frameTick, image)) return [];
+            if (!first.IsFollowUp(frameTick, image)) return [];
             var purchased = missing.Where((card, index) => targets.Contains(card.Name) &&
                 !missing.Take(index).Any(prior => SameSlot(prior, card))).Select(card => card.Name).ToList();
             AppLogger.Info("ShopPurchase", $"Confirmed [{string.Join(", ", purchased)}], money={beforeMoney}->{economy.Money}");

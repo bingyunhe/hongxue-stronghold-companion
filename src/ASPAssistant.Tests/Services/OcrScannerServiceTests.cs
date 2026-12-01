@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Diagnostics;
+using ASPAssistant.Core.Data;
 using ASPAssistant.Core.GameModes.GarrisonProtocol;
 using ASPAssistant.Core.GameState;
 using ASPAssistant.Core.Models;
@@ -776,4 +777,122 @@ public class OcrScannerServiceTests
         Func<GameConnectionService>? getConnection = null, ShopEconomyReader? economyReader = null) => new(
         capture, new GarrisonOcrStrategy(), new ShopReader(_ocr.Object, _names) { Theme = GameShopTheme.Closure },
         _ocr.Object, state, _names, getConnection: getConnection) { EconomyReader = economyReader };
+
+    [Theory]
+    [InlineData("peek", 200, true)]
+    [InlineData("next", 120, true)]
+    [InlineData("short", 119, false)]
+    [InlineData("duplicate", 200, false)]
+    [InlineData("refresh", 200, false)]
+    public async Task HistoricalPurchaseUsesTheNamedShelfAndOnlyIndependentBufferedEvidence(string followUp, int span, bool expectedPurchase)
+    {
+        string[] names = ["角峰", "隐现", "山", "坚守盾牌", "棘刺"];
+        OcrTextResult[] offers =
+        [
+            new("角峰", (800, 390, 90, 40)), new("隐现", (1260, 390, 90, 40)),
+            new("山", (1720, 390, 90, 40)), new("坚守盾牌", (2180, 390, 90, 40)),
+            new("收起", (3500, 370, 160, 60))
+        ];
+        _shopTexts = offers;
+        var reader = CreateEconomyReader();
+        int money = 4;
+        _ocr.Setup(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), It.Is<int>(x => x > 1700), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns((byte[] _, int x, int y, int _, int _) =>
+                Task.FromResult<IReadOnlyList<OcrTextResult>>([new(money.ToString(), (x, y, 20, 30))]));
+        using var connection = new GameConnectionService(new() { Source = GameCaptureSource.Adb, Emulator = EmulatorKind.MuMu });
+        var data = (await GarrisonBoardStore.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data")))!;
+        int liveCaptures = 0;
+        long now = 0;
+        using var scanner = new OcrScannerService(() => ShelfFrame(++liveCaptures, false), new GarrisonOcrStrategy(),
+            new ShopReader(_ocr.Object, names) { Theme = GameShopTheme.Closure }, _ocr.Object, new(), names, getConnection: () => connection)
+        {
+            CaptureTick = () => now, EconomyReader = reader, AutomaticPurchaseTracking = true,
+            BoardRecognizer = new(data), PurchaseTargets = () => names.ToHashSet(),
+        };
+        var purchased = new List<string>();
+        scanner.PurchasesDetected += (items, _, _) => purchased.AddRange(items);
+        await scanner.ScanNowAsync();
+        now = 200;
+        await scanner.ScanNowAsync();
+        now = 1400;
+        money = 2;
+        _shopTexts = offers.Where(t => t.Text != "坚守盾牌").ToArray();
+        var candidate = ShelfFrame(3, true);
+        scanner.EnqueueShopFrame(new(candidate, 400, connection.CaptureRevision, scanner.RunRevision, [70]));
+        var second = followUp == "duplicate" ? candidate.ToArray() : ShelfFrame(4, true, followUp == "refresh");
+        if (followUp == "peek")
+            scanner.EnqueueShopFrame(new(second, 400 + span, connection.CaptureRevision, scanner.RunRevision, [70]));
+        await scanner.ScanNowAsync();
+        liveCaptures.Should().Be(2, "historical evidence must never request a live recheck");
+        if (followUp != "peek")
+        {
+            purchased.Should().BeEmpty();
+            if (followUp == "refresh")
+                _shopTexts = _shopTexts.Select(t => t.Text == "角峰" ? t with { Text = "棘刺" } : t).ToArray();
+            scanner.EnqueueShopFrame(new(second, 400 + span, connection.CaptureRevision, scanner.RunRevision, [70]));
+            await scanner.ScanNowAsync();
+        }
+        purchased.Should().Equal(expectedPurchase ? ["坚守盾牌"] : []);
+        liveCaptures.Should().Be(2);
+        _ocr.Verify(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, 540),
+            Times.Exactly(followUp == "refresh" ? 2 : 1));
+    }
+
+    [Theory]
+    [InlineData(1, 8)]
+    [InlineData(7_000_000, 7)]
+    public async Task ShopQueueKeepsBalanceEdgesAndFoldsRedundantFramesWithinItsLimits(int bytesPerFrame, int capacity)
+    {
+        long now = 0;
+        using var scanner = new OcrScannerService(() => _screenshot, new GarrisonOcrStrategy(),
+            new ShopReader(_ocr.Object, _names) { Theme = GameShopTheme.Closure }, _ocr.Object, new(), _names)
+            { CaptureTick = () => now, AutomaticPurchaseTracking = true };
+        await scanner.ScanNowAsync();
+        var run = scanner.RunRevision;
+        void Enqueue(int tick, byte money, byte marker) => scanner.EnqueueShopFrame(new([marker], tick, 0, run, [money]));
+        Enqueue(200, 10, 1); Enqueue(400, 10, 2); Enqueue(600, 10, 3); Enqueue(800, 10, 4);
+        Enqueue(1000, 17, 5); Enqueue(1200, 17, 6); Enqueue(1400, 17, 5);
+        Enqueue(1600, 24, 7); Enqueue(1800, 24, 8); Enqueue(2000, 24, 9);
+        now = 2200;
+        List<long> ticks = [];
+        while (scanner.TakeShopFrame(0, run) is { } observed) ticks.Add(observed.Tick);
+        ticks.Should().Equal(200, 800, 1000, 1200, 1400, 1600, 2000);
+
+        var largeFrame = new byte[bytesPerFrame];
+        for (int i = 1; i <= 12; i++)
+            scanner.EnqueueShopFrame(new(largeFrame, now + 200 * i, 0, run, [(byte)(10 * i)]));
+        now += 2600;
+        ticks.Clear();
+        while (scanner.TakeShopFrame(0, run) is { } observed) ticks.Add(observed.Tick);
+        ticks.Should().Equal(Enumerable.Range(13 - capacity, capacity).Select(i => 2200L + 200 * i));
+    }
+
+    private static byte[] ShelfFrame(int marker, bool empty, bool refreshed = false)
+    {
+        using var bitmap = new Bitmap(1920, 1080);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.Clear(Color.Black);
+        for (int edge = 350; edge <= 1270; edge += 230)
+            graphics.FillRectangle(Brushes.White, edge, 830, 2, 109);
+        for (int slot = 0; slot < (empty ? 3 : 4); slot++)
+        {
+            var left = 400 + slot * 230;
+            for (int stripe = 0; stripe < 12; stripe++)
+            {
+                var tone = stripe % 2 == 0 ? 100 : 148;
+                using var brush = new SolidBrush(Color.FromArgb(tone, tone, tone));
+                graphics.FillRectangle(brush, left + stripe * 8, 842, 8, 35);
+            }
+            graphics.FillRectangle(Brushes.DimGray, left, 945, 90, 128);
+            if (refreshed && slot == 0)
+                graphics.FillRectangle(Brushes.White, left + 8, 1005, 6, 19);
+            else
+                graphics.FillRectangle(Brushes.White, left + 5, 1010, 26, 5);
+        }
+        for (int x = 1750; x < 1830; x += 8)
+            graphics.FillRectangle(Brushes.White, x, 995, 4, 30);
+        using var markerBrush = new SolidBrush(Color.FromArgb(marker, 0, 0));
+        graphics.FillRectangle(markerBrush, 0, 0, 1, 1);
+        return ImageBytes.Encode(bitmap);
+    }
 }

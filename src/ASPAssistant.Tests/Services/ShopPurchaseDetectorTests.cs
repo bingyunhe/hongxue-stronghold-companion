@@ -51,8 +51,7 @@ public class ShopPurchaseDetectorTests
         detector.Observe(paid, cards[1..], true, Funds(3), targets, 400).Should().BeEmpty();
         detector.Observe(independent, cards[1..], true, Funds(3), targets, 519).Should().BeEmpty();
         detector.Observe(paid.ToArray(), cards[1..], true, Funds(3), targets, 600).Should().BeEmpty();
-        detector.Observe(independent, cards[1..], true, Funds(3), targets, 700, mayConfirm: false).Should().BeEmpty();
-        detector.Observe(independent, cards[1..], true, Funds(3), targets, 800).Should().Equal("角峰");
+        detector.Observe(independent, cards[1..], true, Funds(3), targets, 700).Should().Equal("角峰");
     }
 
     [Fact]

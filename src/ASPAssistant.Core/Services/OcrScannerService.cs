@@ -28,7 +28,7 @@ public partial class OcrScannerService : IDisposable
     private readonly int _normalScanIntervalMs;
     private bool _purchaseShopOpen;
     private readonly Timer _shopFrameTimer = new(200);
-    private sealed record ShopFrame(byte[] Bytes, long Tick, long Revision, int Run, byte[] Money);
+    internal sealed record ShopFrame(byte[] Bytes, long Tick, long Revision, int Run, byte[] Money);
     private readonly List<ShopFrame> _shopFrames = [];
     private bool _capturingShop;
     private long _lastShopTick;
@@ -37,6 +37,10 @@ public partial class OcrScannerService : IDisposable
     private long _fastPurchaseUntil;
     private long? _lastFieldDrag;
     private const int InteractiveShopFrameAgeMs = 350;
+    private const int ShopFrameTtlMs = 6500;
+    private const int MaxShopFrames = 8;
+    private const int MaxShopFrameBytes = 48 * 1024 * 1024;
+    private const int MoneyChangeThreshold = 7;
     internal Func<long> CaptureTick { get; init; } = () => Environment.TickCount64;
     private (BmpPixels Pixels, IReadOnlyList<ShopItem> Cards, long Tick, long Connection, int Run, GameShopTheme Theme)? _namedShelf;
     private bool _disposed;
@@ -251,23 +255,48 @@ public partial class OcrScannerService : IDisposable
                 if (_disposed || !_purchaseShopOpen || _pauseBanScreenDetection || _manualField != 0 ||
                     !_automaticPurchaseTracking || tick <= _lastShopTick || run != _runRevision || !IsCurrentCapture(connection, revision)) return;
                 var money = pixels is null ? null : EconomyReader?.SampleMoneyPixels(pixels);
-                // Keep the first two samples of each balance change and the latest
-                // shelf. The pixel comparison schedules OCR; it never confirms a debit.
-                if (money is not { Length: > 0 } && _shopFrames.Count > 0 && _shopFrames[^1].Money.Length == 0)
-                    _shopFrames.RemoveAt(_shopFrames.Count - 1);
-                else if (money is { Length: > 0 } && _shopFrames.Count >= 3 &&
-                    _shopFrames.TakeLast(3).All(f => f.Money.Length == money.Length &&
-                        LiveFieldState.Difference(f.Money, money) < 7))
-                    _shopFrames.RemoveAt(_shopFrames.Count - 1);
-                if (_shopFrames.Count == 12) _shopFrames.RemoveAt(0);
-                _shopFrames.Add(new(bytes, tick, revision, run, money ?? []));
+                EnqueueShopFrame(new(bytes, tick, revision, run, money ?? []));
                 if (_scanning == 0 && money is { Length: > 0 } && money.Length == _lastShopMoney.Length &&
-                    LiveFieldState.Difference(money, _lastShopMoney) >= 7)
+                    !SameMoney(money, _lastShopMoney))
                     _ = ScanNowAsync();
             }
         }
         finally { lock (_runLock) _capturingShop = false; }
     }
+
+    // The capture producer holds _runLock. Keep the edges of each balance run and
+    // an independent follow-up if the newest capture repeats the first frame.
+    internal void EnqueueShopFrame(ShopFrame frame)
+    {
+        _shopFrames.RemoveAll(f => f.Tick <= _lastShopTick || frame.Tick - f.Tick > ShopFrameTtlMs ||
+            f.Revision != frame.Revision || f.Run != frame.Run);
+        if (_shopFrames.Count >= 2 && CanFoldShopFrame(_shopFrames[^2], _shopFrames[^1], frame))
+            _shopFrames.RemoveAt(_shopFrames.Count - 1);
+        _shopFrames.Add(frame);
+        while (_shopFrames.Count > 1 && (_shopFrames.Count > MaxShopFrames ||
+            _shopFrames.Sum(f => (long)f.Bytes.Length) > MaxShopFrameBytes))
+        {
+            int discard = 0;
+            for (int i = 1; i < _shopFrames.Count - 1; i++)
+            {
+                if (!CanFoldShopFrame(_shopFrames[i - 1], _shopFrames[i], _shopFrames[i + 1])) continue;
+                discard = i;
+                break;
+            }
+            _shopFrames.RemoveAt(discard);
+        }
+    }
+
+    private static bool SameMoney(byte[] first, byte[] second) => first.Length == second.Length &&
+        (first.Length == 0 || LiveFieldState.Difference(first, second) < MoneyChangeThreshold);
+
+    private static bool CanFoldShopFrame(ShopFrame first, ShopFrame middle, ShopFrame last) =>
+        SameMoney(first.Money, middle.Money) && SameMoney(middle.Money, last.Money) && SameMoney(first.Money, last.Money)
+        && (!Independent(first, middle) || Independent(first, last));
+
+    private static bool Independent(ShopFrame first, ShopFrame second) =>
+        second.Tick - first.Tick >= PurchaseFrameEvidence.MinimumSpanMs &&
+        !first.Bytes.AsSpan().SequenceEqual(second.Bytes);
 
     private ShopFrame? PeekShopConfirmation(long revision, int run, long after, byte[] candidate)
     {
@@ -277,13 +306,13 @@ public partial class OcrScannerService : IDisposable
             // A peek keeps the capture cursor intact, including while a sample is in flight.
             return _shopFrames.FirstOrDefault(frame => frame.Tick > _lastShopTick &&
                 frame.Tick - after >= PurchaseFrameEvidence.MinimumSpanMs &&
-                now - frame.Tick <= InteractiveShopFrameAgeMs &&
+                now - frame.Tick <= ShopFrameTtlMs &&
                 _purchaseShopOpen && _automaticPurchaseTracking && frame.Revision == revision && frame.Run == run &&
                 !candidate.AsSpan().SequenceEqual(frame.Bytes));
         }
     }
 
-    private ShopFrame? TakeShopFrame(long revision, int run)
+    internal ShopFrame? TakeShopFrame(long revision, int run)
     {
         lock (_runLock)
         {
@@ -291,13 +320,13 @@ public partial class OcrScannerService : IDisposable
             while (_shopFrames.Count > 0)
             {
                 var frame = _shopFrames[0];
-                if (frame.Tick > _lastShopTick && now - frame.Tick <= 6500 &&
+                if (frame.Tick > _lastShopTick && now - frame.Tick <= ShopFrameTtlMs &&
                     _purchaseShopOpen && _automaticPurchaseTracking && frame.Revision == revision && frame.Run == run)
                 {
                     _shopFrames.RemoveAt(0);
                     _lastShopTick = frame.Tick;
                     if (_shopFrames.Count > 0 && _purchases.HasStableOffer && frame.Money.Length > 0 &&
-                        _lastShopMoney.Length == frame.Money.Length && LiveFieldState.Difference(frame.Money, _lastShopMoney) < 7)
+                        SameMoney(frame.Money, _lastShopMoney))
                         continue;
                     _lastShopMoney = frame.Money;
                     return frame;
@@ -591,12 +620,18 @@ public partial class OcrScannerService : IDisposable
             // Reuse named offers only within the same sampled shop. Refresh the names
             // on a different layout, scene, connection or expired baseline.
             IReadOnlyList<ShopItem>? trackedShelf = null;
-            bool pendingPurchase;
-            lock (_runLock) pendingPurchase = _purchases.NeedsConfirmation;
-            if (!pendingPurchase && bufferedShop != null && pixels != null && _namedShelf is { } last &&
+            if (pixels != null && _namedShelf is { } last &&
                 last.Connection == captureRevision && last.Run == runRevision && last.Theme == _shopReader.Theme &&
                 frameTick >= last.Tick && frameTick - last.Tick <= 4500)
+            {
                 trackedShelf = _shopReader.CompareOpenShelf(last.Pixels, pixels, last.Cards);
+                bool pendingPurchase;
+                lock (_runLock) pendingPurchase = _purchases.NeedsConfirmation;
+                // A similar portrait can survive a refresh to a differently named card.
+                if (pendingPurchase && trackedShelf != null &&
+                    !await _shopReader.VerifyNamedShelfAsync(last.Pixels, pixels, trackedShelf))
+                    trackedShelf = null;
+            }
             var rawItems = trackedShelf ?? await _shopReader.ReadAsync(shopFrame, imgWidth, imgHeight, _shopNames);
             if (trackedShelf == null)
             {
@@ -628,7 +663,7 @@ public partial class OcrScannerService : IDisposable
                 {
                     var balance = balancePixels is null ? null : bufferedShop?.Money ?? EconomyReader?.SampleMoneyPixels(balancePixels);
                     bool changed = balance is { Length: > 0 } && balance.Length == _lastObservedBalance.Length &&
-                        LiveFieldState.Difference(balance, _lastObservedBalance) >= 7;
+                        !SameMoney(balance, _lastObservedBalance);
                     if (balance is { Length: > 0 }) _lastObservedBalance = balance;
                     if (changed) _fastPurchaseUntil = CaptureTick() + 800;
                     forceFundsRead = _purchases.NeedsFundsRead(rawItems, shopOpenThisScan, frameTick) ||
@@ -670,11 +705,13 @@ public partial class OcrScannerService : IDisposable
                         _purchaseEconomy = economy;
                     purchased = _purchases.Observe(screenshot, rawItems, _shopReader.IsShopOpen, economy ?? _purchaseEconomy, names,
                         frameTick, freshFunds: economy is not null, capturedAt: DateTimeOffset.UtcNow.AddMilliseconds(frameTick - CaptureTick()),
-                        mayConfirm: !catchingUp,
                         attemptedFunds: forceFundsRead);
                     confirm = economy is not null && _purchases.NeedsConfirmation && rawItems.Count > 0 && EconomyReader is not null;
                     purchaseEconomy = _purchaseEconomy;
                 }
+                var bufferedCheck = confirm ? PeekShopConfirmation(captureRevision, runRevision, frameTick, screenshot) : null;
+                var historical = bufferedShop != null && CaptureTick() - frameTick > InteractiveShopFrameAgeMs;
+                if (historical && bufferedCheck == null) confirm = false;
                 long? purchaseCheck = null;
                 if (confirm || purchased.Count > 0)
                 {
@@ -684,13 +721,14 @@ public partial class OcrScannerService : IDisposable
                 if (confirm)
                 {
                     var confirmationTime = Stopwatch.StartNew();
-                    var bufferedCheck = PeekShopConfirmation(captureRevision, runRevision, frameTick, screenshot);
                     if (bufferedCheck == null)
                     {
                         long wait = frameTick + PurchaseFrameEvidence.MinimumSpanMs - CaptureTick();
                         if (wait > 0) await Task.Delay((int)wait);
                         if (!IsCurrentCapture(connection, captureRevision) || RunRevision != runRevision || _pauseBanScreenDetection) return;
                         bufferedCheck = PeekShopConfirmation(captureRevision, runRevision, frameTick, screenshot);
+                        if (bufferedCheck == null && bufferedShop != null && CaptureTick() - frameTick > InteractiveShopFrameAgeMs)
+                            return;
                     }
                     var confirmation = bufferedCheck?.Bytes ?? _captureScreen();
                     long checkTick = bufferedCheck?.Tick ?? CaptureTick();
@@ -707,8 +745,12 @@ public partial class OcrScannerService : IDisposable
                         {
                             var bmp = ImageBytes.ToBmp(confirmation);
                             var named = trackedShelf == null ? pixels : _namedShelf?.Pixels;
-                            sameShop = named != null && await _shopReader.VerifyNamedShelfAsync(named, BmpPixels.TryRead(bmp)!, rawItems);
-                            if (!sameShop)
+                            if (named != null && BmpPixels.TryRead(bmp) is { } checkPixels)
+                            {
+                                if (!historical || _shopReader.CompareOpenShelf(named, checkPixels, rawItems)?.Count == rawItems.Count)
+                                    sameShop = await _shopReader.VerifyNamedShelfAsync(named, checkPixels, rawItems);
+                            }
+                            if (!sameShop && !historical)
                             {
                                 _shopCheckReader.Theme = _shopReader.Theme;
                                 var verified = await _shopCheckReader.ReadAsync(bmp, imgWidth, imgHeight, _shopNames);
@@ -727,19 +769,22 @@ public partial class OcrScannerService : IDisposable
                         lock (_runLock)
                         {
                             if (runRevision != _runRevision || _pauseBanScreenDetection || !IsCurrentCapture(connection, captureRevision)) return;
-                            _purchaseEconomy = freshEconomy;
-                            if (bufferedCheck != null)
+                            if (bufferedCheck == null || freshEconomy.IsPreparation && freshEconomy.Round == purchaseEconomy!.Round &&
+                                freshEconomy.Mode == purchaseEconomy.Mode && freshEconomy.Money == purchaseEconomy.Money)
                             {
-                                _lastShopTick = bufferedCheck.Tick;
-                                _lastShopMoney = bufferedCheck.Money;
+                                _purchaseEconomy = freshEconomy;
+                                purchased = _purchases.Observe(confirmation, rawItems, true, freshEconomy, names, checkTick,
+                                    capturedAt: DateTimeOffset.UtcNow.AddMilliseconds(checkTick - CaptureTick()));
+                                if (bufferedCheck != null && purchased.Count > 0)
+                                {
+                                    _lastShopTick = bufferedCheck.Tick;
+                                    _lastShopMoney = bufferedCheck.Money;
+                                }
                             }
-                            // A buffered confirmation is already freshness-checked at selection.
-                            purchased = _purchases.Observe(confirmation, rawItems, true, freshEconomy, names, checkTick,
-                                capturedAt: DateTimeOffset.UtcNow.AddMilliseconds(checkTick - CaptureTick()));
                         }
                     }
                     samples.Step(purchaseCheck!.Value, $"二次核对 · {(purchased.Count == 0 ? "未确认购买" : string.Join("、", purchased))}", confirmation);
-                    AppLogger.Info("ShopPurchase", $"Lightweight recheck: confirmed={purchased.Count > 0}, elapsed={confirmationTime.ElapsedMilliseconds} ms, capture={recheckCaptureMs} ms, hud={recheckHudMs} ms");
+                    AppLogger.Info("ShopPurchase", $"Lightweight recheck: confirmed={purchased.Count > 0}, elapsed={confirmationTime.ElapsedMilliseconds} ms, capture={recheckCaptureMs} ms, hud={recheckHudMs} ms, source={(bufferedCheck == null ? "live" : "buffer")}");
                 }
                 if (purchased.Count > 0)
                 {
