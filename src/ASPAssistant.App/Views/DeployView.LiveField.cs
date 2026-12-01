@@ -333,12 +333,16 @@ public partial class DeployView
 
     private void OnBoardFeedbackMenu(object sender, MouseButtonEventArgs e)
     {
-        var cell = BoardCellAt(e.GetPosition(BoardCanvas));
-        if (!Visible(cell)) return;
-        var menu = CreateBoardMenu(cell);
+        if (CreateBoardMenuAt(e.GetPosition(BoardCanvas)) is not { } menu) return;
         menu.PlacementTarget = BoardCanvas;
         menu.IsOpen = true;
         e.Handled = true;
+    }
+
+    internal ContextMenu? CreateBoardMenuAt(Point point)
+    {
+        var cell = BoardCellAt(point);
+        return Visible(cell) ? CreateBoardMenu(cell) : null;
     }
 
     internal ContextMenu CreateBoardMenu(BoardCell cell)

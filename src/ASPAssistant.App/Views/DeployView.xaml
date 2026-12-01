@@ -181,7 +181,7 @@
                             </DockPanel>
                             <Button x:Name="BossSideButton" Visibility="Collapsed" HorizontalAlignment="Left" Margin="2,0,0,4"
                                     Style="{StaticResource SmallActionButton}" Click="OnToggleBossSide"
-                                    ToolTip="点击切换己方所在的战区" />
+                                    ToolTip="点击依次查看左侧、右侧和全场战区" />
                             <DockPanel Margin="2,0,2,5">
 
                                 <TextBlock x:Name="RoutePhaseNumber" DockPanel.Dock="Right" Margin="5,0,0,0"
@@ -204,7 +204,7 @@
                                          HorizontalAlignment="Center" Visibility="Collapsed" Margin="0,0,0,6">
                                     <Canvas x:Name="StageRoutesCanvas" Background="{DynamicResource PanelBackgroundBrush}" />
                                 </Viewbox>
-                                <Viewbox Grid.Row="2" Stretch="Uniform" MaxWidth="380" HorizontalAlignment="Center"
+                                <Viewbox Grid.Row="2" x:Name="BoardBox" Stretch="Uniform" MaxWidth="380" HorizontalAlignment="Center"
                                          ToolTip="拖动干员换位置，点一下看详情">
                                     <Canvas x:Name="BoardCanvas" Background="Transparent"
                                             MouseMove="OnBoardMouseMove" MouseLeftButtonUp="OnBoardMouseUp"

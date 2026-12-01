@@ -31,6 +31,7 @@ public partial class DeployView : UserControl
     private static readonly Brush StackerBrush = Frozen(Color.FromRgb(0xB0, 0x7C, 0xFF));
     private static readonly Brush HighBrush = Frozen(Color.FromArgb(0x38, 0x4C, 0x8D, 0xFF));
     private static readonly Brush DefenseBrush = Frozen(Color.FromRgb(0x39, 0xD0, 0xFF));
+    private static readonly Brush BossDefenseBrush = Frozen(Color.FromRgb(0x00, 0x7E, 0xAC));
     private static readonly Brush PinBrush = Frozen(Color.FromRgb(0xE8, 0xC0, 0x60));
 
     private IReadOnlyDictionary<string, Operator> _operators = new Dictionary<string, Operator>();
@@ -109,6 +110,7 @@ public partial class DeployView : UserControl
         _planCts?.Cancel();
         _pins.Clear();
         _recognized = null;
+        _recognizedBossSide = null;
         _state.MapLineupId = null;
         _state.ManualMap = null;
         _pickingMap = false;
@@ -159,7 +161,7 @@ public partial class DeployView : UserControl
     public void SetRecognizedBoard(BoardMatch? match)
     {
         string? before = CurrentMap?.Id;
-        var sideBefore = _recognizedBossSide;
+        var sideBefore = RecognizedBossSideFor(DisplayMap);
         _recognized = match;
         if (match?.Side is { } side)
         {
@@ -172,7 +174,8 @@ public partial class DeployView : UserControl
         else
         {
             RefreshHeader();
-            if (_routeRound == 14 && _shownPage == Page.Main && sideBefore != _recognizedBossSide && _bossSideOverride == null)
+            if (_bossColumns > 0 && _shownPage == Page.Main && !SoloBoss &&
+                _bossViewOverride is null or BossView.Full && sideBefore != RecognizedBossSideFor(DisplayMap))
             {
                 _routeMap = null;
                 _lastPos.Clear();
@@ -190,10 +193,12 @@ public partial class DeployView : UserControl
             (ReferenceEquals(_routeEnemies, enemies) || (_routeEnemies is not null && enemies is not null &&
              _routeEnemies.IsPartial == enemies.IsPartial && _routeEnemies.Names.SequenceEqual(enemies.Names) && _routeEnemies.Leaders.SequenceEqual(enemies.Leaders)
              && _routeEnemies.Bounties.SequenceEqual(enemies.Bounties) && _routeEnemies.BountyLanes.SequenceEqual(enemies.BountyLanes)))) return;
-        if (_routeRound != round)
+        if (_routeRound != round || _routeMode != mode)
         {
-            _bossSideOverride = null;
-            if (round != 14) _recognizedBossSide = null;
+            _bossViewOverride = null;
+            bool bossRound = IsBossRound(mode, round);
+            if (!bossRound) _recognizedBossSide = null;
+            if (bossRound || IsBossRound(_routeMode, _routeRound)) _lastPos.Clear();
         }
         _routeRound = round;
         _routeMode = mode;
@@ -218,7 +223,8 @@ public partial class DeployView : UserControl
 
     private void OnMapChanged()
     {
-        _bossSideOverride = null;
+        _bossViewOverride = null;
+        _routeMap = null;
         _selected = null;
         _dirty = false;
         if (_pinsMap != CurrentMap?.Id) { _pins.Clear(); _pinsMap = CurrentMap?.Id; }
@@ -483,7 +489,7 @@ public partial class DeployView : UserControl
         _routeMap = map.Id;
         return _routeMatch = _routeRound is int round
             ? _roundRouteStore?.Find(map.Id, _routeMode, round, _routeEnemies?.RouteNames ?? [], _routeEnemies?.IsPartial != true,
-                round == 14 ? BossSideFor(map) : null)
+                IsBossRound(_routeMode, round) ? BossSideFor(map, BossViewFor(map)) : null)
             : null;
     }
 
@@ -497,7 +503,7 @@ public partial class DeployView : UserControl
         StageRoutesBox.Visibility = Visibility.Collapsed;
         BossSideButton.Visibility = Visibility.Collapsed;
         Grid.SetRow(RouteDetails, 0);
-        _bossColumns = 0;
+        _bossColumns = _bossColOffset = 0;
         RoundRouteStatus.ToolTip = null;
         if (DisplayMap is not { } map) return;
         BoardTitleText.Text = ShowingLive ? "实况棋盘" : "推荐站位";
@@ -527,16 +533,29 @@ public partial class DeployView : UserControl
         var raised = (Brush)FindResource("SectionBackgroundBrush");
         var line = (Brush)FindResource("LineBrush");
         RoundRoutesFor(map);
-        if (_routeRound == 14 && _routeMatch?.Grid is { } bossGrid)
+        var bossView = BossViewFor(map);
+        var bossGrid = IsBossRound(_routeMode, _routeRound) ? _routeMatch?.Grid : null;
+        BoardCanvas.ClipToBounds = bossGrid is not null;
+        BoardBox.StretchDirection = bossGrid is null ? StretchDirection.Both : StretchDirection.DownOnly;
+        if (bossGrid is not null)
         {
-            _drawnBossSide = BossSideFor(map);
+            _drawnBossSide = BossSideFor(map, bossView);
             _bossColumns = bossGrid[0].Length;
-            BoardCanvas.Width = _bossColumns * S;
+            _bossColOffset = bossView == BossView.Right ? _bossColumns / 2 : 0;
+            _bossColEnd = bossView == BossView.Left ? _bossColumns / 2 + 1 : _bossColumns;
+            // The tutorial's local board sits inside a larger stage at a different origin.
+            _bossPlanOrigin = _routeMode == "入门协议" ? new(3, 13) : new(2, 2);
+            BoardCanvas.Width = (_bossColEnd - _bossColOffset) * S;
             BoardCanvas.Height = bossGrid.Length * S;
-            BossSideButton.Visibility = Visibility.Visible;
-            BossSideButton.Content = _drawnBossSide == BoardSide.Left ? "左侧战区 ⇄" : "右侧战区 ⇄";
+            BossSideButton.Visibility = SoloBoss ? Visibility.Collapsed : Visibility.Visible;
+            BossSideButton.Content = bossView switch
+            {
+                BossView.Left => "左侧战区 ⇄",
+                BossView.Right => "右侧战区 ⇄",
+                _ => "全场战区 ⇄"
+            };
             Grid.SetRow(RouteDetails, 3);
-            DrawStageGrid(BoardCanvas, bossGrid, raised, line);
+            DrawStageGrid(BoardCanvas, bossGrid, raised, line, _bossColOffset, _bossColEnd);
         }
         else
         {
@@ -560,7 +579,7 @@ public partial class DeployView : UserControl
                 case BoardCellType.Ground: rect.Fill = raised; break;
                 case BoardCellType.Special: rect.Fill = accentSoft; rect.Stroke = accentBorder; rect.StrokeDashArray = [2, 2]; break;
                 case BoardCellType.High: rect.Fill = HighBrush; break;
-                case BoardCellType.Defense: rect.Stroke = DefenseBrush; rect.StrokeThickness = 2; break;
+                case BoardCellType.Defense: rect.Stroke = _bossColumns > 0 ? BossDefenseBrush : DefenseBrush; rect.StrokeThickness = 2; break;
                 case BoardCellType.Spawn: rect.Stroke = (Brush)FindResource("DangerBrush"); rect.StrokeThickness = 2; break;
                 default: rect.Fill = line; rect.Opacity = 0.25; break;
             }
@@ -572,8 +591,15 @@ public partial class DeployView : UserControl
                 rect.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenSlot(slot); };
             }
             Place(rect, CellX(cell.Col) + 1, CellY(cell.Row) + 1);
+            if (_bossColumns > 0 && type == BoardCellType.Defense && bossView == BossView.Full)
+            {
+                var otherGate = new Rectangle { Width = S - 2, Height = S - 2, RadiusX = 3, RadiusY = 3,
+                    Stroke = BossDefenseBrush, StrokeThickness = 1, IsHitTestVisible = false };
+                Place(otherGate, BoardCanvas.Width - CellX(cell.Col) - S + 1, CellY(cell.Row) + 1);
+            }
         }
 
+        HashSet<BoardCell>? bossGates = _bossColumns > 0 ? [] : null;
         if (_routeRound is int roundNumber)
         {
             var detail = _routeMatch?.Status switch
@@ -597,7 +623,7 @@ public partial class DeployView : UserControl
                     StageRoutesBox.Visibility = Visibility.Visible;
                     StageRoutesCanvas.Width = grid[0].Length * S;
                     StageRoutesCanvas.Height = grid.Length * S;
-                    DrawStageGrid(StageRoutesCanvas, grid, raised, line);
+                    DrawStageGrid(StageRoutesCanvas, grid, raised, line, 0, grid[0].Length);
                 }
                 foreach (var route in _routeMatch.Routes.OrderByDescending(r => r.Candidate))
                     foreach (var segment in route.Path.Segments)
@@ -626,32 +652,34 @@ public partial class DeployView : UserControl
 
         void DrawRoute(IReadOnlyList<BoardCell> route, Brush brush, double thickness, DoubleCollection? dash, GarrisonRoundRoute? match)
         {
-            var pl = new Polyline
-            {
-                Stroke = brush,
-                StrokeThickness = thickness,
-                StrokeDashArray = dash,
-                Opacity = match is null ? 0.75 : 1,
-                IsHitTestVisible = false,
-                Tag = match,
-            };
+            if (route.Count == 0) return;
             bool stage = match is not null && _routeMatch?.Grid is not null;
-            int middle = _bossColumns / 2;
-            if (_bossColumns > 0 && route.Any(c => c.Col != middle) &&
-                !route.Any(c => _drawnBossSide == BoardSide.Left ? c.Col < middle : c.Col > middle)) return;
             var canvas = stage && _bossColumns == 0 ? StageRoutesCanvas : BoardCanvas;
-            foreach (var c in route)
-                pl.Points.Add(new Point((stage ? c.Col * S : CellX(c.Col)) + S / 2,
-                    (stage ? c.Row * S : CellY(c.Row)) + S / 2));
-            if (route.Count > 0 && route.All(c => c == route[0]))
+            bool stationary = route.All(c => c == route[0]);
+            IEnumerable<Point[]> segments = _bossColumns > 0 ? BossRouteSegments(route) :
+                [route.Select(c => new Point((stage ? c.Col * S : CellX(c.Col)) + S / 2,
+                    (stage ? c.Row * S : CellY(c.Row)) + S / 2)).ToArray()];
+            foreach (var points in segments)
             {
-                var marker = new Ellipse { Width = 7, Height = 7, Stroke = brush, StrokeThickness = 2,
-                    StrokeDashArray = dash, IsHitTestVisible = false };
-                Canvas.SetLeft(marker, pl.Points[0].X - 3.5);
-                Canvas.SetTop(marker, pl.Points[0].Y - 3.5);
-                canvas.Children.Add(marker);
+                if (stationary)
+                {
+                    var marker = new Ellipse { Width = 7, Height = 7, Stroke = brush, StrokeThickness = 2,
+                        StrokeDashArray = dash, IsHitTestVisible = false };
+                    Canvas.SetLeft(marker, points[0].X - 3.5);
+                    Canvas.SetTop(marker, points[0].Y - 3.5);
+                    canvas.Children.Add(marker);
+                    continue;
+                }
+                if (route[0].Col == _bossColumns / 2 && bossGates?.Add(route[0]) == true)
+                    Place(new Rectangle { Width = S - 2, Height = S - 2, RadiusX = 2, RadiusY = 2,
+                        Stroke = (Brush)FindResource("DangerBrush"), StrokeThickness = 1.5, IsHitTestVisible = false },
+                        StageX(route[0].Col) + 1, route[0].Row * S + 1);
+                canvas.Children.Add(new Polyline
+                {
+                    Points = new PointCollection(points), Stroke = brush, StrokeThickness = thickness, StrokeDashArray = dash,
+                    Opacity = match is null ? 0.75 : 1, IsHitTestVisible = false, Tag = match
+                });
             }
-            else canvas.Children.Add(pl);
         }
 
         // Selected operator: where it can go, its range, and where the planner had it.
@@ -829,17 +857,18 @@ public partial class DeployView : UserControl
 
     private int _firstCol, _lastCol, _rows;
     private bool Visible(BoardCell c) => c.Col >= _firstCol && c.Col <= _lastCol && c.Row >= 0 && c.Row < _rows;
+    private int MirrorBossColumn(int col) => _drawnBossSide == BoardSide.Left ? col : _bossColumns - 1 - col;
     private double CellX(int col) => _bossColumns == 0 ? L + (col - _firstCol) * S :
-        (_drawnBossSide == BoardSide.Left ? col + 2 : _bossColumns - 1 - (col + 2)) * S;
+        StageX(MirrorBossColumn(col + _bossPlanOrigin.Col));
 
-    private double CellY(int row) => (_bossColumns == 0 ? T : 2 * S) + row * S;
+    private double CellY(int row) => (_bossColumns == 0 ? T : _bossPlanOrigin.Row * S) + row * S;
 
     private BoardCell BoardCellAt(Point point)
     {
         int col = (int)Math.Floor((point.X - (_bossColumns == 0 ? L : 0)) / S);
         int row = (int)Math.Floor((point.Y - CellY(0)) / S);
         if (_bossColumns == 0) return new(col + _firstCol, row);
-        return new((_drawnBossSide == BoardSide.Left ? col : _bossColumns - 1 - col) - 2, row);
+        return new(MirrorBossColumn(col + _bossColOffset) - _bossPlanOrigin.Col, row);
     }
 
     private Facing DisplayFacing(Facing facing) => _bossColumns > 0 && _drawnBossSide == BoardSide.Right
@@ -1195,8 +1224,12 @@ public partial class DeployView : UserControl
 
     private void OnBoardMouseMove(object sender, MouseEventArgs e)
     {
-        if (_dragName is null || _dragElement is null || e.LeftButton != MouseButtonState.Pressed) return;
-        var p = e.GetPosition(BoardCanvas);
+        if (_dragName != null && e.LeftButton == MouseButtonState.Pressed) MoveBoardPointer(e.GetPosition(BoardCanvas));
+    }
+
+    internal void MoveBoardPointer(Point p)
+    {
+        if (_dragElement is null) return;
         if (!_dragMoved && (p - _dragStart).Length < 3) return;
         if (!_dragMoved)
         {
@@ -1216,19 +1249,19 @@ public partial class DeployView : UserControl
         _dragElement.Opacity = 0.85;
     }
 
-    private void OnBoardMouseUp(object sender, MouseButtonEventArgs e)
+    private void OnBoardMouseUp(object sender, MouseButtonEventArgs e) => ReleaseBoardPointer(e.GetPosition(BoardCanvas));
+
+    internal void ReleaseBoardPointer(Point p)
     {
         if (ShowingLive && DisplayMap is { } mapNow)
         {
-            var point = e.GetPosition(BoardCanvas);
-            var cellNow = BoardCellAt(point);
+            var cellNow = BoardCellAt(p);
             if (Visible(cellNow) && GarrisonMap.CanDeploy(mapNow.At(cellNow), false))
                 OpenSlot(new(cellNow.Col, cellNow.Row));
             return;
         }
         if (_dragName is not { } name) return;
         BoardCanvas.ReleaseMouseCapture();
-        var p = e.GetPosition(BoardCanvas);
         bool moved = _dragMoved;
         _dragName = null;
         _dragElement = null;

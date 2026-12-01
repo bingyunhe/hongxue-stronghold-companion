@@ -123,7 +123,8 @@ internal static class RoundRoutesViewTests
         var dir = Path.Combine(Path.GetTempPath(), $"live-plans-{Guid.NewGuid():N}");
         var store = GarrisonRoundRouteStore.LoadAsync(source).GetAwaiter().GetResult();
         deploy.Initialize(operators, [], maps, new TrackingViewModel(), new SettingsManager(dir), manual, false, store);
-        var host = new Window { Content = deploy, Width = 330, Height = 590, Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
+        var host = new Window { Content = deploy, Width = 330, Height = 590, Opacity = 0, ShowInTaskbar = false, ShowActivated = false,
+            Left = -20000, Top = -20000 };
         try
         {
             host.Show();
@@ -188,18 +189,80 @@ internal static class RoundRoutesViewTests
             modes.SelectedIndex = 3;
             AwaitPlan(5);
             Assert.DoesNotContain("杰克", manual.Owned);
-            deploy.SetRoundRouteContext(new ShopEconomy(14, 4, 5, false, "规程等级7", true), null);
+            var match = new BoardMatch(maps!.Find("desert_crates")!, BoardCamera.Expanded, 0, 10);
+            var hud = new ShopEconomy(14, 4, 5, false, "标准模拟", true);
+            var boss = new RoundEnemyInfo(14, []) { Leaders = ["假想敌：铳"], IsPartial = true };
             var side = (Button)deploy.FindName("BossSideButton");
-            Assert.Contains("左侧战区", (string)side.Content);
-            SaveBossPlan("left");
-            var duplicate = deploy.CurrentPlan!.Placed.Single(p => p.Key == "烈夏#2");
             var canvas = (Canvas)deploy.FindName("BoardCanvas");
-            Grid Tile() => canvas.Children.OfType<Grid>().Single(child => Equals(child.Tag, duplicate.Key));
-            var left = Canvas.GetLeft(Tile());
-            side.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert.Equal(canvas.Width - left - Tile().Width, Canvas.GetLeft(Tile()));
+            const string duplicate = "烈夏#2";
+            Grid Tile() => canvas.Children.OfType<Grid>().Single(child => Equals(child.Tag, duplicate));
+            var contrast = new Dictionary<string, double>();
+            deploy.SetRoundRouteContext(hud, boss);
+            CheckBoss("左侧战区 ⇄", 9, 0, BoardSide.Left, interact: true);
+            SaveBossPlan("left");
+            ClickSide();
+            CheckBoss("右侧战区 ⇄", 9, 8, BoardSide.Right, interact: true);
             SaveBossPlan("right");
-            var saleMenu = deploy.CreateBoardMenu(duplicate.Cell);
+            ClickSide();
+            CheckBoss("全场战区 ⇄", 17, 0, BoardSide.Left, interact: true);
+            deploy.SetRecognizedBoard(match with { Side = BoardSide.Right });
+            CheckBoss("全场战区 ⇄", 17, 0, BoardSide.Right);
+            SaveBossPlan("full");
+            File.WriteAllText(Path.Combine(TestOutput.Directory, $"contrast-boss-plan-Closure-{night}.json"),
+                JsonSerializer.Serialize(contrast));
+            ClickSide();
+            CheckBoss("左侧战区 ⇄", 9, 0, BoardSide.Left);
+            deploy.SetRecognizedBoard(match with { Map = maps.Find("desert_camo")!, Side = BoardSide.Right });
+            AwaitPlan(5);
+            deploy.SetRoundRouteContext(hud with { Mode = "绝境模拟" }, boss);
+            CheckBoss("右侧战区 ⇄", 9, 8, BoardSide.Right);
+            ClickSide();
+            CheckBoss("全场战区 ⇄", 17, 0, BoardSide.Right);
+            ClickSide();
+            CheckBoss("左侧战区 ⇄", 9, 0, BoardSide.Left);
+            ClickSide();
+            CheckBoss("右侧战区 ⇄", 9, 8, BoardSide.Right);
+
+            // This round-15 boss crosses the centre twice. In the right crop
+            // those two excursions stay separate, while full view joins them.
+            deploy.SetRoundRouteContext(hud with { Mode = "绝境模拟", Round = 15 },
+                new RoundEnemyInfo(15, ["“碎铳之簧”"]) { IsPartial = true });
+            Assert.Equal("右侧战区 ⇄", side.Content);
+            var crossing = CrossingLine().ToArray();
+            Assert.Equal(2, crossing.Length);
+            Assert.All(crossing, line =>
+            {
+                Assert.Equal(11.5, line.Points[0].X);
+                Assert.Equal(11.5, line.Points[^1].X);
+            });
+            ClickSide();
+            Assert.Equal("全场战区 ⇄", side.Content);
+            var whole = Assert.Single(CrossingLine());
+            Assert.Equal(new Point(7.5 * 23, 2.5 * 23), whole.Points[0]);
+            Assert.Equal(new Point(1.5 * 23, 4.5 * 23), whole.Points[^1]);
+
+            deploy.SetRoundRouteContext(hud with { Mode = "规程等级15" }, null);
+            CheckBoss(null, 9, 0, BoardSide.Left, interact: true);
+
+            deploy.SetRecognizedBoard(match with { Side = BoardSide.Right });
+            AwaitPlan(5);
+            foreach (var (mode, round, width, height, origin) in new[]
+            {
+                ("极速模拟", 9, 9, 6, new BoardCell(2, 2)),
+                ("入门协议", 4, 11, 19, new BoardCell(3, 13))
+            })
+            {
+                deploy.SetRoundRouteContext(hud with { Mode = mode, Round = round }, null);
+                CheckBoss(null, width, 0, BoardSide.Left, interact: true, origin: origin, rows: height);
+            }
+            deploy.SetRoundRouteContext(hud with { Round = 8 }, null);
+            deploy.SetRoundRouteContext(hud, boss);
+            CheckBoss("左侧战区 ⇄", 9, 0, BoardSide.Left);
+            ClickSide();
+            CheckBoss("右侧战区 ⇄", 9, 8, BoardSide.Right);
+            ClickSide();
+            CheckBoss("全场战区 ⇄", 17, 0, BoardSide.Left);
+            var saleMenu = deploy.CreateBoardMenuAt(Center(deploy.CurrentPlan!.Find(duplicate)!.Cell, BoardSide.Left, 0, new(2, 2)))!;
             Assert.Contains(saleMenu.Items.OfType<MenuItem>(), item => Equals(item.Header, "标记推荐站位有误"));
             Assert.Single(saleMenu.Items.OfType<MenuItem>(), item => Equals(item.Header, "出售干员"))
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -219,16 +282,120 @@ internal static class RoundRoutesViewTests
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Assert.Equal(before - 1, manual.CountOf(reserveName));
 
+            void ClickSide() => side.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            IEnumerable<Polyline> CrossingLine() => canvas.Children.OfType<Polyline>().Where(line =>
+                line.Tag is GarrisonRoundRoute route && route.Sources.Any(source => source.Route == "routes/1" &&
+                    source.Level.EndsWith("h08_02", StringComparison.Ordinal) && source.Enemy == "“碎铳之簧”"));
+
+            static Point Center(BoardCell cell, BoardSide own, int offset, BoardCell origin)
+            {
+                int col = cell.Col + origin.Col;
+                return new Point(((own == BoardSide.Right ? 16 - col : col) - offset + .5) * 23,
+                    (cell.Row + origin.Row + .5) * 23);
+            }
+
+            void CheckBoss(string? label, int cols, int offset, BoardSide own, bool interact = false, BoardCell? origin = null, int rows = 6)
+            {
+                var anchor = origin ?? new BoardCell(2, 2);
+                Assert.Equal(label is null ? Visibility.Collapsed : Visibility.Visible, side.Visibility);
+                if (label != null) Assert.Equal(label, side.Content);
+                Assert.Equal(cols * 23, canvas.Width);
+                Assert.Equal(rows * 23, canvas.Height);
+                Assert.Empty(((Canvas)deploy.FindName("StageRoutesCanvas")).Children);
+                var stageTiles = canvas.Children.Cast<UIElement>().Take(rows * cols).Cast<System.Windows.Shapes.Rectangle>().ToArray();
+                Assert.Equal(rows * cols, stageTiles.Length);
+                for (int i = 0; i < stageTiles.Length; i++)
+                {
+                    Assert.Equal(i % cols * 23 + 1, Canvas.GetLeft(stageTiles[i]));
+                    Assert.Equal(i / cols * 23 + 1, Canvas.GetTop(stageTiles[i]));
+                }
+                var gates = canvas.Children.OfType<System.Windows.Shapes.Rectangle>().Where(g =>
+                    g.Stroke is SolidColorBrush { Color: var color } && color == Color.FromRgb(0x00, 0x7e, 0xac)).ToArray();
+                var blue = Center(new(-1, 3), own, offset, anchor);
+                var ownGate = Assert.Single(gates, g => g.StrokeThickness == 2);
+                Assert.Equal(blue.X - 10.5, Canvas.GetLeft(ownGate));
+                Assert.Equal(blue.Y - 10.5, Canvas.GetTop(ownGate));
+                Assert.Equal(cols == 17 ? 2 : 1, gates.Length);
+                if (cols == 17)
+                    Assert.Equal(canvas.Width - blue.X - 10.5, Canvas.GetLeft(Assert.Single(gates, g => g.StrokeThickness == 1)));
+                Assert.Contains(canvas.Children.OfType<System.Windows.Shapes.Rectangle>(), g => g.StrokeThickness == 1.5 &&
+                    Canvas.GetLeft(g) == ((cols == 11 ? 10 : 8) - offset) * 23 + 1);
+
+                var lines = canvas.Children.OfType<Polyline>().ToArray();
+                Assert.NotEmpty(lines);
+                Assert.All(lines, line => Assert.All(line.Points, p => Assert.InRange(p.X, 11.5, canvas.Width - 11.5)));
+                Assert.Contains(lines, line => line.Points[^1] == blue);
+                if (cols == 17) Assert.Contains(lines, line => line.Points[^1] == new Point(canvas.Width - blue.X, blue.Y));
+                if (label != null)
+                {
+                    var activeGate = Assert.Single(canvas.Children.OfType<System.Windows.Shapes.Rectangle>(), g => g.StrokeThickness == 2.4);
+                    var start = new Point(Canvas.GetLeft(activeGate) + activeGate.Width / 2, Canvas.GetTop(activeGate) + activeGate.Height / 2);
+                    Assert.Contains(lines, line => line.Points[0] == start);
+                    Assert.Equal(Visibility.Visible, Assert.Single(canvas.Children.OfType<System.Windows.Shapes.Polygon>()).Visibility);
+                }
+                var current = deploy.CurrentPlan!.Find(duplicate)!;
+                var center = Center(current.Cell, own, offset, anchor);
+                Assert.Equal(center.X - 10.5, (double)Tile().GetAnimationBaseValue(Canvas.LeftProperty));
+                Assert.Equal(center.Y - 10.5, (double)Tile().GetAnimationBaseValue(Canvas.TopProperty));
+                var facing = own == BoardSide.Right && current.Facing is Facing.Left or Facing.Right
+                    ? (current.Facing == Facing.Left ? Facing.Right : Facing.Left) : current.Facing;
+                Assert.EndsWith(PlacementCells.FacingText(facing), Tile().ToolTip.ToString());
+                CheckMenu(center);
+                if (!interact) return;
+
+                Press();
+                deploy.ReleaseBoardPointer(center);
+                Assert.Equal(2.5, ((Border)Tile().Children[0]).BorderThickness.Top);
+                var target = deploy.CurrentPlan.Map.AllCells().First(pair => pair.Type == BoardCellType.Ground &&
+                    deploy.CurrentPlan.Placed.All(p => p.Cell != pair.Cell)).Cell;
+                Press();
+                var destination = Center(target, own, offset, anchor);
+                deploy.MoveBoardPointer(destination);
+                deploy.ReleaseBoardPointer(destination);
+                Assert.Equal(target, deploy.CurrentPlan.Find(duplicate)!.Cell);
+                CheckMenu(destination);
+                Press();
+                deploy.ReleaseBoardPointer(destination);
+
+                void Press() => Tile().RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
+                    System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+                void CheckMenu(Point point) => Assert.Contains(deploy.CreateBoardMenuAt(point)!.Items.OfType<MenuItem>(),
+                    item => Equals(item.Header, "出售干员"));
+            }
+
             void SaveBossPlan(string suffix)
             {
                 Pump(480);
+                var recompute = (Button)deploy.FindName("RecomputeButton");
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                while (!recompute.IsEnabled || canvas.Opacity < .999)
+                {
+                    Assert.True(timer.Elapsed < TimeSpan.FromSeconds(6), "Boss recommendation did not finish rendering");
+                    Pump(25);
+                }
+                double height = host.Height;
+                host.Height = 660;
                 host.UpdateLayout();
+                var surface = (SolidColorBrush)deploy.FindResource("PanelBackgroundBrush");
+                var card = (SolidColorBrush)((Border)deploy.FindName("BoardCard")).Background;
+                var background = Composite(card.Color, surface.Color);
+                double ratio = Contrast(((SolidColorBrush)side.Foreground).Color, background);
+                Assert.True(ratio >= 4.5, $"Boss view button contrast is {ratio:F2}");
+                contrast[$"{suffix}-button"] = ratio;
+                var blue = Color.FromRgb(0x00, 0x7e, 0xac);
+                var raised = ((SolidColorBrush)deploy.FindResource("SectionBackgroundBrush")).Color;
+                var line = ((SolidColorBrush)deploy.FindResource("LineBrush")).Color;
+                double gateRatio = Math.Min(Contrast(blue, Composite(raised, background)), Contrast(blue, Composite(line, background)));
+                Assert.True(gateRatio >= 3, $"Boss blue gate contrast is {gateRatio:F2}");
+                contrast[$"{suffix}-gate"] = gateRatio;
                 var image = new RenderTargetBitmap((int)deploy.ActualWidth, (int)deploy.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                 image.Render(deploy);
                 var png = new PngBitmapEncoder();
                 png.Frames.Add(BitmapFrame.Create(image));
                 using var file = File.Create(Path.Combine(TestOutput.Directory, $"boss-plan-Closure-{night}-{suffix}.png"));
                 png.Save(file);
+                host.Height = height;
             }
         }
         finally { host.Close(); }
@@ -547,11 +714,14 @@ internal static class RoundRoutesViewTests
         Assert.Empty(stage.Children);
         Assert.NotEmpty(canvas.Children.OfType<Polyline>());
         Assert.All(canvas.Children.OfType<Polyline>(), line => Assert.NotEmpty(line.StrokeDashArray));
-        Assert.Contains("左侧战区", (string)side.Content);
+        Assert.Equal(Visibility.Collapsed, side.Visibility);
+        Assert.Equal(9 * 23, canvas.Width);
         deploy.SetRoundRouteContext(hud with { Round = 14 }, new RoundEnemyInfo(14, []) { Leaders = ["假想敌：胄"], IsPartial = true });
-        Assert.True(canvas.Children.Count > 100);
+        Assert.True(canvas.Children.Count > 54);
         Assert.Contains("routes/", status.ToolTip.ToString());
         Save("boss");
+        deploy.SetRoundRouteContext(hud with { Round = 14, Mode = "标准模拟" },
+            new RoundEnemyInfo(14, []) { Leaders = ["假想敌：胄"], IsPartial = true });
         side.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Contains("右侧战区", (string)side.Content);
         Assert.Contains(canvas.Children.OfType<Polyline>(), route => route.Points[^1].X > canvas.Width * .8);
@@ -696,23 +866,24 @@ internal static class RoundRoutesViewTests
                 JsonSerializer.Serialize(new { Tooltip = popupContrast, Badge = badgeContrast }));
         }
 
-        static Color Composite(Color ink, Color paper)
-        {
-            byte Mix(byte a, byte b) => (byte)Math.Round((a * ink.A + b * (255 - ink.A)) / 255d);
-            return Color.FromRgb(Mix(ink.R, paper.R), Mix(ink.G, paper.G), Mix(ink.B, paper.B));
-        }
+    }
 
-        static double Contrast(Color text, Color background)
-        {
-            double a = Luminance(text), b = Luminance(background);
-            return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
-        }
+    private static Color Composite(Color ink, Color paper)
+    {
+        byte Mix(byte a, byte b) => (byte)Math.Round((a * ink.A + b * (255 - ink.A)) / 255d);
+        return Color.FromRgb(Mix(ink.R, paper.R), Mix(ink.G, paper.G), Mix(ink.B, paper.B));
+    }
 
-        static double Luminance(Color c)
-        {
-            static double Linear(byte value) => value / 255d <= .04045 ? value / 255d / 12.92
-                : Math.Pow((value / 255d + .055) / 1.055, 2.4);
-            return .2126 * Linear(c.R) + .7152 * Linear(c.G) + .0722 * Linear(c.B);
-        }
+    private static double Contrast(Color text, Color background)
+    {
+        double a = Luminance(text), b = Luminance(background);
+        return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
+    }
+
+    private static double Luminance(Color c)
+    {
+        static double Linear(byte value) => value / 255d <= .04045 ? value / 255d / 12.92
+            : Math.Pow((value / 255d + .055) / 1.055, 2.4);
+        return .2126 * Linear(c.R) + .7152 * Linear(c.G) + .0722 * Linear(c.B);
     }
 }

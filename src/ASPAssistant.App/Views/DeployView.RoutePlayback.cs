@@ -25,32 +25,99 @@ public partial class DeployView
     private readonly Rectangle _routeGate = new() { Width = S - 2, Height = S - 2, RadiusX = 2, RadiusY = 2,
         StrokeThickness = 2.4, IsHitTestVisible = false, Visibility = Visibility.Hidden };
     private int _routeIndex;
-    private BoardSide? _bossSideOverride, _recognizedBossSide;
+    private enum BossView { Left, Right, Full }
+    private BossView? _bossViewOverride;
+    private BoardSide? _recognizedBossSide;
     private string? _recognizedBossMap;
     private BoardSide _drawnBossSide;
-    private int _bossColumns;
+    private int _bossColumns, _bossColOffset, _bossColEnd;
+    private BoardCell _bossPlanOrigin;
 
-    private BoardSide BossSideFor(GarrisonMap map) => _bossSideOverride ??
-        (_recognizedBossMap == map.Id ? _recognizedBossSide : null) ?? BoardSide.Left;
+    private bool SoloBoss => _routeMode is "入门协议" or "极速模拟" ||
+        _routeMode?.StartsWith("规程等级", StringComparison.Ordinal) == true;
+
+    private bool IsBossRound(string? mode, int? round) =>
+        round is int value && _roundRouteStore?.PlacementWaveRound(mode, value) >= 14;
+
+    private BoardSide RecognizedBossSideFor(GarrisonMap? map) =>
+        _recognizedBossMap == map?.Id ? _recognizedBossSide ?? BoardSide.Left : BoardSide.Left;
+
+    private BossView BossViewFor(GarrisonMap map) => SoloBoss ? BossView.Left :
+        _bossViewOverride ?? (RecognizedBossSideFor(map) == BoardSide.Right ? BossView.Right : BossView.Left);
+
+    private BoardSide BossSideFor(GarrisonMap map, BossView view) => view switch
+    {
+        BossView.Left => BoardSide.Left,
+        BossView.Right => BoardSide.Right,
+        _ => RecognizedBossSideFor(map)
+    };
 
     private void OnToggleBossSide(object sender, RoutedEventArgs e)
     {
-        _bossSideOverride = _drawnBossSide == BoardSide.Left ? BoardSide.Right : BoardSide.Left;
+        if (SoloBoss || DisplayMap is not { } map) return;
+        _bossViewOverride = BossViewFor(map) switch
+        {
+            BossView.Left => BossView.Right,
+            BossView.Right => BossView.Full,
+            _ => BossView.Left
+        };
         _routeMap = null;
         _lastPos.Clear();
         DrawBoard();
     }
 
-    private static void DrawStageGrid(Canvas canvas, string[] grid, Brush raised, Brush line)
+    private void DrawStageGrid(Canvas canvas, string[] grid, Brush raised, Brush line, int firstCol, int endCol)
     {
         for (int row = 0; row < grid.Length; row++)
-        for (int col = 0; col < grid[row].Length; col++)
+        for (int col = firstCol; col < endCol; col++)
         {
             var tile = new Rectangle { Width = S - 2, Height = S - 2, RadiusX = 2, RadiusY = 2,
                 Fill = grid[row][col] == '.' ? raised : line, IsHitTestVisible = false };
-            Canvas.SetLeft(tile, col * S + 1);
+            Canvas.SetLeft(tile, StageX(col) + 1);
             Canvas.SetTop(tile, row * S + 1);
             canvas.Children.Add(tile);
+        }
+    }
+
+    private double StageX(int col) => (col - _bossColOffset) * S;
+
+    private bool VisibleBossColumn(int col) => col >= _bossColOffset && col < _bossColEnd;
+
+    private IEnumerable<Point[]> BossRouteSegments(IReadOnlyList<BoardCell> route)
+    {
+        Point Project(BoardCell cell) => new(StageX(cell.Col) + S / 2, (cell.Row + .5) * S);
+        if (route.All(cell => VisibleBossColumn(cell.Col)))
+        {
+            yield return route.Select(Project).ToArray();
+            yield break;
+        }
+
+        // Keep only continuous pieces inside the visible cells, including the shared
+        // central column. Route playback follows the same points as the drawn lines.
+        var points = new List<Point>();
+        double left = S / 2, right = BoardCanvas.Width - S / 2;
+        for (int i = 1; i < route.Count; i++)
+        {
+            var a = Project(route[i - 1]);
+            var b = Project(route[i]);
+            if (Math.Max(a.X, b.X) < left || Math.Min(a.X, b.X) > right) continue;
+            var start = Intersect(a, b);
+            var end = Intersect(b, a);
+            if (start == end) continue;
+            if (points.Count > 0 && (points[^1] != start || !VisibleBossColumn(route[i - 1].Col)))
+            {
+                yield return points.ToArray();
+                points.Clear();
+            }
+            if (points.Count == 0) points.Add(start);
+            points.Add(end);
+        }
+        if (points.Count > 0) yield return points.ToArray();
+
+        Point Intersect(Point point, Point other)
+        {
+            double x = Math.Clamp(point.X, left, right);
+            return x == point.X ? point : new(x, point.Y + (other.Y - point.Y) * (x - point.X) / (other.X - point.X));
         }
     }
 
