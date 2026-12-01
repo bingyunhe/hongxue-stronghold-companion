@@ -2,6 +2,7 @@
 // The reading regions follow StrongholdAssistant's EconomyReader (LBEILC/StrongholdAssistant, Apache-2.0).
 using System.Text.RegularExpressions;
 using System.Text;
+using System.Drawing;
 
 namespace ASPAssistant.Core.Services;
 
@@ -28,6 +29,8 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
 {
     private double _hudScale;
     private (int Center, int Width, int Height, double Scale, byte[] Pixels, int Cost)? _upgradeBadge;
+    private (BmpPixels Pixels, Rectangle ModeBox, Rectangle PhaseBox, Rectangle RoundBox, int Round, string Mode)? _purchaseHeader;
+    private (BmpPixels Pixels, Rectangle Region, int Round, string Mode, int Value, long ReadAt)? _verifiedWallet;
     // 1080p at UI size 90: 升级 text top is 101 px above the bottom edge; badges are 38 px tall, 273 px up.
     private const double ButtonFromBottom = 101;
     private const double BadgeFromBottom = 273;
@@ -36,7 +39,9 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     private static readonly Regex RoundInline = new(@"回合\D{0,2}(\d{1,2})$", RegexOptions.Compiled);
     private static readonly Regex ModeName = new(@"^[^\p{L}\p{N}]*(规程等级\d{1,2}|入门协议|[一-龥]{2}模拟)$", RegexOptions.Compiled);
 
-    public async Task<ShopEconomy> ReadAsync(byte[] png, int width, int height)
+    public Task<ShopEconomy> ReadAsync(byte[] png, int width, int height) => ReadAsync(png, width, height, false);
+
+    internal async Task<ShopEconomy> ReadAsync(byte[] png, int width, int height, bool reuseIdleFunds)
     {
         double s = Math.Min(width / 1920.0, height / 1080.0);
         var (round, mode, preparation) = await ReadTopAsync(png, width, height, s);
@@ -71,7 +76,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
             }
         }
         // Skip the coin icon at the badge's left; it pulls the recogniser towards letters.
-        var money = preparation ? await ReadMoneyAsync(png, width, height)
+        var money = preparation ? await ReadWalletAsync(png, width, height, round, mode, reuseIdleFunds)
             : await ReadBadgeAsync(png, width - (int)(120 * k), height, k, (int)(48 * k));
         return new(round, money, cost, maxed, mode, preparation);
     }
@@ -133,11 +138,14 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     private System.Drawing.Rectangle _lastMoneyDigits;
 
     /// <summary>Rechecks only funds while the same shop layout remains open.</summary>
-    public async Task<int?> ReadMoneyAsync(byte[] png, int width, int height)
+    public Task<int?> ReadMoneyAsync(byte[] png, int width, int height) =>
+        ReadMoneyAsync(png, width, height, BmpPixels.TryRead(png), null);
+
+    private async Task<int?> ReadMoneyAsync(byte[] png, int width, int height, BmpPixels? pixels, Rectangle? anchoredDigits)
     {
-        if (BmpPixels.TryRead(png) is { } pixels)
+        if (pixels is not null)
         {
-            var digits = MoneyDigits(pixels);
+            var digits = anchoredDigits ?? MoneyDigits(pixels);
             if (digits.IsEmpty && _lastMoneySize == (width, height)) digits = _lastMoneyDigits;
             if (!digits.IsEmpty)
             {
@@ -189,10 +197,111 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     /// <summary>Fresh round, preparation phase and funds for a pending purchase; reuse the measured HUD scale.</summary>
     public async Task<ShopEconomy> ReadPurchaseAsync(byte[] png, int width, int height, ShopEconomy previous)
     {
-        var (round, mode, preparation) = await ReadTopAsync(png, width, height, Math.Min(width / 1920.0, height / 1080.0));
+        (int? Round, string? Mode, bool Preparation) header = default;
+        if (_purchaseHeader is { } anchor && anchor.Mode == previous.Mode && BmpPixels.TryRead(png) is { } pixels &&
+            pixels.Width == anchor.Pixels.Width && pixels.Height == anchor.Pixels.Height)
+        {
+            // Re-read just the label whose ink changed. Falling back to the whole HUD
+            // still covers a new layout or a label that disappeared.
+            var verifiedMode = SameInk(pixels, anchor.Pixels, anchor.ModeBox, wallet: false) ? anchor.Mode
+                : (await ReadLabel(anchor.ModeBox)).Select(word => ModeName.Match(word.Text.Trim()))
+                    .FirstOrDefault(match => match.Success)?.Groups[1].Value;
+            if (verifiedMode == anchor.Mode && (SameInk(pixels, anchor.Pixels, anchor.PhaseBox, wallet: false) ||
+                (await ReadLabel(anchor.PhaseBox)).Any(IsPreparation)))
+            {
+                var box = anchor.RoundBox;
+                if (SameRegion(pixels, anchor.Pixels, box)) header = (anchor.Round, anchor.Mode, true);
+                else
+                {
+                    var line = await ReadLabel(box);
+                    var roundLabel = RoundInline.Match(string.Concat(line.Select(word => word.Text)).Trim());
+                    int? current = roundLabel.Success ? int.Parse(roundLabel.Groups[1].Value) : Number(line);
+                    if (current is > 0 and < 100) header = (current, anchor.Mode, true);
+                }
+            }
+        }
+        if (!header.Preparation)
+        {
+            var full = await ReadPreparationAsync(png, width, height);
+            header = (full.Round, full.Mode, full.IsPreparation);
+        }
+        var (round, mode, preparation) = header;
         var money = preparation && round == previous.Round && mode == previous.Mode
-            ? await ReadMoneyAsync(png, width, height) : null;
+            ? await ReadWalletAsync(png, width, height, round, mode, false) : null;
         return previous with { Round = round, Mode = mode, IsPreparation = preparation, Money = money };
+
+        Task<IReadOnlyList<OcrTextResult>> ReadLabel(Rectangle box) =>
+            ocr.RecognizeLineAsync(png, box.X, box.Y, box.Width, box.Height);
+    }
+
+    internal void ResetPurchaseCache() => (_purchaseHeader, _verifiedWallet) = (null, null);
+
+    internal bool HasPurchaseHeader(int width, int height, string mode) =>
+        _purchaseHeader is { } anchor && anchor.Mode == mode && anchor.Pixels.Width == width && anchor.Pixels.Height == height;
+
+    internal bool WalletPixelsChanged(BmpPixels current) => _purchaseHeader is not null && _verifiedWallet is { } saved &&
+        !SameInk(current, saved.Pixels, saved.Region, wallet: true);
+
+    private async Task<int?> ReadWalletAsync(byte[] png, int width, int height, int? round, string? mode, bool reuseIdleFunds)
+    {
+        if (BmpPixels.TryRead(png) is not { } pixels || round is not int turn || mode is null)
+            return await ReadMoneyAsync(png, width, height);
+        var region = MoneyDigits(pixels);
+        var now = Environment.TickCount64;
+        if (reuseIdleFunds && _verifiedWallet is { } saved && saved.Round == turn && saved.Mode == mode &&
+            saved.Region == region && now - saved.ReadAt <= 500 && SameInk(pixels, saved.Pixels, region, wallet: true))
+            return saved.Value;
+        var money = await ReadMoneyAsync(png, width, height, pixels, region);
+        _verifiedWallet = !region.IsEmpty && money is int value ? (pixels, region, turn, mode, value, now) : null;
+        return money;
+    }
+
+    private static bool SameRegion(BmpPixels current, BmpPixels previous, Rectangle region) =>
+        current.SameRegion(previous, region.Left, region.Top, region.Right, region.Bottom);
+
+    private static bool SameInk(BmpPixels current, BmpPixels previous, Rectangle box, bool wallet)
+    {
+        if (current.Width != previous.Width || current.Height != previous.Height) return false;
+        if (SameRegion(current, previous, box)) return true;
+        // Background animation must not dominate the comparison. A small block rejects
+        // concentrated changes to one digit even when the surrounding label is unchanged.
+        int total = 0, ink = 0;
+        for (int y = box.Top; y < box.Bottom; y += 8)
+        for (int x = box.Left; x < box.Right; x += 8)
+        {
+            int changed = 0;
+            for (int row = y; row < Math.Min(box.Bottom, y + 8); row++)
+            for (int col = x; col < Math.Min(box.Right, x + 8); col++)
+            {
+                bool a = HudInk(previous.Color(col, row), wallet), b = HudInk(current.Color(col, row), wallet);
+                if (a) ink++;
+                if (a != b) changed++;
+            }
+            total += changed;
+            if (changed > 4 || total > (wallet ? 5 : 12)) return false;
+        }
+        return ink >= 12;
+    }
+
+    private static bool HudInk(int color, bool wallet)
+    {
+        int r = color >> 16, g = color >> 8 & 255, b = color & 255;
+        return wallet ? r >= 145 && g >= 95 && r - b >= 90 && g - b >= 55
+            : (77 * r + 150 * g + 29 * b) / 256 >= 175 || r > 115 && r - g > 50 && r - b > 50;
+    }
+
+    private static bool HasLabelInk(BmpPixels pixels, Rectangle box, bool allowCyan = false)
+    {
+        int ink = 0;
+        for (int y = box.Top; y < box.Bottom; y++)
+        for (int x = box.Left; x < box.Right; x++)
+        {
+            int color = pixels.Color(x, y);
+            int r = color >> 16, g = color >> 8 & 255, b = color & 255;
+            bool cyanBadge = allowCyan && g > 100 && b > 100 && Math.Min(g, b) - r > 45;
+            if ((HudInk(color, wallet: false) || cyanBadge) && ++ink >= 12) return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -237,18 +346,28 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     private async Task<(int? Round, string? Mode, bool Preparation)> ReadTopAsync(byte[] png, int width, int height, double s)
     {
         var top = await ocr.RecognizeRegionAsync(png, 0, 0, (int)(width * 0.6), (int)(height * 0.09));
-        string? mode = top.Select(t => ModeName.Match(t.Text.Trim())).FirstOrDefault(m => m.Success)?.Groups[1].Value;
-        bool preparation = top.Any(t => t.Text.Contains("休息", StringComparison.Ordinal) || t.Text.Contains("休整", StringComparison.Ordinal));
+        var modeText = top.Select(t => (Text: t, Match: ModeName.Match(t.Text.Trim()))).FirstOrDefault(t => t.Match.Success);
+        string? mode = modeText.Match?.Groups[1].Value;
+        var phaseText = top.FirstOrDefault(IsPreparation);
+        bool preparation = phaseText is not null;
+        var phaseBounds = phaseText is null ? Rectangle.Empty : Bounds(phaseText);
 
         int? round = null;
+        var roundBounds = Rectangle.Empty;
         foreach (var t in top)
-            if (RoundInline.Match(t.Text.Trim()) is { Success: true } m) round = int.Parse(m.Groups[1].Value);
+            if (RoundInline.Match(t.Text.Trim()) is { Success: true } m)
+            {
+                round = int.Parse(m.Groups[1].Value);
+                roundBounds = Bounds(t);
+                roundBounds.Width += (int)Math.Ceiling(18 * s);
+            }
         var label = top.FirstOrDefault(t => t.Text.Trim() == "回合");
         if (round is null && label is not null)
         {
             // The number sits in its own box to the right; read that box alone (detection often drops it).
-            var line = await ocr.RecognizeLineAsync(png, label.Box.X + label.Box.W + (int)(5 * s), label.Box.Y - (int)(2 * s),
+            roundBounds = new(label.Box.X + label.Box.W + (int)(5 * s), label.Box.Y - (int)(2 * s),
                 (int)(52 * s * 1.15), label.Box.H + (int)(4 * s));
+            var line = await ocr.RecognizeLineAsync(png, roundBounds.X, roundBounds.Y, roundBounds.Width, roundBounds.Height);
             round = Number(line);
             round ??= Number(top.Where(t => t.Box.X > label.Box.X + label.Box.W && t.Box.X < label.Box.X + label.Box.W + 80 * s
                 && Math.Abs(t.Box.Y - label.Box.Y) < 20 * s).OrderBy(t => t.Box.X).Take(1).ToList());
@@ -256,12 +375,35 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         if (!preparation && round is > 0 and < 100 && mode is not null)
         {
             // During co-op the wide HUD detector can omit the text beside the skull.
-            var phase = await ocr.RecognizeLineAsync(png, width / 2 - (int)Math.Round(27*s), (int)Math.Round(27*s),
-                (int)Math.Round(122*s), (int)Math.Round(36*s));
-            preparation = phase.Any(t => t.Text.Contains("休息", StringComparison.Ordinal) || t.Text.Contains("休整", StringComparison.Ordinal));
+            phaseBounds = new(width / 2 - (int)Math.Round(27 * s), (int)Math.Round(27 * s),
+                (int)Math.Round(122 * s), (int)Math.Round(36 * s));
+            var phase = await ocr.RecognizeLineAsync(png, phaseBounds.X, phaseBounds.Y, phaseBounds.Width, phaseBounds.Height);
+            preparation = phase.Any(IsPreparation);
+        }
+        if (preparation && round is > 0 and < 100 && mode is not null && BmpPixels.TryRead(png) is { } pixels &&
+            roundBounds.Width > 0 && roundBounds.Height > 0 && phaseBounds.Width > 0 && phaseBounds.Height > 0)
+        {
+            var modeBounds = Bounds(modeText.Text!);
+            if (modeBounds.Width > 0 && modeBounds.Height > 0)
+            {
+                modeBounds.Width += (int)Math.Ceiling(18 * s);
+                var frameBounds = new Rectangle(0, 0, width, height);
+                modeBounds = Rectangle.Intersect(modeBounds, frameBounds);
+                phaseBounds = Rectangle.Intersect(phaseBounds, frameBounds);
+                roundBounds = Rectangle.Intersect(roundBounds, frameBounds);
+                // A temporarily obscured label does not invalidate a visible anchor from
+                // this capture generation. Every use still checks the current frame.
+                if (HasLabelInk(pixels, modeBounds) && HasLabelInk(pixels, phaseBounds) &&
+                    HasLabelInk(pixels, roundBounds, allowCyan: true))
+                    _purchaseHeader = (pixels, modeBounds, phaseBounds, roundBounds, round.Value, mode);
+            }
         }
         return (round is > 0 and < 100 ? round : null, mode, preparation);
     }
+
+    private static Rectangle Bounds(OcrTextResult text) => new(text.Box.X, text.Box.Y, text.Box.W, text.Box.H);
+    private static bool IsPreparation(OcrTextResult text) => text.Text.Contains("休息", StringComparison.Ordinal) ||
+        text.Text.Contains("休整", StringComparison.Ordinal);
 
     /// <summary>A 1–3 digit number made of the line's text; common OCR slips (O→0, l/I→1) are fixed.</summary>
     public static int? Number(IReadOnlyList<OcrTextResult> line)

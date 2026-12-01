@@ -10,6 +10,39 @@ namespace ASPAssistant.Tests.Services;
 [Collection("Native OCR")]
 public class MuMuRecognitionReplayTests
 {
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task PcReusesTheNamedShelfOnTheSecondBaselineFrameWithoutABoardReader()
+    {
+        var directory = Environment.GetEnvironmentVariable("ASPASSISTANT_SHOP_VIDEO_FRAMES")
+            ?? Path.Combine(AppContext.BaseDirectory, "TestData", "shop-r7-video");
+        var frame = File.ReadAllBytes(Path.Combine(directory, "000.png"));
+        using var fixture = new ShopReaderFixture();
+        int shopReads = 0;
+        var shopOcr = new Moq.Mock<IOcrEngine>();
+        shopOcr.Setup(e => e.RecognizeRegionAsync(Moq.It.IsAny<byte[]>(), Moq.It.IsAny<int>(), Moq.It.IsAny<int>(),
+            Moq.It.IsAny<int>(), Moq.It.IsAny<int>()))
+            .Returns((byte[] b, int x, int y, int w, int h) => { shopReads++; return fixture.Engine.RecognizeRegionAsync(b, x, y, w, h); });
+        shopOcr.Setup(e => e.RecognizeLineAsync(Moq.It.IsAny<byte[]>(), Moq.It.IsAny<int>(), Moq.It.IsAny<int>(),
+            Moq.It.IsAny<int>(), Moq.It.IsAny<int>()))
+            .Returns((byte[] b, int x, int y, int w, int h) => { shopReads++; return fixture.Engine.RecognizeLineAsync(b, x, y, w, h); });
+        var reader = new ShopReader(shopOcr.Object, fixture.Names) { Theme = GameShopTheme.Closure };
+        using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(), reader,
+            fixture.Engine, new(), fixture.Names)
+        {
+            AutomaticPurchaseTracking = true, PurchaseTargets = () => fixture.Names.ToHashSet(),
+            EconomyReader = new(fixture.Engine)
+        };
+        await scanner.ScanNowAsync();
+        Assert.True(shopReads > 0);
+        Assert.True(reader.IsShopOpen);
+        shopReads = 0;
+        await scanner.ScanNowAsync();
+        Assert.Equal(0, shopReads);
+        var detector = (ShopPurchaseDetector)typeof(OcrScannerService).GetField("_purchases",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(scanner)!;
+        Assert.True(detector.HasStableOffer);
+    }
+
     [Theory, Trait("Category","LocalScreenshot")]
     [InlineData(0)]
     [InlineData(100)]

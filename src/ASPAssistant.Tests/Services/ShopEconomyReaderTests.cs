@@ -11,6 +11,102 @@ namespace ASPAssistant.Tests.Services;
 [Collection("Native OCR")]
 public class ShopEconomyReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopReaderFixture>
 {
+    [Fact]
+    public async Task PurchaseHudReadsNewRoundAndMoneyWithoutRereadingMatchingLabels()
+    {
+        const int width = 1920, height = 1080;
+        byte[] Frame(int number, bool differentMode = false)
+        {
+            using var image = new Bitmap(width, height);
+            using var graphics = Graphics.FromImage(image);
+            graphics.Clear(Color.Black);
+            graphics.FillRectangle(Brushes.Red, 36, 20, differentMode ? 90 : 116, 24);
+            graphics.FillRectangle(Brushes.White, 925, 29, 84, 22);
+            graphics.FillRectangle(Brushes.Cyan, 748, 24, number, 16);
+            return ImageBytes.Encode(image);
+        }
+        var original = Frame(7);
+        var sameRound = Frame(7);
+        var nextRound = Frame(8);
+        var changedMode = Frame(7, true);
+        var ocr = new Mock<IOcrEngine>();
+        int topReads = 0, amountReads = 0, roundReads = 0;
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 1152, 97))
+            .ReturnsAsync((byte[] frame, int _, int _, int _, int _) =>
+            {
+                topReads++;
+                return (IReadOnlyList<OcrTextResult>)[new(ReferenceEquals(frame, changedMode) ? "规程等级15" : "规程等级13", (36, 20, 116, 24)),
+                    new("回合7", (710, 22, 71, 22)), new("休息一下", (925, 29, 84, 22))];
+            });
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, It.Is<int>(y => y > 800), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync([new("已满级", (300, 979, 60, 32))]);
+        ocr.Setup(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync(() => { amountReads++; return (IReadOnlyList<OcrTextResult>)[new("6", default)]; });
+        ocr.Setup(e => e.RecognizeLineAsync(nextRound, 710, 22, 89, 22))
+            .ReturnsAsync(() => { roundReads++; return (IReadOnlyList<OcrTextResult>)[new("回合8", default)]; });
+        ocr.Setup(e => e.RecognizeLineAsync(changedMode, 36, 20, 134, 24))
+            .ReturnsAsync([new("规程等级15", default)]);
+
+        var reader = new ShopEconomyReader(ocr.Object);
+        var previous = await reader.ReadAsync(original, width, height);
+        var same = await reader.ReadPurchaseAsync(sameRound, width, height, previous);
+        Assert.Equal(6, same.Money);
+        Assert.Equal(1, topReads);
+        Assert.Equal(2, amountReads);
+        var advanced = await reader.ReadPurchaseAsync(nextRound, width, height, previous);
+        Assert.Equal(8, advanced.Round);
+        Assert.Null(advanced.Money);
+        Assert.Equal(1, roundReads);
+        Assert.Equal(1, topReads);
+        var mode = await reader.ReadPurchaseAsync(changedMode, width, height, previous);
+        Assert.Equal("规程等级15", mode.Mode);
+        Assert.Null(mode.Money);
+        Assert.Equal(2, topReads);
+        Assert.Equal(2, amountReads);
+    }
+
+    [Fact]
+    public async Task IdleFundsReuseRequiresTheSameAnchoredDigitsAndNeverAppliesToConfirmation()
+    {
+        byte[] Frame(bool changed)
+        {
+            using var image = new Bitmap(1920, 1080);
+            using var graphics = Graphics.FromImage(image);
+            graphics.Clear(Color.Black);
+            graphics.FillRectangle(Brushes.Red, 36, 20, 116, 24);
+            graphics.FillRectangle(Brushes.White, 925, 29, 84, 22);
+            graphics.FillRectangle(Brushes.Cyan, 748, 24, 7, 16);
+            graphics.FillRectangle(Brushes.Gold, 1760, 805, 100, 40);
+            if (changed) graphics.FillRectangle(Brushes.Black, 1820, 815, 18, 13);
+            return ImageBytes.Encode(image);
+        }
+        var original = Frame(false);
+        var changed = Frame(true);
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 1152, 97))
+            .ReturnsAsync([new("规程等级13", (36, 20, 116, 24)), new("回合7", (710, 22, 71, 22)),
+                new("休息一下", (925, 29, 84, 22))]);
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, It.Is<int>(y => y > 800), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync([new("已满级", (300, 979, 60, 32))]);
+        int reads = 0;
+        ocr.Setup(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync((byte[] frame, int _, int _, int _, int _) =>
+            {
+                reads++;
+                return (IReadOnlyList<OcrTextResult>)[new(ReferenceEquals(frame, changed) ? "7" : "10", default)];
+            });
+        var reader = new ShopEconomyReader(ocr.Object);
+        Assert.Equal(10, (await reader.ReadAsync(original, 1920, 1080)).Money);
+        Assert.False(reader.WalletPixelsChanged(BmpPixels.TryRead(original)!));
+        Assert.True(reader.WalletPixelsChanged(BmpPixels.TryRead(changed)!));
+        Assert.Equal(10, (await reader.ReadAsync(original, 1920, 1080, reuseIdleFunds: true)).Money);
+        Assert.Equal(1, reads);
+        var current = await reader.ReadAsync(changed, 1920, 1080, reuseIdleFunds: true);
+        Assert.Equal(7, current.Money);
+        Assert.Equal(2, reads);
+        Assert.Equal(7, (await reader.ReadPurchaseAsync(changed, 1920, 1080, current)).Money);
+        Assert.Equal(3, reads);
+    }
     [Trait("Category", "LocalScreenshot")]
     [Theory]
     [InlineData(1449, 815)]

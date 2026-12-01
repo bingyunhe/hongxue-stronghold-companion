@@ -16,6 +16,60 @@ namespace ASPAssistant.Tests.Services;
 public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopReaderFixture>
 {
     [Fact]
+    public async Task RepeatedOriginalSkinsPreserveTheNamedSlots()
+    {
+        var timings = new List<object>();
+        foreach (var (file, theme) in new[]
+        {
+            ("shop-tier2-color.png", GameShopTheme.Closure),
+            ("shop-tier6-glow-b.png", GameShopTheme.Closure),
+            ("shop-frontier-tier1-color.png", GameShopTheme.Ursus),
+            ("shop-frontier-tier2-frozen-gray.png", GameShopTheme.Ursus),
+            ("shop-terminal-tier1-color.png", GameShopTheme.Terminal),
+            ("shop-terminal-tier4-frozen-gray.png", GameShopTheme.Terminal)
+        })
+        {
+            var reader = new ShopReader(fixture.Engine, fixture.Names) { Theme = theme };
+            var frame = ImageBytes.ToBmp(File.ReadAllBytes(fixture.Sample(file)));
+            var (width, height) = ImageBytes.GetDimensions(frame);
+            var cold = await reader.ReadAsync(frame, width, height, fixture.Names);
+            Assert.True(reader.IsShopOpen);
+            Assert.NotEmpty(cold);
+            for (int repeat = 0; repeat < 5; repeat++)
+            {
+                var watch = Stopwatch.StartNew();
+                var warm = await reader.ReadAsync(frame, width, height, fixture.Names);
+                timings.Add(new { file, repeat, ms = watch.Elapsed.TotalMilliseconds, reader.DiagnosticText });
+                Assert.True(reader.IsShopOpen);
+                Assert.Equal(cold.Select(c => c.Name), warm.Select(c => c.Name));
+                Assert.True(cold.Zip(warm).All(pair => ShopPurchaseDetector.SameNamedSlot(pair.First, pair.Second)));
+            }
+        }
+        File.WriteAllText(Path.Combine(TestOutput.Directory, "shop-originals-timing.json"), JsonSerializer.Serialize(timings));
+    }
+
+    [Fact]
+    public async Task AClippedOrMissingCompactControlFallsBackToTheFullShop()
+    {
+        var ocr = ForwardingEngine();
+        var reader = new ShopReader(ocr.Object, fixture.Names) { Theme = GameShopTheme.Terminal };
+        var clean = File.ReadAllBytes(fixture.Sample("shop-terminal-tier1-color.png"));
+        var frozen = File.ReadAllBytes(fixture.Sample("shop-terminal-tier4-frozen-gray.png"));
+        var first = await reader.ReadAsync(clean, 1920, 1080, fixture.Names);
+        var next = await reader.ReadAsync(clean, 1920, 1080, fixture.Names);
+        Assert.Equal(first.Select(card => card.Name), next.Select(card => card.Name));
+        Assert.StartsWith("紧凑名称带", reader.DiagnosticText);
+        ocr.Invocations.Clear();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, It.Is<int>(h => h < 405)))
+            .ReturnsAsync([]);
+        var fallback = await reader.ReadAsync(frozen, 1920, 1080, fixture.Names);
+        Assert.True(reader.IsShopOpen);
+        Assert.StartsWith("底部区域放大图 3840x540", reader.DiagnosticText);
+        Assert.Equal(["随身身份牌", "斯卡蒂", "深巡", "复奏", "风絮", "耶拉"], fallback.Select(card => card.Name));
+        ocr.Verify(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, It.Is<int>(height => height < 405)), Times.AtLeastOnce);
+    }
+
+    [Fact]
     public async Task AdaptivePurchaseSchedulingMeasuresNativeOcrResourceCost()
     {
         var bytes = File.ReadAllBytes(fixture.Sample("shop-tier2-color.png"));
