@@ -393,6 +393,8 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             {
                 retries++;
                 name = PanelName(Normalize(await ReadNameLineAsync(frame, area, names, top, bottom, scale)));
+                if (!Known(name) && kind is "敌人" or "悬赏")
+                    name = CorrectSingleCharacter(name, candidates, bountyNames, kind == "悬赏") ?? name;
             }
             if (name.Length == 0 || !Known(name)) { unread = true; continue; }
             validAfterUnread |= unread;
@@ -480,6 +482,62 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             "假想敌：胃" or "假想敌：岗" => "假想敌：胄",
             _ => text
         };
+    }
+
+    private static readonly char[] NameQuotes = ['“', '”', '‘', '’', '「', '」', '『', '』', '"', '\''];
+
+    internal static string? CorrectSingleCharacter(string name, IReadOnlySet<string>? candidates,
+        IReadOnlySet<string>? bountyNames, bool bountySection)
+    {
+        var text = name.Trim(NameQuotes);
+        if (text.Length < 4 || !bountySection && candidates is not { Count: > 0 }) return null;
+        string? match = null;
+        int index = -1;
+        if (!FindUnique(bountySection ? bountyNames : candidates)) return null;
+        if (!bountySection && match is null && !FindUnique(bountyNames)) return null;
+        if (match is null || !char.IsLetterOrDigit(text[index]) || !char.IsLetterOrDigit(match.Trim(NameQuotes)[index]))
+            return null;
+        return Conflicts(candidates) || Conflicts(bountyNames) ? null : match;
+
+        bool FindUnique(IReadOnlySet<string>? pool)
+        {
+            if (pool is null) return true;
+            foreach (var candidate in pool)
+            {
+                int difference = SingleDifference(text, candidate.Trim(NameQuotes));
+                if (difference < 0) continue;
+                if (match is not null) return false;
+                match = candidate;
+                index = difference;
+            }
+            return true;
+        }
+
+        bool Conflicts(IReadOnlySet<string>? pool)
+        {
+            if (pool is null) return false;
+            foreach (var candidate in pool)
+            {
+                if (candidate == match) continue;
+                var other = candidate.Trim(NameQuotes);
+                // Exact names have priority. A sibling at the edited position makes that edit ambiguous across sections.
+                if (other == text || SingleDifference(text, other) == index) return true;
+            }
+            return false;
+        }
+    }
+
+    private static int SingleDifference(string left, string right)
+    {
+        if (left.Length != right.Length) return -1;
+        int different = -1;
+        for (int i = 0; i < left.Length; i++)
+        {
+            if (left[i] == right[i]) continue;
+            if (different >= 0) return -1;
+            different = i;
+        }
+        return different;
     }
 
     private async Task<string> ReadNameLineAsync(Bitmap frame, Rectangle area, Bitmap mask, int top, int bottom, double scale)

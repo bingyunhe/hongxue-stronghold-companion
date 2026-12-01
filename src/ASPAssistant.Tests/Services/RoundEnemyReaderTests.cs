@@ -1,4 +1,6 @@
 using System.Drawing;
+using System.Text.Json;
+using ASPAssistant.App.Views;
 using ASPAssistant.Core.Data;
 using ASPAssistant.Core.Services;
 using Moq;
@@ -7,6 +9,118 @@ namespace ASPAssistant.Tests.Services;
 
 public sealed class RoundEnemyReaderTests
 {
+    [Theory]
+    [InlineData("敌人", 4, "萨卡兹子裔集很者", "萨卡兹子裔集很者", "萨卡兹子裔集恨者", false, 1)]
+    [InlineData("敌人", 4, "萨卡兹子裔集很者", "萨卡兹子裔补给车", "萨卡兹子裔补给车", false, 1)]
+    [InlineData("敌人", 4, "深池喑影术师队长", "深池喑影术师队长", "深池暗影术师队长", true, 1)]
+    [InlineData("悬赏", 4, "高准度伦蒂尼姆城坊自行炮", "高准度伦蒂尼姆城坊自行炮", "高准度伦蒂尼姆城防自行炮", true, 1)]
+    [InlineData("敌人", 4, "深池侦察X", "深池侦察X", null, false, 1)]
+    [InlineData("敌人", 4, "法术大师A3", "法术大师A3", null, false, 1)]
+    [InlineData("悬赏", 4, "法术大师A3", "法术大师A3", null, false, 1)]
+    [InlineData("悬赏", 4, "法术大师A1", "法术大师A1", null, false, 1)]
+    [InlineData("敌人", 14, "假想敌：X", "假想敌：X", null, false, 1)]
+    [InlineData("敌人", 14, "假想敌：胃", "", "假想敌：胄", false, 0)]
+    [InlineData("敌人", 4, "磨茗", "", "磨砻", false, 0)]
+    [InlineData("敌人", 4, "深池侦察兵", "", "深池侦察兵", false, 0)]
+    [InlineData("敌人", 4, "萨卡兹子裔集很者", "", null, false, 1)]
+    public async Task SingleCharacterCorrectionRunsAfterTheLineRetry(string heading, int round, string pageText,
+        string lineText, string? expected, bool bounty, int retries)
+    {
+        using var panel = new Bitmap(1280, 720);
+        using (var graphics = Graphics.FromImage(panel))
+            graphics.FillRectangle(Brushes.White, 862, 126, 108, 18);
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 769, 62, 82, 442))
+            .ReturnsAsync([new(heading, (798, 79, 36, 25))]);
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 263, 396))
+            .ReturnsAsync([new(pageText, (14, 15, 101, 22))]);
+        ocr.Setup(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), 0, 0, It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync(lineText.Length == 0 ? [] : [new(lineText, (0, 0, 101, 22))]);
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        var bountyNames = CodexBounty.Load().Select(b => b.Title).ToHashSet(StringComparer.Ordinal);
+        var reader = new RoundEnemyReader(ocr.Object, routes, bountyNames);
+        var layout = new RoundEnemyReader.Layout(new(769, 62, 82, 44), new(833, 108, 277, 396), null, heading == "悬赏", false, true);
+
+        var read = await reader.ReadAsync(ImageBytes.Encode(panel), panel, layout, mode: "规程等级15", round: round);
+
+        Assert.NotNull(read);
+        Assert.Equal(expected is not null && !bounty ? [expected] : [], read.Names);
+        Assert.Equal(expected is not null && bounty ? [expected] : [], read.Bounties);
+        Assert.Equal(expected is null, read.HasUnreadRows);
+        Assert.Equal(retries, read.Retries);
+        ocr.Verify(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), 0, 0, It.IsAny<int>(), It.IsAny<int>()), Times.Exactly(retries));
+    }
+
+    [Theory]
+    [InlineData("妖拐", "妖怪")]
+    [InlineData("磨垄", "磨砻")]
+    [InlineData("「微龙」", "威龙")]
+    [InlineData("\"重甲术\"", "重甲兵")]
+    [InlineData("萨卡兹子裔集恨者•", "萨卡兹子裔集恨者")]
+    [InlineData("萨卡兹子裔集恨•", "萨卡兹子裔集恨者")]
+    [InlineData("萨卡兹子裔X！根者", "萨卡兹子裔集恨者")]
+    [InlineData("萨咔兹子裔集很者", "萨卡兹子裔集恨者")]
+    [InlineData("法术大师A", "法术大师A1")]
+    public void ShortNamesLengthChangesMultipleErrorsAndDescriptionPunctuationAreRejected(string read, string candidate)
+    {
+        Assert.Null(RoundEnemyReader.CorrectSingleCharacter(read, new HashSet<string> { candidate }, null, false));
+    }
+
+    [Fact]
+    public void QuotedCorrectionReturnsTheCatalogSpelling()
+    {
+        var candidates = new HashSet<string> { "“萨科塔之眼”" };
+        Assert.Equal("“萨科塔之眼”", RoundEnemyReader.CorrectSingleCharacter("\"萨科塔之艰\"", candidates, null, false));
+        Assert.Null(RoundEnemyReader.CorrectSingleCharacter("萨科塔之眼", candidates, null, false));
+        Assert.Equal("杰斯顿·威廉姆斯", RoundEnemyReader.CorrectSingleCharacter(
+            "杰斯屯·威廉姆斯", null, new HashSet<string> { "杰斯顿·威廉姆斯" }, true));
+    }
+
+    [Fact]
+    public void EnemyPriorityAppliesOnlyToAnUnambiguousEdit()
+    {
+        var candidates = new HashSet<string> { "甲乙丙丁" };
+        var bounties = new HashSet<string> { "甲乙庚戊" };
+        Assert.Equal("甲乙丙丁", RoundEnemyReader.CorrectSingleCharacter("甲乙丙戊", candidates, bounties, false));
+        Assert.Equal("甲乙庚戊", RoundEnemyReader.CorrectSingleCharacter("甲乙丙戊", candidates, bounties, true));
+        bounties.Add("甲乙丙己");
+        Assert.Null(RoundEnemyReader.CorrectSingleCharacter("甲乙丙戊", candidates, bounties, false));
+        Assert.Null(RoundEnemyReader.CorrectSingleCharacter("甲乙丙戊", null, bounties, false));
+    }
+
+    [Fact]
+    public void RealCatalogNeverReplacesAnExactNameOrGuessesASiblingDistinction()
+    {
+        using var routes = JsonDocument.Parse(File.ReadAllText(Path.Combine(GarrisonRoundRoutesTests.DataDirectory, "garrison_round_routes.json")));
+        var names = routes.RootElement.GetProperty("levels").EnumerateObject()
+            .SelectMany(level => level.Value.GetProperty("groups").EnumerateArray())
+            .SelectMany(group => group.GetProperty("units").EnumerateObject())
+            .Select(unit => unit.Name).Concat(CodexBounty.Load().Select(b => b.Title))
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var name in names)
+            Assert.Null(RoundEnemyReader.CorrectSingleCharacter(name, names, null, false));
+
+        var siblings = names.Select(name => (Original: name, Text: name.Trim('“', '”', '‘', '’', '「', '」', '『', '』', '"', '\'')))
+            .Where(name => name.Text.Length >= 4)
+            .SelectMany(name => name.Text.Select((_, index) => (name.Original, name.Text, Index: index, Key: name.Text.Remove(index, 1))))
+            .GroupBy(edit => (edit.Index, edit.Key))
+            .Where(group => group.Select(edit => edit.Text[edit.Index]).Distinct().Count() > 1).ToArray();
+        Assert.NotEmpty(siblings);
+        foreach (var group in siblings)
+        {
+            char replacement = "龘齉麤鱻".First(c => group.All(edit => edit.Text[edit.Index] != c));
+            var typo = group.Key.Key.Insert(group.Key.Index, replacement.ToString());
+            Assert.Null(RoundEnemyReader.CorrectSingleCharacter(typo, names, null, false));
+            // Also exercise the full-pool sibling check when each section is unique by itself.
+            var first = group.First();
+            var second = group.First(edit => edit.Text[edit.Index] != first.Text[first.Index]);
+            var regular = new HashSet<string> { first.Original };
+            var bounty = new HashSet<string> { second.Original };
+            Assert.Null(RoundEnemyReader.CorrectSingleCharacter(typo, regular, bounty, false));
+            Assert.Null(RoundEnemyReader.CorrectSingleCharacter(typo, regular, bounty, true));
+        }
+    }
+
     [Fact]
     public async Task RoundFourSarkazPrefixVariantsMatchTheRouteCatalogWithoutRetries()
     {
