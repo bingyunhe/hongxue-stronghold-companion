@@ -13,76 +13,68 @@ namespace ASPAssistant.App.Windows;
 
 public partial class FeedbackWindow : Window
 {
-    private FeedbackReport _report;
+    private readonly FeedbackReport _report;
+    private int _exportTab;
+    private RecognitionSample? SelectedRecord => EventChoice.SelectedItem as RecognitionSample;
     public FeedbackWindow(FeedbackReport report)
     {
         _report = report;
         InitializeComponent();
         WindowUiScale.PrepareCentered(this);
-        foreach (var game in report.Samples.Where(s => s.IsGameReport && s.GameRecords.Count > 0))
+        foreach (var game in report.Samples.Where(s => s.GameRecords.Count > 0))
         {
             var check = new CheckBox { Content = game.Label, Tag = game, IsChecked = game.GameRecords.Any(r => r.Pending) };
+            check.SetResourceReference(ForegroundProperty, "TextPrimaryBrush");
             check.Click += OnBatchSelection;
             GameChecks.Children.Add(check);
         }
-        CategoryBox.SelectedIndex = report.Samples.Any(s => s.IsGameReport) ? 1 : 0;
-        CategoryBox.SelectionChanged += (_, _) => UpdateCategory();
-        UpdateCategory();
+        FeedbackTabs.SelectionChanged += OnTabChanged;
+        EventChoice.SelectionChanged += (_, _) => UpdateRecord();
+        FrameChoice.SelectionChanged += (_, _) => UpdateScreenshot();
+        MarkChoice.SelectionChanged += OnMarkChanged;
+        ExpectedBox.TextChanged += OnExpectedChanged;
+        DescriptionBox.TextChanged += (_, _) => StatusText.Text = "反馈包仅保存到本机。";
+        ScreenshotChoice.Checked += OnBatchSelection;
+        ScreenshotChoice.Unchecked += OnBatchSelection;
+        SingleScreenshotChoice.Checked += OnSingleScreenshot;
+        SingleScreenshotChoice.Unchecked += OnSingleScreenshot;
+        SingleScreenshotChoice.IsEnabled = report.Recognition is { Frame.Length: > 0 };
+        SingleRecognitionText.Text = report.Recognition is { } snapshot
+            ? $"最近识别 · {snapshot.CapturedAt.LocalDateTime:MM-dd HH:mm:ss} · {snapshot.Source}"
+                + (snapshot.Frame.Length > 0 ? "。截图可能含游戏昵称或聊天内容。" : " · 仅保留识别结果")
+            : "暂无识别记录。";
+        PendingScope.IsChecked = true;
+        RecordsTab.IsEnabled = report.Samples.Length > 0 || report.Recognition is not null;
+        FeedbackTabs.SelectedIndex = RecordsTab.IsEnabled ? 0 : 1;
+        RecordChoicePanel.Visibility = report.Samples.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        EventChoice.ItemsSource = report.Samples;
+        if (report.Samples.Length > 0) EventChoice.SelectedIndex = 0;
+        else UpdateRecord();
     }
 
-    private void UpdateCategory()
+    private void UpdateRecord()
     {
-        var report = _report;
-        ScreenshotChoice.IsChecked = false;
-        if (CategoryBox.SelectedIndex == 1 && report.Samples.Length > 0)
-        {
-            EventChoice.ItemsSource = report.Samples;
-            EventChoice.Visibility = Visibility.Visible;
-            EventChoice.SelectedIndex = 0;
-            return;
-        }
-        BatchPanel.Visibility = Visibility.Collapsed;
-        ExportButton.Content = "导出反馈包";
-        ExportButton.IsEnabled = true;
-        _report = report with { Selected = null };
-        EventChoice.ItemsSource = null;
-        EventChoice.Visibility = Visibility.Collapsed;
-        MarkPanel.Visibility = Visibility.Collapsed;
-        FrameChoice.ItemsSource = null;
-        ScreenshotChoice.Content = "附上这次识别画面";
-        ScreenshotChoice.IsEnabled = report.Recognition is { Frame.Length: > 0 };
-        RecognitionText.Text = report.Recognition is { } snapshot
-            ? $"已固定 {snapshot.CapturedAt.LocalDateTime:MM-dd HH:mm:ss} 的{snapshot.Source}记录，距现在 {(DateTimeOffset.Now - snapshot.CapturedAt).TotalSeconds:F0} 秒。" +
-                (snapshot.Frame.Length == 0 ? "画面超过 16 MB，仅保留识别结果。" : "")
-            : "暂无识别记录。请在问题出现后打开此窗口；仍可反馈程序报错或功能建议。";
-    }
-
-    private void OnEventChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (EventChoice.SelectedItem is not RecognitionSample sample) return;
-        _report = _report with { Selected = sample };
-        MarkPanel.Visibility = sample.IsGameReport ? Visibility.Visible : Visibility.Collapsed;
-        MarkChoice.ItemsSource = sample.Cases;
-        MarkChoice.SelectedIndex = sample.Cases.Length > 0 ? 0 : -1;
-        ScreenshotChoice.IsChecked = false;
-        ScreenshotChoice.IsEnabled = sample.Frames.Length > 0;
-        ScreenshotChoice.Content = $"附上这组游戏画面（{sample.Frames.Length} 张）";
-        RecognitionText.Text = sample.Result;
-        FrameChoice.ItemsSource = sample.Frames;
-        FrameChoice.SelectedIndex = sample.Frames.Length - 1;
-        if (sample.IsGameReport)
-        {
-            ScreenshotChoice.IsChecked = sample.Frames.Length > 0;
-            if (string.IsNullOrWhiteSpace(DescriptionBox.Text)) DescriptionBox.Text = "棋盘识别标记";
-        }
-        BatchPanel.Visibility = sample.IsGameReport && sample.GameRecords.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var sample = SelectedRecord;
+        MarkPanel.Visibility = sample is { Cases.Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        MarkChoice.ItemsSource = sample?.Cases;
+        MarkChoice.SelectedIndex = sample is { Cases.Length: > 0 } ? 0 : -1;
+        RecognitionText.Text = sample?.Result ?? SingleRecognitionText.Text;
+        FrameChoice.ItemsSource = sample?.Frames;
+        FrameChoice.SelectedIndex = (sample?.Frames.Length ?? 0) - 1;
+        FrameChoicePanel.Visibility = sample is { Frames.Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        BatchPanel.Visibility = sample is { GameRecords.Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        ScreenshotChoice.IsEnabled = sample is not null
+            ? sample.Frames.Length > 0 || sample.GameRecords.Any(r => r.Frames.Length > 0)
+            : SingleScreenshotChoice.IsEnabled;
+        ScreenshotChoice.IsChecked = sample is { IsGameReport: true } && ScreenshotChoice.IsEnabled;
+        UpdateScreenshot();
         RefreshBatch();
     }
 
     private RecognitionSample[] BatchRecords() => GameChecks.Children.OfType<CheckBox>()
-        .Where(c => !GamePicker.IsExpanded || c.IsChecked == true)
+        .Where(c => SelectedScope.IsChecked != true || c.IsChecked == true)
         .SelectMany(c => ((RecognitionSample)c.Tag).GameRecords)
-        .Where(r => GamePicker.IsExpanded || r.Pending).ToArray();
+        .Where(r => SelectedScope.IsChecked == true || r.Pending).ToArray();
 
     private void OnSelectAllGames(object sender, RoutedEventArgs e)
     {
@@ -94,9 +86,17 @@ public partial class FeedbackWindow : Window
 
     private void RefreshBatch()
     {
+        bool question = _exportTab == 1;
+        GamePicker.Visibility = BatchPanel.Visibility == Visibility.Visible && SelectedScope.IsChecked == true
+            ? Visibility.Visible : Visibility.Collapsed;
         if (BatchPanel.Visibility != Visibility.Visible)
         {
-            ExportButton.Content = "导出反馈包";
+            var sample = SelectedRecord;
+            int framesInRecord = sample?.Frames.Length ?? (SingleScreenshotChoice.IsEnabled ? 1 : 0);
+            var bytesInRecord = sample?.Frames.Sum(frame => (long)frame.Image.Length) ?? _report.Recognition?.Frame.Length ?? 0;
+            bool include = ScreenshotChoice.IsChecked == true;
+            BatchSummary.Text = $"当前识别记录 · {(include ? framesInRecord : 0)} 张截图 · 预计 {(include ? bytesInRecord / 1024d : 0):N0} KB";
+            ExportButton.Content = question ? "导出反馈包" : "导出识别记录";
             ExportButton.IsEnabled = true;
             return;
         }
@@ -104,21 +104,21 @@ public partial class FeedbackWindow : Window
         var frames = ScreenshotChoice.IsChecked == true ? records.SelectMany(r => r.Frames).ToArray() : [];
         var bytes = frames.Sum(frame => (long)frame.Image.Length) + records.Sum(r => 512L + System.Text.Encoding.UTF8.GetByteCount(r.Result + r.Kind + r.Note + string.Join("",r.Actions)));
         BatchSummary.Text = $"{records.Select(r => r.Game).Distinct().Count()} 局 · {records.Length} 条记录 · {frames.Length} 张截图 · 预计 {bytes/1024d:N0} KB";
-        ExportButton.Content = GamePicker.IsExpanded ? "导出所选对局" : "导出未导出记录";
-        ExportButton.IsEnabled = records.Length > 0;
+        ExportButton.Content = question ? "导出反馈包" : SelectedScope.IsChecked == true ? "导出所选对局" : "导出未导出记录";
+        ExportButton.IsEnabled = question || records.Length > 0;
     }
 
     private void OnMarkChanged(object sender, SelectionChangedEventArgs e)
     {
         var i = MarkChoice.SelectedIndex;
-        if (i >= 0 && _report.Selected is { } sample)
+        if (i >= 0 && SelectedRecord is { } sample)
             ExpectedBox.Text = sample.Cases[i].Expected;
     }
 
     private void OnExpectedChanged(object sender, TextChangedEventArgs e)
     {
         int i = MarkChoice.SelectedIndex;
-        if (i >= 0 && _report.Selected is { IsGameReport: true } sample)
+        if (i >= 0 && SelectedRecord is { IsGameReport: true } sample)
         {
             if (sample.Cases[i].Expected == ExpectedBox.Text) return;
             if (sample.GameRecords.Count > 0)
@@ -132,38 +132,40 @@ public partial class FeedbackWindow : Window
         }
     }
 
-    private void OnFrameChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (ScreenshotChoice.IsChecked == true) UpdateScreenshot();
-    }
-
     private string Category => ((ComboBoxItem)CategoryBox.SelectedItem).Content.ToString()!;
-
-    private void OnDescriptionChanged(object sender, TextChangedEventArgs e) =>
-        StatusText.Text = "反馈包仅保存到本机，请检查内容后自行提交。";
 
     private void OnTabChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (e.Source != FeedbackTabs || FeedbackTabs.SelectedIndex != 1) return;
-        PreviewBox.Text = BatchPanel.Visibility == Visibility.Visible
-            ? BatchSummary.Text + "\n" + string.Join("\n",BatchRecords().Select(r => $"{r.Label} · {r.Result} {r.Note}"))
-            : _report.Preview(Category, DescriptionBox.Text, StepsBox.Text);
+        if (e.Source != FeedbackTabs) return;
+        if (FeedbackTabs.SelectedIndex is 0 or 1) _exportTab = FeedbackTabs.SelectedIndex;
+        RefreshBatch();
+        if (FeedbackTabs.SelectedIndex != 2) return;
+        PreviewBox.Text = _exportTab == 1
+            ? $"{(SingleScreenshotChoice.IsChecked == true ? "包含 1 张截图" : "0 张截图")}\n\n" +
+                (_report with { Selected = null }).Preview(Category, DescriptionBox.Text, StepsBox.Text)
+            : BatchPanel.Visibility == Visibility.Visible
+                ? BatchSummary.Text + "\n\n" + string.Join("\n", BatchRecords()
+                    .Select(r => FeedbackReport.Sanitize($"{r.Label} · {r.Result} {r.Note}")))
+                : BatchSummary.Text + "\n\n" + (_report with { Selected = SelectedRecord }).Preview("识别有误", "对局识别核对", "");
+        PreviewBox.ScrollToHome();
     }
-
-    private void OnScreenshotChanged(object sender, RoutedEventArgs e)
-        { UpdateScreenshot(); RefreshBatch(); }
 
     private void UpdateScreenshot()
     {
-        FrameChoice.Visibility = ScreenshotChoice.IsChecked == true && _report.Selected is not null
-            ? Visibility.Visible : Visibility.Collapsed;
-        if (ScreenshotChoice.IsChecked != true)
-        {
-            ScreenshotPreview.Source = null;
-            ScreenshotPreview.Visibility = Visibility.Collapsed;
-            return;
-        }
-        var bytes = FrameChoice.SelectedItem is SampleFrame frame ? frame.Image : _report.Recognition!.Frame;
+        var bytes = FrameChoice.SelectedItem is SampleFrame frame ? frame.Image : SelectedRecord is null ? _report.Recognition?.Frame : null;
+        ScreenshotPreview.Source = bytes is { Length: > 0 } ? DecodePreview(bytes) : null;
+        NoPreview.Visibility = ScreenshotPreview.Source is null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnSingleScreenshot(object sender, RoutedEventArgs e)
+    {
+        SingleScreenshotPreview.Source = SingleScreenshotChoice.IsChecked == true && _report.Recognition is { Frame.Length: > 0 } snapshot
+            ? DecodePreview(snapshot.Frame) : null;
+        SingleScreenshotPreview.Visibility = SingleScreenshotPreview.Source is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static BitmapImage DecodePreview(byte[] bytes)
+    {
         using var stream = new MemoryStream(bytes);
         var image = new BitmapImage();
         image.BeginInit();
@@ -172,16 +174,16 @@ public partial class FeedbackWindow : Window
         image.StreamSource = stream;
         image.EndInit();
         image.Freeze();
-        ScreenshotPreview.Source = image;
-        ScreenshotPreview.Visibility = Visibility.Visible;
+        return image;
     }
 
     private async void OnExport(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(DescriptionBox.Text))
+        bool question = _exportTab == 1;
+        if (question && string.IsNullOrWhiteSpace(DescriptionBox.Text))
         {
             StatusText.Text = "请先填写问题描述。";
-            FeedbackTabs.SelectedIndex = 0;
+            FeedbackTabs.SelectedIndex = 1;
             DescriptionBox.Focus();
             return;
         }
@@ -193,12 +195,12 @@ public partial class FeedbackWindow : Window
         };
         if (dialog.ShowDialog(this) != true) return;
         ExportButton.IsEnabled = false;
-        var category = Category;
-        var description = DescriptionBox.Text;
-        var steps = StepsBox.Text;
-        var include = ScreenshotChoice.IsChecked == true;
-        var report = _report;
-        var records = BatchPanel.Visibility == Visibility.Visible ? BatchRecords() : null;
+        var category = question ? Category : "识别有误";
+        var description = question ? DescriptionBox.Text : "对局识别核对";
+        var steps = question ? StepsBox.Text : "";
+        var include = question ? SingleScreenshotChoice.IsChecked == true : ScreenshotChoice.IsChecked == true;
+        var report = _report with { Selected = question ? null : SelectedRecord };
+        var records = !question && BatchPanel.Visibility == Visibility.Visible ? BatchRecords() : null;
         IsEnabled = false;
         try
         {

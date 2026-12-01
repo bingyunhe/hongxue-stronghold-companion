@@ -102,6 +102,9 @@ public partial class OcrScannerService
         static (connection, point, size, revision, pulses) => connection.ScrollEnemyPanel(point, size, revision, pulses);
 
     // The thumb travels one thumb height per viewport of content. Keep overlap between OCR reads.
+    internal static int InitialWheelPulses(bool isAdb, int thumbHeight, int trackHeight) =>
+        !isAdb && thumbHeight > 0 && thumbHeight * 1.6 >= trackHeight ? 2 : 1;
+
     internal static int NextWheelPulses(int pulses, int thumbHeight, int travel) =>
         travel <= 0 || thumbHeight <= 0 ? 1 : Math.Clamp((int)Math.Round(pulses * .45 * thumbHeight / travel), 1, 8);
     public event Action? RoundEnemiesChanged;
@@ -346,7 +349,9 @@ public partial class OcrScannerService
             bool SameScrollPosition(RoundEnemyReader.Layout current) => lastLayout.ThumbBottom > 0 &&
                 current.ThumbTop == lastLayout.ThumbTop && current.ThumbBottom == lastLayout.ThumbBottom;
             int scrolls = 0, captures = 0, pageReads = 1, lineRetries = read?.Retries ?? 0;
-            int wheelPulses = 1;
+            // A large thumb guarantees overlap even if two pulses reach the bottom.
+            int wheelPulses = InitialWheelPulses(connection?.IsAdb != false, layout.ThumbBottom - layout.ThumbTop,
+                layout.Names.Bottom - layout.Title.Top);
             bool complete, returnToBoard, ownedReturn;
             lock (_runLock)
             {

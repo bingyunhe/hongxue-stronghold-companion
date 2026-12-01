@@ -10,6 +10,47 @@ namespace ASPAssistant.Tests.Services;
 
 public sealed class RoundEnemyTests
 {
+    [Theory]
+    [InlineData((int)ClickResult.Sent, (int)ClickResult.Sent, true)]
+    [InlineData((int)ClickResult.NotForeground, (int)ClickResult.Sent, false)]
+    [InlineData((int)ClickResult.Covered, (int)ClickResult.Sent, false)]
+    [InlineData((int)ClickResult.MouseBusy, (int)ClickResult.Sent, false)]
+    [InlineData((int)ClickResult.Sent, (int)ClickResult.Covered, false)]
+    public void NativeWheelRechecksItsTargetAndRestoresThePointer(int before, int after, bool expected)
+    {
+        var initial = new Point(30, 50);
+        var target = new Point(-80, 250);
+        Point cursor = initial;
+        var checks = 0;
+        var sent = new List<(int Delta, int Pulses)>();
+        for (int i = 0; i < 2; i++)
+        {
+            checks = 0;
+            Assert.Equal(expected, MaaScrollService.Dispatch((IntPtr)1, target, -480, 2,
+                (_, x, y) =>
+                {
+                    Assert.Equal(target, new Point(x, y));
+                    return (ClickResult)(checks++ == 0 ? before : after);
+                }, () => cursor, point => { cursor = point; return true; },
+                (delta, pulses) => { sent.Add((delta, pulses)); return true; }));
+            Assert.Equal(initial, cursor);
+            Assert.Equal(before == (int)ClickResult.Sent ? 2 : 1, checks);
+        }
+        Assert.Equal(expected ? [(-480, 2), (-480, 2)] : [], sent);
+    }
+
+    [Fact]
+    public void NativeWheelLeavesThePointerWhereThePlayerMovedIt()
+    {
+        var pointer = new Point(30, 50);
+        var target = new Point(130, 250);
+        var playerPosition = new Point(50, 300);
+        Assert.True(MaaScrollService.Dispatch((IntPtr)1, target, -480, 1,
+            (_, _, _) => ClickResult.Sent, () => pointer, point => { pointer = point; return true; },
+            (_, _) => { pointer = playerPosition; return true; }));
+        Assert.Equal(playerPosition, pointer);
+    }
+
     [Fact, Trait("Category", "LocalScreenshot")]
     public async Task DesktopRoundFourSmallScrollFramesIncreaseNextWheelStep()
     {
@@ -86,6 +127,14 @@ public sealed class RoundEnemyTests
     [InlineData(1, 320, 0, 1)]
     public void DesktopWheelUsesMeasuredTravelToKeepPagesOverlapping(int sent, int height, int travel, int next)
         => Assert.Equal(next, OcrScannerService.NextWheelPulses(sent, height, travel));
+
+    [Theory]
+    [InlineData(false, 322, 457, 2)]
+    [InlineData(false, 120, 457, 1)]
+    [InlineData(false, 0, 457, 1)]
+    [InlineData(true, 322, 457, 1)]
+    public void InitialWheelOnlyUsesTwoPulsesWhenTheDesktopThumbGuaranteesOverlap(bool adb, int thumb, int track, int expected)
+        => Assert.Equal(expected, OcrScannerService.InitialWheelPulses(adb, thumb, track));
 
     [Theory]
     [InlineData("规程等级13", 5, "敌人", true)]

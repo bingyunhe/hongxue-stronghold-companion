@@ -467,6 +467,10 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
     {
         text = text.Trim().Replace(" ", "");
         if (text.StartsWith("假想敌:", StringComparison.Ordinal)) text = text.Replace(":", "：");
+        // The white mask can turn 裔 into 商 and the OCR model can return 茲.
+        if (text.Length > 5 && text[4] is '裔' or '商' &&
+            (text.StartsWith("萨卡茲子", StringComparison.Ordinal) || text.StartsWith("萨卡兹子", StringComparison.Ordinal)))
+            return "萨卡兹子裔" + text[5..];
         return text switch
         {
             "磨茗" => "磨砻",

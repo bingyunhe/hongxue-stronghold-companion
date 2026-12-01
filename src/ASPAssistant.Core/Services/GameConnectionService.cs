@@ -446,8 +446,7 @@ public sealed class GameConnectionService : IDisposable
         if (CaptureRevision != revision || window == IntPtr.Zero || User32.GetClientRectScreen(window) is not { } bounds
             || Math.Abs(bounds.Width * (double)frame.Height / frame.Width - bounds.Height) > 2) return false;
         var client = new System.Drawing.Point(point.X * bounds.Width / frame.Width, point.Y * bounds.Height / frame.Height);
-        return User32.CheckClickTarget(window, bounds.Left + client.X, bounds.Top + client.Y) == ClickResult.Sent
-            && new MaaScrollService().TryScrollAtPoint(window, -480, client, pulses);
+        return new MaaScrollService().TryScrollAtPoint(window, -480, client, pulses);
     }
 
     internal bool CanRetryCapturedPoint(System.Drawing.Point point, int width, int height)

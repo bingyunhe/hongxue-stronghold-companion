@@ -7,6 +7,30 @@ namespace ASPAssistant.Tests.Services;
 
 public sealed class RoundEnemyReaderTests
 {
+    [Fact]
+    public async Task RoundFourSarkazPrefixVariantsMatchTheRouteCatalogWithoutRetries()
+    {
+        using var panel = new Bitmap(1280, 720);
+        using (var graphics = Graphics.FromImage(panel))
+            foreach (int y in new[] { 126, 200, 274 })
+                graphics.FillRectangle(Brushes.White, 862, y, 108, 18);
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 769, 62, 82, 442))
+            .ReturnsAsync([new("敌人", (798, 79, 36, 25))]);
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 263, 396))
+            .ReturnsAsync([new("萨卡茲子裔战士", (14, 15, 101, 22)), new("萨卡兹子商补给车", (14, 89, 101, 22)),
+                new("萨卡茲子商集恨者", (14, 163, 101, 22))]);
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        var reader = new RoundEnemyReader(ocr.Object, routes);
+        var layout = new RoundEnemyReader.Layout(new(769, 62, 82, 44), new(833, 108, 277, 396), null, false, false, false);
+        var read = await reader.ReadAsync(ImageBytes.Encode(panel), panel, layout, mode: "规程等级15", round: 4);
+        Assert.NotNull(read);
+        Assert.Equal(["萨卡兹子裔战士", "萨卡兹子裔补给车", "萨卡兹子裔集恨者"], read.Names);
+        Assert.False(read.HasUnreadRows);
+        Assert.Equal(0, read.Retries);
+        Assert.Equal(GarrisonRouteStatus.Confirmed, routes.Find("city", "规程等级15", 4, read.Names).Status);
+    }
+
     [Theory]
     [InlineData("假想敌：胃")]
     [InlineData("假想敌:胃")]
