@@ -6,7 +6,7 @@ namespace ASPAssistant.Core.Services;
 public sealed partial class LiveFieldReader
 {
     private void InspectShapes(BmpPixels frame, BoardMatch board, List<FieldMark> marks,
-        List<(double X,double Y)> anchors, HashSet<FieldSlot> summons, bool identify,
+        List<(double X,double Y)> anchors, HashSet<FieldSlot> summons, HashSet<FieldSlot> shields, bool identify,
         IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, CancellationToken cancellation,
         Dictionary<FieldSlot,SlotReading>? readings, IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? known = null)
     {
@@ -24,10 +24,11 @@ public sealed partial class LiveFieldReader
             if (summons.Contains(slot)) continue;
             int index=marks.FindIndex(m=>m.Slot==slot);
             FieldMark? mark=index<0?null:marks[index];
+            if (force && mark != null && cached?.TryGetValue(slot, out var verified) == true && ReferenceEquals(mark, verified)) continue;
             if (mark?.StandaloneName!=null && mark.Scores?.Count==1 || mark?.ShapeCandidates.Length>0 || !identify && mark!=null) continue;
             cancellation.ThrowIfCancellationRequested();
             var center=projection.Project(cell.Col+.5,cell.Row+.5);
-            double tile=(projection.Project(cell.Col+1.5,cell.Row+.5).X-center.X)*frame.Width;
+            double tile=Math.Abs(projection.Project(cell.Col+1.5,cell.Row+.5).X-center.X)*frame.Width;
             double x=center.X*frame.Width+dx*tile, y=center.Y*frame.Height+dy*tile;
             bool high=type==BoardCellType.High;
             double floor=y-(high?.18:0)*tile;
@@ -51,15 +52,6 @@ public sealed partial class LiveFieldReader
             // independently contain a body. A neighbour's head alone fails this test.
             bool occupied=mark!=null || body && (arrow || crowded);
             var foot=new Point((int)Math.Round(x-.085*tile),(int)Math.Round(floor-.11*tile));
-            // A different row may shift the board projection even when this crop stays still.
-            if (force && mark != null && cached != null && cached.TryGetValue(slot,out var same) &&
-                same.Foot==mark.Foot && same.Tier==mark.Tier && same.Tile==tile &&
-                (mark.StandaloneName==null || mark.StandaloneName==same.StandaloneName) &&
-                same.ShapeCenter==(x+.02*tile,floor+.16*tile))
-            {
-                marks[index]=same;
-                continue;
-            }
             if (mark==null && occupied && identify && cached != null && _map==board.Map.Id &&
                 cached.TryGetValue(slot,out var previous) && previous.Camera==board.Camera &&
                 (!force || previous.Foot==foot && previous.Tile==tile && previous.ShapeCenter==(x+.02*tile,floor+.16*tile)) &&
@@ -75,6 +67,20 @@ public sealed partial class LiveFieldReader
             }
             var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,mark?.Tier??0,cancellation,known:known,excluded:excluded) : [];
             var best=Accepted(ranked);
+            const string jessica = "涤火杰西卡";
+            // A shield in the row above can cover the owner's badge. Require a
+            // clear, independent Jessica silhouette before restoring her tier.
+            if (identify && occupied && best == null && mark?.Tier is null or 0 &&
+                shields.Contains(new(slot.Col, slot.Row - 1)) && excluded?.Contains(jessica) != true)
+            {
+                var tierFour = _shapes.Value.Match(frame, x+.02*tile, floor+.16*tile, tile, 4, cancellation,
+                    known: new HashSet<string> { jessica }, excluded: excluded);
+                if (tierFour is [{ Name: jessica, Score: >= .80 } first, var second, ..] && first.Score - second.Score >= .18)
+                {
+                    best = first;
+                    ranked = tierFour;
+                }
+            }
             bool visibleShape=ranked.Length>=2 && ranked[0].Score>=.60 && ranked[0].Score-ranked[1].Score>=.08;
             if (!occupied && !visibleShape) continue;
             if (mark==null)

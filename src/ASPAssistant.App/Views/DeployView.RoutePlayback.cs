@@ -6,6 +6,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using ASPAssistant.Core.Data;
+using ASPAssistant.Core.Models;
 
 namespace ASPAssistant.App.Views;
 
@@ -24,10 +25,38 @@ public partial class DeployView
     private readonly Rectangle _routeGate = new() { Width = S - 2, Height = S - 2, RadiusX = 2, RadiusY = 2,
         StrokeThickness = 2.4, IsHitTestVisible = false, Visibility = Visibility.Hidden };
     private int _routeIndex;
+    private BoardSide? _bossSideOverride, _recognizedBossSide;
+    private string? _recognizedBossMap;
+    private BoardSide _drawnBossSide;
+    private int _bossColumns;
+
+    private BoardSide BossSideFor(GarrisonMap map) => _bossSideOverride ??
+        (_recognizedBossMap == map.Id ? _recognizedBossSide : null) ?? BoardSide.Left;
+
+    private void OnToggleBossSide(object sender, RoutedEventArgs e)
+    {
+        _bossSideOverride = _drawnBossSide == BoardSide.Left ? BoardSide.Right : BoardSide.Left;
+        _routeMap = null;
+        _lastPos.Clear();
+        DrawBoard();
+    }
+
+    private static void DrawStageGrid(Canvas canvas, string[] grid, Brush raised, Brush line)
+    {
+        for (int row = 0; row < grid.Length; row++)
+        for (int col = 0; col < grid[row].Length; col++)
+        {
+            var tile = new Rectangle { Width = S - 2, Height = S - 2, RadiusX = 2, RadiusY = 2,
+                Fill = grid[row][col] == '.' ? raised : line, IsHitTestVisible = false };
+            Canvas.SetLeft(tile, col * S + 1);
+            Canvas.SetTop(tile, row * S + 1);
+            canvas.Children.Add(tile);
+        }
+    }
 
     private void BuildRouteDetails(GarrisonRoundRouteMatch match, Dictionary<string, GarrisonRoundRoute[]> bountyRoutes)
     {
-        var canvas = match.Grid is null ? BoardCanvas : StageRoutesCanvas;
+        var canvas = match.Grid is null || _bossColumns > 0 ? BoardCanvas : StageRoutesCanvas;
         var lines = canvas.Children.OfType<Polyline>().ToLookup(p => p.Tag, ReferenceEqualityComparer.Instance);
         var phases = new Dictionary<GarrisonRoundPath, int>();
         foreach (var gate in match.Routes.Where(r => r.Enemies.Count > 0).GroupBy(r => r.Path.Lane))

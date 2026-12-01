@@ -67,10 +67,16 @@ public sealed class GarrisonRoundRouteStore
         return new(data);
     }
 
-    public GarrisonRoundRouteMatch Find(string map, string? mode, int round, IReadOnlyList<string> roster, bool rosterComplete = true)
+    public GarrisonRoundRouteMatch Find(string map, string? mode, int round, IReadOnlyList<string> roster, bool rosterComplete = true,
+        BoardSide? side = null)
     {
         if (mode is null || !_data.Modes.TryGetValue(mode, out var rules) || !rules.Maps.Contains(map)
             || !rules.Rounds.TryGetValue(round, out var levels)) return new(GarrisonRouteStatus.Uncovered, []);
+        // A right-side battle uses the multiplayer routes, including any distinct
+        // boss movement in that half. Solo mode data only contains the left route.
+        if (side == BoardSide.Right && rules.BossRounds?.Contains(round) == true)
+            levels = levels.Select(id => id.EndsWith("_s", StringComparison.Ordinal) && _data.Levels.ContainsKey(id[..^2])
+                ? id[..^2] : id).ToArray();
         var names = roster.ToHashSet(StringComparer.Ordinal);
         var matches = names.Count == 0 ? [] : (from id in levels
                        let level = _data.Levels[id]

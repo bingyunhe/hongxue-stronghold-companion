@@ -11,6 +11,33 @@ namespace ASPAssistant.Tests.Services;
 public sealed class RoundEnemyTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DarkEdgeAndBrightIconsRequireThePanelGutter(bool panel)
+    {
+        using var frame = new Bitmap(1920, 1080);
+        using (var graphics = Graphics.FromImage(frame))
+        {
+            graphics.Clear(Color.FromArgb(30, 29, 28));
+            graphics.FillRectangle(Brushes.White, 1184, 117, 30, 14);
+            if (!panel) graphics.FillRectangle(Brushes.Tan, 1265, 164, 30, 84);
+        }
+        using var probe = frame.Clone(RoundEnemyReader.ProbeArea(frame.Size), frame.PixelFormat);
+        Assert.Equal(panel, RoundEnemyReader.ProbeVisible(probe, frame.Size));
+        Assert.Equal(panel, !RoundEnemyReader.Inspect(frame, false).Title.IsEmpty);
+    }
+
+    [Fact]
+    public void CoopExclusionsKeepGlobalBansAndAllowTheOtherPlayersCustomOperators()
+    {
+        var engine = new Moq.Mock<IOcrEngine>().Object;
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(engine, []), engine, new(), []);
+        scanner.SetReviewExclusions(new HashSet<string> { "仅个人未携带" }, new HashSet<string> { "全局禁用" });
+        Assert.Equal(["全局禁用"], scanner.ReviewExclusions(personal: false));
+        Assert.Equal(["仅个人未携带", "全局禁用"], scanner.ReviewExclusions(personal: true)!.Order());
+    }
+
+    [Theory]
     [InlineData((int)ClickResult.Sent, (int)ClickResult.Sent, true)]
     [InlineData((int)ClickResult.NotForeground, (int)ClickResult.Sent, false)]
     [InlineData((int)ClickResult.Covered, (int)ClickResult.Sent, false)]

@@ -18,6 +18,8 @@ public enum BoardCellType
 /// <summary>Camera state of the preparation board: the shop folded (pushed in) or open.</summary>
 public enum BoardCamera { Collapsed, Expanded }
 
+public enum BoardSide { Left, Right }
+
 public readonly record struct BoardCell(int Col, int Row);
 
 /// <summary>

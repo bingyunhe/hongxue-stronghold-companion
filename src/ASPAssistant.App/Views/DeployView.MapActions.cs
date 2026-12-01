@@ -26,24 +26,16 @@ public partial class DeployView
     private bool _customRosterConfirmed;
     private OperatorPickerWindow? _openRunPicker;
 
-    private IReadOnlySet<string>? ScannerExclusions()
-    {
-        if (_runExcluded is not { Count: > 0 } && !_customRosterConfirmed) return null;
-        var set = _runExcluded is { Count: > 0 }
-            ? new HashSet<string>(_runExcluded, StringComparer.Ordinal)
-            : new HashSet<string>(StringComparer.Ordinal);
-        if (_customRosterConfirmed)
-            foreach (var op in _operators.Values)
-                if (op.IsCustom && op.CarriedThisRun == false) set.Add(op.Name);
-        return set.Count > 0 ? set : null;
-    }
+    private IReadOnlySet<string>? PersonalScannerExclusions() => !_customRosterConfirmed ? null :
+        _operators.Values.Where(op => op.IsCustom && op.CarriedThisRun == false).Select(op => op.Name)
+            .ToHashSet(StringComparer.Ordinal);
 
     internal void SetRunCovenants(BanScreenResult? result, IEnumerable<string> excluded)
     {
         if (result is not null && ReferenceEquals(result, _runCovenants) && _runExcluded!.SetEquals(excluded)) return;
         _runCovenants = result;
         _runExcluded = result is null ? null : excluded.ToHashSet(StringComparer.Ordinal);
-        _liveScanner?.SetReviewExclusions(ScannerExclusions());
+        _liveScanner?.SetReviewExclusions(PersonalScannerExclusions(), _runExcluded);
         _openRunPicker?.Close();
         HideCorrection();
         if (_ready) RefreshAll();
@@ -52,9 +44,9 @@ public partial class DeployView
     private bool CanChooseOperator(string name) => _operators.TryGetValue(name, out var op)
         && op.IsAvailableForSelection && _runExcluded?.Contains(name) != true;
 
-    private bool CanReviewOperator(string name) => _operators.TryGetValue(name, out var op) &&
+    private bool CanReviewOperator(string name) => _operators.TryGetValue(name, out var op) && _runExcluded?.Contains(name) != true &&
         (_roster.Observations.LastOrDefault()?.PersonalBoard != true ||
-         _runExcluded?.Contains(name) != true && !(_customRosterConfirmed && op.IsCustom && op.CarriedThisRun == false));
+         !(_customRosterConfirmed && op.IsCustom && op.CarriedThisRun == false));
 
     private string? PickRunOperator(IEnumerable<Operator> operators, string current, string[]? ranked = null, bool liveReview = false)
     {

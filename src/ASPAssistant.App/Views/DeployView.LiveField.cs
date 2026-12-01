@@ -24,7 +24,7 @@ public partial class DeployView
     public void ConnectLiveField(OcrScannerService scanner)
     {
         _liveScanner = scanner;
-        scanner.SetReviewExclusions(ScannerExclusions());
+        scanner.SetReviewExclusions(PersonalScannerExclusions(), _runExcluded);
         AutomaticFieldToggle.IsChecked = scanner.AutomaticLiveField = _state.AutomaticLiveField;
         long appliedSequence = 0;
         scanner.FieldOwnershipChanged += evidence =>
@@ -284,6 +284,14 @@ public partial class DeployView
                 await _liveScanner!.SavePlayerCorrectionAsync(displayedFrame!, unit.Mark.Slot, "右键·标为空格", displayed.ToArray(), "空格");
         };
         menu.Items.Add(empty);
+        var ignore = new MenuItem { Header = "忽略（召唤物/非干员）" };
+        ignore.Click += (_, _) =>
+        {
+            bool ignored = _liveScanner?.MarkLiveSlotEmpty(displayedFrame, unit, ignore: true) == true;
+            LiveMessage.Visibility = Visibility.Visible;
+            LiveMessage.Text = ignored ? $"{unit.Mark.Slot} 已忽略此处外观" : "该格已更新，请重新打开菜单";
+        };
+        menu.Items.Add(ignore);
         if (unit.Name is { Length: > 0 } name)
         {
             var displayedRoster = _roster;
@@ -314,7 +322,7 @@ public partial class DeployView
         {
             int before = _state.CountOf(name);
             LiveMessage.Visibility = Visibility.Visible;
-            if (!sell()) { LiveMessage.Text = "该格已更新或不属于本局实况，请重新识别"; return; }
+            if (!sell()) { LiveMessage.Text = "干员已更新或无法出售，请重新打开菜单"; return; }
             int after = _state.CountOf(name);
             // The roster change queues a redraw that clears the old status message.
             Dispatcher.InvokeAsync(() => LiveMessage.Text = $"已出售 {name}（{before} → {after}）"
@@ -325,16 +333,72 @@ public partial class DeployView
 
     private void OnBoardFeedbackMenu(object sender, MouseButtonEventArgs e)
     {
-        var p = e.GetPosition(BoardCanvas);
-        var cell = new BoardCell((int)Math.Floor((p.X - L) / S) + _firstCol, (int)Math.Floor((p.Y - T) / S));
+        var cell = BoardCellAt(e.GetPosition(BoardCanvas));
         if (!Visible(cell)) return;
-        var slot = new FieldSlot(cell.Col,cell.Row);
-        var unit = ShowingLive ? VisibleUnits.FirstOrDefault(u => u.Mark.Slot == slot) : null;
-        var menu = unit == null ? new ContextMenu() : LiveMenu(unit);
-        if (unit == null) AddFeedbackItem(menu,slot);
+        var menu = CreateBoardMenu(cell);
         menu.PlacementTarget = BoardCanvas;
         menu.IsOpen = true;
         e.Handled = true;
+    }
+
+    internal ContextMenu CreateBoardMenu(BoardCell cell)
+    {
+        var slot = new FieldSlot(cell.Col,cell.Row);
+        var unit = ShowingLive ? VisibleUnits.FirstOrDefault(u => u.Mark.Slot == slot) : null;
+        var menu = unit == null ? new ContextMenu() : LiveMenu(unit);
+        if (unit == null)
+        {
+            if (!ShowingLive && _working.FirstOrDefault(p => p.Value.Cell == cell).Key is { } key)
+                AddPlanSaleItem(menu, key, slot);
+            AddFeedbackItem(menu,slot);
+        }
+        return menu;
+    }
+
+    private void AddPlanSaleItem(ContextMenu menu, string key, FieldSlot? slot = null)
+    {
+        string name = NameOf(key);
+        var shown = _plan;
+        AddSaleItem(menu, name, () =>
+        {
+            if (!ReferenceEquals(shown, _plan) || ShowingLive || _state.CountOf(name) == 0) return false;
+            int before = _state.CountOf(name);
+            var roster = _liveScanner?.LiveRoster;
+            bool soldLive = false;
+            if (roster?.Observations.LastOrDefault() is { PersonalBoard: true })
+            {
+                var copies = roster.Units.Where(u => u.Name == name && !u.NeedsReview).ToArray();
+                var live = slot is { } cell && roster.Map == CurrentMap?.Id
+                    ? copies.FirstOrDefault(u => u.Mark.Slot == cell) : null;
+                live ??= copies.Length == 1 ? copies[0] : null;
+                if (live != null) soldLive = _liveScanner!.SellLiveUnit(roster, live);
+            }
+            _pins.Remove(key);
+            _working.Remove(key);
+            if (_selected == key) _selected = null;
+            // Keys are numbered contiguously by the planner. Shift the surviving copies,
+            // carrying their own pins and positions with them.
+            bool shift = false;
+            for (int i = 0; i < before; i++)
+            {
+                string current = PlacementKeys.Of(name, i);
+                if (shift)
+                {
+                    string previous = PlacementKeys.Of(name, i - 1);
+                    if (_pins.Remove(current, out var pin)) _pins.Add(previous, pin);
+                    if (_working.Remove(current, out var position)) _working.Add(previous, position);
+                    if (_selected == current) _selected = previous;
+                }
+                shift |= current == key;
+            }
+            if (!soldLive) ChangeCount(name, -1);
+            if (_liveScanner != null) _roster = _liveScanner.LiveRoster;
+            _recommendationRoster = _roster;
+            _planCts?.Cancel();
+            Reevaluate();
+            ScheduleReplan();
+            return true;
+        });
     }
 
     private void AddFeedbackItem(ContextMenu menu, FieldSlot slot)

@@ -22,6 +22,21 @@ public sealed class GarrisonRoundRoutesTests
     }
 
     [Fact]
+    public async Task RightBossPreviewUsesTheDistinctMultiplayerMovement()
+    {
+        var store = (await GarrisonRoundRouteStore.LoadAsync(DataDirectory))!;
+        string[] roster = ["假想敌：铳"];
+        var left = store.Find("desert_camo", "规程等级15", 14, roster, rosterComplete: false, side: BoardSide.Left);
+        var right = store.Find("desert_camo", "规程等级15", 14, roster, rosterComplete: false, side: BoardSide.Right);
+        Assert.Equal(left.Grid, right.Grid);
+        Assert.DoesNotContain(left.Routes.SelectMany(route => route.Sources), source => source.Route.StartsWith("extraRoutes/"));
+        var movement = Assert.Single(right.Routes, route => route.Sources.Any(source => source.Route == "extraRoutes/4"));
+        var segment = Assert.Single(movement.Path.Segments);
+        Assert.Equal(new BoardCell(8, 2), segment[0]);
+        Assert.Equal(new BoardCell(9, 3), segment[^1]);
+    }
+
+    [Fact]
     public async Task TwoMatchingGroupsWithTheSamePathProduceOnlyOneLowerGroundLine()
     {
         var store = (await GarrisonRoundRouteStore.LoadAsync(DataDirectory))!;

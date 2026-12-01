@@ -6,6 +6,37 @@ namespace ASPAssistant.Tests.Services;
 
 public class FieldShapeReplayTests
 {
+    [Fact]
+    public async Task ConfirmedBenchShapeIsReusedOnlyWithTheSameBadgeTier()
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var reader = new LiveFieldReader(data, maps);
+        var board = new BoardMatch(maps.Find("desert_camo")!, BoardCamera.Expanded, 0, 10);
+        var slot = new FieldSlot(0, -1);
+        var verified = new FieldMark(slot, 1, new(289, 741), [], null)
+        {
+            StandaloneName = "灰喉",
+            ShapeCandidates = [new("灰喉", 1, .82)],
+            Tile = 121.2,
+            Camera = BoardCamera.Expanded,
+        };
+        var stable = new Dictionary<FieldSlot, FieldMark> { [slot] = verified };
+        using var frame = new System.Drawing.Bitmap(1920, 1080);
+        using var graphics = System.Drawing.Graphics.FromImage(frame);
+        foreach (int tier in new[] { 1, 2 })
+        {
+            graphics.Clear(System.Drawing.Color.Black);
+            using var badge = new System.Drawing.Bitmap(Path.Combine(data, "template", $"field-tier-{tier}.png"));
+            graphics.DrawImage(badge, new System.Drawing.Rectangle(234, 589, 40, 40));
+            var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+            var readings = new Dictionary<FieldSlot, SlotReading>();
+            var marks = reader.ReadWithTrace(pixels, board, true, true, CancellationToken.None, readings, stable);
+            Assert.Equal(tier, readings[slot].BadgeTier);
+            Assert.Equal(tier == 1, marks.Any(mark => ReferenceEquals(mark, verified)));
+        }
+    }
+
     [Fact, Trait("Category", "LocalScreenshot")]
     public async Task RoundNineEmptyBenchSurvivesAnAbsentReaderMark()
     {

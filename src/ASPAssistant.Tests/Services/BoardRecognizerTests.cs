@@ -41,8 +41,11 @@ public class BoardRecognizerTests
 
     private static byte[] Frame(string name) => File.ReadAllBytes(Path.Combine(FrameDir, name + ".bmp"));
 
-    [Fact]
-    public async Task SnowBossCameraRequiresBothVisibleTerrainAndTheHealthBar()
+    [Theory]
+    [InlineData("snow", BoardSide.Left)]
+    [InlineData("desert_camo", BoardSide.Left)]
+    [InlineData("desert_camo", BoardSide.Right)]
+    public async Task BossCameraRequiresBothVisibleTerrainAndTheHealthBar(string id, BoardSide side)
     {
         var data = await LoadAsync();
         var reader = new BoardRecognizer(data);
@@ -52,35 +55,38 @@ public class BoardRecognizerTests
         var actual = new BoardProjection(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
         {
             var (x, y) = projection.Project(grid.Item1, grid.Item2);
-            return (grid, (x + .029, y));
+            x += .029;
+            return (grid, (side == BoardSide.Left ? x : 1 - x, y));
         }).ToArray());
         graphics.Clear(Color.FromArgb(2, 3, 5));
         int index = 0;
-        var reference = data.Fingerprints["snow"][BoardCamera.Expanded];
+        var reference = data.Fingerprints[id][BoardCamera.Expanded];
         for (int row = 0; row < 5; row++)
         for (int col = -1; col <= 7; col++)
         foreach (var (dx, dy) in new[] { (.32, .72), (.72, .32) })
         {
             var (x, y) = actual.Project(col + dx, row + dy);
-            int radius = Math.Max(2, (int)((actual.Project(col + dx + .1, row + dy).X - x) * frame.Width));
+            int radius = Math.Max(2, (int)(Math.Abs(actual.Project(col + dx + .1, row + dy).X - x) * frame.Width));
             var rgb = reference[index++];
             using var brush = new SolidBrush(Color.FromArgb(rgb[0], rgb[1], rgb[2]));
             graphics.FillRectangle(brush, (int)(x * frame.Width) - radius, (int)(y * frame.Height) - radius,
                 radius * 2 + 1, radius * 2 + 1);
         }
-        graphics.FillRectangle(Brushes.SaddleBrown, 882, 130, 215, 210);
+        int left = side == BoardSide.Left ? 882 : 183;
+        graphics.FillRectangle(Brushes.SaddleBrown, left, 130, 215, 210);
         Assert.Null(reader.Recognize(ImageBytes.Encode(frame)));
 
-        graphics.FillRectangle(Brushes.Red, 890, 338, 186, 5);
+        graphics.FillRectangle(Brushes.Red, left + 8, id == "snow" ? 338 : 252, 186, 7);
         var match = reader.Recognize(ImageBytes.Encode(frame));
         Assert.NotNull(match);
-        Assert.Equal("snow", match.Map.Id);
+        Assert.Equal(id, match.Map.Id);
+        Assert.Equal(side, match.Side);
         Assert.Equal(BoardCamera.Expanded, match.Camera);
         Assert.Same(match.OverlayProjection, match.FieldProjection);
         Assert.Equal(actual.Project(4.5, 2.5).X, match.FieldProjection!.Project(4.5, 2.5).X, 8);
 
         graphics.Clear(Color.FromArgb(2, 3, 5));
-        graphics.FillRectangle(Brushes.Red, 890, 338, 186, 5);
+        graphics.FillRectangle(Brushes.Red, left + 8, id == "snow" ? 338 : 252, 186, 7);
         Assert.Null(reader.Recognize(ImageBytes.Encode(frame)));
     }
 
@@ -108,6 +114,30 @@ public class BoardRecognizerTests
         Assert.True(LiveFieldReader.IsTypewriter(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 70));
         graphics.FillRectangle(Brushes.DarkSlateGray, 54, 68, 34, 16);
         Assert.False(LiveFieldReader.IsTypewriter(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 70));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MobileShieldNeedsBothTheShellAndChevron(bool bench)
+    {
+        using var frame = new Bitmap(180, 180);
+        using var graphics = Graphics.FromImage(frame);
+        var foot = new Point(90, 100);
+        int x = foot.X + (bench ? -12 : -7), y = foot.Y + (bench ? -63 : -47);
+        // Paint a synthetic shell and emblem on a tile-relative sample grid.
+        int[] palette = [0x242625, 0x434540, 0x625f54, 0x89837e, 0xc59496, 0x91464e];
+        string[] decal = ["102100", "111000", "100022", "000330", "401350", "201450"];
+        for (int row = 0; row < decal.Length; row++)
+        for (int col = 0; col < decal[row].Length; col++)
+        {
+            int color = palette[decal[row][col] - '0'];
+            using var brush = new SolidBrush(Color.FromArgb(color >> 16, color >> 8 & 255, color & 255));
+            graphics.FillRectangle(brush, x + col * 5 - 1, y + row * 6 - 1, 3, 3);
+        }
+        Assert.True(LiveFieldReader.IsMobileShield(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 100, bench));
+        graphics.Clear(Color.FromArgb(47, 48, 47));
+        Assert.False(LiveFieldReader.IsMobileShield(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 100, bench));
     }
 
     [Theory]

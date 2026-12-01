@@ -94,32 +94,42 @@ public partial class OcrScannerService
     public LiveRoster LiveRoster { get { lock (_runLock) return _liveState is null ? new(null,null,[]) : _liveState.Roster with { Observations = _fieldObservations }; } }
 
     private IReadOnlySet<string>? _reviewExcluded;
+    private IReadOnlySet<string>? _globalReviewExcluded;
 
-    public void SetReviewExclusions(IReadOnlySet<string>? excluded)
+    public void SetReviewExclusions(IReadOnlySet<string>? excluded, IReadOnlySet<string>? globalBanned = null)
     {
         FieldOwnership? ownership;
         lock (_runLock)
         {
-            if (excluded is { Count: 0 }) excluded = null;
-            if (excluded == null ? _reviewExcluded == null : _reviewExcluded != null && excluded.SetEquals(_reviewExcluded)) return;
-            _reviewExcluded = excluded?.ToHashSet(StringComparer.Ordinal);
+            var all = new HashSet<string>(StringComparer.Ordinal);
+            if (excluded != null) all.UnionWith(excluded);
+            if (globalBanned != null) all.UnionWith(globalBanned);
+            if (SameSet(all, _reviewExcluded) && SameSet(globalBanned, _globalReviewExcluded)) return;
+            _reviewExcluded = all.Count > 0 ? all : null;
+            _globalReviewExcluded = globalBanned is { Count: > 0 } ? globalBanned.ToHashSet(StringComparer.Ordinal) : null;
             _reviewNames = null;
-            if (_fieldObservations.LastOrDefault() is { PersonalBoard: true } frame && _liveState != null)
+            ownership = null;
+            if (_fieldObservations.LastOrDefault() is { } frame && _liveState != null)
             {
-                _liveState.SetExclusions(_reviewExcluded);
+                _liveState.SetExclusions(ReviewExclusions(frame.PersonalRoster));
+                _otherViewState?.SetExclusions(ReviewExclusions(!frame.PersonalRoster));
                 _fieldObservations = [.. _fieldObservations[..^1], frame with { Units = _liveState.Roster.Units }];
-                ownership = Ownership();
+                if (frame.PersonalBoard) ownership = Ownership();
             }
-            else if (_reviewExcluded != null && _lastPersonalEvidence is { } personal && IsCurrentOwnership(personal.Frame))
+            if (ownership == null && _reviewExcluded != null && _lastPersonalEvidence is { } personal && IsCurrentOwnership(personal.Frame))
             {
                 // Only withdraw earlier personal guesses while another board is on screen.
                 ownership = personal with { Units = personal.Units.Where(u => u.Final).ToArray(),
                     Sequence = ++_ownershipSequence, Excluded = _reviewExcluded };
             }
-            else return;
         }
         PublishField(ownership);
+
+        static bool SameSet(IReadOnlySet<string>? a, IReadOnlySet<string>? b) =>
+            b == null ? a is null or { Count: 0 } : a?.SetEquals(b) == true;
     }
+
+    internal IReadOnlySet<string>? ReviewExclusions(bool personal) => personal ? _reviewExcluded : _globalReviewExcluded;
 
     public string[] GetLiveReviewCandidates(LiveUnit target) => GetLiveReviewCandidates(target, out _);
 
@@ -147,7 +157,7 @@ public partial class OcrScannerService
                 ReferenceEquals(cached.Roster,roster)) return cached.Names;
             mark=current.Mark;
             known=_liveState.KnownReviewNames();
-            excluded = scan.PersonalBoard ? _reviewExcluded : null;
+            excluded = ReviewExclusions(scan.PersonalRoster);
             shapeNames=_liveState.ReviewShapeCandidates(mark, excluded);
             // A detail retry may have moved the camera since the roster was read.
             frame = snapshot.Marks.Any(m => ReferenceEquals(m, current.Mark)) ? snapshot.Frame : null;
@@ -176,7 +186,7 @@ public partial class OcrScannerService
             .Concat(shapeNames).Distinct().Take(3).ToArray();
         lock (_runLock)
         {
-            if (scan.PersonalBoard && !ReferenceEquals(excluded,_reviewExcluded) || !ReferenceEquals(scan,_fieldObservations.LastOrDefault()) || !ReferenceEquals(roster,_liveState?.Roster))
+            if (!ReferenceEquals(excluded, ReviewExclusions(scan.PersonalRoster)) || !ReferenceEquals(scan,_fieldObservations.LastOrDefault()) || !ReferenceEquals(roster,_liveState?.Roster))
             {
                 observation = null;
                 return [];
@@ -217,7 +227,7 @@ public partial class OcrScannerService
         return true;
     }
 
-    public bool MarkLiveSlotEmpty(FieldObservation? displayed, LiveUnit unit)
+    public bool MarkLiveSlotEmpty(FieldObservation? displayed, LiveUnit unit, bool ignore = false)
     {
         FieldOwnership? ownership;
         lock (_runLock)
@@ -229,7 +239,8 @@ public partial class OcrScannerService
             var frame = displayed with { Units = _liveState.Roster.Units,
                 UncertainSlots = displayed.UncertainSlots.Where(slot => slot != unit.Mark.Slot).ToArray() };
             _fieldObservations = [.. _fieldObservations[..^1], frame];
-            ownership = Ownership(unit.Id, unit.Name) is { } evidence ? evidence with { ClearedSlot = true } : null;
+            var evidence = Ownership(unit.Id, unit.Name);
+            ownership = !ignore && evidence != null ? evidence with { ClearedSlot = true } : null;
         }
         PublishField(ownership);
         return true;
@@ -316,7 +327,8 @@ public partial class OcrScannerService
                 _economy.Current is { Round: var round } && round != displayed.Round) return false;
             var current = _liveState!.Roster.Units.FirstOrDefault(unit => unit.Id == target.Id &&
                 unit.Mark.Slot == target.Mark.Slot && unit.Name == name && unit.MemberId == target.MemberId);
-            if (current is null || !_liveState.MarkEmpty(current, sold: true)) return false;
+            if (current is null || _observedBoard is not { } board || !_liveState.MarkEmpty(current,
+                LiveReader!.SampleManualSlot(board.Frame, board.Board, current.Mark.Slot, 0), sold: true)) return false;
             var frame = _fieldObservations[^1] with { Units = _liveState.Roster.Units };
             _fieldObservations = [.. _fieldObservations[..^1], frame];
             ownership = Ownership(track: current.Id, sold: name);
@@ -372,30 +384,28 @@ public partial class OcrScannerService
             bool sameConnection = started != null && started.RunRevision == run && started.CaptureRevision == revision &&
                 ReferenceEquals(started.Connection, connection);
             sameView = sameConnection && _personalRoster == personal;
-            excluded = personal ? _reviewExcluded : null;
+            excluded = ReviewExclusions(personal);
             known = sameConnection ? (sameView ? _liveState : _otherViewState)?.KnownReviewNames() : null;
-            if (manual && _manualPreparation != null && _observedBoard is {} last && _liveState != null &&
-                _fieldObservations.LastOrDefault() is {} prior && prior.Game == _fieldGame &&
-                prior.RunRevision == run && prior.CaptureRevision == revision && ReferenceEquals(prior.Connection, connection) &&
-                prior.PersonalRoster == personal && prior.Map == match.Map.Id && last.Board.Camera == match.Camera &&
+            if (manual && sameView && _observedBoard is {} last && startingRoster != null &&
+                started is {} prior && prior.Game == _fieldGame && prior.Map == match.Map.Id &&
+                last.Board.Camera == match.Camera && last.Board.FieldProjection == match.FieldProjection &&
                 round >= prior.Round && pixels.Width == last.Frame.Width && pixels.Height == last.Frame.Height)
             {
                 unchanged = [];
-                foreach (var unit in _liveState.Roster.Units)
+                foreach (var unit in startingRoster.Units)
                 {
                     var slot = unit.Mark.Slot;
                     if (unit.Name == null || unit.NeedsReview || unit.Suggestion != null || prior.UncertainSlots.Contains(slot)) continue;
                     var m = last.Marks.FirstOrDefault(old => old.Slot == slot);
-                    if (m == null) continue;
+                    if (m == null || m.Tier == 0 || excluded?.Contains(unit.Name) == true) continue;
                     // Cover the full pose, including adjacent weapons and the blur border.
                     if (pixels.SameRegion(last.Frame, (int)(m.Foot.X-1.2*m.Tile), (int)(m.Foot.Y-2.1*m.Tile),
                         (int)Math.Ceiling(m.Foot.X+1.2*m.Tile), (int)Math.Ceiling(m.Foot.Y+.55*m.Tile)) ||
-                        personal && !slot.Bench && round == prior.Round && m.ShapeCenter != null && m.MemoryPatch.Length > 0 &&
-                        m.StandaloneName == unit.Name && m.ShapeCandidates.FirstOrDefault()?.Name == unit.Name &&
+                        m.MemoryPatch.Length > 0 &&
                         FieldMemoryAppearance.SameIdleBody(m.MemoryPatch, FieldMemoryAppearance.Sample(pixels,m)) &&
                         !last.Marks.Any(other => other.Slot != slot && other.Tier == m.Tier && other.MemoryPatch.Length > 0 &&
                             FieldMemoryAppearance.SameIdleBody(m.MemoryPatch,other.MemoryPatch)))
-                        unchanged.Add(m.Slot,m);
+                        unchanged.Add(m.Slot, m.StandaloneName == unit.Name ? m : m with { StandaloneName = unit.Name });
                 }
             }
         }
@@ -407,7 +417,7 @@ public partial class OcrScannerService
             if ((!manual && !_automaticLiveField) || cancellation.IsCancellationRequested ||
                 run != _runRevision || !IsCurrentCapture(connection, revision) ||
                 !ReferenceEquals(started, _fieldObservations.LastOrDefault()) || !ReferenceEquals(startingRoster, _liveState?.Roster) ||
-                personal && !ReferenceEquals(excluded, _reviewExcluded)) return false;
+                !ReferenceEquals(excluded, ReviewExclusions(personal))) return false;
             if (started is { } prior)
             {
                 if (!ReferenceEquals(prior.Connection, connection) || prior.CaptureRevision != revision)
@@ -732,7 +742,7 @@ public partial class OcrScannerService
                 last = name;
             }
             AppLogger.Info("LiveField",$"review slot={unit.Mark.Slot} reason={reason}");
-            return Unresolved(reason == "panel-hidden" ? "未打开角色详情，请重新复核" :
+            return Unresolved(reason == "panel-hidden" ? "未打开角色详情，请重新复核。若为召唤物/装备，可右键忽略" :
                 "详情未能核实，可右键选择「更换干员并记住」", reason);
 
             async Task<string> ReturnToBoard()

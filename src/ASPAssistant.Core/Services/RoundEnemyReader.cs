@@ -23,7 +23,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         return new(origin + (int)(x * scale), (int)(y * scale), (int)(w * scale), (int)(h * scale));
     }
 
-    internal static Rectangle ProbeArea(Size size) => Area(size, 1110, 100, 165, 155);
+    internal static Rectangle ProbeArea(Size size) => Area(size, 1110, 100, 260, 155);
 
     internal static bool ProbeVisible(Bitmap strip, Size size)
     {
@@ -36,38 +36,48 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         double scale = Math.Min(size.Width / 1920d, size.Height / 1080d);
         var title = Area(size, 1170, 105, 99, 55);
         var edge = Area(size, 1125, 165, 5, 84);
+        var header = Area(size, 1268, 103, 100, 59);
+        var gutter = Area(size, 1265, 164, 30, 84);
         title.Offset(-offset.X, -offset.Y);
         edge.Offset(-offset.X, -offset.Y);
-        int white = 0, gold = 0;
+        header.Offset(-offset.X, -offset.Y);
+        gutter.Offset(-offset.X, -offset.Y);
+        int white = 0, gold = 0, darkTitle = 0;
         for (int y = title.Top; y < title.Bottom; y += 2)
         for (int x = title.Left; x < title.Right; x += 2)
         {
             var color = frame.GetPixel(x, y);
             if (color.R >= 172 && color.G >= 172 && color.B >= 172) white++;
             if (Gold(color)) gold++;
+            if (color.R + color.G + color.B < 180) darkTitle++;
         }
-        bool HasDarkEdge(Rectangle strip)
+        bool HasDarkBackground(Rectangle strip, int ceiling, double share)
         {
             int dark = 0;
             for (int y = strip.Top; y < strip.Bottom; y += 2)
             for (int x = strip.Left; x < strip.Right; x += 2)
             {
                 var p = frame.GetPixel(x, y);
-                if (p.R + p.G + p.B < 138) dark++;
+                if (p.R + p.G + p.B < ceiling) dark++;
             }
-            return dark >= (strip.Width + 1) / 2 * ((strip.Height + 1) / 2) * .68;
+            return dark >= (strip.Width + 1) / 2 * ((strip.Height + 1) / 2) * share;
         }
-        var titleThreshold = ((title.Width + 1) / 2) * ((title.Height + 1) / 2) * .012;
+        int titleSamples = ((title.Width + 1) / 2) * ((title.Height + 1) / 2);
+        var titleThreshold = titleSamples * .012;
         bool headingVisible = white >= titleThreshold;
         bool bounty = gold >= titleThreshold;
-        bool darkEdge = HasDarkEdge(edge);
+        bool darkEdge = HasDarkBackground(edge, 138, .68);
         if (!darkEdge)
         {
             // Desktop captures can place the first portrait over the usual edge sample.
             edge.Offset(-(int)(12 * scale), 0);
-            darkEdge = HasDarkEdge(edge);
+            darkEdge = HasDarkBackground(edge, 138, .68);
         }
-        return (headingVisible || bounty, bounty, darkEdge, edge);
+        // Covenant icons can supply bright pixels over a dark edge on the board.
+        // The panel also has a dark header and a gutter between portraits and names.
+        bool panelBackground = darkEdge && darkTitle >= titleSamples * .24 &&
+            HasDarkBackground(header, 180, .60) && HasDarkBackground(gutter, 165, .65);
+        return (headingVisible || bounty, bounty, panelBackground, edge);
     }
 
     internal static Layout Inspect(Bitmap frame, bool locateButton)
