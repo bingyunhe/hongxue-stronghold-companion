@@ -15,6 +15,44 @@ public sealed class GameConnectionTests : IDisposable
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"asp_connection_{Guid.NewGuid():N}");
 
     [Fact]
+    public async Task AutoSettingsRoundTripAndPcTakesPriorityWhenItAppears()
+    {
+        var manager = new SettingsManager(_directory);
+        await manager.SaveGameConnectionAsync(new() { Source = GameCaptureSource.Auto });
+        var saved = await manager.LoadGameConnectionAsync();
+        Assert.Equal(GameCaptureSource.Auto, saved.Source);
+        var pc = new IntPtr(100);
+        int discoveries = 0;
+        var emulator = new GameConnectionService.EmulatorWindow(new IntPtr(200), "MuMu 1", 201, EmulatorKind.MuMu);
+        using var connection = new GameConnectionService(saved, IntPtr.Zero, _ => [],
+            findPcWindow: () => pc, findAutoEmulator: settings =>
+            {
+                discoveries++;
+                return new(settings with { Emulator = EmulatorKind.MuMu, AdbSerial = "emulator-test" }, emulator);
+            });
+        await connection.DetectAutoSourceAsync();
+        Assert.Equal(GameCaptureSource.Pc, connection.ActiveSource);
+        Assert.Equal(0, discoveries);
+        long pcRevision = connection.CaptureRevision;
+
+        pc = IntPtr.Zero;
+        await connection.DetectAutoSourceAsync();
+        Assert.True(connection.IsAdb);
+        Assert.Equal(GameCaptureSource.Auto, connection.Settings.Source);
+        Assert.Equal("emulator-test", connection.Settings.AdbSerial);
+        Assert.Contains(emulator.Name, connection.Status);
+        Assert.Equal(1, discoveries);
+        Assert.True(connection.CaptureRevision > pcRevision);
+        long adbRevision = connection.CaptureRevision;
+
+        pc = new IntPtr(300);
+        Assert.Equal(pc, connection.FindGameWindow(IntPtr.Zero));
+        Assert.Equal(GameCaptureSource.Pc, connection.ActiveSource);
+        Assert.False(connection.IsAdb);
+        Assert.True(connection.CaptureRevision > adbRevision);
+    }
+
+    [Fact]
     public async Task MissingSettingsPreservePcCaptureDefault()
     {
         var settings = await new SettingsManager(_directory).LoadGameConnectionAsync();

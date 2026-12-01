@@ -165,6 +165,7 @@ public sealed partial class LiveFieldReader
         var anchors = new List<(double X,double Y)>();
         double scale = frame.Width / 1920d;
         bool expanded = board.Camera == BoardCamera.Expanded;
+        bool desertBoss = board.FieldProjection != null && board.Map.Id.StartsWith("desert_", StringComparison.Ordinal);
         var projection = board.FieldProjection ?? _maps.Cameras[board.Camera];
         foreach (var (cell, type) in board.Map.AllCells())
         {
@@ -191,7 +192,7 @@ public sealed partial class LiveFieldReader
         for (int col = 0; col < 10; col++)
             Inspect(new(col, -1), (expanded ? 254 + col * 121.2 : 170 + col * 149.5) * scale + benchPan,
                 (expanded ? 609 : 798) * frame.Height / 1080d, (expanded ? 121.2 : 149.5) * scale, high: false);
-        InspectShapes(frame,board,marks,anchors,summons,shields,identify,cached,force,cancellation,readings,excluded,knownOperators);
+        InspectShapes(frame,board,marks,anchors,summons,shields,identify,cached,force,desertBoss,cancellation,readings,excluded,knownOperators);
         cancellation.ThrowIfCancellationRequested();
         for (int i=0;i<marks.Count;i++)
             if (marks[i].MemoryPatch.Length==0 && marks[i].Portrait.Length!=0)
@@ -218,7 +219,7 @@ public sealed partial class LiveFieldReader
             bool anchored = false;
             bool foreground = city && ChangedFromEmpty(frame, cx, cy, tile,
                 high, slot.Row == 0, _cityField.Empty[slot.ToString()], out anchored);
-            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, expanded, out var bounds);
+            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, expanded, out var bounds, desertBoss);
             int badgeTier = badge is { Score: >= .76 } ? badge.Tier : 0;
             void Trace(string reason) { if (readings != null) readings[slot] = new(bounds, reason) { BadgeTier = badgeTier }; }
             if (!slot.Bench && (badge != null || expanded && slot.Row == 0))
@@ -528,7 +529,8 @@ public sealed partial class LiveFieldReader
         return false;
     }
 
-    private FieldBadge? ReadBadge(BmpPixels px, int width, int height, double cx, double cy, bool board, bool high, bool expanded, out Rectangle bounds)
+    private FieldBadge? ReadBadge(BmpPixels px, int width, int height, double cx, double cy, bool board, bool high, bool expanded,
+        out Rectangle bounds, bool desertBoss)
     {
         double scale = width / 1920d;
         // 展开商店时第一排角标与盟约栏重叠，只比较角标下半部。
@@ -585,18 +587,19 @@ public sealed partial class LiveFieldReader
                         coarseMatch = true;
                         break;
                     }
-                    int benchColorTier = 0;
+                    int inkTier = 0;
                     if (!board && expanded && !coarseMatch)
                     {
-                        benchColorTier = BenchNumeralTier(px, x, y, actualSize);
-                        if (benchColorTier == 0) continue;
+                        inkTier = BadgeInkTier(px, x, y, actualSize);
+                        if (inkTier == 0) continue;
                     }
                     else if (!coarseMatch)
                     {
                         // Narrow coloured numerals can fall between coarse samples.
                         if (!board || !expanded || lower) continue;
                         int color = px.Color(x + mid, y + mid);
-                        if (((color >> 8) & 255) < 115 || ((color >> 8) & 255) < (color >> 16) + 65) continue;
+                        if (desertBoss && BadgeInkTier(px, x, y, actualSize) == 6) inkTier = 6;
+                        else if (((color >> 8) & 255) < 115 || ((color >> 8) & 255) < (color >> 16) + 65) continue;
                     }
                     for(int yy=y;yy<y+step && yy<height-actualSize;yy++)
                         for(int xx=x;xx<x+step && xx<width-actualSize;xx++)
@@ -604,7 +607,7 @@ public sealed partial class LiveFieldReader
                             Sample(px, xx, yy, actualSize, 20, lower ? 10 : 0, fine); Normalize(fine);
                             foreach (var t in templates)
                             {
-                                if (!coarseMatch && (board ? t.Tier is not (3 or 4) : t.Tier != benchColorTier)) continue;
+                                if (!coarseMatch && (inkTier != 0 ? t.Tier != inkTier : t.Tier is not (3 or 4))) continue;
                                 double score = Dot(lower ? t.LowerFine : t.Fine, fine);
                                 if (best is not null && score <= best.Score) continue;
                                 if (score < .73)
@@ -612,9 +615,13 @@ public sealed partial class LiveFieldReader
                                     // 一阶细竖线的外框会被邻格小人挡住一角；两侧亮边均清晰时允许轻微缺损。
                                     if (!board)
                                     {
-                                        if (!expanded || t.Tier != 4 || score < .71 || BenchNumeralTier(px, xx, yy, actualSize) != 4) continue;
+                                        if (!expanded || t.Tier != 4 || score < .71 || BadgeInkTier(px, xx, yy, actualSize) != 4) continue;
                                     }
                                     else if (lower) continue;
+                                    else if (desertBoss && t.Tier == 6)
+                                    {
+                                        if (score < .66 || BadgeInkTier(px, xx, yy, actualSize) != 6) continue;
+                                    }
                                     else if (t.Tier == 4)
                                     {
                                         if (score < .69) continue;
@@ -637,7 +644,7 @@ public sealed partial class LiveFieldReader
 
     // On a textured bench the IV and VI outlines blend into the floor.
     // Require the same ink on the numeral and one side of its frame.
-    private static int BenchNumeralTier(BmpPixels pixels, int x, int y, int size)
+    private static int BadgeInkTier(BmpPixels pixels, int x, int y, int size)
     {
         int Ink(int offset)
         {
@@ -651,7 +658,7 @@ public sealed partial class LiveFieldReader
     }
 
     // 整备区召唤物的数量标签：角标右侧为暗色胶囊，内部有亮色 X 与数字。
-    private static bool HasSummonCount(BmpPixels px, FieldBadge badge, double scale)
+    internal static bool HasSummonCount(BmpPixels px, FieldBadge badge, double scale)
     {
         int Gray(double x, double y) => px.Gray((int)(badge.X + x * scale), (int)(badge.Y + y * scale));
         int border = 0, ink = 0;
@@ -660,7 +667,19 @@ public sealed partial class LiveFieldReader
             if (Gray(x, -17) > Gray(x, -9) + 18 && Gray(x, 17) > Gray(x, 9) + 18) border++;
             for (int y = -7; y <= 7; y += 2) if (Gray(x, y) > 150) ink++;
         }
-        return border >= 19 && ink >= 12;
+        if (border < 19 || ink < 12) return false;
+        // Progress gauges fill a continuous horizontal span. The separated
+        // strokes of × and a digit cannot fill that span on one row.
+        for (int y = -7; y <= 7; y++)
+        {
+            int run = 0;
+            for (int x = 27; x <= 74; x++)
+            {
+                run = Gray(x, y) > 150 ? run + 1 : 0;
+                if (run >= 16) return false;
+            }
+        }
+        return true;
     }
 
     // 夜莺的幻影继承本体角标。南瓜面具的两个深色眼孔嵌在同一块橙色脸部。

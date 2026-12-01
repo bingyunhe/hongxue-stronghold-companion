@@ -7,7 +7,7 @@ public sealed partial class LiveFieldReader
 {
     private void InspectShapes(BmpPixels frame, BoardMatch board, List<FieldMark> marks,
         List<(double X,double Y)> anchors, HashSet<FieldSlot> summons, HashSet<FieldSlot> shields, bool identify,
-        IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, CancellationToken cancellation,
+        IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, bool desertBoss, CancellationToken cancellation,
         Dictionary<FieldSlot,SlotReading>? readings, IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? known = null)
     {
         var projection=board.FieldProjection??_maps.Cameras[board.Camera];
@@ -67,6 +67,14 @@ public sealed partial class LiveFieldReader
             }
             var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,mark?.Tier??0,cancellation,known:known,excluded:excluded) : [];
             var best=Accepted(ranked);
+            if (best == null && desertBoss && mark?.Scores is { Count: >= 2 } colors &&
+                ranked is [{ Score: >= .54 } shape, var rival, ..])
+            {
+                var closest = colors.OrderBy(candidate => candidate.Value).Take(2).ToArray();
+                double gap = shape.Score - rival.Score;
+                if (closest[0].Key == shape.Name && (gap >= .075 || gap >= .03 && closest[1].Value - closest[0].Value >= 3))
+                    best = shape;
+            }
             const string jessica = "涤火杰西卡";
             // A shield in the row above can cover the owner's badge. Require a
             // clear, independent Jessica silhouette before restoring her tier.

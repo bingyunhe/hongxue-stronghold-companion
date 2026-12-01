@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace ASPAssistant.Core.Models;
 
 [JsonConverter(typeof(JsonStringEnumConverter<GameCaptureSource>))]
-public enum GameCaptureSource { Pc, Adb }
+public enum GameCaptureSource { Pc, Adb, Auto }
 
 [JsonConverter(typeof(JsonStringEnumConverter<EmulatorKind>))]
 public enum EmulatorKind { Unknown, MuMu, LDPlayer }

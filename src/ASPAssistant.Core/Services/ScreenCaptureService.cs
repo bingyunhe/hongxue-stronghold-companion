@@ -38,16 +38,17 @@ public class ScreenCaptureService
     public byte[]? CaptureScreen()
     {
         var connection = Connection;
+        connection.RefreshAutoSource();
         if (connection.IsAdb) return connection.CaptureAdbScreen(MaxCaptureWidth);
+        if (connection.ActiveSource is null) return null;
         return CaptureDesktopScreen(connection);
     }
 
     public byte[]? CaptureEnemyPanelFrame()
     {
         var connection = Connection;
-        if (connection.IsAdb) return null;
         var hwnd = connection.FindGameWindow();
-        if (hwnd == IntPtr.Zero || User32.GetForegroundWindow() != hwnd ||
+        if (connection.IsAdb || hwnd == IntPtr.Zero || User32.GetForegroundWindow() != hwnd ||
             User32.IsIconic(hwnd) || User32.GetClientRectScreen(hwnd) is not { } bounds) return null;
         var size = new Size(bounds.Width, bounds.Height);
         var area = RoundEnemyReader.ProbeArea(size);
@@ -70,6 +71,7 @@ public class ScreenCaptureService
     private byte[]? CaptureDesktopScreen(GameConnectionService connection)
     {
         var hwnd = connection.FindGameWindow();
+        if (connection.IsAdb) return null;
         if (hwnd == IntPtr.Zero)
         {
             AppLogger.Warn("ScreenCapture", "Arknights window not found");

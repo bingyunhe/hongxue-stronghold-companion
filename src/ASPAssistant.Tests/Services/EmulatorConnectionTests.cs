@@ -12,6 +12,27 @@ namespace ASPAssistant.Tests.Services;
 public class EmulatorConnectionTests
 {
     [Fact]
+    public void AutoEmulatorMatchesOnlyAUniqueRunningGameOrTheSavedInstance()
+    {
+        var settings = new GameConnectionSettings { Source = GameCaptureSource.Auto };
+        var first = new GameConnectionService.EmulatorWindow(new IntPtr(11), "MuMu 1", 1, EmulatorKind.MuMu);
+        var second = new GameConnectionService.EmulatorWindow(new IntPtr(22), "MuMu 2", 2, EmulatorKind.MuMu);
+        var devices = new AdbDeviceInfo[]
+        {
+            new("MuMu 1-16384", "MuMu/adb.exe", "first", default, default, "{}", ""),
+            new("MuMu 2-16416", "MuMu/adb.exe", "second", default, default, "{}", ""),
+        };
+        static IReadOnlyList<AdbGameDisplay> Running(GameConnectionSettings _) =>
+            [new(0, null, "com.hypergryph.arknights", true)];
+
+        Assert.Null(GameConnectionService.MatchAutoEmulator(settings, [first, second], devices, Running));
+        Assert.Equal(second, GameConnectionService.MatchAutoEmulator(settings, [first, second], devices,
+            candidate => candidate.AdbSerial == "second" ? Running(candidate) : [])!.Window);
+        Assert.Equal(first, GameConnectionService.MatchAutoEmulator(settings with { AdbSerial = "first", WindowTitle = first.Name },
+            [first, second], devices, Running)!.Window);
+    }
+
+    [Fact]
     public async Task ManualDisplayTestAwaitsOnePendingQuery()
     {
         var display = new AdbGameDisplay(0, "77", "com.hypergryph.arknights", true);

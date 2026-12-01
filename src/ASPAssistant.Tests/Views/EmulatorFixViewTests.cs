@@ -293,6 +293,100 @@ internal static class EmulatorFixViewTests
         void Save(string name) => SaveConnection(content, dialog.Background, Path.Combine(output, name));
     }
 
+    public static void VerifyAutoConnectionLayout()
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        var appearance = new SidebarAppearance();
+        WindowUiScale.Initialize(appearance);
+        var folder = Path.Combine(Path.GetTempPath(), "auto-connection-" + Guid.NewGuid().ToString("N"));
+        var pc = new IntPtr(1);
+        var hasEmulator = true;
+        var emulator = new GameConnectionService.EmulatorWindow(new IntPtr(2), "MuMu 测试实例", 2, EmulatorKind.MuMu);
+        var dialog = new GameConnectionWindow(new ScreenCaptureService(), new SettingsManager(folder),
+            settings => new(settings, IntPtr.Zero, _ => [], findPcWindow: () => pc,
+                findAutoEmulator: configured => hasEmulator ? new(configured, emulator) : null))
+        { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, WindowStartupLocation = WindowStartupLocation.Manual };
+        dialog.Show();
+        var content = (FrameworkElement)dialog.Content;
+        var cards = new[] { "AutoMode", "PcMode", "AdbMode" }.Select(name => (RadioButton)dialog.FindName(name)).ToArray();
+        var apply = (Button)dialog.FindName("ApplyButton");
+        var retry = (Button)dialog.FindName("DetectAutoButton");
+        var strip = (Border)dialog.FindName("StatusStrip");
+        var statusTitle = (TextBlock)dialog.FindName("StatusTitle");
+        var statusText = (TextBlock)dialog.FindName("StatusText");
+
+        cards[0].IsChecked = true;
+        WaitForDetection();
+        statusTitle.Text.Should().Be("已找到明日方舟 PC 客户端");
+        pc = IntPtr.Zero;
+        retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        WaitForDetection();
+        statusTitle.Text.Should().Contain("已匹配模拟器").And.Contain(emulator.Name);
+        hasEmulator = false;
+        retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        WaitForDetection();
+        statusTitle.Text.Should().Contain("暂未找到");
+
+        var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "auto-game-connection")).FullName;
+        var ratios = new Dictionary<string, double>();
+        foreach (var scale in new[] { 1d, 1.25 })
+        foreach (var night in new[] { false, true })
+        {
+            appearance.UiScale = scale;
+            WindowUiScale.Refresh(appearance);
+            ASPAssistant.App.ThemeManager.Apply(GameShopTheme.Closure, night);
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            dialog.UpdateLayout();
+            var bounds = cards.Select(card => Bounds(card, content)).ToArray();
+            bounds[0].Right.Should().BeLessThan(bounds[1].Left);
+            bounds[1].Right.Should().BeLessThan(bounds[2].Left);
+            bounds[2].Right.Should().BeLessThan(content.ActualWidth);
+            var background = ((SolidColorBrush)dialog.Background).Color;
+            foreach (var radio in cards)
+            {
+                var card = (Border)radio.Template.FindName("card", radio);
+                var surface = Composite(((SolidColorBrush)card.Background).Color, background);
+                foreach (var item in Descendants<TextBlock>(card))
+                {
+                    Check(item, surface);
+                    Bounds(item, card).Right.Should().BeLessThan(card.ActualWidth);
+                }
+            }
+            var statusSurface = Composite(((SolidColorBrush)strip.Background).Color, background);
+            Check(statusTitle, statusSurface);
+            Check(statusText, statusSurface);
+            foreach (var button in new[] { retry, apply })
+            {
+                var surface = Composite(((SolidColorBrush)button.Background).Color, background);
+                var contrast = Contrast(((SolidColorBrush)button.Foreground).Color, surface);
+                ratios[$"{scale}-{night}-{button.Content}"] = contrast;
+                contrast.Should().BeGreaterThanOrEqualTo(4.5);
+            }
+            SaveConnection(content, dialog.Background, Path.Combine(output, $"Connection-Auto-Closure-{night}-{scale * 100:0}.png"));
+
+            void Check(TextBlock label, Color surface)
+            {
+                var contrast = Contrast(((SolidColorBrush)label.Foreground).Color, surface);
+                ratios[$"{scale}-{night}-{label.Text}"] = contrast;
+                contrast.Should().BeGreaterThanOrEqualTo(4.5);
+            }
+        }
+        File.WriteAllText(Path.Combine(output, "contrast.json"), System.Text.Json.JsonSerializer.Serialize(ratios));
+        dialog.Close();
+
+        static Rect Bounds(FrameworkElement item, Visual parent) => item.TransformToAncestor(parent).TransformBounds(new Rect(item.RenderSize));
+        void WaitForDetection()
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (!apply.IsEnabled && timer.ElapsedMilliseconds < 5000)
+            {
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                Thread.Sleep(5);
+            }
+            apply.IsEnabled.Should().BeTrue();
+        }
+    }
+
     public static void VerifyConnectionStatus()
     {
         var folder = Path.Combine(Path.GetTempPath(), "connection-status-" + Guid.NewGuid().ToString("N"));
@@ -356,6 +450,10 @@ internal static class EmulatorFixViewTests
             }
             SaveConnection(root, panel.Background, Path.Combine(output, $"Sidebar-Closure-{night}-{scale}-{index}.png"), scale / 100.0);
         }
+        panel.UpdateGameConnectionStatus(examples[0].Status, GameCaptureSource.Auto, GameCaptureSource.Pc);
+        title.Text.Should().Be("截图来源 · 自动（PC 客户端）");
+        panel.UpdateGameConnectionStatus(examples[2].Status, GameCaptureSource.Auto, GameCaptureSource.Adb);
+        title.Text.Should().Be("截图来源 · 自动（模拟器 / ADB）");
         File.WriteAllText(Path.Combine(output, "sidebar-contrast.json"), System.Text.Json.JsonSerializer.Serialize(contrast));
         panel.Close();
     }

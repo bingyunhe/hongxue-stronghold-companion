@@ -27,6 +27,8 @@ public partial class GameConnectionWindow : Window
     private bool _manualEdited;
     /// <summary>An ADB connection that passed the test for the current fields.</summary>
     private GameConnectionService? _tested;
+    private GameConnectionService? _autoCandidate;
+    private readonly Func<GameConnectionSettings, GameConnectionService> _createAutoConnection;
 
     internal sealed record DeviceChoice(AdbDeviceInfo Device)
     {
@@ -41,9 +43,14 @@ public partial class GameConnectionWindow : Window
     }
 
     public GameConnectionWindow(ScreenCaptureService capture, SettingsManager settings)
+        : this(capture, settings, source => new GameConnectionService(source)) { }
+
+    internal GameConnectionWindow(ScreenCaptureService capture, SettingsManager settings,
+        Func<GameConnectionSettings, GameConnectionService> createAutoConnection)
     {
         _capture = capture;
         _settings = settings;
+        _createAutoConnection = createAutoConnection;
         InitializeComponent();
         WindowUiScale.PrepareCentered(this);
         var saved = capture.Connection.Settings;
@@ -55,20 +62,23 @@ public partial class GameConnectionWindow : Window
         // A saved manual address is only visible in the manual section, so open it.
         ManualToggle.IsChecked = !string.IsNullOrWhiteSpace(saved.AdbSerial);
         RefreshWindows();
-        PcMode.IsChecked = !capture.Connection.IsAdb;
-        AdbMode.IsChecked = capture.Connection.IsAdb;
+        PcMode.IsChecked = saved.Source == GameCaptureSource.Pc;
+        AdbMode.IsChecked = saved.Source == GameCaptureSource.Adb;
+        AutoMode.IsChecked = saved.Source == GameCaptureSource.Auto;
         _loading = false;
         UpdateMode();
-        if (capture.Connection.IsAdb)
+        if (saved.Source != GameCaptureSource.Pc)
         {
             var status = capture.Connection.ConnectionStatus;
             SetStatus(Tone.Neutral, "当前连接", status.CaptureDetails is { } details ? $"{status.Message}\n{details}" : status.Message);
         }
         Closing += (_, e) => e.Cancel = _busy;
-        Closed += (_, _) => { if (DialogResult != true) _tested?.Dispose(); };
+        Loaded += async (_, _) => { if (IsAuto) await DetectAutoAsync(); };
+        Closed += (_, _) => { _autoCandidate?.Dispose(); _tested?.Dispose(); };
     }
 
     private bool IsAdb => AdbMode.IsChecked == true;
+    private bool IsAuto => AutoMode.IsChecked == true;
 
     internal void FitContentHeight(double scale)
     {
@@ -91,19 +101,25 @@ public partial class GameConnectionWindow : Window
         if (!_busy) Close();
     }
 
-    private void OnSourceChanged(object sender, RoutedEventArgs e)
+    private async void OnSourceChanged(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
         UpdateMode();
+        if (IsAuto && IsLoaded) await DetectAutoAsync();
     }
 
     private void UpdateMode()
     {
         AdbSettings.Visibility = IsAdb ? Visibility.Visible : Visibility.Collapsed;
-        PcSettings.Visibility = IsAdb ? Visibility.Collapsed : Visibility.Visible;
+        PcSettings.Visibility = !IsAdb && !IsAuto ? Visibility.Visible : Visibility.Collapsed;
+        AutoSettings.Visibility = IsAuto ? Visibility.Visible : Visibility.Collapsed;
         NoDevicesText.Visibility = DeviceSelector.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateEnhancedCaptureOptions();
-        if (IsAdb)
+        if (IsAuto)
+        {
+            ApplyButton.Content = "保存并应用";
+        }
+        else if (IsAdb)
         {
             ApplyButton.Content = _tested is null ? "测试并应用" : "应用";
             if (_tested is null) SetStatus(Tone.Neutral, "还没有测试", "选好实例和游戏窗口后点「测试并应用」，会先读一张画面确认。");
@@ -120,6 +136,25 @@ public partial class GameConnectionWindow : Window
             else SetStatus(Tone.Neutral, "等待游戏窗口", "保存后，打开或恢复明日方舟窗口即可识别");
             pc.Dispose();
         }
+    }
+
+    private async void OnDetectAuto(object sender, RoutedEventArgs e) => await DetectAutoAsync();
+
+    private async Task DetectAutoAsync()
+    {
+        if (_busy) return;
+        _autoCandidate?.Dispose();
+        _autoCandidate = _createAutoConnection(NewSettings(false, null) with { Source = GameCaptureSource.Auto });
+        SetBusy(true);
+        SetStatus(Tone.Busy, "正在自动检测…", "");
+        try
+        {
+            await _autoCandidate.DetectAutoSourceAsync();
+            var source = _autoCandidate.ActiveSource;
+            SetStatus(source == null ? Tone.Neutral : Tone.Ok, _autoCandidate.Status,
+                source == null ? "保存后会继续检测，也可以在这里重新检测。" : "");
+        }
+        finally { SetBusy(false); }
     }
 
     private void SetStatus(Tone tone, string title, string text, BitmapSource? preview = null)
@@ -325,6 +360,11 @@ public partial class GameConnectionWindow : Window
     private async void OnApply(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
+        if (IsAuto)
+        {
+            await ApplyAsync(_autoCandidate ?? _createAutoConnection(NewSettings(false, null) with { Source = GameCaptureSource.Auto }));
+            return;
+        }
         if (!IsAdb)
         {
             await ApplyAsync(NewCandidate(false, null));
@@ -386,6 +426,8 @@ public partial class GameConnectionWindow : Window
         {
             await _settings.SaveGameConnectionAsync(candidate.Settings);
             _capture.SetConnection(candidate);
+            if (ReferenceEquals(_autoCandidate, candidate)) _autoCandidate = null;
+            if (!ReferenceEquals(_tested, candidate)) _tested?.Dispose();
             _tested = null;
             _busy = false;
             DialogResult = true;
@@ -401,7 +443,7 @@ public partial class GameConnectionWindow : Window
     {
         _busy = busy;
         ApplyButton.IsEnabled = CancelButton.IsEnabled = !busy;
-        AdbSettings.IsEnabled = PcMode.IsEnabled = AdbMode.IsEnabled = !busy;
+        AutoSettings.IsEnabled = AdbSettings.IsEnabled = AutoMode.IsEnabled = PcMode.IsEnabled = AdbMode.IsEnabled = !busy;
     }
 
     /// <summary>A small preview plus the real frame size.</summary>

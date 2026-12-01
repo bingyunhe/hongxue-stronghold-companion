@@ -180,6 +180,9 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task EmulatorFix_ConnectionLayoutAcrossThemes() => ui.RunAsync(EmulatorFixViewTests.VerifyConnectionLayout, nameof(EmulatorFix_ConnectionLayoutAcrossThemes));
 
     [Fact]
+    public Task AutoConnection_LayoutAcrossThemes() => ui.RunAsync(EmulatorFixViewTests.VerifyAutoConnectionLayout, nameof(AutoConnection_LayoutAcrossThemes));
+
+    [Fact]
     public Task EmulatorFix_ConnectionStatusReadability() => ui.RunAsync(EmulatorFixViewTests.VerifyConnectionStatus, nameof(EmulatorFix_ConnectionStatusReadability));
 
     [Fact]

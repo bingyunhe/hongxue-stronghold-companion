@@ -418,15 +418,21 @@ public partial class SidePanelWindow : Window
     }
 
     /// <summary>Settings card: source in the title, live status below, icon tinted by state (PC grey, ADB green / red).</summary>
-    public void UpdateGameConnectionStatus(GameConnectionStatus status)
+    public void UpdateGameConnectionStatus(GameConnectionStatus status, GameCaptureSource? configured = null, GameCaptureSource? source = null)
     {
-        var isAdb = status.State != GameConnectionState.Pc;
+        var isAdb = configured == GameCaptureSource.Auto ? source == GameCaptureSource.Adb : status.State != GameConnectionState.Pc;
         var failed = status.State == GameConnectionState.Failed;
         var connected = status.State == GameConnectionState.Connected;
-        GameConnectionTitle.Text = isAdb ? "截图来源 · 模拟器 / ADB" : "截图来源 · PC 客户端";
+        GameConnectionTitle.Text = configured == GameCaptureSource.Auto ? source switch
+        {
+            GameCaptureSource.Pc => "截图来源 · 自动（PC 客户端）",
+            GameCaptureSource.Adb => "截图来源 · 自动（模拟器 / ADB）",
+            _ => "截图来源 · 自动",
+        } : isAdb ? "截图来源 · 模拟器 / ADB" : "截图来源 · PC 客户端";
         GameConnectionStatus.Text = status.Message;
         GameConnectionStatus.ToolTip = status.CaptureDetails is { } details ? $"{status.Message}\n{details}" : status.Message;
-        GameConnectionGlyph.Text = !isAdb ? "PC" : failed ? "!" : connected ? "✓" : "…";
+        GameConnectionGlyph.Text = configured == GameCaptureSource.Auto && source == null ? "…" :
+            !isAdb ? "PC" : failed ? "!" : connected ? "✓" : "…";
         var (fill, text) = !isAdb ? ("SectionBackgroundBrush", "TextSecondaryBrush")
             : failed ? ("DangerTintBrush", "DangerBrush")
             : connected ? ("SuccessTintBrush", "SuccessTextBrush") : ("AccentTintBrush", "AccentBrush");

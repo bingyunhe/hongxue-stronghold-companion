@@ -9,7 +9,7 @@ public enum GameConnectionState { Pc, Connecting, Connected, Failed }
 public sealed record GameConnectionStatus(GameConnectionState State, string Message, string? CaptureDetails = null);
 
 /// <summary>Shares the selected screenshot source and desktop viewport with all consumers.</summary>
-public sealed class GameConnectionService : IDisposable
+public sealed partial class GameConnectionService : IDisposable
 {
     private readonly object _captureLock = new();
     private readonly object _windowLock = new();
@@ -49,7 +49,15 @@ public sealed class GameConnectionService : IDisposable
     internal Task? PendingDisplayRead => _displayRead;
 
     public GameConnectionSettings Settings { get; private set; }
-    public bool IsAdb => Settings.Source == GameCaptureSource.Adb;
+    public GameCaptureSource? ActiveSource
+    {
+        get
+        {
+            var source = Settings.Source == GameCaptureSource.Auto ? _autoSource : Settings.Source;
+            return source == GameCaptureSource.Auto ? null : source;
+        }
+    }
+    public bool IsAdb => ActiveSource == GameCaptureSource.Adb;
     public GameConnectionStatus ConnectionStatus => Volatile.Read(ref _status);
     public string Status => ConnectionStatus.Message;
     internal bool IsUsingMuMuEnhancedCapture => Volatile.Read(ref _enhancedConfig) is MuMuCaptureConfig
@@ -64,7 +72,8 @@ public sealed class GameConnectionService : IDisposable
         Func<GameConnectionSettings, IReadOnlyList<AdbGameDisplay>> findDisplays,
         Func<EmulatorKind, string, string, (EmulatorCaptureConfig? Config, string Reason)>? findEnhancedConfig = null,
         Func<GameConnectionSettings, AdbGameDisplay, EmulatorCaptureConfig?, AdbInputMethods, AdbScreencapMethods, IGameAdbController?>? connect = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, Func<IntPtr>? findPcWindow = null,
+        Func<GameConnectionSettings, AutoEmulator?>? findAutoEmulator = null)
     {
         Settings = settings;
         _findDisplays = findDisplays;
@@ -73,6 +82,8 @@ public sealed class GameConnectionService : IDisposable
             : (EmulatorDiscovery.FindMuMuCaptureConfig(path, serial, out var mumuReason), mumuReason));
         _connect = connect ?? GameAdbController.TryConnect;
         _clock = clock ?? TimeProvider.System;
+        _findPcWindow = findPcWindow ?? User32.FindArknightsWindow;
+        _findAutoEmulator = findAutoEmulator ?? FindAutoEmulator;
         _windowTitle = Settings.WindowTitle;
         _window = selectedWindow;
         if (_window != IntPtr.Zero && ReadEmulatorWindow(_window) is { } window)
@@ -82,6 +93,8 @@ public sealed class GameConnectionService : IDisposable
             UpdateWindowTitle(window.Name);
         }
         if (IsAdb) _status = new(GameConnectionState.Connecting, "等待 ADB 连接");
+        if (settings.Source == GameCaptureSource.Auto)
+            _status = new(GameConnectionState.Connecting, "等待自动检测游戏窗口");
     }
 
     private string? EnhancedCaptureName => Settings.Emulator switch
@@ -99,7 +112,12 @@ public sealed class GameConnectionService : IDisposable
     internal IntPtr FindGameWindow(IntPtr foreground, Func<IEnumerable<EmulatorWindow>> findWindows,
         Func<IntPtr, EmulatorWindow?> readWindow)
     {
-        if (!IsAdb) return User32.FindArknightsWindow();
+        if (Settings.Source == GameCaptureSource.Auto)
+        {
+            RefreshAutoSource();
+            if (!IsAdb) return _autoPcWindow;
+        }
+        else if (!IsAdb) return _findPcWindow();
         lock (_windowLock)
         {
             var followForeground = Settings.FollowFocusedGame && foreground != _lastForeground;
@@ -109,7 +127,10 @@ public sealed class GameConnectionService : IDisposable
                 // A closed instance must not silently attach to another one with the same title.
                 if (readWindow(_window) is not { } current || current.ProcessId != _windowProcessId
                     || current.Kind != _windowKind)
+                {
+                    if (Settings.Source == GameCaptureSource.Auto) Interlocked.Exchange(ref _autoWindowLost, 1);
                     return IntPtr.Zero;
+                }
 
                 // Desktop association is immediate; Android screen confirmation runs separately.
                 if (followForeground && foreground != IntPtr.Zero && foreground != _window
@@ -267,7 +288,8 @@ public sealed class GameConnectionService : IDisposable
             string? fallback = null;
             try
             {
-                FindGameWindow();
+                var window = FindGameWindow();
+                if (!IsAdb || Settings.Source == GameCaptureSource.Auto && window == IntPtr.Zero) return null;
                 if (_controller is null)
                 {
                     if (!File.Exists(Settings.AdbPath))
@@ -327,6 +349,11 @@ public sealed class GameConnectionService : IDisposable
                     Interlocked.Exchange(ref _captureRevision, Interlocked.Increment(ref _nextRevision));
                 }
                 _retryAfter = _clock.GetUtcNow().AddSeconds(5);
+                if (Settings.Source == GameCaptureSource.Auto)
+                {
+                    SwitchAutoSource(null);
+                    _nextAutoProbe = _retryAfter = _clock.GetUtcNow().AddSeconds(5);
+                }
                 return null;
             }
         }

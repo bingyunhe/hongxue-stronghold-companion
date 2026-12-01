@@ -148,8 +148,11 @@
             <StackPanel Margin="14,10,14,10">
                 <!-- 1. Source -->
                 <TextBlock Text="截图来源" Style="{StaticResource Caption}" Margin="0,0,0,6" />
-                <UniformGrid Columns="2">
-                    <RadioButton x:Name="PcMode" GroupName="Source" Content="PC 客户端" Margin="0,0,4,0" Style="{StaticResource SourceCard}"
+                <UniformGrid Columns="3">
+                    <RadioButton x:Name="AutoMode" GroupName="Source" Content="自动" Margin="0,0,4,0" Style="{StaticResource SourceCard}"
+                                 Tag="M 4 7 H 17 L 14 4 M 17 7 L 14 10 M 20 17 H 7 L 10 14 M 7 17 L 10 20"
+                                 ToolTip="优先连接 PC 客户端，找不到时检测模拟器。" Checked="OnSourceChanged" />
+                    <RadioButton x:Name="PcMode" GroupName="Source" Content="PC 客户端" Margin="2,0" Style="{StaticResource SourceCard}"
                                  Tag="M 3 4.5 H 21 V 16.5 H 3 Z M 9 20 H 15 M 12 16.5 V 20"
                                  ToolTip="读取明日方舟 PC 窗口。游戏需要在前台，不能被其他窗口挡住。" Checked="OnSourceChanged" />
                     <RadioButton x:Name="AdbMode" GroupName="Source" Content="模拟器 / ADB" Margin="4,0,0,0" Style="{StaticResource SourceCard}"
@@ -254,6 +257,12 @@
                         <TextBlock x:Name="PcWindowText" Style="{StaticResource Hint}" Margin="0,2,0,0" />
                     </StackPanel>
                 </Border>
+
+                <DockPanel x:Name="AutoSettings" Margin="0,10,0,0" Visibility="Collapsed">
+                    <Button x:Name="DetectAutoButton" DockPanel.Dock="Right" Content="重新检测" Height="28"
+                            Style="{StaticResource DialogSecondaryButton}" Click="OnDetectAuto" />
+                    <TextBlock Text="当前来源" Style="{StaticResource Caption}" />
+                </DockPanel>
 
                 <!-- 3. Status strip -->
                 <Border x:Name="StatusStrip" Margin="0,10,0,0" Padding="10,7" BorderThickness="1"

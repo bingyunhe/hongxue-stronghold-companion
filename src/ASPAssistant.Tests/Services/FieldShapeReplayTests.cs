@@ -1,11 +1,58 @@
 using ASPAssistant.Core.Data;
 using ASPAssistant.Core.Models;
 using ASPAssistant.Core.Services;
+using System.Drawing;
 
 namespace ASPAssistant.Tests.Services;
 
 public class FieldShapeReplayTests
 {
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task DesertBossKeepsTheViBadgeAndTheBenchProgressGauge()
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_DESERT_BOSS_FIELD") is not { } path) return;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var frame = BmpPixels.TryRead(ImageBytes.ToBmp(File.ReadAllBytes(path)))!;
+        var board = new BoardRecognizer(maps).Recognize(frame)!;
+        Assert.Equal("desert_camo", board.Map.Id);
+        Assert.Equal(BoardSide.Left, board.Side);
+        Assert.NotNull(board.FieldProjection);
+        var marks = new LiveFieldReader(data, maps).Read(frame, board, identify: true);
+        foreach (var (slot, name) in new (FieldSlot, string)[]
+        {
+            (new(2, 2), "矩"), (new(4, 2), "余"), (new(0, 3), "风絮"), (new(1, 3), "华法琳"), (new(3, -1), "空弦")
+        })
+            Assert.Equal(name, Assert.Single(marks, mark => mark.Slot == slot).StandaloneName);
+        var tierSix = Assert.Single(marks, mark => mark.Slot == new FieldSlot(3, 2));
+        Assert.Equal(6, tierSix.Tier);
+        Assert.Equal("妮芙", tierSix.Scores!.MinBy(candidate => candidate.Value).Key);
+        Assert.Equal("仇白", Assert.Single(marks, mark => mark.Slot == new FieldSlot(2, 3)).ShapeCandidates[0].Name);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BenchCountPillKeepsSummonsFilteredButIgnoresProgressBar(bool summon)
+    {
+        using var frame = new Bitmap(192, 100);
+        using var graphics = Graphics.FromImage(frame);
+        graphics.Clear(Color.Gray);
+        graphics.FillRectangle(Brushes.Black, 65, 36, 53, 29);
+        if (summon)
+        {
+            using var stroke = new Pen(Color.White, 3);
+            graphics.DrawLine(stroke, 72, 44, 81, 55);
+            graphics.DrawLine(stroke, 81, 44, 72, 55);
+            graphics.DrawLine(stroke, 92, 46, 98, 43);
+            graphics.DrawLine(stroke, 98, 43, 98, 55);
+            graphics.DrawLine(stroke, 93, 55, 103, 55);
+        }
+        else graphics.FillRectangle(Brushes.White, 73, 48, 27, 4);
+        var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(ImageBytes.Encode(frame)))!;
+        Assert.Equal(summon, LiveFieldReader.HasSummonCount(pixels, new(40, 50, 3, 1, 32), 1));
+    }
+
     [Fact]
     public async Task ConfirmedBenchShapeIsReusedOnlyWithTheSameBadgeTier()
     {

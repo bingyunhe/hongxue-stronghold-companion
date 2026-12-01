@@ -1,5 +1,6 @@
 using ASPAssistant.Core.Data;
 using ASPAssistant.Core.GameModes.GarrisonProtocol;
+using ASPAssistant.Core.Interop;
 using ASPAssistant.Core.Models;
 using ASPAssistant.Core.Services;
 using ASPAssistant.Core.ViewModels;
@@ -12,6 +13,52 @@ namespace ASPAssistant.Tests.Services;
 [Collection("Native OCR")]
 public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOutputHelper output) : IClassFixture<EnemyRecognitionFixture>
 {
+    [Theory]
+    [InlineData("already-open", true, 0)]
+    [InlineData("opening", true, 0)]
+    [InlineData("owned", true, 2)]
+    [InlineData("failed", false, 1)]
+    [InlineData("scene-switched", true, 1)]
+    public async Task ManualRecordingClosesOnlyTheInformationPageItOpened(string scenario, bool recorded, int clickCount)
+    {
+        var board = StartupInformationTests.DrawControl(close: false);
+        var modal = StartupInformationTests.DrawControl(close: true);
+        byte[]? current = scenario == "already-open" ? modal : scenario == "opening"
+            ? StartupInformationTests.DrawControl(close: false, lensX: 480) : board;
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(o => o.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync((byte[] frame, int x, int y, int w, int h) =>
+                (IReadOnlyList<OcrTextResult>)(ReferenceEquals(frame, modal)
+                    ? [new("核心盟约", default), new("附加盟约", default)]
+                    : x == 1434 * 84 / 100 ? [new("准备就绪", default)] : []));
+        var clicks = new List<System.Drawing.Point>();
+        int recordings = 0;
+        using var connection = new GameConnectionService();
+        using var scanner = new OcrScannerService(() => current, new GarrisonOcrStrategy(), new ShopReader(ocr.Object, []),
+            ocr.Object, new(), [], getConnection: () => connection)
+        {
+            EconomyReader = new ShopEconomyReader(ocr.Object),
+            SendCapturedClick = (_, point, _, _) =>
+            {
+                clicks.Add(point);
+                current = ReferenceEquals(current, board) ? modal : board;
+                return ClickResult.Sent;
+            }
+        };
+        Task<byte[]?> Capture() => Task.FromResult<byte[]?>(current);
+        Assert.Equal(recorded, await scanner.RecordInformationFromSceneAsync(Capture, Capture, () =>
+        {
+            recordings++;
+            if (clickCount != 0) Assert.Same(modal, current);
+            if (scenario == "scene-switched") current = null;
+            return Task.FromResult(recorded);
+        }));
+        Assert.Equal(1, recordings);
+        Assert.Equal(clickCount, clicks.Count);
+        if (clickCount > 0) Assert.Equal(OcrScannerService.InformationControl(board, false)!.Value.Point, clicks[0]);
+        if (clickCount > 1) Assert.Equal(OcrScannerService.InformationControl(modal, true)!.Value.Point, clicks[1]);
+    }
+
     [Trait("Category", "LocalScreenshot")]
     [Theory]
     [InlineData("adb-run-lobby-1280x720.png", true)]

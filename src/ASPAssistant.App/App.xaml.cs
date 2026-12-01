@@ -382,9 +382,11 @@ public partial class App : Application
                 ? await customReader.ReadAsync(image, pixels, false) : null);
             return ReferenceEquals(connection,captureService.Connection) && revision == connection.CaptureRevision ? result : null;
         };
-        async Task<(byte[]? Frame, bool Settled)> CaptureInformationScreenAsync(int scrollDirection)
+        bool preserveInformationForeground = false;
+        async Task<(byte[]? Frame, bool Settled)> CaptureInformationScreenAsync(int scrollDirection, bool focusGame = true)
         {
             var connection = captureService.Connection;
+            if (connection.Settings.Source == GameCaptureSource.Auto) connection.FindGameWindow();
             var revision = connection.CaptureRevision;
             bool Current() => ReferenceEquals(connection, captureService.Connection) && revision == connection.CaptureRevision;
             Task<byte[]?> Capture() => Task.Run(captureService.CaptureScreen);
@@ -400,6 +402,8 @@ public partial class App : Application
             var visibility = await Dispatcher.InvokeAsync(() =>
             {
                 var game = captureService.Connection.FindGameWindow();
+                if (!focusGame && Core.Interop.User32.GetForegroundWindow() != game)
+                    return (Allowed: false, Panel: false, Overlay: false, Game: IntPtr.Zero);
                 if (game == IntPtr.Zero)
                 {
                     AppLogger.Warn("ScreenCapture", "Manual capture rejected: game window not found");
@@ -408,7 +412,8 @@ public partial class App : Application
                 var before = (Allowed: true, Panel: !sidePanel.IsAssistantHidden && sidePanel.IsVisible, Overlay: overlay.IsVisible, Game: game);
                 if (!sidePanel.IsAssistantHidden) sidePanel.Hide();
                 overlay.Hide();
-                Core.Interop.User32.SetForegroundWindow(game);
+                if (focusGame && Core.Interop.User32.GetForegroundWindow() != game)
+                    Core.Interop.User32.SetForegroundWindow(game);
                 return before;
             });
             if (!visibility.Allowed) return (null, false);
@@ -417,7 +422,7 @@ public partial class App : Application
                 // CopyFromScreen sees desktop pixels, including our attached panel.
                 // Give the compositor time to display the game after hiding it.
                 await Task.Delay(150);
-                if (!Current()) return (null, false);
+                if (!Current() || Core.Interop.User32.GetForegroundWindow() != visibility.Game) return (null, false);
                 var before = await Capture();
                 if (scrollDirection == 0) return (before, true);
                 if (before is null || !await Task.Run(() => Current()
@@ -442,11 +447,11 @@ public partial class App : Application
         }
 
         _banScreenAnalyzer = new BanScreenAnalyzer(
-            async () => (await CaptureInformationScreenAsync(0)).Frame, ocrEngine, garrisonMode.OcrStrategy,
+            async () => (await CaptureInformationScreenAsync(0, !preserveInformationForeground)).Frame, ocrEngine, garrisonMode.OcrStrategy,
             enemyRecognizer, operators,
             coreCovenantNames, additionalCovenantNames);
-        _banScreenAnalyzer.ScrollInformationPanelAsync = () => CaptureInformationScreenAsync(-1);
-        _banScreenAnalyzer.ScrollInformationPanelUpAsync = () => CaptureInformationScreenAsync(1);
+        _banScreenAnalyzer.ScrollInformationPanelAsync = () => CaptureInformationScreenAsync(-1, !preserveInformationForeground);
+        _banScreenAnalyzer.ScrollInformationPanelUpAsync = () => CaptureInformationScreenAsync(1, !preserveInformationForeground);
         _banScreenAnalyzer.CaptureRevisionProvider = () => captureService.Connection.CaptureRevision;
         _banScreenAnalyzer.ScrollRequired += message => Dispatcher.BeginInvoke(() =>
             ConfirmDialog.Tell(sidePanel, "请下拉盟约面板", message));
@@ -465,7 +470,7 @@ public partial class App : Application
                 {
                     _lastShopItems = [];
                     overlay.UpdateShopItems([]);
-                    sidePanel.UpdateGameConnectionStatus(captureService.Connection.ConnectionStatus);
+                    RefreshConnectionStatus();
                 }
             }
             finally { _informationScanGate.Release(); }
@@ -474,8 +479,14 @@ public partial class App : Application
         {
             Interval = TimeSpan.FromSeconds(1),
         };
-        _connectionStatusTimer.Tick += (_, _) => sidePanel.UpdateGameConnectionStatus(captureService.Connection.ConnectionStatus);
+        _connectionStatusTimer.Tick += (_, _) => RefreshConnectionStatus();
         _connectionStatusTimer.Start();
+
+        void RefreshConnectionStatus()
+        {
+            var connection = captureService.Connection;
+            sidePanel.UpdateGameConnectionStatus(connection.ConnectionStatus, connection.Settings.Source, connection.ActiveSource);
+        }
 
         void UpdateOverlayPosition(bool refreshShopItems)
         {
@@ -704,12 +715,17 @@ public partial class App : Application
         };
 
         // Both entry points classify the same captured page before deciding whether to reset progress.
-        async Task<bool> RecordInformationAsync(bool showGameResult = true)
+        async Task<bool> RecordInformationAsync(bool showGameResult = true, bool manual = false)
         {
             if (!_informationScanGate.Wait(0)) return false;
             try
             {
-                return await _banScreenAnalyzer.RunAnalysisAsync(showGameResult);
+                preserveInformationForeground = manual || !showGameResult;
+                if (!manual) return await _banScreenAnalyzer.RunAnalysisAsync(showGameResult);
+                return await _ocrScanner.RecordInformationFromSceneAsync(
+                    async () => (await CaptureInformationScreenAsync(0)).Frame,
+                    async () => (await CaptureInformationScreenAsync(0, focusGame: false)).Frame,
+                    () => _banScreenAnalyzer.RunAnalysisAsync(showGameResult));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -719,6 +735,7 @@ public partial class App : Application
             }
             finally
             {
+                preserveInformationForeground = false;
                 _informationScanGate.Release();
             }
         }
@@ -779,7 +796,7 @@ public partial class App : Application
                 trackingVm.ShowAllStages && !trackingVm.StageTargetsUpdating)
                 RefreshOverlayTracking(trackingVm, scanIfEmpty: false);
         };
-        _sidePanel.ManualScanRequested += async () => await RecordInformationAsync();
+        _sidePanel.ManualScanRequested += async () => await RecordInformationAsync(manual: true);
 
         // Manual ban/unban from operator card button.
         _sidePanel.BanToggleRequested += (name, banned) =>
