@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -17,6 +18,66 @@ namespace ASPAssistant.Tests.Views;
 
 public partial class ThemeAndHighlightTests
 {
+    [Theory, Trait("Category", "UI")]
+    [InlineData(false, false, 1)]
+    [InlineData(false, true, 2)]
+    [InlineData(true, false, 2)]
+    [InlineData(true, true, 1)]
+    public Task DeploySaleUpdatesTrackingForNamedBoardAndBenchUnits(bool manual, bool bench, int copies) => ui.RunAsync(() =>
+    {
+        const string name = "灰喉";
+        var tiers = new Dictionary<string, int> { [name] = 5 };
+        var operators = new Dictionary<string, Operator> { [name] = new() { Name = name, Tier = 5 } };
+        var pool = new DeployPoolState();
+        pool.SetCount(name, copies);
+        var tracking = new TrackingViewModel();
+        tracking.AddTracking(name, TrackingType.Operator);
+        var view = new DeployView();
+        view.Initialize(operators, [], null, tracking,
+            new SettingsManager(Path.Combine(Path.GetTempPath(), $"deploy-sale-{Guid.NewGuid():N}")), pool, false);
+        ((System.Windows.Controls.Primitives.Selector)view.FindName("ModeList")).SelectedIndex = 0;
+        var engine = new Moq.Mock<IOcrEngine>().Object;
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(),
+            new ShopReader(engine, []), engine, new(), []) { FieldTiers = tiers };
+        view.ConnectLiveField(scanner);
+        var state = new LiveFieldState(tiers);
+        var slot = new FieldSlot(4, bench ? -1 : 4);
+        var mark = new FieldMark(slot, 5, default, [12, 16], name) { StandaloneName = name };
+        List<FieldMark> marks = copies == 2 ? [mark, mark with { Slot = new FieldSlot(5, 3), Appearance = [32, 48] }] : [mark];
+        state.Observe("city", 4, marks, 1000);
+        var target = state.Roster.Units.Single(u => u.Mark.Slot == slot);
+        if (manual) Assert.True(state.Confirm(target.Id, slot, name, true));
+        target = state.Roster.Units.Single(u => u.Mark.Slot == slot);
+        Assert.Equal(manual, target.MemberId.HasValue);
+        var observation = new FieldObservation(scanner.OwnershipContext.Game,
+            new SampleFrame(DateTimeOffset.UtcNow, "测试棋盘", []), "city", 4, state.Roster.Units, [])
+            { PersonalBoard = true, RunRevision = scanner.RunRevision };
+        const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(OcrScannerService).GetField("_liveState", privateInstance)!.SetValue(scanner, state);
+        typeof(OcrScannerService).GetField("_fieldObservations", privateInstance)!.SetValue(scanner, new[] { observation });
+        view.ShowLiveRoster(scanner.LiveRoster);
+        Assert.True(Assert.Single(tracking.TrackedOperators).IsAcquired);
+        Assert.Contains(name, tracking.OwnedOperatorNames!);
+        int notifications = 0;
+        tracking.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(TrackingViewModel.OperatorProgress)) notifications++; };
+        var menu = (ContextMenu)typeof(DeployView).GetMethod("LiveMenu", privateInstance)!.Invoke(view, [target])!;
+        var sale = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "出售干员"));
+        sale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+
+        int remaining = copies - 1;
+        Assert.Equal(remaining, pool.CountOf(name));
+        Assert.Equal(remaining > 0, Assert.Single(tracking.TrackedOperators).IsAcquired);
+        Assert.Equal(remaining > 0, tracking.OwnedOperatorNames!.Contains(name));
+        Assert.True(notifications > 0);
+        Assert.DoesNotContain(scanner.LiveRoster.Units, u => u.Mark.Slot == slot);
+        Assert.Empty(scanner.LiveRoster.Unlocated);
+        Assert.True(state.IsMarkedEmpty(slot));
+        Assert.Contains($"已出售 {name}（{copies} → {remaining}）", ((TextBlock)view.FindName("LiveMessage")).Text);
+        sale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal(remaining, pool.CountOf(name));
+    }, $"DeploySale-{manual}-{bench}-{copies}");
+
     [Fact, Trait("Category", "UI")]
     public Task CustomRosterExclusionsRequireConfirmedCarry() => ui.RunAsync(() =>
     {

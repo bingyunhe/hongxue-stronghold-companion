@@ -307,21 +307,41 @@ public partial class OcrScannerService
         return true;
     }
 
-    public void ForgetLiveMember(long memberId, LiveRoster displayed)
+    public bool SellLiveUnit(LiveRoster displayed, LiveUnit target)
+    {
+        FieldOwnership? ownership;
+        lock (_runLock)
+        {
+            if (target.Name is not { Length: > 0 } name || !SameCorrectionBoard(displayed) ||
+                _economy.Current is { Round: var round } && round != displayed.Round) return false;
+            var current = _liveState!.Roster.Units.FirstOrDefault(unit => unit.Id == target.Id &&
+                unit.Mark.Slot == target.Mark.Slot && unit.Name == name && unit.MemberId == target.MemberId);
+            if (current is null || !_liveState.MarkEmpty(current, sold: true)) return false;
+            var frame = _fieldObservations[^1] with { Units = _liveState.Roster.Units };
+            _fieldObservations = [.. _fieldObservations[..^1], frame];
+            ownership = Ownership(track: current.Id, sold: name);
+        }
+        PublishField(ownership);
+        return true;
+    }
+
+    public bool ForgetLiveMember(long memberId, LiveRoster displayed)
     {
         FieldOwnership? ownership;
         lock (_runLock)
         {
             if (_liveState == null || displayed.Observations.LastOrDefault() is not { } displayedFrame ||
-                !IsCurrentOwnership(displayedFrame) || displayedFrame.PersonalRoster != _personalRoster) return;
+                !IsCurrentOwnership(displayedFrame) || displayedFrame.PersonalRoster != _personalRoster ||
+                !displayedFrame.PersonalBoard) return false;
             var roster = _liveState.Roster;
             var unit = roster.Units.FirstOrDefault(u => u.MemberId == memberId);
             var name = unit?.Name ??
                 roster.Unlocated.FirstOrDefault(m => m.Id == memberId)?.Name;
-            if (name == null || !_liveState.Forget(memberId)) return;
+            if (name == null || !_liveState.Forget(memberId)) return false;
             ownership = Ownership(track: unit?.Id, sold: name);
         }
         PublishField(ownership);
+        return true;
     }
 
     public void LimitLiveMembers(string name,int count)

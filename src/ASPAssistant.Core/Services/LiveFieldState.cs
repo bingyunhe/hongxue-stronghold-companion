@@ -508,10 +508,17 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
         return true;
     }
 
-    internal bool MarkEmpty(LiveUnit target, FieldMark? sample = null)
+    internal bool MarkEmpty(LiveUnit target, FieldMark? sample = null, bool sold = false)
     {
         if (!Roster.Units.Any(u => u.Id == target.Id && ReferenceEquals(u.Mark, target.Mark) && u.Name == target.Name)) return false;
         _emptySlots[target.Mark.Slot] = sample ?? target.Mark;
+        if (sold && target.Name is { } name)
+        {
+            if (_confirmedCopies.TryGetValue(name, out int copies) && copies > 0) _confirmedCopies[name] = copies - 1;
+            _missing.Remove(target.Id);
+            _partialLoss.Remove(target.Id);
+            if (target.MemberId is long memberId && Forget(memberId)) return true;
+        }
         if (target.MemberId is long id && _members.TryGetValue(id, out var member))
         {
             member.Samples.RemoveAll(m => m.Slot == target.Mark.Slot);

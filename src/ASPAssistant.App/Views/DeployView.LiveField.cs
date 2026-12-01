@@ -33,9 +33,10 @@ public partial class DeployView
             {
                 if (evidence.Sequence <= appliedSequence || !scanner.IsCurrentOwnership(evidence.Frame)) return;
                 appliedSequence = evidence.Sequence;
-                bool frozen = !ShowingLive && IsVisible && _shownPage == Page.Main && _plan != null;
+                bool frozen = evidence.Sold is null && !ShowingLive && IsVisible && _shownPage == Page.Main && _plan != null;
                 var previous = frozen ? Candidates() : null;
                 if (!_ownership.Observe(evidence)) return;
+                if (evidence.Sold is not null) _frozenCandidates = null;
                 SaveState();
                 RefreshOwnership(previous);
             }
@@ -150,7 +151,8 @@ public partial class DeployView
             var label=Text($"待定位 · {member.Name}（上次 {member.LastSlot}）",10,"TextSecondaryBrush",margin:new Thickness(2,0,5,0));
             label.ToolTip="本局曾确认，当前位置待核实。右键可移除已出售的干员。";
             label.ContextMenu=new ContextMenu();
-            AddForgetItem(label.ContextMenu,member.Id);
+            var displayed = _roster;
+            AddSaleItem(label.ContextMenu, member.Name, () => _liveScanner?.ForgetLiveMember(member.Id, displayed) == true);
             ChecksRow.Children.Add(label);
         }
         foreach (var unit in VisibleUnits.Where(u => !u.Mark.Slot.Bench || u.Suggestion!=null))
@@ -282,7 +284,11 @@ public partial class DeployView
                 await _liveScanner!.SavePlayerCorrectionAsync(displayedFrame!, unit.Mark.Slot, "右键·标为空格", displayed.ToArray(), "空格");
         };
         menu.Items.Add(empty);
-        if (unit.MemberId is long member) AddForgetItem(menu,member);
+        if (unit.Name is { Length: > 0 } name)
+        {
+            var displayedRoster = _roster;
+            AddSaleItem(menu, name, () => _liveScanner?.SellLiveUnit(displayedRoster, unit) == true);
+        }
         AddFeedbackItem(menu, unit.Mark.Slot);
         return menu;
     }
@@ -301,12 +307,20 @@ public partial class DeployView
             await scanner.SavePlayerCorrectionAsync(observed, unit.Mark.Slot, "同局位置建议", displayed, suggestion.Name);
     }
 
-    private void AddForgetItem(ContextMenu menu,long id)
+    private void AddSaleItem(ContextMenu menu, string name, Func<bool> sell)
     {
-        var remove=new MenuItem {Header="已出售，移除本局记录"};
-        var displayed = _roster;
-        remove.Click+=(_,_)=>_liveScanner?.ForgetLiveMember(id, displayed);
-        menu.Items.Add(remove);
+        var sale = new MenuItem { Header = "出售干员" };
+        sale.Click += (_, _) =>
+        {
+            int before = _state.CountOf(name);
+            LiveMessage.Visibility = Visibility.Visible;
+            if (!sell()) { LiveMessage.Text = "该格已更新或不属于本局实况，请重新识别"; return; }
+            int after = _state.CountOf(name);
+            // The roster change queues a redraw that clears the old status message.
+            Dispatcher.InvokeAsync(() => LiveMessage.Text = $"已出售 {name}（{before} → {after}）"
+                + (before > 0 && after == 0 ? "，已同步购买清单" : ""));
+        };
+        menu.Items.Add(sale);
     }
 
     private void OnBoardFeedbackMenu(object sender, MouseButtonEventArgs e)
