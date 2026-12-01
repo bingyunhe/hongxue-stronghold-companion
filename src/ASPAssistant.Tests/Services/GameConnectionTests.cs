@@ -384,10 +384,14 @@ public sealed class GameConnectionTests : IDisposable
         connection.ScrollInformationPanelDown().Should().BeTrue();
         (await connection.CaptureForConnectionTestAsync(1920)).Should().Equal([1]);
         connection.ScrollInformationPanelDown().Should().BeTrue();
+        connection.ScrollInformationPanelUp(connection.CaptureRevision + 1).Should().BeFalse();
+        connection.ScrollInformationPanelUp().Should().BeTrue();
         opens.Should().Equal(displayId == 0 && workingInput == AdbInputMethods.AdbShell
             ? [AdbInputMethods.Maatouch, AdbInputMethods.AdbShell] : [workingInput]);
         var sent = (workingInput, 448, 518, 448, 460, 200);
-        gestures.Should().Equal(swipeFails ? [sent with { Item1 = AdbInputMethods.Maatouch }, sent, sent] : [sent, sent]);
+        var backToTop = (workingInput, 448, 216, 448, 612, 200);
+        gestures.Should().Equal(swipeFails ? [sent with { Item1 = AdbInputMethods.Maatouch }, sent, sent, backToTop]
+            : [sent, sent, backToTop]);
         if (swipeFails) maatouch!.Disposed.Should().BeTrue();
         connection.ConnectionStatus.CaptureDetails.Should().Contain(displayId == 0 ? "雷电增强截图" : "普通 ADB");
     }

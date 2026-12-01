@@ -430,6 +430,10 @@ public sealed class GameConnectionService : IDisposable
         => SendAdbGesture((width, height) => ((int)(width * .35), (int)(height * .72),
             (int)(width * .35), (int)(height * .64), 200));
 
+    public bool ScrollInformationPanelUp(long? expectedRevision = null)
+        => SendAdbGesture((width, height) => ((int)(width * .35), (int)(height * .30),
+            (int)(width * .35), (int)(height * .85), 200), expectedRevision);
+
     internal bool ScrollEnemyPanel(System.Drawing.Point point, System.Drawing.Size frame, long revision, int pulses)
     {
         if (IsAdb)

@@ -71,13 +71,14 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
 
     [Trait("Category", "LocalScreenshot")]
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CompleteCoreSurvivesOverscrollButConflictingStatesAreRejected(bool conflict)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CompleteCoreSurvivesOverscrollButConflictingStatesAreRejected(bool conflict, bool startAtBottom)
     {
         var before = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "solo-overscroll-before-1280x720.png"));
         var after = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "solo-overscroll-after-2560x1440.png"));
-        var shot = before;
+        var shot = startAtBottom ? after : before;
         var ocr = new Mock<IOcrEngine>();
         ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .Returns(async (byte[] png, int x, int y, int w, int h) =>
@@ -91,13 +92,21 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
         var results = new List<BanScreenResult>();
         var failures = new List<string>();
         var prepares = 0;
-        var scrolls = 0;
+        var scrolls = new List<string>();
         var prompts = 0;
+        analyzer.ScrollInformationPanelUpAsync = () =>
+        {
+            results.Should().BeEmpty();
+            prepares.Should().Be(0);
+            scrolls.Add("up");
+            shot = before;
+            return Task.FromResult(((byte[]?)before, true));
+        };
         analyzer.ScrollInformationPanelAsync = () =>
         {
             results.Should().BeEmpty();
             prepares.Should().Be(0);
-            scrolls++;
+            scrolls.Add("down");
             shot = after;
             return Task.FromResult(((byte[]?)after, true));
         };
@@ -105,8 +114,10 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
         analyzer.AnalysisFailed += failures.Add;
         analyzer.ScrollRequired += _ => prompts++;
         analyzer.PrepareNewRunAsync = _ => { prepares++; return Task.CompletedTask; };
-        await analyzer.RunAnalysisAsync();
-        scrolls.Should().Be(1);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await analyzer.RunAnalysisAsync(showGameResult: false);
+        output.WriteLine($"StartAtBottom={startAtBottom}; scrolls={string.Join(",", scrolls)}; elapsedMs={clock.ElapsedMilliseconds}");
+        scrolls.Should().Equal(startAtBottom ? ["up", "down"] : ["down"]);
         prompts.Should().Be(0, "a changed selection must not ask the user to scroll farther");
         if (conflict)
         {
@@ -122,9 +133,9 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
             .Should().BeEquivalentTo("谢拉格", "莱塔尼亚", "阿戈尔", "伊比利亚", "叙拉古");
         results[0].AdditionalCovenants.Should().HaveCount(16);
         prepares.Should().Be(1);
-        await analyzer.RunAnalysisAsync();
+        await analyzer.RunAnalysisAsync(showGameResult: false);
         results.Should().HaveCount(2).And.OnlyContain(r => r.CoreCovenants.Count == 10);
-        scrolls.Should().Be(1);
+        scrolls.Should().HaveCount(startAtBottom ? 2 : 1);
     }
 
     [Trait("Category", "LocalScreenshot")]
@@ -146,10 +157,12 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
     }
 
     [Trait("Category", "LocalScreenshot")]
-    [Fact]
-    public async Task MissingOpeningTitleNeverSendsScrollInputEvenWithAClippedCovenantPanel()
+    [Theory]
+    [InlineData("solo-left-partial-1449x815.png")]
+    [InlineData("solo-overscroll-after-2560x1440.png")]
+    public async Task MissingOpeningTitleNeverSendsScrollInputEvenWithAClippedCovenantPanel(string file)
     {
-        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "solo-left-partial-1449x815.png"));
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", file));
         var ocr = new Mock<IOcrEngine>();
         ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .Returns((byte[] png, int x, int y, int w, int h) => y == 0 && x > 0
@@ -159,10 +172,62 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
         var scrolls = 0;
         var publications = 0;
         analyzer.ScrollInformationPanelAsync = () => { scrolls++; return Task.FromResult(((byte[]?)bytes, true)); };
+        analyzer.ScrollInformationPanelUpAsync = analyzer.ScrollInformationPanelAsync;
         analyzer.AnalysisCompleted += _ => publications++;
         await analyzer.RunAnalysisAsync();
         scrolls.Should().Be(0);
         publications.Should().Be(0);
+    }
+
+    [Trait("Category", "LocalScreenshot")]
+    [Theory]
+    [InlineData("limit", 3, "核心盟约仍未完整显示")]
+    [InlineData("unchanged", 1, "核心盟约仍未完整显示")]
+    [InlineData("unsettled", 1, "核心盟约仍未完整显示")]
+    [InlineData("missing", 1, "回顶后未获取到游戏画面")]
+    [InlineData("revision", 1, null)]
+    public async Task FailedReturnToTopPreservesThePreviousRecording(string failureMode, int expectedScrolls, string? expectedError)
+    {
+        var previous = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "ban-sample-1920x1080.png"));
+        var bottom = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "solo-overscroll-after-2560x1440.png"));
+        var shot = previous;
+        var analyzer = await CreateCapturingAnalyzerAsync(() => Task.FromResult<byte[]?>(shot), fixture.Engine);
+        var results = new List<BanScreenResult>();
+        var failures = new List<string>();
+        var prepares = 0;
+        var upScrolls = 0;
+        var downScrolls = 0;
+        long revision = 1;
+        analyzer.AnalysisCompleted += results.Add;
+        analyzer.AnalysisFailed += failures.Add;
+        analyzer.PrepareNewRunAsync = _ => { prepares++; return Task.CompletedTask; };
+        analyzer.CaptureRevisionProvider = () => revision;
+        analyzer.ScrollInformationPanelAsync = () => { downScrolls++; return Task.FromResult(((byte[]?)bottom, true)); };
+        analyzer.ScrollInformationPanelUpAsync = () =>
+        {
+            upScrolls++;
+            if (failureMode == "missing") return Task.FromResult<(byte[]?, bool)>((null, false));
+            if (failureMode == "revision") { revision++; return Task.FromResult(((byte[]?)previous, true)); }
+            if (failureMode == "unchanged") return Task.FromResult(((byte[]?)bottom.ToArray(), true));
+            using var stream = new MemoryStream(bottom);
+            using var image = new System.Drawing.Bitmap(stream);
+            image.SetPixel(image.Width - 1, image.Height - 1, System.Drawing.Color.FromArgb(upScrolls, 0, 0));
+            return Task.FromResult(((byte[]?)ImageBytes.Encode(image), failureMode != "unsettled"));
+        };
+
+        (await analyzer.RunAnalysisAsync(showGameResult: false)).Should().BeTrue();
+        upScrolls.Should().Be(0, "the previous recording starts with the core fully visible");
+        shot = bottom;
+        (await analyzer.RunAnalysisAsync(showGameResult: false)).Should().BeFalse();
+
+        upScrolls.Should().Be(expectedScrolls);
+        downScrolls.Should().Be(0);
+        prepares.Should().Be(1);
+        results.Should().ContainSingle().Which.EnemyFaction.Should().Be("假想敌：鳍");
+        if (expectedError is null)
+            failures.Should().BeEmpty();
+        else
+            failures.Should().ContainSingle().Which.Should().Contain(expectedError).And.Contain("未替换现有结果");
     }
 
     [Trait("Category", "LocalScreenshot")]

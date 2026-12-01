@@ -376,13 +376,13 @@ public partial class App : Application
         {
             var connection = captureService.Connection;
             var revision = connection.CaptureRevision;
-            var (image, _) = await CaptureInformationScreenAsync(false);
+            var (image, _) = await CaptureInformationScreenAsync(0);
             if (image == null) return null;
             var result = await Task.Run(async () => BmpPixels.TryRead(ImageBytes.ToBmp(image)) is { } pixels
                 ? await customReader.ReadAsync(image, pixels, false) : null);
             return ReferenceEquals(connection,captureService.Connection) && revision == connection.CaptureRevision ? result : null;
         };
-        async Task<(byte[]? Frame, bool Settled)> CaptureInformationScreenAsync(bool scrollDown)
+        async Task<(byte[]? Frame, bool Settled)> CaptureInformationScreenAsync(int scrollDirection)
         {
             var connection = captureService.Connection;
             var revision = connection.CaptureRevision;
@@ -390,9 +390,10 @@ public partial class App : Application
             Task<byte[]?> Capture() => Task.Run(captureService.CaptureScreen);
             if (connection.IsAdb)
             {
-                if (!scrollDown) return Current() ? (await Capture(), true) : (null, false);
+                if (scrollDirection == 0) return Current() ? (await Capture(), true) : (null, false);
                 var before = await Capture();
-                if (before is null || !Current() || !await Task.Run(connection.ScrollInformationPanelDown))
+                if (before is null || !await Task.Run(() => Current() && (scrollDirection > 0
+                    ? connection.ScrollInformationPanelUp(revision) : connection.ScrollInformationPanelDown())))
                     return (null, false);
                 return await BanScreenAnalyzer.WaitForScrolledFrameAsync(before, Capture, Current);
             }
@@ -418,8 +419,9 @@ public partial class App : Application
                 await Task.Delay(150);
                 if (!Current()) return (null, false);
                 var before = await Capture();
-                if (!scrollDown) return (before, true);
-                if (before is null || !Current() || !await Task.Run(() => informationScroll.TryScrollAtWindowCenter(visibility.Game, -120)))
+                if (scrollDirection == 0) return (before, true);
+                if (before is null || !await Task.Run(() => Current()
+                    && informationScroll.TryScrollAtWindowCenter(visibility.Game, scrollDirection > 0 ? 360 : -120)))
                     return (null, false);
                 return await BanScreenAnalyzer.WaitForScrolledFrameAsync(before, Capture, Current);
             }
@@ -440,10 +442,11 @@ public partial class App : Application
         }
 
         _banScreenAnalyzer = new BanScreenAnalyzer(
-            async () => (await CaptureInformationScreenAsync(false)).Frame, ocrEngine, garrisonMode.OcrStrategy,
+            async () => (await CaptureInformationScreenAsync(0)).Frame, ocrEngine, garrisonMode.OcrStrategy,
             enemyRecognizer, operators,
             coreCovenantNames, additionalCovenantNames);
-        _banScreenAnalyzer.ScrollInformationPanelAsync = () => CaptureInformationScreenAsync(true);
+        _banScreenAnalyzer.ScrollInformationPanelAsync = () => CaptureInformationScreenAsync(-1);
+        _banScreenAnalyzer.ScrollInformationPanelUpAsync = () => CaptureInformationScreenAsync(1);
         _banScreenAnalyzer.CaptureRevisionProvider = () => captureService.Connection.CaptureRevision;
         _banScreenAnalyzer.ScrollRequired += message => Dispatcher.BeginInvoke(() =>
             ConfirmDialog.Tell(sidePanel, "请下拉盟约面板", message));

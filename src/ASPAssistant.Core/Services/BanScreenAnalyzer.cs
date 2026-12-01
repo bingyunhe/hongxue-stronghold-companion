@@ -44,6 +44,7 @@ public sealed class BanScreenAnalyzer
     /// <summary>Awaits progress preparation for a validated opening or a changed complete Ban set.</summary>
     public Func<bool, Task>? PrepareNewRunAsync { get; set; }
     public Func<Task<(byte[]? Frame, bool Settled)>>? ScrollInformationPanelAsync { get; set; }
+    public Func<Task<(byte[]? Frame, bool Settled)>>? ScrollInformationPanelUpAsync { get; set; }
     public Func<long> CaptureRevisionProvider { get; set; } = () => 0;
     public event Action<string>? ScrollRequired;
     private bool _scrollReminderShown;
@@ -160,19 +161,59 @@ public sealed class BanScreenAnalyzer
                 AppConsole.WriteLine($"[BanAnalyzer] 截图 {rawWidth}×{rawHeight} → 放大到 {imgWidth}×{imgHeight}");
             AppConsole.WriteLine($"[BanAnalyzer] 截图完成 ({imgWidth}×{imgHeight})");
 
-            BanCovenantReadResult read;
-            BanCovenantReadResult? completeCore = null;
+            Task<BanCovenantReadResult> ReadPanelAsync() => BanCovenantReader.ReadAsync(_ocr, _ocrStrategy, shot, imgWidth, imgHeight,
+                _coreCovenantNames, _additionalCovenantNames);
+
+            void UseScrolledFrame(byte[] frame, string frameHash, string artifact)
+            {
+                shotHash = frameHash;
+                var (width, height) = GetPngDimensions(frame);
+                (shot, imgWidth, imgHeight) = ScreenshotNormalizer.EnsureAnalysable(frame, width, height);
+                capturedAt = DateTimeOffset.Now;
+                diagnosticFrame = ImageBytes.ToPng(shot);
+                diagnosticResult = new { Status = "滚动后分析未完成；此前盟约结果属于前一帧，请结合日志查看" };
+                AppLogger.SaveArtifact(artifact, diagnosticFrame, ".png");
+            }
+
+            var read = await ReadPanelAsync();
+            if (captureRevision != CaptureRevisionProvider()) return false;
+            BanCovenantReadResult? completeCore = HasCompleteCore(read) ? read : null;
+            var upScrolls = 0;
+            if (completeCore is null && ScrollInformationPanelUpAsync is { } scrollUp)
+            {
+                while (upScrolls < 3 && completeCore is null
+                    && await _informationDetector.IsOpeningScreenAsync(shot, imgWidth, imgHeight))
+                {
+                    if (captureRevision != CaptureRevisionProvider()) return false;
+                    upScrolls++;
+                    var (next, movedAndSettled) = await scrollUp();
+                    if (captureRevision != CaptureRevisionProvider()) return false;
+                    if (next is null)
+                    {
+                        AppLogger.Warn("BanAnalyzer", "Returning to the top or subsequent screenshot failed");
+                        AnalysisFailed?.Invoke("回顶后未获取到游戏画面，未替换现有结果；请将游戏置前后重新录入。");
+                        return false;
+                    }
+                    var nextHash = HashShot(next);
+                    if (!movedAndSettled || nextHash == shotHash) break;
+                    UseScrolledFrame(next, nextHash, "ban-scroll-up");
+                    read = await ReadPanelAsync();
+                    if (captureRevision != CaptureRevisionProvider()) return false;
+                    if (HasCompleteCore(read)) completeCore = read;
+                    AppLogger.Info("BanAnalyzer", $"Panel read after {upScrolls} upward scroll(s): core={read.Core.Count}, complete={completeCore is not null}");
+                }
+                if (captureRevision != CaptureRevisionProvider()) return false;
+                if (upScrolls > 0 && completeCore is null)
+                {
+                    AppLogger.Warn("BanAnalyzer", $"Core covenants incomplete after {upScrolls} upward scroll(s)");
+                    AnalysisFailed?.Invoke("回顶后核心盟约仍未完整显示，未替换现有结果；请将左侧面板滚到顶部后重新录入。");
+                    return false;
+                }
+            }
+
             bool settled = true;
             for (var scrolls = 0; ; scrolls++)
             {
-                read = await BanCovenantReader.ReadAsync(_ocr, _ocrStrategy, shot, imgWidth, imgHeight,
-                    _coreCovenantNames, _additionalCovenantNames);
-                if (captureRevision != CaptureRevisionProvider()) return false;
-                if (completeCore is null && read.SawCoreHeader && !read.HasIncompleteCoreRows
-                    && read.UnnamedCore.Count == 0 && read.Core.Count >= 6
-                    && (read.CoreSlots == 0 || read.Core.Count == read.CoreSlots)
-                    && read.Core.Select(c => c.Name).Distinct().Count() == read.Core.Count)
-                    completeCore = read;
                 if (completeCore is not null)
                 {
                     if (read.Core.Any(c => completeCore.Core.Any(previous => previous.Name == c.Name && previous.IsBanned != c.IsBanned))
@@ -192,7 +233,7 @@ public sealed class BanScreenAnalyzer
                     };
                 }
                 AppLogger.Info("BanAnalyzer", $"Panel read after {scrolls} scroll(s): core={read.Core.Count}, additional={read.Additional.Count}, incompleteAdditional={read.HasIncompleteAdditionalRows}, needsScroll={read.NeedsScroll}");
-                diagnosticResult = new { Status = "本局信息读取中；包含滚动合并的盟约结果，截图对应最后一帧", Read = read, Scrolls = scrolls };
+                diagnosticResult = new { Status = "本局信息读取中；包含滚动合并的盟约结果，截图对应最后一帧", Read = read, Scrolls = scrolls, UpScrolls = upScrolls };
                 if (!read.NeedsScroll) break;
                 scrollMessage = "附加盟约未完整显示。请向下滚动左侧盟约面板，确保最后一行图标和名称完整可见后，再点击“重新录入”。";
                 if (!settled || scrolls == 3 || ScrollInformationPanelAsync is not { } scroll
@@ -202,6 +243,7 @@ public sealed class BanScreenAnalyzer
                     AnalysisFailed?.Invoke(scrollMessage);
                     return false;
                 }
+                if (captureRevision != CaptureRevisionProvider()) return false;
                 var (next, nextSettled) = await scroll();
                 settled = nextSettled;
                 if (captureRevision != CaptureRevisionProvider()) return false;
@@ -211,13 +253,10 @@ public sealed class BanScreenAnalyzer
                     AnalysisFailed?.Invoke(scrollMessage);
                     return false;
                 }
-                shotHash = HashShot(next);
-                var (nextWidth, nextHeight) = GetPngDimensions(next);
-                (shot, imgWidth, imgHeight) = ScreenshotNormalizer.EnsureAnalysable(next, nextWidth, nextHeight);
-                capturedAt = DateTimeOffset.Now;
-                diagnosticFrame = ImageBytes.ToPng(shot);
-                diagnosticResult = new { Status = "滚动后分析未完成；此前盟约结果属于前一帧，请结合日志查看" };
-                AppLogger.SaveArtifact("ban-scroll", diagnosticFrame, ".png");
+                UseScrolledFrame(next, HashShot(next), "ban-scroll");
+                read = await ReadPanelAsync();
+                if (captureRevision != CaptureRevisionProvider()) return false;
+                if (completeCore is null && HasCompleteCore(read)) completeCore = read;
             }
             scrollMessage = null;
 
@@ -324,6 +363,11 @@ public sealed class BanScreenAnalyzer
             }
         }
     }
+
+    private static bool HasCompleteCore(BanCovenantReadResult read) =>
+        read.SawCoreHeader && !read.HasIncompleteCoreRows && read.UnnamedCore.Count == 0
+        && read.Core.Count >= 6 && (read.CoreSlots == 0 || read.Core.Count == read.CoreSlots)
+        && read.Core.Select(c => c.Name).Distinct().Count() == read.Core.Count;
 
     public static async Task<(byte[]? Frame, bool Settled)> WaitForScrolledFrameAsync(
         byte[] before, Func<Task<byte[]?>> capture, Func<bool> current)
