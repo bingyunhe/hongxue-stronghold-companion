@@ -47,7 +47,9 @@ public partial class OcrScannerService
         GameConnectionService connection, int run, long capture, ShopEconomyReader economy,
         Func<Task<byte[]?>> captureCurrent, Func<Task<bool>> record, bool startup)
     {
-        bool Current() => !_disposed && (!startup || !_startupCancelled) && !_pauseBanScreenDetection && !_banScreenActive &&
+        // For an explicit request the fresh lens and preparation HUD supersede a
+        // previously observed opening page before the next background scan clears it.
+        bool Current() => !_disposed && (!startup || !_startupCancelled && !_banScreenActive) && !_pauseBanScreenDetection &&
             RunRevision == run && IsCurrentCapture(connection, capture);
         if (!Current() || InformationControl(observed, false) is null || await captureCurrent() is not { } fresh ||
             InformationControl(fresh, false) is not { } lens) return (false, false);

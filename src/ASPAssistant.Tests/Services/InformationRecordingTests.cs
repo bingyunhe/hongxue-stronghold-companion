@@ -14,6 +14,50 @@ namespace ASPAssistant.Tests.Services;
 public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOutputHelper output) : IClassFixture<EnemyRecognitionFixture>
 {
     [Theory]
+    [InlineData(1280, 720, 378, GameCaptureSource.Adb)]
+    [InlineData(1600, 900, 412, GameCaptureSource.Pc)]
+    [InlineData(1920, 1080, 378, GameCaptureSource.Adb)]
+    public async Task ManualRecordingUsesTheFreshPreparationBoardAfterAnOpeningPage(
+        int width, int height, int lens, GameCaptureSource source)
+    {
+        var opening = StartupInformationTests.DrawControl(close: false, width, height, lensX: 480);
+        var board = StartupInformationTests.DrawControl(close: false, width, height, lensX: lens);
+        var modal = StartupInformationTests.DrawControl(close: true, width, height);
+        byte[] current = opening;
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(engine => engine.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync((byte[] frame, int x, int y, int w, int h) => (IReadOnlyList<OcrTextResult>)(
+                ReferenceEquals(frame, opening) ? [new("确认本局信息", default), new("附加盟约", default)] :
+                ReferenceEquals(frame, modal) ? [new("核心盟约", default), new("附加盟约", default)] :
+                x == 0 && y == 0 ? [new("回合14", default), new("休息一下", default)] : []));
+        using var connection = new GameConnectionService(new() { Source = source });
+        var clicks = new List<System.Drawing.Point>();
+        using var scanner = new OcrScannerService(() => current, new GarrisonOcrStrategy(), new ShopReader(ocr.Object, []),
+            ocr.Object, new(), [], getConnection: () => connection)
+        {
+            EconomyReader = new ShopEconomyReader(ocr.Object),
+            SendCapturedClick = (_, point, size, _) =>
+            {
+                Assert.Equal(new System.Drawing.Size(width, height), size);
+                clicks.Add(point);
+                current = ReferenceEquals(current, board) ? modal : board;
+                return ClickResult.Sent;
+            }
+        };
+        await scanner.ScanNowAsync();
+        current = board;
+        Task<byte[]?> Capture() => Task.FromResult<byte[]?>(current);
+        Assert.True(await scanner.RecordInformationFromSceneAsync(Capture, Capture, () =>
+        {
+            Assert.Same(modal, current);
+            return Task.FromResult(true);
+        }));
+        Assert.Equal(new[] { OcrScannerService.InformationControl(board, false)!.Value.Point,
+            OcrScannerService.InformationControl(modal, true)!.Value.Point }, clicks);
+        Assert.Same(board, current);
+    }
+
+    [Theory]
     [InlineData("already-open", true, 0)]
     [InlineData("opening", true, 0)]
     [InlineData("owned", true, 2)]

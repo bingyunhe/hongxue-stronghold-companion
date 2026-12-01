@@ -614,6 +614,9 @@ public partial class OcrScannerService : IDisposable
                 connection.Settings.Emulator == EmulatorKind.MuMu);
             var pixels = BoardRecognizer != null || reuseShelf ? Pixels() : null;
             var boardMatch = catchingUp || pixels == null ? null : BoardRecognizer?.Recognize(pixels);
+            if (!observedEnemyFrame && boardMatch is not null && RunRevision == runRevision &&
+                IsCurrentCapture(connection, captureRevision))
+                ObserveBoard(boardMatch);
             bool checkStartup = !catchingUp && StartupInformationEnabled && !_startupOpportunityConsumed && !_startupCancelled &&
                 !confirmingEnemyPanel && !observedEnemyFrame;
             if (checkStartup && boardMatch != null &&
@@ -810,9 +813,9 @@ public partial class OcrScannerService : IDisposable
             }
             if (!IsCurrentCapture(connection, captureRevision)) return;
             if (catchingUp) return;
-            if (!observedEnemyFrame)
-                ObserveBoard(boardMatch ?? (ShowPlacementOverlay && shopOpenThisScan && pixels is not null
-                    ? BoardRecognizer?.RecognizePannedDesertOverlay(pixels) : null));
+            if (!observedEnemyFrame && boardMatch is null && RunRevision == runRevision)
+                ObserveBoard(shopOpenThisScan && pixels is not null
+                    ? BoardRecognizer?.RecognizePannedDesertOverlay(pixels) : null);
             if (PlacementOverlayPaused && !confirmingEnemyPanel && !observedEnemyFrame &&
                 (boardMatch is not null || shopOpenThisScan) && preview is { } main && main.Layout.Title.IsEmpty && main.Layout.Button.HasValue)
                 ResumePlacementOverlay(manualVersion);
@@ -1021,7 +1024,7 @@ public partial class OcrScannerService : IDisposable
     }
 
     private ShopEconomy? PublishEconomyReading(ShopEconomy read, GameConnectionService? connection,
-        int revision, long captureRevision, bool fullHud)
+        int revision, long captureRevision, bool fullHud, bool confirmRound = false)
     {
         ShopEconomy? current;
         lock (_runLock)
@@ -1029,7 +1032,7 @@ public partial class OcrScannerService : IDisposable
             if (revision != _runRevision || _pauseBanScreenDetection
                 || !IsCurrentCapture(connection, captureRevision)) return null;
             if (fullHud) _nextEconomyRead = DateTime.UtcNow + EconomyReadInterval;
-            if (!_economy.Observe(read)) return read;
+            if (!_economy.Observe(read, confirmRound)) return read;
             current = _economy.Current;
         }
         AppLogger.Info("Economy", $"{current}");

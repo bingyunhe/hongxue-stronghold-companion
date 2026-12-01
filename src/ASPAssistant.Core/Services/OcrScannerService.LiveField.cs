@@ -409,7 +409,8 @@ public partial class OcrScannerService
                 }
             }
         }
-        var marks = LiveReader!.ReadWithTrace(pixels, match, true, manual || !sameView, cancellation, readings, unchanged, excluded, known);
+        var marks = LiveReader!.ReadWithTrace(pixels, match, true, manual || !sameView, cancellation, readings, unchanged, excluded, known,
+            android: connection?.IsAdb == true);
         bool changed;
         FieldOwnership? ownership;
         lock (_runLock)

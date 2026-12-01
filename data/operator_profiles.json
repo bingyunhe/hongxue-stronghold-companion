@@ -123,10 +123,17 @@
     "skill": null
    },
    "roles": [],
-   "stack": null,
-   "consumes": [
-    "迅捷"
-   ]
+   "stack": {
+    "kind": "covenant",
+    "covenants": [
+     "迅捷"
+    ],
+    "amount": 0,
+    "cap": null,
+    "perRound": 0,
+    "temporary": false
+   },
+   "consumes": []
   },
   "“暴躁铁皮”": {
    "profession": "重装",
@@ -815,7 +822,8 @@
    "stack": {
     "kind": "covenant",
     "covenants": [
-     "奥术"
+     "奥术",
+     "灵巧"
     ],
     "amount": 1,
     "cap": null,
@@ -1007,7 +1015,14 @@
    "roles": [
     "奶位"
    ],
-   "stack": null,
+   "stack": {
+    "kind": "once",
+    "covenants": [],
+    "amount": 0,
+    "cap": null,
+    "perRound": 0,
+    "temporary": false
+   },
    "consumes": [
     "维多利亚",
     "谢拉格"
@@ -1567,16 +1582,7 @@
     "skill": null
    },
    "roles": [],
-   "stack": {
-    "kind": "once",
-    "covenants": [
-     "不屈"
-    ],
-    "amount": 0,
-    "cap": null,
-    "perRound": 0,
-    "temporary": false
-   },
+   "stack": null,
    "consumes": []
   },
   "寒檀": {
@@ -1875,7 +1881,14 @@
     "skill": "2-2"
    },
    "roles": [],
-   "stack": null,
+   "stack": {
+    "kind": "once",
+    "covenants": [],
+    "amount": 0,
+    "cap": null,
+    "perRound": 0,
+    "temporary": false
+   },
    "consumes": []
   },
   "怒潮凛冬": {
@@ -2022,7 +2035,8 @@
    "stack": {
     "kind": "covenant",
     "covenants": [
-     "莱塔尼亚"
+     "莱塔尼亚",
+     "精准"
     ],
     "amount": 4,
     "cap": null,
@@ -2152,7 +2166,8 @@
    "stack": {
     "kind": "once",
     "covenants": [
-     "炎"
+     "炎",
+     "坚守"
     ],
     "amount": 0,
     "cap": null,
@@ -2490,16 +2505,7 @@
    "roles": [
     "盾位"
    ],
-   "stack": {
-    "kind": "once",
-    "covenants": [
-     "谢拉格"
-    ],
-    "amount": 0,
-    "cap": null,
-    "perRound": 0,
-    "temporary": false
-   },
+   "stack": null,
    "consumes": []
   },
   "棘刺": {
@@ -2535,11 +2541,12 @@
    "stack": {
     "kind": "covenant",
     "covenants": [
-     "伊比利亚"
+     "伊比利亚",
+     "奥术"
     ],
-    "amount": 12,
-    "cap": 12,
-    "perRound": 9.0,
+    "amount": 0,
+    "cap": null,
+    "perRound": 0,
     "temporary": false
    },
    "consumes": []
@@ -4021,10 +4028,7 @@
    },
    "roles": [],
    "stack": null,
-   "consumes": [
-    "投资人",
-    "炎"
-   ]
+   "consumes": []
   },
   "耶拉": {
    "profession": "术师",
@@ -4165,7 +4169,9 @@
    },
    "roles": [],
    "stack": null,
-   "consumes": []
+   "consumes": [
+    "伊比利亚"
+   ]
   },
   "艾雅法拉": {
    "profession": "术师",
@@ -4347,7 +4353,8 @@
    "roles": [],
    "stack": null,
    "consumes": [
-    "精准"
+    "精准",
+    "迅捷"
    ]
   },
   "薇薇安娜": {
@@ -4471,16 +4478,7 @@
    "roles": [
     "奶位"
    ],
-   "stack": {
-    "kind": "once",
-    "covenants": [
-     "聚合"
-    ],
-    "amount": 0,
-    "cap": null,
-    "perRound": 0,
-    "temporary": false
-   },
+   "stack": null,
    "consumes": []
   },
   "角峰": {
@@ -4515,7 +4513,16 @@
    "roles": [
     "盾位"
    ],
-   "stack": null,
+   "stack": {
+    "kind": "once",
+    "covenants": [
+     "谢拉格"
+    ],
+    "amount": 0,
+    "cap": null,
+    "perRound": 0,
+    "temporary": false
+   },
    "consumes": []
   },
   "贝洛内": {
@@ -5021,12 +5028,15 @@
     "skill": "x-1"
    },
    "roles": [],
-   "stack": null,
-   "consumes": [
-    "卡西米尔",
-    "莱塔尼亚",
-    "谢拉格"
-   ]
+   "stack": {
+    "kind": "once",
+    "covenants": [],
+    "amount": 0,
+    "cap": null,
+    "perRound": 0,
+    "temporary": false
+   },
+   "consumes": []
   },
   "锡人": {
    "profession": "特种",
@@ -5148,7 +5158,8 @@
    "stack": {
     "kind": "covenant",
     "covenants": [
-     "迅捷"
+     "迅捷",
+     "灵巧"
     ],
     "amount": 1,
     "cap": 2,
@@ -5187,11 +5198,15 @@
     "skill": "2-5"
    },
    "roles": [],
-   "stack": null,
-   "consumes": [
-    "不屈",
-    "灵巧"
-   ]
+   "stack": {
+    "kind": "self",
+    "covenants": [],
+    "amount": 0,
+    "cap": null,
+    "perRound": 0,
+    "temporary": false
+   },
+   "consumes": []
   },
   "雪猎": {
    "profession": "狙击",
@@ -5602,8 +5617,7 @@
    "stack": {
     "kind": "covenant",
     "covenants": [
-     "莱塔尼亚",
-     "精准"
+     "莱塔尼亚"
     ],
     "amount": 1,
     "cap": 8,

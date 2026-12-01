@@ -147,13 +147,13 @@ public sealed partial class LiveFieldReader
         return green>=55;
     }
     public List<FieldMark> Read(BmpPixels frame, BoardMatch board, bool identify, bool force = false, CancellationToken cancellation = default,
-        IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? knownOperators = null)
-        => ReadWithTrace(frame, board, identify, force, cancellation, null, null, excluded, knownOperators);
+        IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? knownOperators = null, bool android = false)
+        => ReadWithTrace(frame, board, identify, force, cancellation, null, null, excluded, knownOperators, android);
 
     internal List<FieldMark> ReadWithTrace(BmpPixels frame, BoardMatch board, bool identify, bool force,
         CancellationToken cancellation, Dictionary<FieldSlot, SlotReading>? readings,
         IReadOnlyDictionary<FieldSlot, FieldMark>? unchanged = null,
-        IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? knownOperators = null)
+        IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? knownOperators = null, bool android = false)
     {
         var cached = SameExcluded(_previousExcluded, excluded)
             ? force ? unchanged : SameExcluded(_previousKnown, knownOperators) ? _previous : null
@@ -166,6 +166,7 @@ public sealed partial class LiveFieldReader
         double scale = frame.Width / 1920d;
         bool expanded = board.Camera == BoardCamera.Expanded;
         bool desertBoss = board.FieldProjection != null && board.Map.Id.StartsWith("desert_", StringComparison.Ordinal);
+        bool androidBoss = android && desertBoss && expanded;
         var projection = board.FieldProjection ?? _maps.Cameras[board.Camera];
         foreach (var (cell, type) in board.Map.AllCells())
         {
@@ -192,7 +193,7 @@ public sealed partial class LiveFieldReader
         for (int col = 0; col < 10; col++)
             Inspect(new(col, -1), (expanded ? 254 + col * 121.2 : 170 + col * 149.5) * scale + benchPan,
                 (expanded ? 609 : 798) * frame.Height / 1080d, (expanded ? 121.2 : 149.5) * scale, high: false);
-        InspectShapes(frame,board,marks,anchors,summons,shields,identify,cached,force,desertBoss,cancellation,readings,excluded,knownOperators);
+        InspectShapes(frame,board,marks,anchors,summons,shields,identify,cached,force,desertBoss,androidBoss,cancellation,readings,excluded,knownOperators);
         cancellation.ThrowIfCancellationRequested();
         for (int i=0;i<marks.Count;i++)
             if (marks[i].MemoryPatch.Length==0 && marks[i].Portrait.Length!=0)
@@ -219,7 +220,7 @@ public sealed partial class LiveFieldReader
             bool anchored = false;
             bool foreground = city && ChangedFromEmpty(frame, cx, cy, tile,
                 high, slot.Row == 0, _cityField.Empty[slot.ToString()], out anchored);
-            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, expanded, out var bounds, desertBoss);
+            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, expanded, out var bounds, desertBoss, androidBoss);
             int badgeTier = badge is { Score: >= .76 } ? badge.Tier : 0;
             void Trace(string reason) { if (readings != null) readings[slot] = new(bounds, reason) { BadgeTier = badgeTier }; }
             if (!slot.Bench && (badge != null || expanded && slot.Row == 0))
@@ -261,7 +262,7 @@ public sealed partial class LiveFieldReader
             }
             bool obscured = boardLook == null && badge != null && (!HasUnitEvidence(frame, badge, frame.Width, frame.Height, !slot.Bench)
                 || !slot.Bench && tier == 4 && badge!.Score < .73);
-            if (obscured && !anchored && tier != 1 && (slot.Bench || tier != 4))
+            if (obscured && !anchored && tier != 1 && (slot.Bench || tier != 4) && !(androidBoss && slot.Bench && tier == 4))
             {
                 if (!TryBenchShape()) Trace(city ? SlotReading.Uncertain : "身体特征不足");
                 return;
@@ -309,7 +310,7 @@ public sealed partial class LiveFieldReader
                 return;
             }
             var name = _sprites.Value.Match(frame,foot,tile,tier,slot.Bench,out var scores,out var patch,excluded);
-            if (obscured && (name == null || scores[name] > 23))
+            if (obscured && (name == null || scores[name] > 23) && !(androidBoss && slot.Bench && tier == 4))
             {
                 if (anchored)
                 {
@@ -530,7 +531,7 @@ public sealed partial class LiveFieldReader
     }
 
     private FieldBadge? ReadBadge(BmpPixels px, int width, int height, double cx, double cy, bool board, bool high, bool expanded,
-        out Rectangle bounds, bool desertBoss)
+        out Rectangle bounds, bool desertBoss, bool androidBoss)
     {
         double scale = width / 1920d;
         // 展开商店时第一排角标与盟约栏重叠，只比较角标下半部。
@@ -577,7 +578,7 @@ public sealed partial class LiveFieldReader
                         int above=y+actualSize/3, below=y+actualSize*2/3;
                         bool Rim(int row) => px.Gray(x+outer,row)-px.Gray(x+inner,row)>=6 ||
                             px.Gray(x+actualSize-outer-1,row)-px.Gray(x+actualSize-inner-1,row)>=6;
-                        if (!Rim(above) || !Rim(below)) continue;
+                        if ((!Rim(above) || !Rim(below)) && !(androidBoss && BadgeInkTier(px, x, y, actualSize) == 4)) continue;
                     }
                     Sample(px, x, y, actualSize, 10, lower ? 5 : 0, values); Normalize(values);
                     bool coarseMatch = false;
@@ -598,7 +599,8 @@ public sealed partial class LiveFieldReader
                         // Narrow coloured numerals can fall between coarse samples.
                         if (!board || !expanded || lower) continue;
                         int color = px.Color(x + mid, y + mid);
-                        if (desertBoss && BadgeInkTier(px, x, y, actualSize) == 6) inkTier = 6;
+                        int coloredTier = desertBoss ? BadgeInkTier(px, x, y, actualSize) : 0;
+                        if (coloredTier == 6 || androidBoss && coloredTier == 4) inkTier = coloredTier;
                         else if (((color >> 8) & 255) < 115 || ((color >> 8) & 255) < (color >> 16) + 65) continue;
                     }
                     for(int yy=y;yy<y+step && yy<height-actualSize;yy++)
@@ -615,7 +617,8 @@ public sealed partial class LiveFieldReader
                                     // 一阶细竖线的外框会被邻格小人挡住一角；两侧亮边均清晰时允许轻微缺损。
                                     if (!board)
                                     {
-                                        if (!expanded || t.Tier != 4 || score < .71 || BadgeInkTier(px, xx, yy, actualSize) != 4) continue;
+                                        if (!expanded || t.Tier != 4 || score < (androidBoss ? .65 : .71) ||
+                                            BadgeInkTier(px, xx, yy, actualSize) != 4) continue;
                                     }
                                     else if (lower) continue;
                                     else if (desertBoss && t.Tier == 6)
@@ -624,7 +627,7 @@ public sealed partial class LiveFieldReader
                                     }
                                     else if (t.Tier == 4)
                                     {
-                                        if (score < .69) continue;
+                                        if (score < (androidBoss && BadgeInkTier(px, xx, yy, actualSize) == 4 ? .65 : .69)) continue;
                                         int rim = px.Color(xx + outer, yy + mid);
                                         if ((rim & 255) < (rim >> 16) + 50) continue;
                                     }

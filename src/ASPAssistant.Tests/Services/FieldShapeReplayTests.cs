@@ -7,6 +7,52 @@ namespace ASPAssistant.Tests.Services;
 
 public class FieldShapeReplayTests
 {
+    [Theory, Trait("Category", "LocalScreenshot")]
+    [InlineData(1280, 720)]
+    [InlineData(1600, 900)]
+    [InlineData(1920, 1080)]
+    public async Task AndroidBossRecoversBenchPortraitsAndAvoidsTheMaskedCasterBadge(int width, int height)
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_EMU_BOSS_FIELD") is not { } path) return;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        using var source = new Bitmap(path);
+        using var scaled = new Bitmap(source, width, height);
+        var frame = BmpPixels.TryRead(ImageBytes.Encode(scaled))!;
+        var board = new BoardRecognizer(maps).Recognize(frame)!;
+        Assert.Equal("desert_camo", board.Map.Id);
+        var marks = new LiveFieldReader(data, maps).Read(frame, board, identify: true, android: true);
+        foreach (var (slot, name) in new (FieldSlot, string)[]
+        {
+            (new(5, 1), "妮芙"), (new(3, -1), "空弦"), (new(7, -1), "老鲤"), (new(8, -1), "华法琳")
+        })
+            Assert.Equal(name, Assert.Single(marks, mark => mark.Slot == slot).StandaloneName);
+        Assert.Equal(10, marks.Count(mark => mark.Slot.Bench));
+        Assert.NotEqual("Pith", Assert.Single(marks, mark => mark.Slot.ToString() == "D8").StandaloneName);
+    }
+
+    [Theory, Trait("Category", "LocalScreenshot")]
+    [InlineData(1280, 720)]
+    [InlineData(1600, 900)]
+    [InlineData(1920, 1080)]
+    public async Task DesktopBossKeepsItsOwnProjectionAndBenchAlignment(int width, int height)
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_DESERT_BOSS_FIELD") is not { } path) return;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        using var source = new Bitmap(path);
+        using var scaled = new Bitmap(source, width, height);
+        var frame = BmpPixels.TryRead(ImageBytes.Encode(scaled))!;
+        var board = new BoardRecognizer(maps).Recognize(frame)!;
+        Assert.Equal("desert_camo", board.Map.Id);
+        Assert.Equal(BoardSide.Left, board.Side);
+        Assert.NotNull(board.FieldProjection);
+        var marks = new LiveFieldReader(data, maps).Read(frame, board, identify: true);
+        Assert.Equal("矩", Assert.Single(marks, mark => mark.Slot.ToString() == "C5").StandaloneName);
+        Assert.Equal("空弦", Assert.Single(marks, mark => mark.Slot == new FieldSlot(3, -1)).StandaloneName);
+        Assert.Equal(10, marks.Count(mark => mark.Slot.Bench));
+    }
+
     [Fact, Trait("Category", "LocalScreenshot")]
     public async Task DesertBossKeepsTheViBadgeAndTheBenchProgressGauge()
     {

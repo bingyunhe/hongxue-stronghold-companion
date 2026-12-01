@@ -1,6 +1,7 @@
 using ASPAssistant.Core.Interop;
 using System.Runtime.InteropServices;
 using System.Drawing;
+using Moq;
 using System.Drawing.Imaging;
 using System.Reflection;
 using ASPAssistant.Core.GameModes.GarrisonProtocol;
@@ -10,6 +11,84 @@ namespace ASPAssistant.Tests.Services;
 
 public sealed class RoundEnemyTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FirstDesktopRequestFocusesAndConfirmsTheRoundFromOneFrame(bool preparation)
+    {
+        using var frame = new Bitmap(1280, 720);
+        var bytes = ImageBytes.Encode(frame);
+        var ocr = new Moq.Mock<IOcrEngine>();
+        ocr.Setup(engine => engine.RecognizeRegionAsync(bytes, 0, 0, 768, 64)).ReturnsAsync(preparation
+            ? [new("回合14", default), new("休息一下", default)] : [new("回合14", default)]);
+        using var connection = new GameConnectionService();
+        var game = new IntPtr(123);
+        var focused = IntPtr.Zero;
+        int captures = 0;
+        using var scanner = new OcrScannerService(() =>
+        {
+            Assert.Equal(game, focused);
+            captures++;
+            return bytes;
+        }, new GarrisonOcrStrategy(), new ShopReader(ocr.Object, []), ocr.Object, new(), [], getConnection: () => connection)
+        { EconomyReader = new ShopEconomyReader(ocr.Object) };
+        Assert.Null(scanner.CurrentEconomy);
+        var hint = await scanner.RequestDesktopRoundEnemyReadAsync(connection, game, () => focused, window =>
+        { focused = window; return true; });
+        Assert.Equal(1, captures);
+        if (!preparation)
+        {
+            Assert.Contains("整备阶段", hint);
+            Assert.Null(scanner.CurrentRoundEnemies);
+            return;
+        }
+        Assert.Null(hint);
+        Assert.Equal(14, scanner.CurrentEconomy!.Round);
+        Assert.True(scanner.CurrentRoundEnemies!.IsReading);
+    }
+
+    [Fact]
+    public async Task ManualRequestRefreshesCompletedRoundFourteenBeforeReadingHiddenRound()
+    {
+        using var frame = new Bitmap(1280, 720);
+        DrawEnemyButton(frame, 255);
+        using (var graphics = Graphics.FromImage(frame))
+        {
+            graphics.FillRectangle(Brushes.Cyan, 483, 21, 32, 20);
+        }
+        var bytes = ImageBytes.Encode(frame);
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(engine => engine.RecognizeRegionAsync(bytes, 0, 0, 768, 64))
+            .ReturnsAsync([new("回合", (445, 21, 31, 21)), new("??", (488, 23, 22, 16)),
+                new("休息一下", (623, 21, 70, 21))]);
+        using var connection = new GameConnectionService();
+        var clicks = new List<Point>();
+        using var scanner = new OcrScannerService(() => bytes, new GarrisonOcrStrategy(), new ShopReader(ocr.Object, []),
+            ocr.Object, new(), [], getConnection: () => connection)
+        {
+            EconomyReader = new ShopEconomyReader(ocr.Object), RoundEnemyReader = new RoundEnemyReader(ocr.Object),
+            SendCapturedClick = (_, point, _, _) => { clicks.Add(point); return ClickResult.Sent; }
+        };
+        var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
+        tracker.Observe(new(14, null, null, false, "规程等级15", true), confirmRound: true);
+        var state = (RoundEnemyState)typeof(OcrScannerService).GetField("_roundEnemyState",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
+        state.Observe(14);
+        state.ApplyRead(new(["源石虫"], [], true, true, false, "敌人", 0));
+        Assert.True(scanner.CurrentRoundEnemies!.HasCompleteList);
+
+        var game = new IntPtr(123);
+        Assert.Null(await scanner.RequestDesktopRoundEnemyReadAsync(connection, game, () => game, _ => false));
+        Assert.Equal(15, scanner.CurrentEconomy!.Round);
+        Assert.Equal(15, scanner.CurrentRoundEnemies!.Round);
+        Assert.True(scanner.CurrentRoundEnemies.IsReading);
+        Assert.Empty(scanner.CurrentRoundEnemies.Names);
+        await scanner.ObserveRoundEnemiesAsync(bytes, null, sceneRecognized: false, connection,
+            scanner.RunRevision, connection.CaptureRevision, Environment.TickCount64);
+        Assert.Equal(RoundEnemyReader.Inspect(frame, locateButton: true).Button!.Value, Assert.Single(clicks));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -271,7 +271,10 @@ public sealed class BoardMatchStabilizer
         }
         _misses = 0;
         if (Same(match, Current)) { _pending = null; return false; }
-        if (Same(match, _pending))
+        // The panned boss match already passed independent terrain and health-bar checks.
+        bool confirmedBoss = match.FieldProjection is not null && match.Side is not null &&
+            match.Score <= 15 && match.Margin >= 5;
+        if (confirmedBoss || Same(match, _pending))
         {
             Current = match;
             _pending = null;

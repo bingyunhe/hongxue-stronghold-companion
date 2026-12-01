@@ -124,6 +124,53 @@ public partial class OcrScannerService
         if (ShowPlacementOverlay) PlacementOverlayPauseChanged?.Invoke();
     }
 
+    private const string RoundPreparationHint = "请回到游戏整备阶段，等助手确认回合后再识别小怪。";
+
+    public async Task<string?> RequestRoundEnemyReadAsync()
+    {
+        var connection = _getConnection?.Invoke();
+        var game = connection?.FindGameWindow() ?? IntPtr.Zero;
+        string? hint = connection is not null && !connection.IsAdb && game != IntPtr.Zero
+            ? await RequestDesktopRoundEnemyReadAsync(connection, game, User32.GetForegroundWindow, User32.SetForegroundWindow)
+            : await ConfirmRoundEnemyRequestAsync(connection, () => true);
+        if (hint is null) _ = ScanNowAsync();
+        return hint;
+    }
+
+    internal async Task<string?> RequestDesktopRoundEnemyReadAsync(GameConnectionService connection, IntPtr game,
+        Func<IntPtr> foreground, Func<IntPtr, bool> activate)
+    {
+        if (foreground() != game && (!activate(game) || !await WaitForGameForegroundAsync(game, foreground, CancellationToken.None)))
+            return RoundPreparationHint;
+        return await ConfirmRoundEnemyRequestAsync(connection, () => foreground() == game);
+    }
+
+    private async Task<string?> ConfirmRoundEnemyRequestAsync(GameConnectionService? connection, Func<bool> currentScene)
+    {
+        bool refresh;
+        int revision;
+        long capture;
+        lock (_runLock)
+        {
+            if (_runEnded) return RunEndedMessage;
+            if (_disposed || _pauseBanScreenDetection || _banScreenActive) return RoundPreparationHint;
+            refresh = _economy.Current is not { Round: not null, IsPreparation: true } ||
+                _roundEnemyState.Info?.HasCompleteList == true;
+            revision = _runRevision;
+            capture = connection?.CaptureRevision ?? 0;
+        }
+        if (refresh)
+        {
+            if (EconomyReader is not { } economy || await Task.Run(_captureScreen) is not { } frame) return RoundPreparationHint;
+            var (width, height) = ImageBytes.GetDimensions(frame);
+            var hud = await economy.ReadPreparationAsync(frame, width, height);
+            if (hud is not { Round: not null, IsPreparation: true } || !currentScene() ||
+                PublishEconomyReading(hud, connection, revision, capture, fullHud: false, confirmRound: true) is null)
+                return RoundPreparationHint;
+        }
+        return RunRevision == revision && IsCurrentCapture(connection, capture) ? RequestRoundEnemyRead() : RoundPreparationHint;
+    }
+
     public string? RequestRoundEnemyRead()
     {
         lock (_runLock)
@@ -131,7 +178,7 @@ public partial class OcrScannerService
             if (_runEnded) return RunEndedMessage;
             if (_disposed || _pauseBanScreenDetection || _banScreenActive ||
                 _economy.Current is not { Round: int round, IsPreparation: true })
-                return "请回到游戏整备阶段，等助手确认回合后再识别小怪。";
+                return RoundPreparationHint;
             _roundEnemyState.Observe(round);
             if (_roundEnemyState.Info?.Round != round) return "正在确认当前回合，请稍后重试。";
             if (_roundEnemyState.Info.HasCompleteList) return $"第 {round} 回合的名单已识别。";
@@ -190,8 +237,10 @@ public partial class OcrScannerService
             retryPending = !manual && _roundEnemyState.HasUnsentRetry;
             autoRequested = AutomaticRoundEnemies && !_roundEnemyState.AutoAttempted;
             bool verifiedHud = hud is { IsPreparation: true } && hud.Round == round;
+            // The hidden boss has no normal board template. It still needs both the panel control
+            // and a freshly verified cyan round badge before a click is sent.
             mayOpen = connection is not null && (manual || !_roundEnemyState.Info.IsPartial) &&
-                _roundEnemyState.CanOpen(AutomaticRoundEnemies, sceneRecognized || !manual && verifiedHud, DateTime.UtcNow);
+                _roundEnemyState.CanOpen(AutomaticRoundEnemies, sceneRecognized || round == 15 || !manual && verifiedHud, DateTime.UtcNow);
         }
         bool RequestCurrent() => !_disposed && version == _roundEnemyState.ManualVersion;
         if (newRound) RoundEnemiesChanged?.Invoke();
@@ -216,7 +265,8 @@ public partial class OcrScannerService
                 }
                 else if (confirming)
                 {
-                    if (!sceneRecognized || layout.Button is null || hud?.Round is int seen && (seen != round || !hud.IsPreparation))
+                    if ((!sceneRecognized && round != 15) || layout.Button is null ||
+                        hud?.Round is int seen && (seen != round || !hud.IsPreparation))
                     {
                         _roundEnemyState.PauseConfirmationClock();
                         return;

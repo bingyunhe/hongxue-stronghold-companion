@@ -14,6 +14,21 @@ namespace ASPAssistant.Tests.Services;
 
 public class OcrScannerServiceTests
 {
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task BackgroundScansPublishBoardWithOverlayDisabled()
+    {
+        var maps = (await GarrisonBoardStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        var frame = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "Board", "desert_camo_expanded.bmp"));
+        using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(), new ShopReader(_ocr.Object, []),
+            _ocr.Object, new(), []) { BoardRecognizer = new BoardRecognizer(maps) };
+        var notified = new List<BoardMatch?>();
+        scanner.BoardChanged += match => notified.Add(match);
+        Assert.False(scanner.ShowPlacementOverlay);
+        await scanner.ScanNowAsync();
+        await scanner.ScanNowAsync();
+        Assert.Equal("desert_camo", Assert.Single(notified, match => match is not null)!.Map.Id);
+    }
+
     [Theory]
     [InlineData(false, 300)]
     [InlineData(true, 500)]

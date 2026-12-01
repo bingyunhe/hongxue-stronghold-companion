@@ -83,6 +83,9 @@ public class BoardRecognizerTests
         Assert.Equal(side, match.Side);
         Assert.Equal(BoardCamera.Expanded, match.Camera);
         Assert.Same(match.OverlayProjection, match.FieldProjection);
+        var stabilizer = new BoardMatchStabilizer();
+        Assert.True(stabilizer.Observe(match));
+        Assert.Same(match, stabilizer.Current);
         Assert.Equal(actual.Project(4.5, 2.5).X, match.FieldProjection!.Project(4.5, 2.5).X, 8);
 
         graphics.Clear(Color.FromArgb(2, 3, 5));

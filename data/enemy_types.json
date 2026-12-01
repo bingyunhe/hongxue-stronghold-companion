@@ -620,12 +620,6 @@
           "weight": 10
         },
         {
-          "specialEnemyId": "enemy_1104_lfkght_3",
-          "enemyName": "“左手”泰特斯·白杨",
-          "iconPath": "icons/enemies/enemy_1104_lfkght_3.png",
-          "weight": 10
-        },
-        {
           "specialEnemyId": "enemy_1133_harchn_2",
           "enemyName": "变异巨岩蛛α",
           "iconPath": "icons/enemies/enemy_1133_harchn_2.png",

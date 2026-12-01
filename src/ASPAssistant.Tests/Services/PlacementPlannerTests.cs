@@ -168,15 +168,18 @@ public class PlacementPlannerTests
         groups[3].Items.Should().ContainSingle(i => i.Name == "夏栎" && i.Removable);
     }
 
-    [Fact]
-    public async Task Plan_KeepsAHealerOnTheField()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Plan_KeepsAHealerOnTheField(bool fast)
     {
         var (planner, board) = await LoadAsync();
         // Damage-heavy pool with a single healer: the healer still goes on and reaches a block point.
         string[] pool = ["塔露拉", "机械师", "维伊", "冻河", "折桠", "奥尔佳", "烈夏", "角峰", "霜叶", "赫拉格", "乌啾"];
         foreach (var id in new[] { "palace_arrows", "desert_crates", "city" })
         {
-            var plan = planner.Plan(board.Find(id)!, pool.Select(n => new PlacementCandidate(n, false)).ToList(), Fast());
+            var plan = planner.Plan(board.Find(id)!, pool.Select(n => new PlacementCandidate(n, false)).ToList(),
+                fast ? Fast() : new PlacementOptions());
             plan.Placed.Should().Contain(p => p.Name == "乌啾", id);
             plan.Checks.Should().Contain(c => c.Text.StartsWith("奶 ") && c.Ok, id);
         }

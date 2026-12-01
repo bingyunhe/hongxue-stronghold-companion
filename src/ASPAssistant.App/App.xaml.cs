@@ -287,7 +287,7 @@ public partial class App : Application
         var ocrEngine = new MaaOcrEngine(dataDir);
         // The shop reader matches the whole catalogue; highlighting against tracking happens afterwards,
         // so switching the tracked lineup updates markers without waiting for a new scan.
-        var shopNames = operators.Where(o => o.RequiredStrategyId.Length == 0).Select(o => o.Name)
+        var shopNames = operators.Where(o => !o.IsRotatedOut && o.RequiredStrategyId.Length == 0).Select(o => o.Name)
             .Concat(equipment.Select(e => e.Name)).Distinct().ToList();
         var purchaseNames = shopNames.ToHashSet(StringComparer.Ordinal);
         var shopReader = new ShopReader(ocrEngine, shopNames) { Theme = gameTheme };
@@ -748,21 +748,10 @@ public partial class App : Application
             enemyVm.RoundEnemies = _ocrScanner.CurrentRoundEnemies;
             deploy.SetRoundRouteContext(_ocrScanner.CurrentEconomy, enemyVm.RoundEnemies);
         });
-        enemyVm.RoundEnemyReadRequested += () =>
+        enemyVm.RoundEnemyReadRequested += async () =>
         {
-            if (_ocrScanner.RequestRoundEnemyRead() is { } hint)
-            {
+            if (await _ocrScanner.RequestRoundEnemyReadAsync() is { } hint)
                 sidePanel.ShowToast(hint);
-                return;
-            }
-            var connection = captureService.Connection;
-            if (!connection.IsAdb)
-            {
-                // The recognition button is on the assistant; desktop capture needs the game in front.
-                var game = connection.FindGameWindow();
-                if (game != IntPtr.Zero && Core.Interop.User32.GetForegroundWindow() != game)
-                    Core.Interop.User32.SetForegroundWindow(game);
-            }
         };
         _ocrScanner.EconomyChanged += _ => Dispatcher.Invoke(() =>
         {

@@ -365,7 +365,7 @@
       "iconPath": "icons/equipment/定期存折.png",
       "tier": 3,
       "normal": {
-        "effectDescription": "装备时销毁，获得{showtag_value_1}资金（持有时每回合+1）"
+        "effectDescription": "装备时销毁，获得1资金（持有时每回合增加资金）"
       },
       "elite": {
         "effectDescription": ""

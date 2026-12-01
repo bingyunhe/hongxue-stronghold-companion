@@ -1,12 +1,14 @@
 using ASPAssistant.Core.Data;
 using ASPAssistant.Core.Models;
 using ASPAssistant.Core.ViewModels;
+using System.Text.Json;
 using FluentAssertions;
 
 namespace ASPAssistant.Tests.Data;
 
 public class RegulationDataTests
 {
+    private static readonly string[] NewPresets = ["镜匠", "截云", "诗怀雅"];
     private readonly JsonDataStore _store = new(Path.Combine(
         AppContext.BaseDirectory, "TestData", "Regulation"));
 
@@ -15,8 +17,8 @@ public class RegulationDataTests
     {
         var operators = await _store.LoadOperatorsAsync();
 
-        operators.Should().HaveCount(143);
-        operators.Count(o => o.RequiredStrategyId.Length == 0).Should().Be(141);
+        operators.Should().HaveCount(146);
+        operators.Count(o => o.IsAvailableForSelection && o.RequiredStrategyId.Length == 0).Should().Be(142);
         operators.Single(o => o.Name == "“暴躁铁皮”").RequiredStrategyId.Should().Be("band_mech");
         operators.Single(o => o.Name == "盟约·辅助干员").RequiredStrategyId.Should().Be("band_pith");
         operators.Should().OnlyHaveUniqueItems(o => o.Name);
@@ -27,9 +29,47 @@ public class RegulationDataTests
     }
 
     [Fact]
+    public async Task DecemberRotationKeepsHistoricalIdentitiesOutsideTheActivePresetPool()
+    {
+        var operators = await _store.LoadOperatorsAsync();
+        var byName = operators.ToDictionary(operatorData => operatorData.Name);
+        Assert.Equal(2, byName["矩"].Tier);
+        Assert.Equal(3, byName["乌有"].Tier);
+        Assert.All(new[] { byName["矩"], byName["乌有"] }, op =>
+        {
+            Assert.True(op.IsRotatedOut);
+            Assert.False(op.IsAvailableForSelection);
+            Assert.False(op.IsAvailableForPlanning);
+        });
+        var browse = new OperatorBrowseViewModel { SelectedOperatorSource = OperatorSourceFilter.Default };
+        browse.LoadOperators(operators);
+        Assert.DoesNotContain(browse.FilteredOperators, op => op.IsRotatedOut);
+        using var search = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "data", "search_keys.json")));
+        var initials = search.RootElement.GetProperty("initials");
+        foreach (var (name, tier, core, other, key) in new (string, int, string[], string[], string)[]
+        {
+            ("镜匠", 1, [], ["协防干员"], "jj"),
+            ("截云", 2, ["炎"], ["精准"], "jy"),
+            ("诗怀雅", 3, ["炎"], [], "shy")
+        })
+        {
+            var op = Assert.Single(browse.FilteredOperators, op => op.Name == name);
+            Assert.Equal(tier, op.Tier);
+            Assert.Equal(core, op.CoreCovenants);
+            Assert.Equal(other, op.AdditionalCovenants);
+            Assert.Equal(key, initials.GetProperty(name).GetString());
+        }
+        Assert.Contains("在整备区也生效", byName["镜匠"].Elite.Traits[0].TraitDescription);
+        Assert.Contains("灵巧", byName["海沫"].AdditionalCovenants);
+        Assert.DoesNotContain("不屈", byName["海沫"].AdditionalCovenants);
+        Assert.Contains("奥术", byName["荒芜拉普兰德"].AdditionalCovenants);
+        Assert.DoesNotContain("精准", byName["黑键"].AdditionalCovenants);
+    }
+
+    [Fact]
     public async Task FirstTierHasFrontAndBackIdlePosesForEveryOperator()
     {
-        var names=(await _store.LoadOperatorsAsync()).Where(o=>o.Tier==1).Select(o=>o.Name).ToHashSet();
+        var names=(await _store.LoadOperatorsAsync()).Where(o=>o.Tier==1 && !NewPresets.Contains(o.Name)).Select(o=>o.Name).ToHashSet();
         using var file=File.OpenRead(Path.Combine(AppContext.BaseDirectory,"data","template","field-purchase-poses.json"));
         using var library=System.Text.Json.JsonDocument.Parse(file);
         var covered=new HashSet<string>();
@@ -50,7 +90,7 @@ public class RegulationDataTests
     public async Task Operators_LoadProfilesWithSkillsAndRoles()
     {
         // Shop-pool assertions exclude strategy-only pieces.
-        var operators = (await _store.LoadOperatorsAsync()).Where(o => o.RequiredStrategyId.Length == 0).ToList();
+        var operators = (await _store.LoadOperatorsAsync()).Where(o => o.RequiredStrategyId.Length == 0 && !NewPresets.Contains(o.Name)).ToList();
 
         operators.Should().OnlyContain(o => o.Profile != null && o.Normal.Skill != null && o.Elite.Skill != null);
         var by = operators.ToDictionary(o => o.Name);
@@ -58,7 +98,9 @@ public class RegulationDataTests
         by["折桠"].Profile!.Profession.Should().Be("重装");
         by["乌啾"].Profile!.IsHealer.Should().BeTrue();
         by["空弦"].Profile!.Stack!.Kind.Should().Be("adjacent");
-        by["折光"].Profile!.Stack!.Covenants.Should().Equal("莱塔尼亚");
+        by["折光"].Profile!.Stack!.Covenants.Should().Equal("莱塔尼亚", "精准");
+        by["黑键"].Profile!.Stack!.Covenants.Should().Equal("莱塔尼亚");
+        by["蕾缪安"].Profile!.Consumes.Should().Equal("精准", "迅捷");
         by["维伊"].Profile!.Consumes.Should().Contain("乌萨斯");
         by["折桠"].Elite.Skill!.Description.Should().Contain("攻击力+120%");
         operators.Count(o => o.Profile!.IsTank).Should().BeGreaterThan(10);
@@ -76,6 +118,8 @@ public class RegulationDataTests
         fire.Effects[0].HasCondition.Should().BeFalse();
         fire.Effects[0].Text.Should().StartWith("【炎】干员攻击力");
         fire.Effects.Should().Contain(e => e.Condition == "在场6名不同的【炎】干员");
+        covenants.Single(c => c.Name == "叙拉古").Effects.Should().Contain(e => e.HasCondition && e.Text.Contains("隐匿") && e.Text.Contains("恐惧"));
+        covenants.Single(c => c.Name == "谢拉格").Effects.Should().Contain(e => e.HasCondition && e.Text.Contains("寒风"));
         covenants.Single(c => c.Name == "远见").Effects.Should().Contain(e => e.Text.Contains("整备区"));
     }
 
@@ -92,6 +136,7 @@ public class RegulationDataTests
         viewModel.SearchText = "电流维式重锤";
 
         equipment.Should().HaveCount(70);
+        equipment.Single(e => e.Name == "定期存折").Normal.EffectDescription.Should().Contain("获得1资金");
         viewModel.FilteredEquipment.Should().ContainSingle(e => e.Name == "电流维式重锤");
         viewModel.FilteredEquipment.Single().Type.Should().Be(EquipmentType.JobChange);
         viewModel.FilteredEquipment.Single().JobChangeCovenant.Should().Be("维多利亚");

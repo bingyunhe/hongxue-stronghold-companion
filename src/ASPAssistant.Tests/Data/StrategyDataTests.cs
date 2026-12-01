@@ -22,6 +22,10 @@ public class StrategyDataTests
         strategies.Single(s => s.Id == "band_upgrade").UnlockRequirement.Should().Be("通关任意模拟8次解锁");
         strategies.Single(s => s.Id == "band_pith").UnlockRequirement.Should().Contain("调和");
         strategies.Single(s => s.Id == "band_protect").InactiveModes.Should().Contain("mode_single_20");
+        strategies.Single(s => s.Id == "band_bonus").InitialHp.Should().Be(18);
+        strategies.Single(s => s.Id == "band_iberia").Description.Should().NotContain("激活人数");
+        strategies.Single(s => s.Id == "band_siracusa").Description.Should().Contain("0.2秒").And.Contain("至少两种异常状态");
+        strategies.Single(s => s.Id == "band_kjerag2").Description.Should().Contain("<耶拉>").And.Contain("不眠雪山");
         strategies.Should().OnlyContain(s => !s.Description.Contains("<@") && !s.Description.Contains("\\n"));
         foreach (var strategy in strategies)
         {

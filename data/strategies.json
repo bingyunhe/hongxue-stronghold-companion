@@ -549,7 +549,7 @@
       "iconPath": "icons/strategies/band_bonus.png",
       "description": "被动效果：每回合首次晋升精锐干员时，获得1次额外的晋升奖励",
       "unlockRequirement": "通关时的结算阵容中，包含任意2名【奇迹】干员解锁",
-      "initialHp": 24,
+      "initialHp": 18,
       "inactiveModes": [
         "mode_single_funny"
       ]
@@ -680,7 +680,7 @@
       "name": "不融信念",
       "initiator": "耶拉",
       "iconPath": "icons/strategies/band_kjerag2.png",
-      "description": "被动效果：在第4、7、10、13回合进入休整期时获得1个<谢拉格不融冰>\n<谢拉格不融冰>：造成伤害时有12%概率对目标施加1.5秒的寒冷\n<在场6名不同【谢拉格】干员> 效果替换为战场上每25秒吹过一阵寒风使敌人受到寒冷效果",
+      "description": "被动效果：在指定回合（原第4、7、10、13回合）进入休整期时获得1名【谢拉格】干员<耶拉>\n<在场6名不同【谢拉格】干员> 开战时召唤可自主行动的“不眠雪山”（雪山巨人），攻击力和生命值随【谢拉格】层数提升。雪山巨人的部分属性提高，技力消耗降低。",
       "unlockRequirement": "累计获得50名【谢拉格】干员解锁",
       "initialHp": 23,
       "inactiveModes": [
@@ -704,7 +704,7 @@
       "name": "量体裁衣",
       "initiator": "裁度",
       "iconPath": "icons/strategies/band_siracusa.png",
-      "description": "被动效果：每回合首次主动刷新后获得1资金\n<在场6名不同【叙拉古】干员> 效果替换为【叙拉古】干员部署后进入隐匿状态，在隐匿状态和脱离隐匿10秒内对敌人攻击时有概率造成真实伤害并恐惧目标",
+      "description": "被动效果：每回合首次主动刷新后获得1资金\n<在场6名不同【叙拉古】干员> 【叙拉古】干员攻击时有概率随机施加一个异常状态（冷却0.2秒，持续时间受层数影响）；目标已有至少两种异常状态时，每秒对目标及附近敌人造成一次真实伤害（受层数影响）。",
       "unlockRequirement": "累计获得50名【叙拉古】干员解锁",
       "initialHp": 26,
       "inactiveModes": [
@@ -750,7 +750,7 @@
       "name": "出航时刻",
       "initiator": "引星棘刺",
       "iconPath": "icons/strategies/band_iberia.png",
-      "description": "【伊比利亚】盟约激活人数达到4时解锁\n拖拽使用（消耗1）：选择一名调度中心内的干员，使其替换为不高于该干员等阶的【伊比利亚】干员（每回合限2次）",
+      "description": "拖拽使用（消耗1）：选择一名调度中心内的干员，使其替换为不高于该干员等阶的【伊比利亚】干员（每回合限2次）",
       "unlockRequirement": "通关时的结算阵容中，包含6名【伊比利亚】干员解锁",
       "initialHp": 23,
       "inactiveModes": []

@@ -339,6 +339,7 @@ public sealed class PlacementPlanner
         private readonly PlacementOptions _options;
         private readonly List<string> _pool;
         private readonly List<string> _unplaceable;
+        private readonly bool _singleHealer;
         private readonly Dictionary<string, CovenantContext> _covCache = [];
         private readonly byte[]? _wave;
 
@@ -373,6 +374,7 @@ public sealed class PlacementPlanner
                 else Info[c.Key] = info;
             }
             _pool = [.. Info.Keys];
+            _singleHealer = Info.Values.Count(info => info.Healer) == 1;
         }
 
         public BoardInfo Board { get; }
@@ -598,7 +600,7 @@ public sealed class PlacementPlanner
             bd.Healers = pl.Keys.Where(n => Info[n].Healer).ToList();
             bd.HealerCoversLine = healed.Keys.Any(blockNames.Contains);
             if (bd.Healers.Count == 0 && _pool.Any(n => Info[n].Healer)) comb -= 45;
-            else if (bd.Healers.Count > 0 && !bd.HealerCoversLine) comb -= 12;
+            else if (bd.Healers.Count > 0 && !bd.HealerCoversLine) comb -= _singleHealer ? 30 : 12;
 
             // Block count at each block point and the two cells behind it.
             for (int k = 0; k < routes; k++)

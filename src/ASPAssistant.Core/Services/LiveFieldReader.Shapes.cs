@@ -7,7 +7,7 @@ public sealed partial class LiveFieldReader
 {
     private void InspectShapes(BmpPixels frame, BoardMatch board, List<FieldMark> marks,
         List<(double X,double Y)> anchors, HashSet<FieldSlot> summons, HashSet<FieldSlot> shields, bool identify,
-        IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, bool desertBoss, CancellationToken cancellation,
+        IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, bool desertBoss, bool androidBoss, CancellationToken cancellation,
         Dictionary<FieldSlot,SlotReading>? readings, IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? known = null)
     {
         var projection=board.FieldProjection??_maps.Cameras[board.Camera];
@@ -67,6 +67,28 @@ public sealed partial class LiveFieldReader
             }
             var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,mark?.Tier??0,cancellation,known:known,excluded:excluded) : [];
             var best=Accepted(ranked);
+            if (best == null && androidBoss && mark?.Tier is > 0 && mark.Scores is { Count: >= 2 } mobileColors &&
+                ranked is [{ Score: >= .53 } mobileShape, ..] &&
+                mobileColors.TryGetValue(mobileShape.Name, out double mobileColor))
+            {
+                var closest = mobileColors.OrderBy(candidate => candidate.Value).Take(2).ToArray();
+                bool colorAgrees = closest[0].Key == mobileShape.Name && closest[1].Value - mobileColor >= 2.5;
+                if (mobileColor <= closest[0].Value + 3)
+                {
+                    // The phone layout's units can sit slightly below the desktop silhouette anchor.
+                    foreach (double heightOffset in new[] { .28, .26 })
+                    {
+                        var alternate = _shapes.Value.Match(frame, x + .02 * tile, floor + heightOffset * tile, tile, mark.Tier,
+                            cancellation, known: known, excluded: excluded);
+                        if (alternate is not [var shifted, var other, ..] || shifted.Name != mobileShape.Name ||
+                            shifted.Score < (colorAgrees ? .54 : .59) ||
+                            shifted.Score - other.Score < (colorAgrees ? .06 : .12)) continue;
+                        best = shifted;
+                        ranked = alternate;
+                        break;
+                    }
+                }
+            }
             if (best == null && desertBoss && mark?.Scores is { Count: >= 2 } colors &&
                 ranked is [{ Score: >= .54 } shape, var rival, ..])
             {
@@ -98,6 +120,8 @@ public sealed partial class LiveFieldReader
                 if (readings!=null) readings[slot]=readings[slot] with { Decision="人物脚下与身体轮廓匹配" };
             }
             string? name=best?.Name??mark.StandaloneName;
+            if (androidBoss && best == null && mark.Tier == 6 && ranked.Length > 0 && ranked.All(c => c.Name != name))
+                name = null;
             // A confident-looking sparse pose can belong to a similar operator.
             // When neither colour ranking supports it, leave the identity open.
             if (best==null && name!=null && mark.Scores?.TryGetValue(name,out double error)==true &&
@@ -113,7 +137,28 @@ public sealed partial class LiveFieldReader
             if (!m.Slot.Bench || m.StandaloneName!=null || m.ShapeCandidates.Length>0) continue;
             cancellation.ThrowIfCancellationRequested();
             var ranked=_shapes.Value.Match(frame,m.Foot.X+.05*m.Tile,m.Foot.Y+.039*m.Tile,m.Tile,m.Tier,cancellation,known:known,excluded:excluded);
-            marks[i]=m with { StandaloneName=Accepted(ranked)?.Name, ShapeCandidates=ranked };
+            var best = Accepted(ranked);
+            if (best == null && androidBoss)
+            {
+                var shifted = _shapes.Value.Match(frame, m.Foot.X + .15 * m.Tile, m.Foot.Y + .139 * m.Tile, m.Tile, m.Tier,
+                    cancellation, known: known, excluded: excluded);
+                if (shifted is [{ Score: >= .65 } anchored, var rival, ..] && anchored.Score - rival.Score >= .12)
+                {
+                    ranked = shifted;
+                    best = anchored;
+                }
+                else if (m.Scores is { Count: >= 2 } colors && ranked is [var candidate, var other, ..])
+                {
+                    var closest = colors.OrderBy(entry => entry.Value).Take(2).ToArray();
+                    if (candidate.Score >= .64 && candidate.Score - other.Score >= .04 &&
+                        colors.TryGetValue(candidate.Name, out double error) && error <= closest[0].Value + 1)
+                        best = candidate;
+                    else if (closest[1].Value - closest[0].Value >= 7 && other.Name == closest[0].Key &&
+                        other.Score >= .59 && candidate.Score - other.Score <= .03)
+                        best = other;
+                }
+            }
+            marks[i]=m with { StandaloneName=best?.Name, ShapeCandidates=ranked };
         }
     }
 

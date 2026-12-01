@@ -214,8 +214,10 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
                 else
                 {
                     var line = await ReadLabel(box);
-                    var roundLabel = RoundInline.Match(string.Concat(line.Select(word => word.Text)).Trim());
-                    int? current = roundLabel.Success ? int.Parse(roundLabel.Groups[1].Value) : Number(line);
+                    string text = string.Concat(line.Select(word => word.Text)).Trim();
+                    var roundLabel = RoundInline.Match(text);
+                    int? current = HiddenRound(text, png, box) ? 15 :
+                        roundLabel.Success ? int.Parse(roundLabel.Groups[1].Value) : Number(line);
                     if (current is > 0 and < 100) header = (current, anchor.Mode, true);
                 }
             }
@@ -355,22 +357,38 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         int? round = null;
         var roundBounds = Rectangle.Empty;
         foreach (var t in top)
-            if (RoundInline.Match(t.Text.Trim()) is { Success: true } m)
+        {
+            string text = t.Text.Trim();
+            if (text.StartsWith("回合", StringComparison.Ordinal) && HiddenRound(text, png, Bounds(t)))
+            {
+                round = 15;
+                roundBounds = Bounds(t);
+                break;
+            }
+            if (RoundInline.Match(text) is { Success: true } m)
             {
                 round = int.Parse(m.Groups[1].Value);
                 roundBounds = Bounds(t);
                 roundBounds.Width += (int)Math.Ceiling(18 * s);
             }
+        }
         var label = top.FirstOrDefault(t => t.Text.Trim() == "回合");
         if (round is null && label is not null)
         {
             // The number sits in its own box to the right; read that box alone (detection often drops it).
             roundBounds = new(label.Box.X + label.Box.W + (int)(5 * s), label.Box.Y - (int)(2 * s),
                 (int)(52 * s * 1.15), label.Box.H + (int)(4 * s));
-            var line = await ocr.RecognizeLineAsync(png, roundBounds.X, roundBounds.Y, roundBounds.Width, roundBounds.Height);
-            round = Number(line);
-            round ??= Number(top.Where(t => t.Box.X > label.Box.X + label.Box.W && t.Box.X < label.Box.X + label.Box.W + 80 * s
-                && Math.Abs(t.Box.Y - label.Box.Y) < 20 * s).OrderBy(t => t.Box.X).Take(1).ToList());
+            var adjacent = top.Where(t => t.Box.X >= label.Box.X + label.Box.W - 4 * s &&
+                t.Box.X < label.Box.X + label.Box.W + 80 * s && Math.Abs(t.Box.Y - label.Box.Y) < 20 * s)
+                .OrderBy(t => t.Box.X).FirstOrDefault(t => t != label);
+            if (adjacent is not null && HiddenRound(adjacent.Text, png, Bounds(adjacent)))
+                round = 15;
+            else
+            {
+                var line = await ocr.RecognizeLineAsync(png, roundBounds.X, roundBounds.Y, roundBounds.Width, roundBounds.Height);
+                round = HiddenRound(string.Concat(line.Select(t => t.Text)), png, roundBounds) ? 15 :
+                    Number(line) ?? (adjacent is null ? null : Number([adjacent]));
+            }
         }
         if (!preparation && round is > 0 and < 100 && mode is not null)
         {
@@ -404,6 +422,25 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     private static Rectangle Bounds(OcrTextResult text) => new(text.Box.X, text.Box.Y, text.Box.W, text.Box.H);
     private static bool IsPreparation(OcrTextResult text) => text.Text.Contains("休息", StringComparison.Ordinal) ||
         text.Text.Contains("休整", StringComparison.Ordinal);
+
+    private static bool HiddenRound(string text, byte[] frame, Rectangle box)
+    {
+        text = text.Normalize(NormalizationForm.FormKC).Replace(" ", "").Replace("回合", "");
+        // OCR can mistake either hook for a 7. At least one question mark and the cyan badge are required.
+        if (text is not ("??" or "?7" or "7?") ||
+            (BmpPixels.TryRead(frame) ?? BmpPixels.TryRead(ImageBytes.ToBmp(frame))) is not { } pixels)
+            return false;
+        box = Rectangle.Intersect(box, new Rectangle(0, 0, pixels.Width, pixels.Height));
+        int cyan = 0;
+        for (int y = box.Top; y < box.Bottom; y++)
+        for (int x = box.Left; x < box.Right; x++)
+        {
+            int color = pixels.Color(x, y);
+            int greenBlue = Math.Min(color >> 8 & 255, color & 255);
+            if (greenBlue > 110 && greenBlue - (color >> 16) > 65) cyan++;
+        }
+        return box.Width > 0 && box.Height > 0 && cyan >= box.Width * box.Height * .14;
+    }
 
     /// <summary>A 1–3 digit number made of the line's text; common OCR slips (O→0, l/I→1) are fixed.</summary>
     public static int? Number(IReadOnlyList<OcrTextResult> line)
