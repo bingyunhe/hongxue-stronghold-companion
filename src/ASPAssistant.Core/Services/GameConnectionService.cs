@@ -24,6 +24,7 @@ public sealed class GameConnectionService : IDisposable
     private DateTimeOffset _retryAfter;
     private IntPtr _window;
     private uint _windowProcessId;
+    private EmulatorKind _windowKind;
     private bool _disposed;
     private GameConnectionStatus _status = new(GameConnectionState.Pc, "PC 窗口截图");
     private int _screenWidth;
@@ -74,10 +75,11 @@ public sealed class GameConnectionService : IDisposable
         _clock = clock ?? TimeProvider.System;
         _windowTitle = Settings.WindowTitle;
         _window = selectedWindow;
-        if (_window != IntPtr.Zero)
+        if (_window != IntPtr.Zero && ReadEmulatorWindow(_window) is { } window)
         {
-            User32.GetWindowThreadProcessId(_window, out _windowProcessId);
-            _windowTitle = User32.GetWindowTitle(_window);
+            _windowProcessId = window.ProcessId;
+            _windowKind = window.Kind;
+            UpdateWindowTitle(window.Name);
         }
         if (IsAdb) _status = new(GameConnectionState.Connecting, "等待 ADB 连接");
     }
@@ -92,44 +94,60 @@ public sealed class GameConnectionService : IDisposable
     public IntPtr FindGameWindow() => FindGameWindow(User32.GetForegroundWindow());
 
     internal IntPtr FindGameWindow(IntPtr foreground)
+        => FindGameWindow(foreground, FindEmulatorWindows, ReadEmulatorWindow);
+
+    internal IntPtr FindGameWindow(IntPtr foreground, Func<IEnumerable<EmulatorWindow>> findWindows,
+        Func<IntPtr, EmulatorWindow?> readWindow)
     {
         if (!IsAdb) return User32.FindArknightsWindow();
         lock (_windowLock)
         {
-            if (Settings.FollowFocusedGame && foreground != _lastForeground)
+            var followForeground = Settings.FollowFocusedGame && foreground != _lastForeground;
+            if (followForeground) _lastForeground = foreground;
+            if (_window != IntPtr.Zero)
             {
-                _lastForeground = foreground;
+                // A closed instance must not silently attach to another one with the same title.
+                if (readWindow(_window) is not { } current || current.ProcessId != _windowProcessId
+                    || current.Kind != _windowKind)
+                    return IntPtr.Zero;
+
                 // Desktop association is immediate; Android screen confirmation runs separately.
-                if (foreground != IntPtr.Zero && foreground != _window && _window != IntPtr.Zero && User32.IsWindow(_window))
+                if (followForeground && foreground != IntPtr.Zero && foreground != _window
+                    && readWindow(foreground) is { } focused && focused.ProcessId == _windowProcessId
+                    && focused.Kind == _windowKind)
                 {
-                    User32.GetWindowThreadProcessId(foreground, out var processId);
-                    if (processId == _windowProcessId && GetWindowKind(foreground) == GetWindowKind(_window)
-                        && GetWindowKind(foreground) != EmulatorKind.Unknown)
-                    {
-                        _window = foreground;
-                        _windowTitle = User32.GetWindowTitle(foreground);
-                        Settings = Settings with { WindowTitle = _windowTitle };
-                        _awaitingFocusedDisplay = _window != _confirmedWindow;
-                        Interlocked.Exchange(ref _captureRevision, Interlocked.Increment(ref _nextRevision));
-                        Interlocked.Exchange(ref _refreshDisplay, 1);
-                    }
-                }
-            }
-            if (_window != IntPtr.Zero && User32.IsWindow(_window))
-            {
-                User32.GetWindowThreadProcessId(_window, out var processId);
-                if (processId == _windowProcessId && User32.GetWindowTitle(_window) == _windowTitle)
+                    _window = foreground;
+                    UpdateWindowTitle(focused.Name);
+                    _awaitingFocusedDisplay = _window != _confirmedWindow;
+                    Interlocked.Exchange(ref _captureRevision, Interlocked.Increment(ref _nextRevision));
+                    Interlocked.Exchange(ref _refreshDisplay, 1);
                     return _window;
+                }
+                UpdateWindowTitle(current.Name);
+                return _window;
             }
-            // A closed instance must not silently attach to another one with the same title.
-            if (_window != IntPtr.Zero) return IntPtr.Zero;
-            var matches = FindGameWindows().Where(w => w.Name == Settings.WindowTitle
-                && (Settings.Emulator == EmulatorKind.Unknown || GetWindowKind(w.Handle) == Settings.Emulator)).ToList();
+
+            var candidates = findWindows().Where(w => Settings.Emulator == EmulatorKind.Unknown || w.Kind == Settings.Emulator).ToList();
+            var matches = candidates.Where(w => w.Name == Settings.WindowTitle).ToList();
+            if (matches.Count != 1)
+                matches = candidates.Where(w => w.Name.Contains("明日方舟", StringComparison.Ordinal)
+                    || w.Name.Contains("Arknights", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count != 1) matches = candidates;
             if (matches.Count != 1) return IntPtr.Zero;
-            _window = matches[0].Handle;
-            User32.GetWindowThreadProcessId(_window, out _windowProcessId);
+
+            var matched = matches[0];
+            _window = matched.Handle;
+            _windowProcessId = matched.ProcessId;
+            _windowKind = matched.Kind;
+            UpdateWindowTitle(matched.Name);
             return _window;
         }
+    }
+
+    private void UpdateWindowTitle(string title)
+    {
+        _windowTitle = title;
+        if (Settings.WindowTitle != title) Settings = Settings with { WindowTitle = title };
     }
 
     // The injected query is the ADB process boundary; tests can hold it pending without starting an emulator.
@@ -180,7 +198,6 @@ public sealed class GameConnectionService : IDisposable
                     _uniquePackage = uniquePackage;
                     _confirmedWindow = _window;
                     _awaitingFocusedDisplay = false;
-                    if (_window != IntPtr.Zero) _windowTitle = User32.GetWindowTitle(_window);
                     Settings = Settings with { AndroidPackageName = display.PackageName, AndroidDisplayId = display.DisplayId, WindowTitle = _windowTitle };
                 }
             }
@@ -191,6 +208,23 @@ public sealed class GameConnectionService : IDisposable
             }
             return true;
         }
+    }
+
+    internal readonly record struct EmulatorWindow(IntPtr Handle, string Name, uint ProcessId, EmulatorKind Kind);
+
+    private static EmulatorWindow? ReadEmulatorWindow(IntPtr window)
+    {
+        if (!User32.IsWindow(window) || User32.GetWindowThreadProcessId(window, out var processId) == 0)
+            return null;
+        var kind = GetWindowKind(window);
+        return kind == EmulatorKind.Unknown ? null : new(window, User32.GetWindowTitle(window), processId, kind);
+    }
+
+    private static IEnumerable<EmulatorWindow> FindEmulatorWindows()
+    {
+        foreach (var window in FindGameWindows())
+            if (ReadEmulatorWindow(window.Handle) is { } current)
+                yield return current with { Name = window.Name };
     }
 
     public static IReadOnlyList<DesktopWindowInfo> FindGameWindows()

@@ -99,6 +99,77 @@ public sealed class GameConnectionTests : IDisposable
     }
 
     [Theory]
+    [InlineData("明日方舟")]
+    [InlineData("MuMu 主界面")]
+    public void StartupAttachesToTheOnlyMuMuAndUpdatesTheSavedTitle(string title)
+    {
+        using var connection = new GameConnectionService(ConnectionSettings() with { WindowTitle = "碧蓝航线" }, IntPtr.Zero, _ => []);
+        var window = new GameConnectionService.EmulatorWindow((IntPtr)1, title, 42, EmulatorKind.MuMu);
+
+        connection.FindGameWindow(IntPtr.Zero, () => [window], _ => null).Should().Be(window.Handle);
+        connection.Settings.WindowTitle.Should().Be(title);
+    }
+
+    [Theory]
+    [InlineData(EmulatorKind.MuMu, "碧蓝航线", "MuMu · 明日方舟", 1)]
+    [InlineData(EmulatorKind.MuMu, "MuMu A", "MuMu · 明日方舟", 2)]
+    [InlineData(EmulatorKind.MuMu, "MuMu A", "MuMu · aRkNiGhTs", 2)]
+    [InlineData(EmulatorKind.MuMu, "MuMu A", "MuMu B", 0)]
+    [InlineData(EmulatorKind.MuMu, "碧蓝航线", "碧蓝航线", 0)]
+    [InlineData(EmulatorKind.MuMu, "明日方舟", "Arknights", 0)]
+    [InlineData(EmulatorKind.Unknown, "MuMu A", "明日方舟", 3)]
+    public void StartupChoosesAUniqueWindowInTitlePriorityOrder(EmulatorKind kind, string firstTitle, string secondTitle, int expected)
+    {
+        const string savedTitle = "碧蓝航线";
+        using var connection = new GameConnectionService(ConnectionSettings(kind) with { WindowTitle = savedTitle }, IntPtr.Zero, _ => []);
+        GameConnectionService.EmulatorWindow[] windows =
+        [
+            new((IntPtr)1, firstTitle, 42, EmulatorKind.MuMu),
+            new((IntPtr)2, secondTitle, 43, EmulatorKind.MuMu),
+            new((IntPtr)3, savedTitle, 44, EmulatorKind.LDPlayer),
+        ];
+
+        connection.FindGameWindow(IntPtr.Zero, () => windows, _ => null).Should().Be((IntPtr)expected);
+        connection.Settings.WindowTitle.Should().Be(expected == 0 ? savedTitle : windows[expected - 1].Name);
+    }
+
+    [Fact]
+    public void SwitchingTabsOnTheSameWindowPreservesItsAssociation()
+    {
+        using var connection = new GameConnectionService(ConnectionSettings(EmulatorKind.Unknown) with { WindowTitle = "碧蓝航线" },
+            IntPtr.Zero, _ => []);
+        var window = new GameConnectionService.EmulatorWindow((IntPtr)1, "明日方舟", 42, EmulatorKind.MuMu);
+        connection.FindGameWindow(IntPtr.Zero, () => [window], _ => null).Should().Be(window.Handle);
+        var revision = connection.CaptureRevision;
+
+        window = window with { Name = "碧蓝航线" };
+        connection.FindGameWindow(window.Handle, () => [], handle => handle == window.Handle ? window : null).Should().Be(window.Handle);
+        connection.Settings.WindowTitle.Should().Be("碧蓝航线");
+        connection.CaptureRevision.Should().Be(revision);
+    }
+
+    [Theory]
+    [InlineData(false, 42, EmulatorKind.MuMu)]
+    [InlineData(true, 43, EmulatorKind.MuMu)]
+    [InlineData(true, 42, EmulatorKind.LDPlayer)]
+    public void ClosedOrReusedWindowCannotSwitchToAnotherInstance(bool isOpen, int processId, EmulatorKind kind)
+    {
+        using var connection = new GameConnectionService(ConnectionSettings(EmulatorKind.Unknown) with { WindowTitle = "明日方舟" },
+            IntPtr.Zero, _ => []);
+        var original = new GameConnectionService.EmulatorWindow((IntPtr)1, "明日方舟", 42, EmulatorKind.MuMu);
+        var replacement = original with { Handle = (IntPtr)2 };
+        connection.FindGameWindow(IntPtr.Zero, () => [original], _ => null).Should().Be(original.Handle);
+        var revision = connection.CaptureRevision;
+
+        var reused = original with { ProcessId = (uint)processId, Kind = kind };
+        GameConnectionService.EmulatorWindow? ReadWindow(IntPtr handle)
+            => handle == replacement.Handle ? replacement : isOpen ? reused : null;
+        connection.FindGameWindow(replacement.Handle, () => [replacement], ReadWindow).Should().Be(IntPtr.Zero);
+        connection.FindGameWindow(IntPtr.Zero, () => [replacement], ReadWindow).Should().Be(IntPtr.Zero);
+        connection.CaptureRevision.Should().Be(revision);
+    }
+
+    [Theory]
     [InlineData("nx_device/15.0/shell/sdk")]
     [InlineData("nx_device/12.0/shell/sdk")]
     [InlineData("nx_main/sdk")]
