@@ -540,6 +540,7 @@ public class FieldShapeReplayTests
         Assert.Equal(occupied.Split(' '),review);
     }
 
+    [Trait("Category","LocalScreenshot")]
     [Fact]
     public async Task ExclusionFiltersCandidatesAndInvalidatesCache()
     {
