@@ -13,6 +13,54 @@ public class RegulationDataTests
         AppContext.BaseDirectory, "TestData", "Regulation"));
 
     [Fact]
+    public async Task ActiveOperatorsHaveLocalPortraitsAndCompleteNewSkinMappings()
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var store = new JsonDataStore(data);
+        var operators = (await store.LoadOperatorsAsync()).Where(op => !op.IsRotatedOut).ToArray();
+        Assert.Equal(144, operators.Length);
+        Assert.All(operators, op =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(op.IconPath), op.Name);
+            Assert.True(File.Exists(Path.Combine(data, op.IconPath)), $"{op.Name}: {op.IconPath}");
+        });
+        var avatars = await store.LoadSkinAvatarMapAsync();
+        Assert.Equal("镜匠", avatars["char_4169_caledo.png"]);
+        Assert.Equal("镜匠", avatars["char_4169_caledo_2.png"]);
+        Assert.Equal("截云", avatars["char_4078_bdhkgt.png"]);
+        Assert.Equal("截云", avatars["char_4078_bdhkgt_2.png"]);
+        Assert.Equal("截云", avatars["char_4078_bdhkgt_yun_2.png"]);
+    }
+
+    [Theory]
+    [InlineData("field-shapes.bin", "FSH1", true)]
+    [InlineData("field-sprites.bin", "HSF1", false)]
+    public async Task FieldTemplatesCoverTheActiveAndCustomRosters(string filename, string magic, bool shape)
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var store = new JsonDataStore(data);
+        var roster = (await store.LoadOperatorsAsync()).Concat(await store.LoadCustomOperatorsAsync())
+            .Where(op => !op.IsRotatedOut).ToDictionary(op => op.Name, op => op.Tier);
+        using var reader = new BinaryReader(File.OpenRead(Path.Combine(data, "template", filename)));
+        Assert.Equal(magic, new string(reader.ReadChars(4)));
+        int poses = reader.ReadUInt16();
+        var names = new HashSet<string>();
+        for (int i = 0; i < poses; i++)
+        {
+            string name = System.Text.Encoding.UTF8.GetString(reader.ReadBytes(reader.ReadByte()));
+            if (shape) reader.ReadBytes(reader.ReadByte());
+            Assert.True(roster.TryGetValue(name, out int tier), name);
+            Assert.Equal(tier, reader.ReadByte());
+            int count = shape ? reader.ReadUInt16() : reader.ReadByte();
+            Assert.InRange(count, shape ? 32 : 8, shape ? 33 * 39 : byte.MaxValue);
+            Assert.Equal(count * 5, reader.ReadBytes(count * 5).Length);
+            names.Add(name);
+        }
+        Assert.True(names.SetEquals(roster.Keys), string.Join("、", roster.Keys.Except(names)));
+        Assert.Equal(reader.BaseStream.Length, reader.BaseStream.Position);
+    }
+
+    [Fact]
     public async Task Operators_LoadRegulationCovenantsAndTraits()
     {
         var operators = await _store.LoadOperatorsAsync();

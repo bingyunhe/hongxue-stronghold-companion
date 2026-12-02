@@ -93,6 +93,12 @@ public partial class OcrScannerService
     private (FieldObservation Scan,LiveRoster Roster,long Track,string[] Names)? _reviewNames;
     public LiveRoster LiveRoster { get { lock (_runLock) return _liveState is null ? new(null,null,[]) : _liveState.Roster with { Observations = _fieldObservations }; } }
 
+    private readonly IReadOnlySet<string>? _rotatedOutFieldOperators;
+    public IReadOnlySet<string>? RotatedOutFieldOperators
+    {
+        init => _reviewExcluded = _globalReviewExcluded = _rotatedOutFieldOperators = value is { Count: > 0 } ? value : null;
+    }
+
     private IReadOnlySet<string>? _reviewExcluded;
     private IReadOnlySet<string>? _globalReviewExcluded;
 
@@ -101,12 +107,14 @@ public partial class OcrScannerService
         FieldOwnership? ownership;
         lock (_runLock)
         {
-            var all = new HashSet<string>(StringComparer.Ordinal);
+            var global = new HashSet<string>(StringComparer.Ordinal);
+            if (_rotatedOutFieldOperators != null) global.UnionWith(_rotatedOutFieldOperators);
+            if (globalBanned != null) global.UnionWith(globalBanned);
+            var all = new HashSet<string>(global, StringComparer.Ordinal);
             if (excluded != null) all.UnionWith(excluded);
-            if (globalBanned != null) all.UnionWith(globalBanned);
-            if (SameSet(all, _reviewExcluded) && SameSet(globalBanned, _globalReviewExcluded)) return;
+            if (SameSet(all, _reviewExcluded) && SameSet(global, _globalReviewExcluded)) return;
             _reviewExcluded = all.Count > 0 ? all : null;
-            _globalReviewExcluded = globalBanned is { Count: > 0 } ? globalBanned.ToHashSet(StringComparer.Ordinal) : null;
+            _globalReviewExcluded = global.Count > 0 ? global : null;
             _reviewNames = null;
             ownership = null;
             if (_fieldObservations.LastOrDefault() is { } frame && _liveState != null)

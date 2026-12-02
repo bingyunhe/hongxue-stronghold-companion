@@ -3761,7 +3761,7 @@
     },
     {
       "name": "镜匠",
-      "iconPath": "",
+      "iconPath": "icons/operators/镜匠.png",
       "tier": 1,
       "coreCovenants": [],
       "additionalCovenants": [
@@ -3786,7 +3786,7 @@
     },
     {
       "name": "截云",
-      "iconPath": "",
+      "iconPath": "icons/operators/截云.png",
       "tier": 2,
       "coreCovenants": [
         "炎"

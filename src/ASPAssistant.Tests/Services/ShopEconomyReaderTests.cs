@@ -294,7 +294,8 @@ public class ShopEconomyNumberTests
             .ReturnsAsync(Array.Empty<OcrTextResult>());
         ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 1152, 97))
             .ReturnsAsync([new(text, (150, 20, 200, 40)), new("回合??", (600, 20, 100, 40))]);
-        var read = await new ShopEconomyReader(ocr.Object).ReadAsync([], 1920, 1080);
+        using var frame = new Bitmap(1920, 1080);
+        var read = await new ShopEconomyReader(ocr.Object).ReadAsync(ImageBytes.Encode(frame), 1920, 1080);
         read.Mode.Should().Be(expected);
         read.Round.Should().BeNull();
     }

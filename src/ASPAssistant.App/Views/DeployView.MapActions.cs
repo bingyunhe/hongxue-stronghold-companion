@@ -44,7 +44,7 @@ public partial class DeployView
     private bool CanChooseOperator(string name) => _operators.TryGetValue(name, out var op)
         && op.IsAvailableForSelection && _runExcluded?.Contains(name) != true;
 
-    private bool CanReviewOperator(string name) => _operators.TryGetValue(name, out var op) && _runExcluded?.Contains(name) != true &&
+    private bool CanReviewOperator(string name) => _operators.TryGetValue(name, out var op) && !op.IsRotatedOut && _runExcluded?.Contains(name) != true &&
         (_roster.Observations.LastOrDefault()?.PersonalBoard != true ||
          !(_customRosterConfirmed && op.IsCustom && op.CarriedThisRun == false));
 

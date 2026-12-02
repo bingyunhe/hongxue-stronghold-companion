@@ -48,7 +48,7 @@ public class FieldShapeReplayTests
         Assert.Equal(BoardSide.Left, board.Side);
         Assert.NotNull(board.FieldProjection);
         var marks = new LiveFieldReader(data, maps).Read(frame, board, identify: true);
-        Assert.Equal("矩", Assert.Single(marks, mark => mark.Slot.ToString() == "C5").StandaloneName);
+        Assert.Null(Assert.Single(marks, mark => mark.Slot.ToString() == "C5").StandaloneName);
         Assert.Equal("空弦", Assert.Single(marks, mark => mark.Slot == new FieldSlot(3, -1)).StandaloneName);
         Assert.Equal(10, marks.Count(mark => mark.Slot.Bench));
     }
@@ -67,9 +67,10 @@ public class FieldShapeReplayTests
         var marks = new LiveFieldReader(data, maps).Read(frame, board, identify: true);
         foreach (var (slot, name) in new (FieldSlot, string)[]
         {
-            (new(2, 2), "矩"), (new(4, 2), "余"), (new(0, 3), "风絮"), (new(1, 3), "华法琳"), (new(3, -1), "空弦")
+            (new(4, 2), "余"), (new(0, 3), "风絮"), (new(1, 3), "华法琳"), (new(3, -1), "空弦")
         })
             Assert.Equal(name, Assert.Single(marks, mark => mark.Slot == slot).StandaloneName);
+        Assert.Null(Assert.Single(marks, mark => mark.Slot == new FieldSlot(2, 2)).StandaloneName);
         var tierSix = Assert.Single(marks, mark => mark.Slot == new FieldSlot(3, 2));
         Assert.Equal(6, tierSix.Tier);
         Assert.Equal("妮芙", tierSix.Scores!.MinBy(candidate => candidate.Value).Key);

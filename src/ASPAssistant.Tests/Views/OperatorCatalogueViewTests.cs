@@ -65,6 +65,8 @@ internal static class OperatorCatalogueViewTests
             vm.SearchText = "镜匠";
             view.UpdateLayout();
             var avatar = Desc<Avatar>(view).Single(a => a.Text == "镜匠");
+            Assert.Contains(avatar.Children.OfType<Border>(), border => border.Background is ImageBrush);
+            avatar.SetCurrentValue(Avatar.SourceProperty, null);
             Assert.Equal("镜", avatar.Children.OfType<TextBlock>().Single().Text);
             Assert.DoesNotContain(avatar.Children.OfType<Border>(), border => border.Background is ImageBrush);
             vm.ResetFilters();

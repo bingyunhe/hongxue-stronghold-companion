@@ -106,14 +106,26 @@ public sealed class RoundEnemyTests
         Assert.Equal(panel, !RoundEnemyReader.Inspect(frame, false).Title.IsEmpty);
     }
 
-    [Fact]
-    public void CoopExclusionsKeepGlobalBansAndAllowTheOtherPlayersCustomOperators()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CoopExclusionsKeepRotationAndBansAndAllowTheOtherPlayersCustomOperators(bool withBan)
     {
         var engine = new Moq.Mock<IOcrEngine>().Object;
-        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(engine, []), engine, new(), []);
-        scanner.SetReviewExclusions(new HashSet<string> { "仅个人未携带" }, new HashSet<string> { "全局禁用" });
-        Assert.Equal(["全局禁用"], scanner.ReviewExclusions(personal: false));
-        Assert.Equal(["仅个人未携带", "全局禁用"], scanner.ReviewExclusions(personal: true)!.Order());
+        IReadOnlySet<string> rotated = new HashSet<string> { "矩", "乌有" };
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(engine, []), engine, new(), [])
+        { RotatedOutFieldOperators = rotated };
+        Assert.Same(rotated, scanner.ReviewExclusions(personal: false));
+        Assert.Same(rotated, scanner.ReviewExclusions(personal: true));
+
+        scanner.SetReviewExclusions(new HashSet<string> { "仅个人未携带" }, withBan ? new HashSet<string> { "全局禁用" } : null);
+        var global = withBan ? rotated.Append("全局禁用") : rotated;
+        Assert.True(scanner.ReviewExclusions(personal: false)!.SetEquals(global));
+        Assert.True(scanner.ReviewExclusions(personal: true)!.SetEquals(global.Append("仅个人未携带")));
+
+        scanner.SetReviewExclusions(null);
+        Assert.True(scanner.ReviewExclusions(personal: false)!.SetEquals(rotated));
+        Assert.True(scanner.ReviewExclusions(personal: true)!.SetEquals(rotated));
     }
 
     [Theory]

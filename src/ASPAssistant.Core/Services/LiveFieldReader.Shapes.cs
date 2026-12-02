@@ -65,7 +65,9 @@ public sealed partial class LiveFieldReader
                     continue;
                 }
             }
-            var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,mark?.Tier??0,cancellation,known:known,excluded:excluded) : [];
+            int tier = mark?.Tier ?? 0;
+            var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,tier,cancellation,known:known,excluded:excluded,
+                shortlistSize: androidBoss && tier == 0 ? 36 : 24) : [];
             var best=Accepted(ranked);
             if (best == null && androidBoss && mark?.Tier is > 0 && mark.Scores is { Count: >= 2 } mobileColors &&
                 ranked is [{ Score: >= .53 } mobileShape, ..] &&
@@ -94,7 +96,9 @@ public sealed partial class LiveFieldReader
             {
                 var closest = colors.OrderBy(candidate => candidate.Value).Take(2).ToArray();
                 double gap = shape.Score - rival.Score;
-                if (closest[0].Key == shape.Name && (gap >= .075 || gap >= .03 && closest[1].Value - closest[0].Value >= 3))
+                bool rivalColorMismatch = colors.TryGetValue(rival.Name, out double rivalError) && rivalError - closest[0].Value >= 6;
+                if (closest[0].Key == shape.Name && (gap >= .075 || closest[1].Value - closest[0].Value >= 3 &&
+                    (gap >= .03 || rivalColorMismatch)))
                     best = shape;
             }
             const string jessica = "涤火杰西卡";
@@ -131,13 +135,20 @@ public sealed partial class LiveFieldReader
             if (index<0) marks.Add(mark); else marks[index]=mark;
         }
         if (!identify) return;
+        bool desertBench = board.Camera == BoardCamera.Expanded && board.Map.Id.StartsWith("desert_", StringComparison.Ordinal);
         for (int i=0;i<marks.Count;i++)
         {
             var m=marks[i];
-            if (!m.Slot.Bench || m.StandaloneName!=null || m.ShapeCandidates.Length>0) continue;
+            if (!m.Slot.Bench || m.ShapeCandidates.Length>0) continue;
+            bool verifySparse = desertBench && !androidBoss && m.Tier == 4 && m.StandaloneName is { } colorName &&
+                m.Scores is { Count: >= 2 } sparse && sparse.TryGetValue(colorName, out double sparseError) &&
+                sparse.Any(pair => pair.Key != colorName && pair.Value <= sparseError + 8);
+            if (m.StandaloneName != null && !verifySparse) continue;
             cancellation.ThrowIfCancellationRequested();
             var ranked=_shapes.Value.Match(frame,m.Foot.X+.05*m.Tile,m.Foot.Y+.039*m.Tile,m.Tile,m.Tier,cancellation,known:known,excluded:excluded);
             var best = Accepted(ranked);
+            if (verifySparse && (best is not { Score: >= .72 } || best.Name == m.StandaloneName || best.Score - ranked[1].Score < .15))
+                continue;
             if (best == null && androidBoss)
             {
                 var shifted = _shapes.Value.Match(frame, m.Foot.X + .15 * m.Tile, m.Foot.Y + .139 * m.Tile, m.Tile, m.Tier,

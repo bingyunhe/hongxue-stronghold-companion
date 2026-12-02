@@ -36,9 +36,15 @@ public partial class ThemeAndHighlightTests
         view.Initialize(operators, [], null, tracking,
             new SettingsManager(Path.Combine(Path.GetTempPath(), $"deploy-sale-{Guid.NewGuid():N}")), pool, false);
         ((System.Windows.Controls.Primitives.Selector)view.FindName("ModeList")).SelectedIndex = 0;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult()!;
+        var board = new BoardMatch(maps.Find("city")!, BoardCamera.Expanded, 1, 1);
+        using var bitmap = new System.Drawing.Bitmap(1280, 720);
+        var frame = ImageBytes.Encode(bitmap);
+        var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(frame))!;
         var engine = new Moq.Mock<IOcrEngine>().Object;
         using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(),
-            new ShopReader(engine, []), engine, new(), []) { FieldTiers = tiers };
+            new ShopReader(engine, []), engine, new(), []) { FieldTiers = tiers, LiveReader = new(data, maps) };
         view.ConnectLiveField(scanner);
         var state = new LiveFieldState(tiers);
         var slot = new FieldSlot(4, bench ? -1 : 4);
@@ -50,11 +56,13 @@ public partial class ThemeAndHighlightTests
         target = state.Roster.Units.Single(u => u.Mark.Slot == slot);
         Assert.Equal(manual, target.MemberId.HasValue);
         var observation = new FieldObservation(scanner.OwnershipContext.Game,
-            new SampleFrame(DateTimeOffset.UtcNow, "测试棋盘", []), "city", 4, state.Roster.Units, [])
+            new SampleFrame(DateTimeOffset.UtcNow, "测试棋盘", frame), "city", 4, state.Roster.Units, [])
             { PersonalBoard = true, RunRevision = scanner.RunRevision };
         const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
         typeof(OcrScannerService).GetField("_liveState", privateInstance)!.SetValue(scanner, state);
         typeof(OcrScannerService).GetField("_fieldObservations", privateInstance)!.SetValue(scanner, new[] { observation });
+        typeof(OcrScannerService).GetField("_observedBoard", privateInstance)!
+            .SetValue(scanner, (pixels, board, scanner.LiveRoster, (IReadOnlyList<FieldMark>)marks));
         view.ShowLiveRoster(scanner.LiveRoster);
         Assert.True(Assert.Single(tracking.TrackedOperators).IsAcquired);
         Assert.Contains(name, tracking.OwnedOperatorNames!);
@@ -91,8 +99,8 @@ public partial class ThemeAndHighlightTests
         var view = new DeployView();
         view.Initialize(custom.ToDictionary(o => o.Name), [], null, new TrackingViewModel(),
             new SettingsManager(TestOutput.Directory), new DeployPoolState(), false);
-        var exclusions = typeof(DeployView).GetMethod("ScannerExclusions",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var exclusions = typeof(DeployView).GetMethod("PersonalScannerExclusions",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
         view.RefreshCustomRoster(false);
         Assert.Null(exclusions.Invoke(view, null));
         view.RefreshCustomRoster(true);
@@ -100,6 +108,30 @@ public partial class ThemeAndHighlightTests
         Assert.Contains(saved.Name, excluded);
         Assert.DoesNotContain(carried.Name, excluded);
     }, nameof(CustomRosterExclusionsRequireConfirmedCarry));
+
+    [Theory, Trait("Category", "UI")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task LiveCorrectionOmitsRotatedOperators(bool personal, bool withBan) => ui.RunAsync(() =>
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var operators = new JsonDataStore(data).LoadOperatorsAsync().GetAwaiter().GetResult().ToDictionary(op => op.Name);
+        var view = new DeployView();
+        view.Initialize(operators, [], null, new TrackingViewModel(), new SettingsManager(TestOutput.Directory), new DeployPoolState(), false);
+        if (withBan) view.SetRunCovenants(new([], [], null, new HashSet<string>()), ["诗怀雅"]);
+        view.ShowLiveRoster(new(null, 2, [])
+        {
+            Observations = [new(Guid.Empty, new(DateTimeOffset.UtcNow, "测试棋盘", []), "city", 2, [], []) { PersonalBoard = personal }]
+        });
+
+        const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(DeployView).GetMethod("ShowCorrection", privateInstance)!
+            .Invoke(view, new object[] { new[] { "矩", "乌有", "诗怀雅", "镜匠" } });
+        var choices = ((Panel)view.FindName("CorrectionChoices")).Children.OfType<Button>().Select(button => (string)button.Content);
+        Assert.Equal(withBan ? ["镜匠"] : new[] { "诗怀雅", "镜匠" }, choices);
+    }, $"LiveCorrectionOmitsRotatedOperators-{personal}-{withBan}");
 
     [Fact, Trait("Category", "LocalScreenshot")]
     public Task DesktopRoundNineRightClickEmptySurvivesRosterChanges() => ui.RunAsync(() =>

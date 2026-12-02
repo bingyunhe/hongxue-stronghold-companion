@@ -331,7 +331,8 @@ public partial class App : Application
             BoardRecognizer = boardData is null ? null : new BoardRecognizer(boardData),
             PurchaseTargets = () => purchaseNames,
             LiveReader = boardData == null ? null : new LiveFieldReader(dataDir, boardData),
-            FieldTiers = operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First().Tier),
+            FieldTiers = operators.Where(o => !o.IsRotatedOut).GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First().Tier),
+            RotatedOutFieldOperators = operators.Where(o => o.IsRotatedOut).Select(o => o.Name).ToHashSet(StringComparer.Ordinal),
         };
 
         _windowTracker = new WindowTrackerService(
