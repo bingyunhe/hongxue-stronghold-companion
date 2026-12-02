@@ -52,14 +52,95 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
     }
 
     public string Preview(string category, string description, string steps) =>
+        FormatPreview(category, description, steps, Selected is null ? Logs : string.Join("\n",
+            Logs.Split('\n').Where(line => IsRecognitionLog(line)).TakeLast(120)));
+
+    public string PreviewSummary(string category, string description, string steps) =>
+        FormatPreview(category, description, steps, SummarizeLogs());
+
+    private string FormatPreview(string category, string description, string steps, string logs) =>
         $"问题类型：{category}\n问题描述：\n{Sanitize(description)}\n\n复现步骤：\n{Sanitize(steps)}\n\n{Environment}" +
         (ConnectionFailure is null ? "" : $"\n\n本次运行最近一次模拟器连接失败：\n{ConnectionFailure}") + "\n\n识别记录：\n" +
         (Selected is { } sample ? $"{sample.Label}\n{Sanitize(sample.Result)}\n{Sanitize(string.Join("\n", sample.Actions))}\n" +
             string.Join("\n", sample.Frames.Select((f,i) => $"{i+1:00} · {f.Time:O} · {Sanitize(f.Step)}")) +
             string.Concat(sample.Cases.Where(c => c.Expected.Length > 0).Select(c => $"\n{c.Label} · 玩家说明：{Sanitize(c.Expected)}")) :
             Recognition is { } frame ? $"时间：{frame.CapturedAt:O}\n来源：{frame.Source}\n{frame.Result}" : "暂无识别记录。") +
-        $"\n\n近期日志：\n{(Selected is null ? Logs : string.Join("\n", Logs.Split('\n').Where(line =>
-            line.Contains("[LiveField]") || line.Contains("[RoundEnemy]") || line.Contains("[ShopPurchase]") || line.Contains("[DeployOwnership]")).TakeLast(120)))}";
+        $"\n\n近期日志：\n{logs}";
+
+    private string SummarizeLogs()
+    {
+        const int maxLines = 120;
+        const int maxBytes = 16 * 1024;
+        var lines = NewestLogLines(Logs);
+        if (Selected is not null)
+            lines = lines.Where(line => IsRecognitionLog(line.Span)).Take(maxLines);
+
+        var tail = new List<ReadOnlyMemory<char>>(maxLines);
+        int totalLines = 0, totalBytes = 0, shownBytes = 0;
+        bool reachedByteLimit = false;
+        foreach (var line in lines)
+        {
+            var bytes = Encoding.UTF8.GetByteCount(line.Span);
+            totalBytes += bytes + (totalLines++ == 0 ? 0 : 1);
+            if (totalLines > maxLines || reachedByteLimit) continue;
+
+            var separator = tail.Count == 0 ? 0 : 1;
+            var remaining = maxBytes - shownBytes - separator;
+            if (bytes <= remaining)
+            {
+                tail.Add(line);
+                shownBytes += bytes + separator;
+                continue;
+            }
+            reachedByteLimit = true;
+            var suffix = Utf8Tail(line, remaining);
+            if (!suffix.IsEmpty) tail.Add(suffix);
+        }
+        if (Selected is null)
+        {
+            if (Logs.EndsWith('\n')) totalBytes++;
+            if (totalLines <= maxLines && totalBytes <= maxBytes) return Logs;
+        }
+
+        var summary = new StringBuilder(shownBytes);
+        if (totalLines > maxLines || totalBytes > maxBytes)
+            summary.Append($"【预览仅显示末尾 {tail.Count} 行，实际导出包含完整近期日志（共 {totalLines} 行 / 约 {totalBytes / 1024d:0} KB）】\n");
+        for (var index = tail.Count - 1; index >= 0; index--)
+        {
+            summary.Append(tail[index].Span);
+            if (index > 0) summary.Append('\n');
+        }
+        return summary.ToString();
+    }
+
+    private static bool IsRecognitionLog(ReadOnlySpan<char> line) =>
+        line.Contains("[LiveField]", StringComparison.Ordinal) || line.Contains("[RoundEnemy]", StringComparison.Ordinal) ||
+        line.Contains("[ShopPurchase]", StringComparison.Ordinal) || line.Contains("[DeployOwnership]", StringComparison.Ordinal);
+
+    private static IEnumerable<ReadOnlyMemory<char>> NewestLogLines(string logs)
+    {
+        if (logs.Length == 0) yield break;
+        var end = logs.EndsWith('\n') ? logs.Length - 1 : logs.Length;
+        while (end >= 0)
+        {
+            var start = end == 0 ? 0 : logs.LastIndexOf('\n', end - 1) + 1;
+            yield return logs.AsMemory(start, end - start);
+            end = start - 1;
+        }
+    }
+
+    private static ReadOnlyMemory<char> Utf8Tail(ReadOnlyMemory<char> line, int bytes)
+    {
+        var start = line.Length;
+        while (start > 0 && bytes > 0)
+        {
+            Rune.DecodeLastFromUtf16(line.Span[..start], out var rune, out var consumed);
+            if (rune.Utf8SequenceLength > bytes) break;
+            bytes -= rune.Utf8SequenceLength;
+            start -= consumed;
+        }
+        return line[start..];
+    }
 
     public void Export(string path, string category, string description, string steps, bool includeScreenshot, IReadOnlyList<RecognitionSample>? records = null)
     {

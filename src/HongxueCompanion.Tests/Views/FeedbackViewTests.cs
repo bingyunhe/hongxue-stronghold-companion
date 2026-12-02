@@ -46,11 +46,13 @@ internal static class FeedbackViewTests
                 dialog.Show(); Pump();
                 T Get<T>(string name) where T : FrameworkElement => (T)dialog.FindName(name);
                 var tabs = Get<TabControl>("FeedbackTabs");
+                var export = Get<Button>("ExportButton");
                 tabs.Items.OfType<TabItem>().Select(t => t.Header).Should().Equal("对局记录导出", "问题与建议", "导出预览");
                 tabs.SelectedIndex.Should().Be(0);
                 Get<TextBox>("DescriptionBox").IsVisible.Should().BeFalse();
                 Get<RadioButton>("PendingScope").IsChecked.Should().BeTrue();
                 Get<StackPanel>("GamePicker").IsVisible.Should().BeFalse();
+                export.Content.Should().Be("导出未导出记录");
                 Get<TextBlock>("BatchSummary").Text.Should().Contain("2 局 · 2 条记录");
                 Get<Image>("ScreenshotPreview").Source.Should().NotBeNull();
                 var scope = Get<RadioButton>("SelectedScope");
@@ -89,11 +91,24 @@ internal static class FeedbackViewTests
                 SaveTab("records", "ScreenshotPreview", "ExportButton", "IssueButton");
                 tabs.SelectedIndex = 2; Pump();
                 var preview = Get<TextBox>("PreviewBox");
+                var mode = Get<ListBox>("PreviewMode");
+                mode.Items.OfType<ListBoxItem>().Select(item => item.Content).Should().Equal("对局记录导出", "问题与建议");
+                mode.SelectedIndex.Should().Be(0);
                 preview.IsReadOnly.Should().BeTrue();
+                preview.IsUndoEnabled.Should().BeFalse();
                 preview.Text.Should().Contain("1 局 · 1 条记录").And.Contain("0 张截图");
-                SaveTab("archive", "PreviewBox", "ExportButton", "IssueButton");
+                export.Content.Should().Be("导出所选对局");
+                export.IsEnabled.Should().BeTrue();
+                SaveTab("archive", "PreviewMode", "PreviewBox", "ExportButton", "IssueButton");
+
+                mode.SelectedIndex = 1; Pump();
+                preview.Text.Should().Contain("问题描述").And.Contain("近期日志");
+                export.Content.Should().Be("导出反馈包");
+                mode.SelectedIndex = 0; Pump();
+                preview.Text.Should().Contain("1 局 · 1 条记录");
 
                 tabs.SelectedIndex = 1; Pump();
+                preview.Text.Should().BeEmpty();
                 var description = Get<TextBox>("DescriptionBox");
                 Get<Button>("ExportButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Get<TextBlock>("StatusText").Text.Should().Contain("请先填写");
@@ -106,8 +121,33 @@ internal static class FeedbackViewTests
                 VerifyContrast("SingleRecognitionText", surface);
                 SaveTab("issue", "DescriptionBox", "ExportButton", "IssueButton");
                 tabs.SelectedIndex = 2; Pump();
+                mode.SelectedIndex.Should().Be(1);
+                export.Content.Should().Be("导出反馈包");
                 preview.Text.Should().Contain("包含 1 张截图").And.Contain("风絮").And.Contain("回放日志");
-                SaveTab("issue-preview", "PreviewBox", "ExportButton", "IssueButton");
+                foreach (ListBoxItem item in mode.Items)
+                {
+                    var fill = (Border)item.Template.FindName("seg", item);
+                    var cardColor = Composite(((SolidColorBrush)dialog.FindResource("CardBackgroundBrush")).Color, background);
+                    var area = Composite(((SolidColorBrush)fill.Background).Color, cardColor);
+                    var ratio = Ratio(((SolidColorBrush)item.Foreground).Color, area);
+                    contrast[item.IsSelected ? "PreviewModeSelected" : "PreviewModeUnselected"] = ratio;
+                    ratio.Should().BeGreaterThanOrEqualTo(4.5);
+                }
+                SaveTab("issue-preview", "PreviewMode", "PreviewBox", "ExportButton", "IssueButton");
+
+                tabs.SelectedIndex = 0; Pump();
+                preview.Text.Should().BeEmpty();
+                var remaining = (CheckBox)Get<StackPanel>("GameChecks").Children[1];
+                remaining.IsChecked = false;
+                remaining.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                tabs.SelectedIndex = 2; Pump();
+                mode.SelectedIndex.Should().Be(0);
+                preview.Text.Should().Contain("0 局 · 0 条记录");
+                export.IsEnabled.Should().BeFalse();
+                mode.SelectedIndex = 1; Pump();
+                preview.Text.Should().Contain("商店内风絮未高亮");
+                export.Content.Should().Be("导出反馈包");
+                export.IsEnabled.Should().BeTrue();
 
                 tabs.SelectedIndex = 1;
                 Get<CheckBox>("SingleScreenshotChoice").IsChecked = false;
@@ -116,6 +156,9 @@ internal static class FeedbackViewTests
                 Pump();
                 VerifyBounds("IssueButton"); VerifyBounds("ExportButton"); VerifyBounds("DescriptionBox", horizontalOnly: true);
                 Save(dialog, Path.Combine(output, $"{theme}-{night}-small.png"));
+                tabs.SelectedIndex = 2; Pump();
+                VerifyBounds("PreviewMode"); VerifyBounds("PreviewBox");
+                preview.Text.Should().NotBeEmpty();
 
                 void SaveTab(string name, params string[] elements)
                 {
@@ -147,18 +190,34 @@ internal static class FeedbackViewTests
                 }
             }
             finally { dialog.Close(); }
+            ((TextBox)dialog.FindName("PreviewBox")).Text.Should().BeEmpty();
         }
         finally { directory.Delete(true); }
         var empty = new FeedbackWindow(new("运行信息", "无日志", null)) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
         try
         {
             empty.Show(); Pump();
-            ((TabControl)empty.FindName("FeedbackTabs")).SelectedIndex.Should().Be(1);
+            var tabs = (TabControl)empty.FindName("FeedbackTabs");
+            tabs.SelectedIndex.Should().Be(1);
             ((CheckBox)empty.FindName("SingleScreenshotChoice")).IsEnabled.Should().BeFalse();
             ((TextBlock)empty.FindName("SingleRecognitionText")).Text.Should().Contain("暂无识别记录");
             Save(empty, Path.Combine(output, $"{theme}-{night}-empty.png"));
+            tabs.SelectedIndex = 2; Pump();
+            ((ListBox)empty.FindName("PreviewMode")).SelectedIndex.Should().Be(1);
+            ((ListBoxItem)empty.FindName("RecordsPreviewMode")).IsEnabled.Should().BeFalse();
+            ((Button)empty.FindName("ExportButton")).Content.Should().Be("导出反馈包");
         }
         finally { empty.Close(); }
+        var single = new FeedbackWindow(report with { Samples = [] }) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            single.Show(); Pump();
+            ((TabControl)single.FindName("FeedbackTabs")).SelectedIndex = 2; Pump();
+            ((ListBox)single.FindName("PreviewMode")).SelectedIndex.Should().Be(0);
+            ((Button)single.FindName("ExportButton")).Content.Should().Be("导出识别记录");
+            ((TextBox)single.FindName("PreviewBox")).Text.Should().Contain("对局识别核对");
+        }
+        finally { single.Close(); }
         VerifyAbout(theme, night, output);
         File.WriteAllText(Path.Combine(output, $"contrast-{theme}-{night}.json"), JsonSerializer.Serialize(contrast));
     }

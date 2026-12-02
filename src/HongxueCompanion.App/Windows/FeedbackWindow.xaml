@@ -25,6 +25,32 @@
         <DataTemplate x:Key="FeedbackChoice">
             <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}"/>
         </DataTemplate>
+        <Style x:Key="FeedbackPreviewOption" TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="seg" Padding="{TemplateBinding Padding}" Background="Transparent"
+                                BorderThickness="1" BorderBrush="Transparent" CornerRadius="{DynamicResource RowCornerRadius}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="seg" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                <Setter TargetName="seg" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                <Setter Property="FontWeight" Value="Bold"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="seg" Property="Opacity" Value=".45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" />
@@ -157,9 +183,22 @@
                     </ScrollViewer>
                 </TabItem>
                 <TabItem Header="导出预览">
-                    <TextBox x:Name="PreviewBox" Style="{StaticResource DialogTextBox}" Margin="4,8,4,4"
-                             IsReadOnly="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"
-                             HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="反馈内容预览"/>
+                    <DockPanel Margin="4,8,4,4">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock DockPanel.Dock="Left" Text="预览对象" Margin="0,0,8,0"
+                                       VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <ListBox x:Name="PreviewMode" HorizontalAlignment="Left" Style="{StaticResource SegmentedListBox}"
+                                     ItemContainerStyle="{StaticResource FeedbackPreviewOption}"
+                                     AutomationProperties.Name="预览对象">
+                                <ListBoxItem x:Name="RecordsPreviewMode" Content="对局记录导出"
+                                             IsEnabled="{Binding IsEnabled, ElementName=RecordsTab}"/>
+                                <ListBoxItem Content="问题与建议"/>
+                            </ListBox>
+                        </DockPanel>
+                        <TextBox x:Name="PreviewBox" Style="{StaticResource DialogTextBox}" IsUndoEnabled="False"
+                                 IsReadOnly="True" TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto"
+                                 HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="反馈内容预览"/>
+                    </DockPanel>
                 </TabItem>
             </TabControl>
         </DockPanel>

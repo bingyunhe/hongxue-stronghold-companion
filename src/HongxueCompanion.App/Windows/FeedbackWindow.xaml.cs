@@ -29,6 +29,8 @@ public partial class FeedbackWindow : Window
             GameChecks.Children.Add(check);
         }
         FeedbackTabs.SelectionChanged += OnTabChanged;
+        PreviewMode.SelectionChanged += OnPreviewModeChanged;
+        Closed += (_, _) => PreviewBox.Clear();
         EventChoice.SelectionChanged += (_, _) => UpdateRecord();
         FrameChoice.SelectionChanged += (_, _) => UpdateScreenshot();
         MarkChoice.SelectionChanged += OnMarkChanged;
@@ -137,16 +139,35 @@ public partial class FeedbackWindow : Window
     private void OnTabChanged(object sender, SelectionChangedEventArgs e)
     {
         if (e.Source != FeedbackTabs) return;
-        if (FeedbackTabs.SelectedIndex is 0 or 1) _exportTab = FeedbackTabs.SelectedIndex;
+        var tab = FeedbackTabs.SelectedIndex;
+        if (tab != 2)
+        {
+            if (tab is 0 or 1) _exportTab = tab;
+            PreviewBox.Clear();
+            RefreshBatch();
+            return;
+        }
+        if (PreviewMode.SelectedIndex != _exportTab) PreviewMode.SelectedIndex = _exportTab;
+        else UpdatePreview();
+    }
+
+    private void OnPreviewModeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.Source != PreviewMode || FeedbackTabs.SelectedIndex != 2 || PreviewMode.SelectedIndex < 0) return;
+        _exportTab = PreviewMode.SelectedIndex;
+        UpdatePreview();
+    }
+
+    private void UpdatePreview()
+    {
         RefreshBatch();
-        if (FeedbackTabs.SelectedIndex != 2) return;
         PreviewBox.Text = _exportTab == 1
             ? $"{(SingleScreenshotChoice.IsChecked == true ? "包含 1 张截图" : "0 张截图")}\n\n" +
-                (_report with { Selected = null }).Preview(Category, DescriptionBox.Text, StepsBox.Text)
+                (_report with { Selected = null }).PreviewSummary(Category, DescriptionBox.Text, StepsBox.Text)
             : BatchPanel.Visibility == Visibility.Visible
                 ? BatchSummary.Text + "\n\n" + string.Join("\n", BatchRecords()
                     .Select(r => FeedbackReport.Sanitize($"{r.Label} · {r.Result} {r.Note}")))
-                : BatchSummary.Text + "\n\n" + (_report with { Selected = SelectedRecord }).Preview("识别有误", "对局识别核对", "");
+                : BatchSummary.Text + "\n\n" + (_report with { Selected = SelectedRecord }).PreviewSummary("识别有误", "对局识别核对", "");
         PreviewBox.ScrollToHome();
     }
 
@@ -212,7 +233,12 @@ public partial class FeedbackWindow : Window
             AppLogger.Warn("Feedback", $"Export failed: {ex.Message}");
             StatusText.Text = "保存失败，请选择新的文件名或可写目录。";
         }
-        finally { IsEnabled = true; RefreshBatch(); }
+        finally
+        {
+            IsEnabled = true;
+            if (FeedbackTabs.SelectedIndex == 2) UpdatePreview();
+            else RefreshBatch();
+        }
     }
 
     private void OnOpenIssue(object sender, RoutedEventArgs e)

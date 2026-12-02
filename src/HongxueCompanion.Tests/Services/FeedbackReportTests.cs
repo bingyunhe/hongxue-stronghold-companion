@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO.Compression;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using HongxueCompanion.Core;
 using HongxueCompanion.Core.GameModes.GarrisonProtocol;
@@ -82,6 +83,64 @@ public sealed class FeedbackReportTests : IDisposable
         bytes.ToArray().Should().Equal(frame);
         Action overwrite = () => report.Export(path, "程序报错", "描述", "步骤", false);
         overwrite.Should().Throw<IOException>();
+    }
+
+    [Fact]
+    public void TwoMegabyteLogPreviewIsBoundedAndZipKeepsTheFullSanitizedTail()
+    {
+        const int lineCount = 8192;
+        const string fakeToken = "synthetic-feedback-value";
+        var log = new StringBuilder(2 * 1024 * 1024);
+        for (var line = 0; line < lineCount; line++)
+            log.Append($"[INFO] sample-{line:0000}".PadRight(211, '.'))
+                .Append($" api_key={fakeToken}".PadRight(44)).Append('\n');
+        var path = AppLogger.LogFilePath!;
+        File.WriteAllText(path, log.ToString());
+        Assert.Equal(2 * 1024 * 1024, new FileInfo(path).Length);
+
+        var report = FeedbackReport.Prepare();
+        var summary = report.PreviewSummary("问题", "描述", "步骤");
+        var summaryLog = summary.Split("近期日志：\n", StringSplitOptions.None)[1];
+        var noticeEnd = summaryLog.IndexOf('\n');
+        var tail = summaryLog[(noticeEnd + 1)..];
+        Assert.Contains($"共 {lineCount} 行", summaryLog[..noticeEnd]);
+        Assert.Contains("实际导出包含完整近期日志", summaryLog[..noticeEnd]);
+        Assert.InRange(Encoding.UTF8.GetByteCount(tail), 1, 16 * 1024);
+        Assert.InRange(tail.Split('\n').Length, 1, 120);
+        Assert.EndsWith(report.Logs.TrimEnd('\n').Split('\n')[^1], tail);
+        Assert.DoesNotContain("sample-0000", tail);
+        Assert.DoesNotContain(fakeToken, summary);
+
+        var zipPath = Path.Combine(_directory, "full-log.zip");
+        report.Export(zipPath, "问题", "描述", "步骤", false);
+        using var zip = ZipFile.OpenRead(zipPath);
+        using var reader = new StreamReader(zip.GetEntry("反馈说明.txt")!.Open());
+        var exported = reader.ReadToEnd();
+        Assert.Equal(report.Preview("问题", "描述", "步骤"), exported);
+        Assert.EndsWith(report.Logs, exported);
+        Assert.Contains("sample-0000", exported);
+        Assert.Contains("sample-8191", exported);
+        Assert.DoesNotContain(fakeToken, exported);
+    }
+
+    [Fact]
+    public void SummaryLimitsShortLinesAndKeepsUnicodeIntactInLongLines()
+    {
+        var shortLines = string.Join("\r\n", Enumerable.Range(1, 125).Select(i => $"row-{i:000}")) + "\r\n";
+        var byLines = new FeedbackReport("版本", shortLines, null).PreviewSummary("问题", "", "");
+        Assert.Contains("末尾 120 行", byLines);
+        Assert.Contains("共 125 行", byLines);
+        Assert.DoesNotContain("row-005", byLines);
+        Assert.Contains("row-006", byLines);
+        Assert.Contains("row-125", byLines);
+
+        var longLine = string.Concat(Enumerable.Repeat("𠮷", 5000)) + " END";
+        var byBytes = new FeedbackReport("版本", longLine, null).PreviewSummary("问题", "", "");
+        var cut = byBytes[(byBytes.LastIndexOf('\n') + 1)..];
+        Assert.Contains("末尾 1 行", byBytes);
+        Assert.EndsWith(" END", cut);
+        Assert.InRange(new UTF8Encoding(false, true).GetByteCount(cut), 16 * 1024 - 3, 16 * 1024);
+        Assert.EndsWith(cut, longLine);
     }
 
     [Fact]
@@ -266,6 +325,7 @@ public sealed class FeedbackReportTests : IDisposable
         var report = new FeedbackReport("本机版本", "[LiveField] selected=D9\n[Private] unrelated", null) { Selected = selected };
         var preview = report.Preview("识别有误","", "");
         Assert.Contains("目标 D8", preview);
+        Assert.Equal(preview, report.PreviewSummary("识别有误", "", ""));
         Assert.Contains("选中 D9", preview);
         Assert.DoesNotContain("unrelated", preview);
         Assert.DoesNotContain("后续扫描", preview);
