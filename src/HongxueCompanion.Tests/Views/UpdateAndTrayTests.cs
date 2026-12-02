@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -279,12 +280,22 @@ internal static class UpdateAndTrayTests
             var cdk = (PasswordBox)panel.FindName("MirrorChyanCdkBox");
             var save = (Button)panel.FindName("SaveMirrorChyanCdkButton");
             var status = (TextBlock)panel.FindName("MirrorChyanCdkStatus");
+            var footer = (DockPanel)status.Parent;
+            var card = (Border)((StackPanel)footer.Parent).Parent;
+            var title = Descendants<TextBlock>(card).Single(text => text.Text == "MirrorChyan CDK（选填）");
+            var linkText = (TextBlock)footer.Children[0];
+            var link = (Hyperlink)linkText.Inlines.Single();
+            ((Run)link.Inlines.Single()).Text.Should().Be("获取CDK");
+            link.NavigateUri.AbsoluteUri.Should().Be("https://mirrorchyan.com/?source=hongxue_stronghold_companion_settings");
+            const string emptyStatus = "国内下载更快，需要 CDK；不填也能检查更新，下载走 GitHub。";
+            status.Text.Should().Be(emptyStatus);
             var slider = (Slider)panel.FindName("UiScaleSlider");
             foreach (var night in new[] { false, true })
             foreach (var scale in new[] { 100, 125 })
             {
                 ThemeManager.Apply(GameShopTheme.Closure, night);
                 slider.Value = scale;
+                panel.Width = scale == 100 ? 310 : 280;
                 cdk.Password = "masked-demo";
                 Pump();
                 cdk.IsVisible.Should().BeTrue();
@@ -292,21 +303,57 @@ internal static class UpdateAndTrayTests
                 var position = save.TransformToAncestor(panel).TransformBounds(new Rect(save.RenderSize));
                 position.Right.Should().BeLessThanOrEqualTo(panel.ActualWidth);
                 position.Bottom.Should().BeLessThanOrEqualTo(panel.ActualHeight);
+                var input = cdk.TranslatePoint(new Point(), card);
+                var help = status.TranslatePoint(new Point(), card);
+                var action = linkText.TranslatePoint(new Point(), card);
+                title.TranslatePoint(new Point(), card).Y.Should().BeLessThan(input.Y);
+                help.Y.Should().BeGreaterThanOrEqualTo(input.Y + cdk.ActualHeight);
+                action.Y.Should().BeApproximately(help.Y, .5);
+                action.X.Should().BeGreaterThanOrEqualTo(help.X + status.ActualWidth - .5);
+                (action.X + linkText.ActualWidth).Should().BeLessThanOrEqualTo(card.ActualWidth);
+                (help.Y + status.ActualHeight).Should().BeLessThanOrEqualTo(card.ActualHeight);
+                status.TextWrapping.Should().Be(TextWrapping.Wrap);
+                status.ActualHeight.Should().BeGreaterThan(status.FontSize * 2);
+                var panelColor = ((SolidColorBrush)((Border)panel.FindName("SettingsPanel")).Background).Color;
+                var surface = Composite(((SolidColorBrush)card.Background).Color, panelColor);
+                var background = Luminance(surface);
+                foreach (var brush in new[] { title.Foreground, status.Foreground, link.Foreground })
+                {
+                    var foreground = Luminance(Composite(((SolidColorBrush)brush).Color, surface));
+                    ((Math.Max(foreground, background) + .05) / (Math.Min(foreground, background) + .05))
+                        .Should().BeGreaterThanOrEqualTo(4.5);
+                }
                 Save((FrameworkElement)panel.Content, $"MirrorChyan-{night}-settings-{scale}", panel.RenderSize);
             }
 
             save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             AwaitWhen(() => save.IsEnabled);
-            status.Text.Should().Contain("已保存");
+            status.Text.Should().Be("已保存 · 留空保存可清除");
             cdk.Password.Should().BeEmpty();
             save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             AwaitWhen(() => save.IsEnabled);
-            status.Text.Should().Contain("留空使用 GitHub");
+            status.Text.Should().Be(emptyStatus);
         }
         finally
         {
             panel.Close();
             Directory.Delete(folder, true);
+        }
+
+        static Color Composite(Color ink, Color paper)
+        {
+            var alpha = ink.A / 255.0;
+            byte Blend(byte top, byte bottom) => (byte)Math.Round(top * alpha + bottom * (1 - alpha));
+            return Color.FromRgb(Blend(ink.R, paper.R), Blend(ink.G, paper.G), Blend(ink.B, paper.B));
+        }
+        static double Luminance(Color color)
+        {
+            static double Linear(byte value)
+            {
+                var normalized = value / 255.0;
+                return normalized <= .04045 ? normalized / 12.92 : Math.Pow((normalized + .055) / 1.055, 2.4);
+            }
+            return .2126 * Linear(color.R) + .7152 * Linear(color.G) + .0722 * Linear(color.B);
         }
     }
 

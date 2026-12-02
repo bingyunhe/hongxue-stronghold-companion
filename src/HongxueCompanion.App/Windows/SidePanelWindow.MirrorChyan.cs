@@ -10,7 +10,7 @@ namespace HongxueCompanion.App.Windows;
 public partial class SidePanelWindow
 {
     private void RefreshMirrorChyanCdkStatus()
-        => MirrorChyanCdkStatus.Text = _mirrorChyanCdk.HasSavedCdk ? "已保存 · 留空保存可清除" : "选填 · 留空使用 GitHub 下载";
+        => MirrorChyanCdkStatus.Text = _mirrorChyanCdk.HasSavedCdk ? "已保存 · 留空保存可清除" : "国内下载更快，需要 CDK；不填也能检查更新，下载走 GitHub。";
 
     private void OnOpenMirrorChyan(object sender, RequestNavigateEventArgs e)
     {

@@ -40,24 +40,35 @@ internal static class ConfigurationViewTests
             var path = (TextBox)panel.FindName("ConfigurationDirectoryText");
             path.Text.Should().Be(settings.DirectoryPath); path.IsReadOnly.Should().BeTrue();
             var names = new[] { "ExportFullConfigurationButton", "ExportSoftwareConfigurationButton", "ExportLineupConfigurationButton", "ImportConfigurationButton" };
-            names.Select(name => ((Button)panel.FindName(name)).Content).Should().Equal("导出完整配置", "导出软件配置", "导出阵容配置", "导入配置");
+            var buttons = names.Select(name => (Button)panel.FindName(name)).ToArray();
+            buttons.Select(button => button.Content).Should().Equal("导出完整配置", "导出软件配置", "导出阵容配置", "导入配置");
             var controls = (StackPanel)panel.FindName("ConfigurationControls");
             var card = (Border)controls.Parent;
             foreach (var width in new[] { 280, 400 })
             {
-                panel.Width = width;
                 foreach (var scale in new[] { 100, 150 })
                 {
                     var slider = (Slider)panel.FindName("UiScaleSlider"); slider.Value = scale;
-                    Wait(() => slider.IsEnabled); Pump(); card.BringIntoView(); Pump();
-                    foreach (var name in names)
+                    Wait(() => slider.IsEnabled);
+                    panel.Width = width * scale / 100.0;
+                    Pump(); card.BringIntoView(); Pump();
+                    var positions = buttons.Select(button => button.TransformToAncestor(controls)
+                        .TransformBounds(new Rect(button.RenderSize))).ToArray();
+                    for (int i = 0; i < buttons.Length; i++)
                     {
-                        var button = (Button)panel.FindName(name);
-                        var bounds = button.TransformToAncestor(controls).TransformBounds(new Rect(button.RenderSize));
-                        bounds.Right.Should().BeLessThanOrEqualTo(controls.ActualWidth + .5, name);
+                        var button = buttons[i];
+                        positions[i].Right.Should().BeLessThanOrEqualTo(controls.ActualWidth + .5, names[i]);
                         var viewport = (FrameworkElement)VisualTreeHelper.GetParent((DependencyObject)panel.Content);
-                        button.TransformToAncestor(viewport).TransformBounds(new Rect(button.RenderSize)).Right.Should().BeLessThanOrEqualTo(viewport.ActualWidth + .5, name);
+                        button.TransformToAncestor(viewport).TransformBounds(new Rect(button.RenderSize)).Right.Should().BeLessThanOrEqualTo(viewport.ActualWidth + .5, names[i]);
                         button.IsEnabled.Should().BeTrue();
+                    }
+                    (positions[^1].Top > positions[0].Top + .5).Should().Be(width == 280);
+                    foreach (var (previous, next) in positions.Zip(positions.Skip(1)))
+                    {
+                        if (Math.Abs(previous.Top - next.Top) < .5)
+                            (next.Left - previous.Right).Should().BeApproximately(6, .5);
+                        else
+                            (next.Top - previous.Bottom).Should().BeApproximately(6, .5);
                     }
                     Save(panel, Path.Combine(output, $"{theme}-{night}-{width}-{scale}.png"));
                 }

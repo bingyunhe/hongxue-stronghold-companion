@@ -807,14 +807,8 @@
                                 </Border>
                                 <Border Style="{StaticResource SettingsCard}" Margin="0,6,0,0">
                                     <StackPanel>
-                                        <DockPanel>
-                                            <TextBlock DockPanel.Dock="Right" FontSize="11">
-                                                <Hyperlink NavigateUri="https://mirrorchyan.com/?source=hongxue_stronghold_companion_settings"
-                                                           RequestNavigate="OnOpenMirrorChyan" Foreground="{DynamicResource AccentBrush}">官网</Hyperlink>
-                                            </TextBlock>
-                                            <TextBlock Text="MirrorChyan CDK" FontSize="12" FontWeight="Bold"
-                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        </DockPanel>
+                                        <TextBlock Text="MirrorChyan CDK（选填）" FontSize="12" FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
                                         <DockPanel Margin="0,6,0,4">
                                             <Button x:Name="SaveMirrorChyanCdkButton" DockPanel.Dock="Right" Content="保存" Click="OnSaveMirrorChyanCdk"
                                                     Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" VerticalAlignment="Center" />
@@ -822,8 +816,14 @@
                                                          Foreground="{DynamicResource TextPrimaryBrush}" Background="{DynamicResource InputBackgroundBrush}"
                                                          BorderBrush="{DynamicResource BorderBrush}" Padding="6,4" MinHeight="28" />
                                         </DockPanel>
-                                        <TextBlock x:Name="MirrorChyanCdkStatus" FontSize="11" TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Top">
+                                                <Hyperlink NavigateUri="https://mirrorchyan.com/?source=hongxue_stronghold_companion_settings"
+                                                           RequestNavigate="OnOpenMirrorChyan" Foreground="{DynamicResource AccentBrush}">获取CDK</Hyperlink>
+                                            </TextBlock>
+                                            <TextBlock x:Name="MirrorChyanCdkStatus" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </DockPanel>
                                     </StackPanel>
                                 </Border>
                                 <Button x:Name="UpdateHistoryButton" Content="更新日志" Click="OnOpenUpdateHistory" Style="{StaticResource SmallActionButton}" HorizontalAlignment="Left" Margin="0,8,0,10" />
@@ -835,7 +835,7 @@
                                                  FontSize="11" Margin="0,6,0,10" AutomationProperties.Name="配置保存路径" />
                                         <WrapPanel>
                                             <Button x:Name="ExportFullConfigurationButton" Content="导出完整配置" Click="OnExportConfiguration" Tag="Full" Style="{StaticResource SmallActionButton}" Margin="0,0,6,6" />
-                                            <Button x:Name="ExportSoftwareConfigurationButton" Content="导出软件配置" Click="OnExportConfiguration" Tag="Software" Style="{StaticResource SmallActionButton}" Margin="0,0,0,6" />
+                                            <Button x:Name="ExportSoftwareConfigurationButton" Content="导出软件配置" Click="OnExportConfiguration" Tag="Software" Style="{StaticResource SmallActionButton}" Margin="0,0,6,6" />
                                             <Button x:Name="ExportLineupConfigurationButton" Content="导出阵容配置" Click="OnExportConfiguration" Tag="Lineups" Style="{StaticResource SmallActionButton}" Margin="0,0,6,6" />
                                             <Button x:Name="ImportConfigurationButton" Content="导入配置" Click="OnImportConfiguration" Style="{StaticResource SmallActionButton}" Margin="0,0,0,6" />
                                         </WrapPanel>
