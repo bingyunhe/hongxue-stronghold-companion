@@ -82,6 +82,7 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
                 Name = guide.GetProperty("title").GetString()!,
                 SourceUrl = $"https://game.skland.com/arknights/stronghold-guide/detail?header=0&guideId={guideId}"
             };
+            var rotatedOut = new HashSet<string>();
             var unselectedCustom = new HashSet<string>();
             List<LineupSlot> ReadSlots(JsonElement tab)
             {
@@ -94,7 +95,8 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
                     var op = operators.FirstOrDefault(op => op.Name == name);
                     if (op is null)
                         throw new InvalidDataException($"本地尚未收录干员“{name}”，请更新干员数据后导入；未保存部分阵容。");
-                    if (!op.IsAvailableForSelection) unselectedCustom.Add(name);
+                    if (op.IsRotatedOut) rotatedOut.Add(name);
+                    else if (!op.IsAvailableForSelection) unselectedCustom.Add(name);
                     if (!op.IsCustom && info.GetProperty("shopLevel").GetInt32() != op.Tier)
                         throw new InvalidDataException($"攻略中的“{name}”与本地等阶不同，请更新数据或选择与当前版本匹配的攻略；未导入阵容。");
                     var elite = entry.GetProperty("mergeLevel").GetInt32();
@@ -157,9 +159,11 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
                 });
             }
             var finalStage = content.Stages.Single(s => s.IsFinal);
+            var rotationNotice = rotatedOut.Count > 0
+                ? $"包含当期已轮替干员：{string.Join("、", rotatedOut)}，建议导入后修补或替换。" : "";
             var customNotice = unselectedCustom.Count > 0
                 ? $"尚未选入个人自选：{string.Join("、", unselectedCustom)}。本次不会修改自选名单。" : "";
-            return new(lineup, $"已完整保留成型阵容候选 {finalStage.Slots.Count} 人、回合讲解 {content.Stages.Count - 1} 段、成型阵容推荐装备 {finalStage.RecommendedEquipments.Count} 件和策略 {lineup.Strategies.Count} 项，以及各阶段技能、模组与讲解。{customNotice}每阶段提供 15 个干员格，填入的干员均计入阶段需求；超过 15 人时请在编辑器移除多余干员后保存。列表显示成型阵容人选；追踪页可选择阶段，或开启按回合自动切换。保存后才加入我的阵容，不自动追踪。");
+            return new(lineup, $"已完整保留成型阵容候选 {finalStage.Slots.Count} 人、回合讲解 {content.Stages.Count - 1} 段、成型阵容推荐装备 {finalStage.RecommendedEquipments.Count} 件和策略 {lineup.Strategies.Count} 项，以及各阶段技能、模组与讲解。{rotationNotice}{customNotice}每阶段提供 15 个干员格，填入的干员均计入阶段需求；超过 15 人时请在编辑器移除多余干员后保存。列表显示成型阵容人选；追踪页可选择阶段，或开启按回合自动切换。保存后才加入我的阵容，不自动追踪。");
         }
         catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or JsonException)
         {

@@ -278,6 +278,34 @@ public class SklandGuideImporterTests
         custom.IsSelectedCustom.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("矩", null)]
+    [InlineData("乌有", "自选甲")]
+    public async Task RotatedOutOperatorHasASeparateImportNotice(string name, string? customName)
+    {
+        var (operators, strategies) = await CatalogAsync();
+        var rotated = operators.Single(op => op.Name == name);
+        rotated.IsRotatedOut = true;
+        var candidates = new List<Operator> { rotated };
+        if (customName is not null)
+        {
+            var custom = new Operator { Name = customName, Tier = 5, IsCustom = true };
+            operators.Add(custom);
+            candidates.Add(custom);
+        }
+
+        using var handler = new GuideHandler(CandidateGuide(candidates));
+        using var http = new HttpClient(handler);
+        var result = await new SklandGuideImporter(http, operators, strategies).ImportAsync(Url);
+
+        result.Lineup.Slots.Select(slot => slot.OperatorName).Should().Equal(candidates.Select(op => op.Name));
+        result.Notice.Should().Contain($"包含当期已轮替干员：{name}，建议导入后修补或替换。");
+        if (customName is null)
+            result.Notice.Should().NotContain("尚未选入个人自选");
+        else
+            result.Notice.Should().Contain($"尚未选入个人自选：{customName}。本次不会修改自选名单。");
+    }
+
     [Fact]
     public async Task NetworkErrorsAndCancellationPropagateWithoutReturningADraft()
     {

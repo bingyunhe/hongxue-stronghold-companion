@@ -9,6 +9,30 @@ namespace HongxueCompanion.Tests.Services;
 public class SklandGuideFitTests
 {
     [Fact]
+    public void RotatedOutOperatorsAreUnavailableInEveryStage()
+    {
+        var final = new SklandBrowseStage("成型", 1, 0, 0, ["矩", "普通"], [], [], [], "");
+        var early = final with { Operators = ["乌有", "普通"] };
+        var item = JsonSerializer.SerializeToElement(new { });
+        var guide = new SklandBrowseGuide("用例", "", "", "", "", "", "", "", [], [], [final, early], item, item);
+        var operators = new[]
+        {
+            new Operator { Name = "矩", IsRotatedOut = true },
+            new Operator { Name = "乌有", IsRotatedOut = true },
+            new Operator { Name = "普通" }
+        }.ToDictionary(op => op.Name);
+        var bans = new BanViewModel();
+        bans.SetBans(["矩"]);
+        var run = new DeployPoolState();
+        run.Owned.Add("矩");
+
+        SklandGuideFit.Describe(guide, final, operators, bans, PlannerStrategy.Other, true, run)
+            .Should().Contain("整篇攻略　1/3 人可用").And.Contain("本阶段　1/2 人可用")
+            .And.Contain("当期已轮替　矩").And.Contain("其他阶段拿不到　乌有（当期已轮替）")
+            .And.Contain("可购买　普通");
+    }
+
+    [Fact]
     public void CountsUniquePeopleAndExplainsOtherStagesAndUncertainCarry()
     {
         var first = new SklandBrowseStage("成型", 1, 0, 0, ["已买","普通","自选甲","自选乙","禁用","未知"], [], [], [], "");

@@ -12,6 +12,7 @@ public static class SklandGuideFit
         (string Group, bool? Available) State(string name)
         {
             if (!operators.TryGetValue(name, out var op)) return ("本地未收录", null);
+            if (op.IsRotatedOut) return ("当期已轮替", false);
             if (bans.UnavailableReason(op, strategy) is { } reason) return (reason, false);
             if (run.IsOwned(name)) return ("已持有", true);
             if (op.IsCustom && op.CarriedThisRun != true)
