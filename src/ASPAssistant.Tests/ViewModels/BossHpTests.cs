@@ -115,7 +115,7 @@ public class BossHpTests
         var stmk = bosses.Lookup("假想敌：胄")!;
         stmk.Hp.Should().HaveCount(25);
         stmk.Hp.Count(l => l.Group == "single").Should().Be(21);
-        stmk.Hp.Should().Contain(l => l.Mode == "mode_single_1" && l.Hp == 283680 && l.HiddenHp == 492480);
+        stmk.Hp.Should().Contain(l => l.Mode == "mode_single_1" && l.Hp == 312048 && l.HiddenHp == 517104);
         stmk.Hp.Select(l => l.Name).Should().StartWith(["极速模拟", "规程等级1"]);
         stmk.Hp.TakeLast(4).Select(l => l.Name).Should().Equal("标准模拟", "险境模拟", "绝境模拟", "终极模拟");
     }

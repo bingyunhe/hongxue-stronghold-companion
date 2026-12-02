@@ -4,7 +4,7 @@ namespace ASPAssistant.Core.Services;
 
 public sealed record LiveUnit(FieldMark Mark, long Id, string? Name, string? Purchase, bool Final, bool Manual)
 {
-    internal bool NeedsReview { get; init; }
+    public bool NeedsReview { get; internal init; }
     internal bool FromPair { get; init; }
     internal string? RepeatedSprite { get; init; }
     public bool FromPurchaseList { get; init; }
@@ -28,6 +28,33 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
 {
     public LiveRoster Roster { get; private set; } = new(null, null, []);
     private LiveRoster _observed = new(null, null, []);
+    private readonly Dictionary<FieldSlot, FieldMark> _emptySlots = [];
+    private IReadOnlySet<string>? _excluded;
+
+    internal void SetExclusions(IReadOnlySet<string>? excluded)
+    {
+        if (ReferenceEquals(_excluded, excluded)) return;
+        _excluded = excluded;
+        if (excluded is { Count: > 0 })
+        {
+            _observed = _observed with { Units = _observed.Units.Select(AllowedIdentity).ToArray() };
+            foreach (var (id, missing) in _missing.ToArray())
+                _missing[id] = (AllowedIdentity(missing.Unit), missing.At);
+        }
+        Publish(true);
+    }
+
+    private LiveUnit AllowedIdentity(LiveUnit unit)
+    {
+        if (unit.Final || _excluded == null) return unit;
+        if (unit.Suggestion is { } hint && _excluded.Contains(hint.Name)) unit = unit with { Suggestion = null };
+        if (unit.Name == null || !_excluded.Contains(unit.Name)) return unit;
+        return unit with { Name = null, Purchase = null, RepeatedSprite = null, MemberId = null,
+            FromPair = false, FromPurchaseList = false, NameOnlySample = null };
+    }
+
+    internal bool IsMarkedEmpty(FieldSlot slot) => _emptySlots.ContainsKey(slot);
+
     private LiveRoster? _offerBaseline;
     private long? _offerBaselineTick;
     private readonly List<FieldPurchaseBatch> _batches = [];
@@ -53,6 +80,7 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
     private ShopEconomy? _wallet;
     private HashSet<string>? _awaitingDebit;
     private readonly List<FieldPurchase> _pending = [];
+    private (List<ShopItem> Cards, int Money, PurchaseFrameEvidence Frame)? _pendingShelfPurchase;
     private long _purchaseAt, _earlyDebitAt;
     private long? _hiddenAt;
     private int? _boughtRound;
@@ -64,6 +92,8 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
     public void Clear()
     {
         Roster = _observed = new(null, null, []);
+        _emptySlots.Clear();
+        _excluded = null;
         _offerBaseline = null; _offerBaselineTick = null;
         _batches.Clear(); _inferred.Clear(); _purchasesChanged = false;
         _bought.Clear(); _confirmedCopies.Clear(); _boughtRound = null; _selectedCard = null;
@@ -87,7 +117,8 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
         }).Take(3).Select(c=>c.Name).ToArray();
     }
     public void HideShop(long now) => _hiddenAt ??= now;
-    private void CloseShop() { _shop.Clear(); _wallet = null; _awaitingDebit = null; _earlyDebitAt = 0; _hiddenAt = null; }
+    internal void CancelShelfConfirmation() => _pendingShelfPurchase = null;
+    private void CloseShop() { _shop.Clear(); _wallet = null; _awaitingDebit = null; _earlyDebitAt = 0; _hiddenAt = null; CancelShelfConfirmation(); }
     public void Shop(BmpPixels frame, IReadOnlyList<ShopItem> cards, ShopEconomy? current, bool open, long now)
     {
         if (!open) HideShop(now);
@@ -112,11 +143,24 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
             var lost = _shop.Where(p => !cards.Any(c => Same(c,p)) && ShopPurchaseDetector.IsEmpty(frame,p)).ToList();
             if (lost.Count == 0 || _wallet.Money <= current.Money)
             {
+                CancelShelfConfirmation();
                 var pendingNames = _shop.Where(p => tiers.ContainsKey(p.Name) && !cards.Any(c => Same(c,p))).Select(p=>p.Name).ToHashSet();
                 if (_awaitingDebit == null || !_awaitingDebit.SetEquals(pendingNames)) _purchasesChanged = true;
                 _awaitingDebit = pendingNames;
                 return;
             }
+            if (cards.Count > 0)
+            {
+                if (_pendingShelfPurchase is not { } pending || pending.Money != current.Money || !pending.Cards.SequenceEqual(lost))
+                {
+                    _pendingShelfPurchase = (lost, current.Money.Value, new(now, frame.EncodedFrame));
+                    _awaitingDebit = lost.Where(card => tiers.ContainsKey(card.Name)).Select(card => card.Name).ToHashSet();
+                    _purchasesChanged = true;
+                    return;
+                }
+                if (!pending.Frame.IsFollowUp(now, frame.EncodedFrame)) return;
+            }
+            CancelShelfConfirmation();
             _awaitingDebit = null;
             if (now - _purchaseAt > 4000) _pending.Clear();
             if (cards.Count > 0 && _offerBaseline is { Map: not null } before && before.Round == current.Round)
@@ -148,6 +192,7 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
             _earlyDebitAt = 0;
             return;
         }
+        CancelShelfConfirmation();
         if (_wallet?.Round == current.Round && _wallet.Mode == current.Mode && _wallet.Money > current.Money &&
             cards.Count == _shop.Count && cards.All(c=>_shop.Any(p=>Same(c,p))))
         {
@@ -184,10 +229,26 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
         return (double)total / a.Length;
     }
 
-    public void Observe(string map, int round, List<FieldMark> marks, long now, Action<FieldMark,string>? samplePose = null)
+    public void Observe(string map, int round, List<FieldMark> marks, long now, Action<FieldMark,string>? samplePose = null,
+        Func<FieldSlot, FieldMark>? sampleSlot = null)
     {
         bool baseline = _observed.Map == map;
         bool changed = !baseline || _observed.Round != round;
+        if (!baseline) _emptySlots.Clear();
+        if (_emptySlots.Count > 0)
+        {
+            foreach (var (slot, empty) in _emptySlots.ToArray())
+            {
+                var index = marks.FindIndex(mark => mark.Slot == slot);
+                var current = sampleSlot?.Invoke(slot) ?? (index >= 0 ? marks[index] : null);
+                if (current == null) continue;
+                bool same = current.Camera == empty.Camera && (sampleSlot != null
+                    ? FieldMemoryAppearance.SameIdleBody(empty.MemoryPatch, current.MemoryPatch)
+                    : current.Appearance.AsSpan().SequenceEqual(empty.Appearance) && current.MemoryPatch.AsSpan().SequenceEqual(empty.MemoryPatch));
+                if (!same) _emptySlots.Remove(slot);
+                else if (index >= 0) marks.RemoveAt(index);
+            }
+        }
         if (!baseline) { _batches.Clear(); _inferred.Clear(); _memoryChoices.Clear(); }
         if (!baseline || Roster.Round != round || now - _purchaseAt > 4000) _pending.Clear();
         var occupied = baseline ? Roster.Units.Select(u => u.Mark.Slot).ToHashSet() : [];
@@ -325,6 +386,8 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
                 next[next.IndexOf(target)] = target with { Name = source.Name, NameOnlySample = source.NameOnlySample, NeedsReview = false };
             }
         }
+        if (_excluded is { Count: > 0 })
+            for (int i = 0; i < next.Count; i++) next[i] = AllowedIdentity(next[i]);
         _observed = new(map, round, next) { Bought = _boughtRound == round ? _bought.ToArray() : [] };
         if (_offerBaselineTick == now)
         {
@@ -336,6 +399,9 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
 
     private bool SameOccupant(LiveUnit previous,FieldMark mark,List<FieldMark> marks,long now)
     {
+        if (previous.Final && previous.Name != null && _excluded?.Contains(previous.Name) == true &&
+            previous.Mark.Camera == mark.Camera && previous.Mark.MemoryPatch.Length > 0 &&
+            previous.Mark.MemoryPatch.AsSpan().SequenceEqual(mark.MemoryPatch)) return true;
         if (previous.NameOnlySample is {} confirmed)
             return (mark.StandaloneName==null || mark.StandaloneName==previous.Name) &&
                 (confirmed.Tier==mark.Tier || mark.Tier==0 || confirmed.Tier==0) &&
@@ -407,7 +473,7 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
         {
             Unlocated = _members.Values.Where(m=>!located.Contains(m.Id)).Select(m=>m.Location).ToArray(),
             Units = _inferred.Count==0 ? _observed.Units : _observed.Units.Select(u => !u.Final && !u.MemberId.HasValue && !u.NeedsReview && _inferred.TryGetValue(u.Id, out var name)
-                ? u with { Name = name, Suggestion=name!=null?null:u.Suggestion, FromPurchaseList = name != null, FromPair = name != null && _batches.Any(b=>b.PairIdentified(u.Id)) } : u).ToArray()
+                ? AllowedIdentity(u with { Name = name, Suggestion=name!=null?null:u.Suggestion, FromPurchaseList = name != null, FromPair = name != null && _batches.Any(b=>b.PairIdentified(u.Id)) }) : u).ToArray()
         };
     }
 
@@ -442,9 +508,32 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
         return true;
     }
 
+    internal bool MarkEmpty(LiveUnit target, FieldMark? sample = null, bool sold = false)
+    {
+        if (!Roster.Units.Any(u => u.Id == target.Id && ReferenceEquals(u.Mark, target.Mark) && u.Name == target.Name)) return false;
+        _emptySlots[target.Mark.Slot] = sample ?? target.Mark;
+        if (sold && target.Name is { } name)
+        {
+            if (_confirmedCopies.TryGetValue(name, out int copies) && copies > 0) _confirmedCopies[name] = copies - 1;
+            _missing.Remove(target.Id);
+            _partialLoss.Remove(target.Id);
+            if (target.MemberId is long memberId && Forget(memberId)) return true;
+        }
+        if (target.MemberId is long id && _members.TryGetValue(id, out var member))
+        {
+            member.Samples.RemoveAll(m => m.Slot == target.Mark.Slot);
+            member.Recent.Clear();
+            if (member.Samples.Count == 0) _members.Remove(id);
+        }
+        _observed = _observed with { Units = _observed.Units.Where(u => u.Id != target.Id).ToArray() };
+        Publish(true);
+        return true;
+    }
+
     internal bool PlaceMissedUnit(FieldMark mark, string name)
     {
         if (!tiers.ContainsKey(name) || Roster.Units.Any(u => u.Mark.Slot == mark.Slot)) return false;
+        _emptySlots.Remove(mark.Slot);
         var known = Roster.Unlocated.Where(m => m.Name == name).Take(2).ToArray();
         var unit = new LiveUnit(mark, ++_nextId, name, null, true, true)
             { MemberId = known.Length == 1 ? known[0].Id : null, NameOnlySample = known.Length > 1 ? mark : null };

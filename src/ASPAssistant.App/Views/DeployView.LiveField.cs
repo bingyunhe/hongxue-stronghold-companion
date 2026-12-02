@@ -18,13 +18,14 @@ public partial class DeployView
     private bool _reviewSlot;
     private bool _readingField;
     private bool ShowingLive => ModeList.SelectedIndex == 0;
-    private GarrisonMap? DisplayMap => ShowingLive && _roster.Map is string map ? _board?.Find(map) ?? CurrentMap : CurrentMap;
+    private GarrisonMap? DisplayMap => ShowingLive && _roster.Map is string id && _board?.Find(id) is { } map
+        ? BossMapFor(map) : CurrentMap;
     private IReadOnlyList<LiveUnit> VisibleUnits => _roster.Map == DisplayMap?.Id ? _roster.Units : [];
 
     public void ConnectLiveField(OcrScannerService scanner)
     {
         _liveScanner = scanner;
-        scanner.SetReviewExclusions(_runExcluded);
+        scanner.SetReviewExclusions(PersonalScannerExclusions(), _runExcluded);
         AutomaticFieldToggle.IsChecked = scanner.AutomaticLiveField = _state.AutomaticLiveField;
         long appliedSequence = 0;
         scanner.FieldOwnershipChanged += evidence =>
@@ -33,9 +34,10 @@ public partial class DeployView
             {
                 if (evidence.Sequence <= appliedSequence || !scanner.IsCurrentOwnership(evidence.Frame)) return;
                 appliedSequence = evidence.Sequence;
-                bool frozen = !ShowingLive && IsVisible && _shownPage == Page.Main && _plan != null;
+                bool frozen = evidence.Sold is null && !ShowingLive && IsVisible && _shownPage == Page.Main && _plan != null;
                 var previous = frozen ? Candidates() : null;
                 if (!_ownership.Observe(evidence)) return;
+                if (evidence.Sold is not null) _frozenCandidates = null;
                 SaveState();
                 RefreshOwnership(previous);
             }
@@ -51,8 +53,20 @@ public partial class DeployView
         SaveState();
     }
 
-    internal void ShowLiveRoster(LiveRoster roster)
+    internal void ShowLiveRoster(LiveRoster roster, bool explicitRead = false)
     {
+        if (explicitRead && _state.ManualMap is { } manual && roster.Map is { } map && map != manual)
+        {
+            _state.ManualMap = null;
+            _pickingMap = false;
+            if (_recognized?.Map.Id != map) _recognized = null;
+            _lastSeen = _board?.Find(map);
+            _roster = roster;
+            _recommendationRoster = null;
+            SaveState();
+            OnMapChanged();
+            return;
+        }
         if (_recommendationRoster is not null)
         {
             _roster = roster;
@@ -78,10 +92,14 @@ public partial class DeployView
     private void SetLiveSummary()
     {
         var last = _roster.Observations.LastOrDefault();
+        SyncReadFieldButton.Visibility = last is { PersonalBoard: false } && VisibleUnits.Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
         LastFieldRead.Visibility = last is null ? Visibility.Collapsed : Visibility.Visible;
         LastFieldRead.Text = last is null ? "" : $"上次识别：第 {last.Round} 回合 {last.Frame.Time:HH:mm}";
         PoolSummary.Text = $"整备区 · {VisibleUnits.Count(u => u.Mark.Slot.Bench)} 人";
         PoolMeta.Text = $"上场 {VisibleUnits.Count(u => !u.Mark.Slot.Bench)}";
+        int pending = VisibleUnits.Count(u => u.Name == null || u.NeedsReview);
+        if (pending > 0) PoolMeta.Text += $" · 待复核 {pending}";
         if (_roster.Map == DisplayMap?.Id && _roster.Bought.Count > 0)
             PoolMeta.Text += " · 本回合购入 " + string.Join("、", _roster.Bought);
         PoolMeta.ToolTip = PoolMeta.Text;
@@ -134,7 +152,8 @@ public partial class DeployView
             var label=Text($"待定位 · {member.Name}（上次 {member.LastSlot}）",10,"TextSecondaryBrush",margin:new Thickness(2,0,5,0));
             label.ToolTip="本局曾确认，当前位置待核实。右键可移除已出售的干员。";
             label.ContextMenu=new ContextMenu();
-            AddForgetItem(label.ContextMenu,member.Id);
+            var displayed = _roster;
+            AddSaleItem(label.ContextMenu, member.Name, () => _liveScanner?.ForgetLiveMember(member.Id, displayed) == true);
             ChecksRow.Children.Add(label);
         }
         foreach (var unit in VisibleUnits.Where(u => !u.Mark.Slot.Bench || u.Suggestion!=null))
@@ -147,7 +166,7 @@ public partial class DeployView
             DockPanel.SetDock(location,Dock.Right);
             content.Children.Add(location);
             var body = new StackPanel { Margin = new Thickness(5,0,0,0) };
-            if (unit.Suggestion is {} hint && CanChooseOperator(hint.Name))
+            if (unit.Suggestion is {} hint && CanReviewOperator(hint.Name))
             {
                 var confirm=new Button { Content=$"确认{hint.Name}", HorizontalAlignment=HorizontalAlignment.Left,
                     Padding=new Thickness(4,0,4,0), FontSize=11, ToolTip=$"将本格确认为{hint.Name}，上次位于 {hint.LastSlot}" };
@@ -196,7 +215,7 @@ public partial class DeployView
         var observed = _liveScanner?.LiveRoster.Observations.LastOrDefault(o =>
             o.Units.Any(u => ReferenceEquals(u.Mark, unit.Mark)));
         var displayed = new List<string>();
-        if (unit.Suggestion is {} hint && CanChooseOperator(hint.Name))
+        if (unit.Suggestion is {} hint && CanReviewOperator(hint.Name))
         {
             var accept=new MenuItem { Header=$"确认{hint.Name}（上次 {hint.LastSlot}）" };
             displayed.Add(hint.Name);
@@ -221,13 +240,13 @@ public partial class DeployView
                 await menu.Dispatcher.InvokeAsync(() =>
                 {
                     if (!menu.IsOpen || quick.Count>0) return;
-                    foreach (string name in ranked.names.Where(n=>n!=unit.Suggestion?.Name && CanChooseOperator(n)))
+                    foreach (string name in ranked.names.Where(n=>n!=unit.Suggestion?.Name && CanReviewOperator(n)))
                     {
                         var item=new MenuItem { Header=$"确认{name}" };
                         displayed.Add(name);
                         item.Click+=async (_,_)=>{
                             LiveMessage.Visibility=Visibility.Visible;
-                            bool accepted = CanChooseOperator(name) && scanner.ConfirmLiveReviewName(unit,name);
+                            bool accepted = CanReviewOperator(name) && scanner.ConfirmLiveReviewName(unit,name);
                             LiveMessage.Text = accepted ? $"{unit.Mark.Slot} 已确认 · {name}" : "该格候选已变化，请重新打开菜单";
                             if (accepted && ranked.frame != null)
                                 await scanner.SavePlayerCorrectionAsync(ranked.frame, unit.Mark.Slot, "右键·快捷确认", displayed.ToArray(), name);
@@ -245,8 +264,8 @@ public partial class DeployView
         {
             var scanner = _liveScanner;
             FieldObservation? pickedFrame = null;
-            var ranked = scanner?.GetLiveReviewCandidates(unit, out pickedFrame).Where(CanChooseOperator).ToArray();
-            if (PickRunOperator(_operators.Values, unit.Name ?? "", ranked)
+            var ranked = scanner?.GetLiveReviewCandidates(unit, out pickedFrame).Where(CanReviewOperator).ToArray();
+            if (PickRunOperator(_operators.Values, unit.Name ?? "", ranked, liveReview: true)
                 is not { Length: > 0 } name) return;
             LiveMessage.Visibility = Visibility.Visible;
             bool accepted = scanner?.SetLiveIdentity(unit, name) == true;
@@ -255,7 +274,30 @@ public partial class DeployView
                 await scanner!.SavePlayerCorrectionAsync(pickedFrame, unit.Mark.Slot, "右键·更换干员", ranked!, name);
         };
         menu.Items.Add(correct);
-        if (unit.MemberId is long member) AddForgetItem(menu,member);
+        var displayedFrame = _roster.Observations.LastOrDefault();
+        var empty = new MenuItem { Header = "识别错误，此格为空" };
+        empty.Click += async (_, _) =>
+        {
+            bool cleared = _liveScanner?.MarkLiveSlotEmpty(displayedFrame, unit) == true;
+            LiveMessage.Visibility = Visibility.Visible;
+            LiveMessage.Text = cleared ? $"{unit.Mark.Slot} 已标为空格" : "该格已更新，请重新打开菜单";
+            if (cleared)
+                await _liveScanner!.SavePlayerCorrectionAsync(displayedFrame!, unit.Mark.Slot, "右键·标为空格", displayed.ToArray(), "空格");
+        };
+        menu.Items.Add(empty);
+        var ignore = new MenuItem { Header = "忽略（召唤物/非干员）" };
+        ignore.Click += (_, _) =>
+        {
+            bool ignored = _liveScanner?.MarkLiveSlotEmpty(displayedFrame, unit, ignore: true) == true;
+            LiveMessage.Visibility = Visibility.Visible;
+            LiveMessage.Text = ignored ? $"{unit.Mark.Slot} 已忽略此处外观" : "该格已更新，请重新打开菜单";
+        };
+        menu.Items.Add(ignore);
+        if (unit.Name is { Length: > 0 } name)
+        {
+            var displayedRoster = _roster;
+            AddSaleItem(menu, name, () => _liveScanner?.SellLiveUnit(displayedRoster, unit) == true);
+        }
         AddFeedbackItem(menu, unit.Mark.Slot);
         return menu;
     }
@@ -264,7 +306,7 @@ public partial class DeployView
     {
         LiveMessage.Visibility=Visibility.Visible;
         var scanner = _liveScanner;
-        if (unit.Suggestion is not { } suggestion || !CanChooseOperator(suggestion.Name) || scanner?.ConfirmLiveSuggestion(unit) != true)
+        if (unit.Suggestion is not { } suggestion || !CanReviewOperator(suggestion.Name) || scanner?.ConfirmLiveSuggestion(unit) != true)
         {
             LiveMessage.Text = "该格候选已变化，请查看最新识别结果";
             return;
@@ -274,26 +316,94 @@ public partial class DeployView
             await scanner.SavePlayerCorrectionAsync(observed, unit.Mark.Slot, "同局位置建议", displayed, suggestion.Name);
     }
 
-    private void AddForgetItem(ContextMenu menu,long id)
+    private void AddSaleItem(ContextMenu menu, string name, Func<bool> sell)
     {
-        var remove=new MenuItem {Header="已出售，移除本局记录"};
-        var displayed = _roster;
-        remove.Click+=(_,_)=>_liveScanner?.ForgetLiveMember(id, displayed);
-        menu.Items.Add(remove);
+        var sale = new MenuItem { Header = "出售干员" };
+        sale.Click += (_, _) =>
+        {
+            int before = _state.CountOf(name);
+            LiveMessage.Visibility = Visibility.Visible;
+            if (!sell()) { LiveMessage.Text = "干员已更新或无法出售，请重新打开菜单"; return; }
+            int after = _state.CountOf(name);
+            // The roster change queues a redraw that clears the old status message.
+            Dispatcher.InvokeAsync(() => LiveMessage.Text = $"已出售 {name}（{before} → {after}）"
+                + (before > 0 && after == 0 ? "，已同步购买清单" : ""));
+        };
+        menu.Items.Add(sale);
     }
 
     private void OnBoardFeedbackMenu(object sender, MouseButtonEventArgs e)
     {
-        var p = e.GetPosition(BoardCanvas);
-        var cell = new BoardCell((int)Math.Floor((p.X - L) / S) + _firstCol, (int)Math.Floor((p.Y - T) / S));
-        if (!Visible(cell)) return;
-        var slot = new FieldSlot(cell.Col,cell.Row);
-        var unit = ShowingLive ? VisibleUnits.FirstOrDefault(u => u.Mark.Slot == slot) : null;
-        var menu = unit == null ? new ContextMenu() : LiveMenu(unit);
-        if (unit == null) AddFeedbackItem(menu,slot);
+        if (CreateBoardMenuAt(e.GetPosition(BoardCanvas)) is not { } menu) return;
         menu.PlacementTarget = BoardCanvas;
         menu.IsOpen = true;
         e.Handled = true;
+    }
+
+    internal ContextMenu? CreateBoardMenuAt(Point point)
+    {
+        var cell = BoardCellAt(point);
+        return Visible(cell) ? CreateBoardMenu(cell) : null;
+    }
+
+    internal ContextMenu CreateBoardMenu(BoardCell cell)
+    {
+        var slot = new FieldSlot(cell.Col,cell.Row);
+        var unit = ShowingLive ? VisibleUnits.FirstOrDefault(u => u.Mark.Slot == slot) : null;
+        var menu = unit == null ? new ContextMenu() : LiveMenu(unit);
+        if (unit == null)
+        {
+            if (!ShowingLive && _working.FirstOrDefault(p => p.Value.Cell == cell).Key is { } key)
+                AddPlanSaleItem(menu, key, slot);
+            AddFeedbackItem(menu,slot);
+        }
+        return menu;
+    }
+
+    private void AddPlanSaleItem(ContextMenu menu, string key, FieldSlot? slot = null)
+    {
+        string name = NameOf(key);
+        var shown = _plan;
+        AddSaleItem(menu, name, () =>
+        {
+            if (!ReferenceEquals(shown, _plan) || ShowingLive || _state.CountOf(name) == 0) return false;
+            int before = _state.CountOf(name);
+            var roster = _liveScanner?.LiveRoster;
+            bool soldLive = false;
+            if (roster?.Observations.LastOrDefault() is { PersonalBoard: true })
+            {
+                var copies = roster.Units.Where(u => u.Name == name && !u.NeedsReview).ToArray();
+                var live = slot is { } cell && roster.Map == CurrentMap?.Id
+                    ? copies.FirstOrDefault(u => u.Mark.Slot == cell) : null;
+                live ??= copies.Length == 1 ? copies[0] : null;
+                if (live != null) soldLive = _liveScanner!.SellLiveUnit(roster, live);
+            }
+            _pins.Remove(key);
+            _working.Remove(key);
+            if (_selected == key) _selected = null;
+            // Keys are numbered contiguously by the planner. Shift the surviving copies,
+            // carrying their own pins and positions with them.
+            bool shift = false;
+            for (int i = 0; i < before; i++)
+            {
+                string current = PlacementKeys.Of(name, i);
+                if (shift)
+                {
+                    string previous = PlacementKeys.Of(name, i - 1);
+                    if (_pins.Remove(current, out var pin)) _pins.Add(previous, pin);
+                    if (_working.Remove(current, out var position)) _working.Add(previous, position);
+                    if (_selected == current) _selected = previous;
+                }
+                shift |= current == key;
+            }
+            if (!soldLive) ChangeCount(name, -1);
+            if (_liveScanner != null) _roster = _liveScanner.LiveRoster;
+            _recommendationRoster = _roster;
+            _planCts?.Cancel();
+            Reevaluate();
+            ScheduleReplan();
+            return true;
+        });
     }
 
     private void AddFeedbackItem(ContextMenu menu, FieldSlot slot)
@@ -335,6 +445,13 @@ public partial class DeployView
         menu.Items.Add(item);
     }
 
+    private void OnSyncReadField(object sender, RoutedEventArgs e)
+    {
+        bool synced = _liveScanner?.SyncDisplayedField(_roster.Observations.LastOrDefault()) == true;
+        LiveMessage.Visibility = Visibility.Visible;
+        LiveMessage.Text = synced ? "已同步已确认干员，可切换查看推荐站位" : "棋盘已更新，请查看最新识别结果";
+    }
+
     private async void OnReadField(object sender,RoutedEventArgs e) => await ReadField(null);
     private void OnReadFieldOptions(object sender, RoutedEventArgs e)
     {
@@ -361,9 +478,11 @@ public partial class DeployView
         {
             LiveMessage.Text = await _liveScanner.ReadLiveFieldAsync(unit, ownBoard);
             var roster = _liveScanner.LiveRoster;
-            ShowLiveRoster(roster);
-            if (IsVisible && unit == null && roster.Observations.LastOrDefault() is { } observed && !ReferenceEquals(previous, observed)
-                && LiveMessage.Text.StartsWith("上场", StringComparison.Ordinal))
+            var observed = roster.Observations.LastOrDefault();
+            bool explicitRead = unit == null && observed is not null && !ReferenceEquals(previous, observed)
+                && LiveMessage.Text.StartsWith("上场", StringComparison.Ordinal);
+            ShowLiveRoster(roster, explicitRead);
+            if (IsVisible && explicitRead && observed is not null)
             {
                 var unknown = roster.Units.FirstOrDefault(u => u.Name == null);
                 if (unknown != null) OpenSlot(unknown.Mark.Slot);

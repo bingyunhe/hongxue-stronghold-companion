@@ -173,13 +173,14 @@ public sealed class MaaOcrEngine : IOcrEngine, IDisposable
         try
         {
             using var imgBuf = new MaaImageBuffer();
-            if (!imgBuf.TrySetEncodedData(pngBytes))
+            if (!ImageBytes.TrySetRecognitionImage(imgBuf, pngBytes, new Rectangle(x, y, width, height),
+                    out var roi, out var offset))
             {
                 AppLogger.RecognitionFailure("MaaOcr", "decode", $"Invalid encoded image; roi={x},{y},{width},{height}");
                 return [];
             }
 
-            var paramJson = BuildOcrParamJson(x, y, width, height, textFilter, onlyRecognition);
+            var paramJson = BuildOcrParamJson(roi.X, roi.Y, roi.Width, roi.Height, textFilter, onlyRecognition);
 
             var job = _tasker.AppendRecognition("OCR", paramJson, imgBuf);
             var status = job.Wait();
@@ -200,7 +201,7 @@ public sealed class MaaOcrEngine : IOcrEngine, IDisposable
             _tasker.GetRecognitionDetail(recoId, out _, out _, out _,
                 null, out string detailJson, null, null);
 
-            return ParseOcrDetail(detailJson);
+            return ParseOcrDetail(detailJson, offset);
         }
         catch (Exception ex)
         {
@@ -263,7 +264,7 @@ public sealed class MaaOcrEngine : IOcrEngine, IDisposable
     /// Parses the JSON returned by MaaFramework OCR recognition detail.
     /// Expected shape: <c>{"all":[{"text":"...","score":0.9,"box":[x,y,w,h]},...]}</c>
     /// </summary>
-    private static IReadOnlyList<OcrTextResult> ParseOcrDetail(string detailJson)
+    private static IReadOnlyList<OcrTextResult> ParseOcrDetail(string detailJson, Point offset)
     {
         if (string.IsNullOrWhiteSpace(detailJson))
             return [];
@@ -282,8 +283,8 @@ public sealed class MaaOcrEngine : IOcrEngine, IDisposable
                     continue;
 
                 var box = item.GetProperty("box");
-                int bx = box[0].GetInt32();
-                int by = box[1].GetInt32();
+                int bx = box[0].GetInt32() + offset.X;
+                int by = box[1].GetInt32() + offset.Y;
                 int bw = box[2].GetInt32();
                 int bh = box[3].GetInt32();
                 results.Add(new OcrTextResult(text, (bx, by, bw, bh)));

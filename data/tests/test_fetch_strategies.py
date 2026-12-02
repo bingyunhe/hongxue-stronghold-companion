@@ -16,16 +16,16 @@ class StrategyFetchTests(unittest.TestCase):
                         'bandType': 'GENERAL', 'totalHp': 25, 'inactiveModeIdList': []},
         }}
         self.activity = {
-            'activity': {'AUTOCHESS': {'act3autochess': {'V3_1': self.season}}},
+            'activity': {'AUTOCHESS': {'act3autochess': {'V3_1_1': self.season}}},
             'autoChessData': {'bandDataDict': {
                 'initial': {'bandName': '初始发起人', 'unlockDesc': None},
-                'later': {'bandName': '后续发起人', 'unlockDesc': '通关任意模拟8次解锁'},
+                'later': {'bandName': '后续发起人', 'unlockDesc': 'AutoChessPassModeCnt'},
                 'old-season': {'bandName': '旧赛季发起人', 'unlockDesc': None},
             }},
         }
 
     def test_current_pool_order_unlocks_effects_and_portrait_ids(self):
-        strategies = build_strategies(self.activity)
+        strategies = build_strategies(self.activity, {'later': '通关任意模拟8次解锁'})
         self.assertEqual([s['id'] for s in strategies], ['initial', 'later'])
         self.assertEqual([s['bandType'] for s in strategies], ['GENERAL', 'BONDRELEVANT'])
         self.assertEqual(strategies[0]['unlockRequirement'], '')
@@ -38,12 +38,12 @@ class StrategyFetchTests(unittest.TestCase):
     def test_empty_pool_is_rejected(self):
         self.season['bandDataListDict'] = {}
         with self.assertRaisesRegex(ValueError, '策略池为空'):
-            build_strategies(self.activity)
+            build_strategies(self.activity, {})
 
     def test_malformed_title_is_rejected(self):
         self.season['bandDataListDict']['later']['bandDesc'] = '无标题\\n效果'
         with self.assertRaisesRegex(ValueError, '策略描述格式异常'):
-            build_strategies(self.activity)
+            build_strategies(self.activity, {})
 
 
 if __name__ == '__main__':

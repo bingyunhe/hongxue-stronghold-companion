@@ -38,7 +38,7 @@ public class Ui90AspectRatioRecognitionTests(EnemyRecognitionFixture fixture, IT
         using var assertions = new AssertionScope();
         theme.Should().Be(GameShopTheme.Closure);
         terminal.Should().Be(spent ? 4 : 5);
-        economy.Round.Should().Be(spent ? 10 : null); // ?? is the hidden-boss round.
+        economy.Round.Should().Be(spent ? 10 : 15); // ?? is the hidden-boss round.
         economy.Mode.Should().Be("终极模拟");
         economy.Money.Should().Be(spent ? 0 : 15);
         economy.UpgradeCost.Should().Be(spent ? 12 : 9);

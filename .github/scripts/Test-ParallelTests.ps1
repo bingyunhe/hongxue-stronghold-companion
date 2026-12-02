@@ -53,6 +53,56 @@ try {
         Write-Output "PASS $case"
     }
     Write-Output "$($cases.Count) parallel test coverage cases passed."
+
+    $summaryCases = @('failed-with-attachments', 'passed-without-attachments', 'crash-without-trx', 'incomplete-trx')
+    foreach ($case in $summaryCases) {
+        $folder = Join-Path $root $case
+        $ui = [IO.Directory]::CreateDirectory((Join-Path $folder 'ui/nested')).FullName
+        $trxPath = Join-Path $folder 'tests.trx'
+        $stepSummary = Join-Path $folder 'step-summary.md'
+        'Existing step summary' | Set-Content -LiteralPath $stepSummary
+        'ordinary' | Set-Content -LiteralPath (Join-Path $ui 'normal.png')
+        $result = '<UnitTestResult testName="Ui.Pass" outcome="Passed" />'
+        if ($case -eq 'failed-with-attachments') {
+            $stack = (1..7 | ForEach-Object { "stack-frame-$_" }) -join "`n"
+            $result += "<UnitTestResult testName=`"Ui.Fail &lt;case&gt;`" outcome=`"Failed`"><Output><ErrorInfo><Message>Probe failure</Message><StackTrace>$stack</StackTrace></ErrorInfo></Output></UnitTestResult>"
+            '{}' | Set-Content -LiteralPath (Join-Path $ui 'failure-probe.json')
+            'png' | Set-Content -LiteralPath (Join-Path $ui 'failure-probe.png')
+        }
+        if ($case -ne 'crash-without-trx') {
+            '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>{0}</Results></TestRun>' -f $result |
+                Set-Content -LiteralPath $trxPath
+        }
+        if ($case -eq 'incomplete-trx') { '<TestRun>' | Set-Content -LiteralPath $trxPath }
+        if ($case -ne 'passed-without-attachments') { 'crash' | Set-Content -LiteralPath (Join-Path $folder 'windows-errors.log') }
+
+        if ($case -eq 'failed-with-attachments') {
+            $env:GITHUB_STEP_SUMMARY = $stepSummary
+            & "$PSScriptRoot/Write-TestFailureSummary.ps1" -Group ui -ResultsDirectory $folder
+            $env:GITHUB_STEP_SUMMARY = $null
+        } else {
+            & "$PSScriptRoot/Write-TestFailureSummary.ps1" -Group core -ResultsDirectory $folder -StepSummaryPath $stepSummary
+        }
+        $summary = Get-Content -LiteralPath (Join-Path $folder 'failure-summary.md') -Raw
+        $appended = Get-Content -LiteralPath $stepSummary -Raw
+        if (-not $appended.StartsWith('Existing step summary') -or -not $appended.EndsWith($summary) -or $summary.Contains('normal.png')) {
+            throw "Failure summary append or attachment filtering is incorrect: $case"
+        }
+        $expected = switch ($case) {
+            'failed-with-attachments' { 'Failed tests (1)', 'Ui.Fail <case>', 'Probe failure', 'stack-frame-6', 'ui/nested/failure-probe.json', 'ui/nested/failure-probe.png', 'windows-errors.log' }
+            'passed-without-attachments' { 'No failed tests recorded in tests.trx.', 'No diagnostic attachments found.' }
+            'crash-without-trx' { 'No tests.trx was produced.', 'windows-errors.log' }
+            'incomplete-trx' { 'Could not parse tests.trx.', 'windows-errors.log' }
+        }
+        foreach ($text in $expected) {
+            if (-not $summary.Contains($text)) { throw "Failure summary omitted '$text' in $case" }
+        }
+        if ($summary.Contains('Ui.Pass') -or $summary.Contains('stack-frame-7')) {
+            throw "Failure summary included a passing test or oversized stack: $case"
+        }
+        Write-Output "PASS $case"
+    }
+    Write-Output "$($summaryCases.Count) failure summary cases passed."
 }
 finally {
     $env:GITHUB_STEP_SUMMARY = $savedSummary

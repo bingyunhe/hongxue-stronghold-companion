@@ -27,176 +27,176 @@
           "mode": "mode_single_funny",
           "name": "极速模拟",
           "group": "single",
-          "hp": 226944,
-          "hiddenHp": 393984
+          "hp": 249638,
+          "hiddenHp": 413683
         },
         {
           "mode": "mode_single_1",
           "name": "规程等级1",
           "group": "single",
-          "hp": 283680,
-          "hiddenHp": 492480
+          "hp": 312048,
+          "hiddenHp": 517104
         },
         {
           "mode": "mode_single_2",
           "name": "规程等级2",
           "group": "single",
-          "hp": 378240,
-          "hiddenHp": 656640
+          "hp": 416064,
+          "hiddenHp": 689472
         },
         {
           "mode": "mode_single_3",
           "name": "规程等级3",
           "group": "single",
-          "hp": 472800,
-          "hiddenHp": 820800
+          "hp": 520080,
+          "hiddenHp": 861840
         },
         {
           "mode": "mode_single_4",
           "name": "规程等级4",
           "group": "single",
-          "hp": 567360,
-          "hiddenHp": 984960
+          "hp": 624096,
+          "hiddenHp": 1034208
         },
         {
           "mode": "mode_single_5",
           "name": "规程等级5",
           "group": "single",
-          "hp": 661920,
-          "hiddenHp": 1149120
+          "hp": 728112,
+          "hiddenHp": 1206576
         },
         {
           "mode": "mode_single_6",
           "name": "规程等级6",
           "group": "single",
-          "hp": 756480,
-          "hiddenHp": 1313280
+          "hp": 832128,
+          "hiddenHp": 1378944
         },
         {
           "mode": "mode_single_7",
           "name": "规程等级7",
           "group": "single",
-          "hp": 851040,
-          "hiddenHp": 1477440
+          "hp": 936144,
+          "hiddenHp": 1551312
         },
         {
           "mode": "mode_single_8",
           "name": "规程等级8",
           "group": "single",
-          "hp": 945600,
-          "hiddenHp": 1641600
+          "hp": 1040160,
+          "hiddenHp": 1723680
         },
         {
           "mode": "mode_single_9",
           "name": "规程等级9",
           "group": "single",
-          "hp": 1182000,
-          "hiddenHp": 2052000
+          "hp": 1300200,
+          "hiddenHp": 2154600
         },
         {
           "mode": "mode_single_10",
           "name": "规程等级10",
           "group": "single",
-          "hp": 1418400,
-          "hiddenHp": 2462400
+          "hp": 1560240,
+          "hiddenHp": 2585520
         },
         {
           "mode": "mode_single_11",
           "name": "规程等级11",
           "group": "single",
-          "hp": 1654800,
-          "hiddenHp": 2872800
+          "hp": 1820280,
+          "hiddenHp": 3016440
         },
         {
           "mode": "mode_single_12",
           "name": "规程等级12",
           "group": "single",
-          "hp": 1891200,
-          "hiddenHp": 3283200
+          "hp": 2080320,
+          "hiddenHp": 3447360
         },
         {
           "mode": "mode_single_13",
           "name": "规程等级13",
           "group": "single",
-          "hp": 2127600,
-          "hiddenHp": 3693600
+          "hp": 2340360,
+          "hiddenHp": 3878280
         },
         {
           "mode": "mode_single_14",
           "name": "规程等级14",
           "group": "single",
-          "hp": 2364000,
-          "hiddenHp": 4104000
+          "hp": 2600400,
+          "hiddenHp": 4309200
         },
         {
           "mode": "mode_single_15",
           "name": "规程等级15",
           "group": "single",
-          "hp": 2626667,
-          "hiddenHp": 4560000
+          "hp": 2889333,
+          "hiddenHp": 4788000
         },
         {
           "mode": "mode_single_16",
           "name": "规程等级16",
           "group": "single",
-          "hp": 2889333,
-          "hiddenHp": 5016000
+          "hp": 3178267,
+          "hiddenHp": 5266800
         },
         {
           "mode": "mode_single_17",
           "name": "规程等级17",
           "group": "single",
-          "hp": 3152000,
-          "hiddenHp": 5472000
+          "hp": 3467200,
+          "hiddenHp": 5745600
         },
         {
           "mode": "mode_single_18",
           "name": "规程等级18",
           "group": "single",
-          "hp": 3414667,
-          "hiddenHp": 5928000
+          "hp": 3756133,
+          "hiddenHp": 6224400
         },
         {
           "mode": "mode_single_19",
           "name": "规程等级19",
           "group": "single",
-          "hp": 3677333,
-          "hiddenHp": 6384000
+          "hp": 4045067,
+          "hiddenHp": 6703200
         },
         {
           "mode": "mode_single_20",
           "name": "规程等级20",
           "group": "single",
-          "hp": 3940000,
-          "hiddenHp": 6840000
+          "hp": 4334000,
+          "hiddenHp": 7182000
         },
         {
           "mode": "mode_multi_funny",
           "name": "标准模拟",
           "group": "multi",
-          "hp": 283680,
-          "hiddenHp": 492480
+          "hp": 312048,
+          "hiddenHp": 517104
         },
         {
           "mode": "mode_multi_normal",
           "name": "险境模拟",
           "group": "multi",
-          "hp": 945600,
-          "hiddenHp": 1641600
+          "hp": 1040160,
+          "hiddenHp": 1723680
         },
         {
           "mode": "mode_multi_hard",
           "name": "绝境模拟",
           "group": "multi",
-          "hp": 2364000,
-          "hiddenHp": 4104000
+          "hp": 2600400,
+          "hiddenHp": 4309200
         },
         {
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 3940000,
-          "hiddenHp": 6840000
+          "hp": 6501000,
+          "hiddenHp": 10773000
         }
       ]
     },
@@ -226,176 +226,176 @@
           "mode": "mode_single_funny",
           "name": "极速模拟",
           "group": "single",
-          "hp": 129600,
-          "hiddenHp": 344448
+          "hp": 116640,
+          "hiddenHp": 310003
         },
         {
           "mode": "mode_single_1",
           "name": "规程等级1",
           "group": "single",
-          "hp": 162000,
-          "hiddenHp": 430560
+          "hp": 145800,
+          "hiddenHp": 387504
         },
         {
           "mode": "mode_single_2",
           "name": "规程等级2",
           "group": "single",
-          "hp": 216000,
-          "hiddenHp": 574080
+          "hp": 194400,
+          "hiddenHp": 516672
         },
         {
           "mode": "mode_single_3",
           "name": "规程等级3",
           "group": "single",
-          "hp": 270000,
-          "hiddenHp": 717600
+          "hp": 243000,
+          "hiddenHp": 645840
         },
         {
           "mode": "mode_single_4",
           "name": "规程等级4",
           "group": "single",
-          "hp": 324000,
-          "hiddenHp": 861120
+          "hp": 291600,
+          "hiddenHp": 775008
         },
         {
           "mode": "mode_single_5",
           "name": "规程等级5",
           "group": "single",
-          "hp": 378000,
-          "hiddenHp": 1004640
+          "hp": 340200,
+          "hiddenHp": 904176
         },
         {
           "mode": "mode_single_6",
           "name": "规程等级6",
           "group": "single",
-          "hp": 432000,
-          "hiddenHp": 1148160
+          "hp": 388800,
+          "hiddenHp": 1033344
         },
         {
           "mode": "mode_single_7",
           "name": "规程等级7",
           "group": "single",
-          "hp": 486000,
-          "hiddenHp": 1291680
+          "hp": 437400,
+          "hiddenHp": 1162512
         },
         {
           "mode": "mode_single_8",
           "name": "规程等级8",
           "group": "single",
-          "hp": 540000,
-          "hiddenHp": 1435200
+          "hp": 486000,
+          "hiddenHp": 1291680
         },
         {
           "mode": "mode_single_9",
           "name": "规程等级9",
           "group": "single",
-          "hp": 675000,
-          "hiddenHp": 1794000
+          "hp": 607500,
+          "hiddenHp": 1614600
         },
         {
           "mode": "mode_single_10",
           "name": "规程等级10",
           "group": "single",
-          "hp": 810000,
-          "hiddenHp": 2152800
+          "hp": 729000,
+          "hiddenHp": 1937520
         },
         {
           "mode": "mode_single_11",
           "name": "规程等级11",
           "group": "single",
-          "hp": 945000,
-          "hiddenHp": 2511600
+          "hp": 850500,
+          "hiddenHp": 2260440
         },
         {
           "mode": "mode_single_12",
           "name": "规程等级12",
           "group": "single",
-          "hp": 1080000,
-          "hiddenHp": 2870400
+          "hp": 972000,
+          "hiddenHp": 2583360
         },
         {
           "mode": "mode_single_13",
           "name": "规程等级13",
           "group": "single",
-          "hp": 1215000,
-          "hiddenHp": 3229200
+          "hp": 1093500,
+          "hiddenHp": 2906280
         },
         {
           "mode": "mode_single_14",
           "name": "规程等级14",
           "group": "single",
-          "hp": 1350000,
-          "hiddenHp": 3588000
+          "hp": 1215000,
+          "hiddenHp": 3229200
         },
         {
           "mode": "mode_single_15",
           "name": "规程等级15",
           "group": "single",
-          "hp": 1500000,
-          "hiddenHp": 3986667
+          "hp": 1350000,
+          "hiddenHp": 3588000
         },
         {
           "mode": "mode_single_16",
           "name": "规程等级16",
           "group": "single",
-          "hp": 1650000,
-          "hiddenHp": 4385333
+          "hp": 1485000,
+          "hiddenHp": 3946800
         },
         {
           "mode": "mode_single_17",
           "name": "规程等级17",
           "group": "single",
-          "hp": 1800000,
-          "hiddenHp": 4784000
+          "hp": 1620000,
+          "hiddenHp": 4305600
         },
         {
           "mode": "mode_single_18",
           "name": "规程等级18",
           "group": "single",
-          "hp": 1950000,
-          "hiddenHp": 5182667
+          "hp": 1755000,
+          "hiddenHp": 4664400
         },
         {
           "mode": "mode_single_19",
           "name": "规程等级19",
           "group": "single",
-          "hp": 2100000,
-          "hiddenHp": 5581333
+          "hp": 1890000,
+          "hiddenHp": 5023200
         },
         {
           "mode": "mode_single_20",
           "name": "规程等级20",
           "group": "single",
-          "hp": 2250000,
-          "hiddenHp": 5980000
+          "hp": 2025000,
+          "hiddenHp": 5382000
         },
         {
           "mode": "mode_multi_funny",
           "name": "标准模拟",
           "group": "multi",
-          "hp": 162000,
-          "hiddenHp": 430560
+          "hp": 145800,
+          "hiddenHp": 387504
         },
         {
           "mode": "mode_multi_normal",
           "name": "险境模拟",
           "group": "multi",
-          "hp": 540000,
-          "hiddenHp": 1435200
+          "hp": 486000,
+          "hiddenHp": 1291680
         },
         {
           "mode": "mode_multi_hard",
           "name": "绝境模拟",
           "group": "multi",
-          "hp": 1350000,
-          "hiddenHp": 3588000
+          "hp": 1215000,
+          "hiddenHp": 3229200
         },
         {
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 2250000,
-          "hiddenHp": 5980000
+          "hp": 3037500,
+          "hiddenHp": 8073000
         }
       ]
     },
@@ -422,176 +422,176 @@
           "mode": "mode_single_funny",
           "name": "极速模拟",
           "group": "single",
-          "hp": 241920,
-          "hiddenHp": 415872
+          "hp": 254016,
+          "hiddenHp": 540634
         },
         {
           "mode": "mode_single_1",
           "name": "规程等级1",
           "group": "single",
-          "hp": 302400,
-          "hiddenHp": 519840
+          "hp": 317520,
+          "hiddenHp": 675792
         },
         {
           "mode": "mode_single_2",
           "name": "规程等级2",
           "group": "single",
-          "hp": 403200,
-          "hiddenHp": 693120
+          "hp": 423360,
+          "hiddenHp": 901056
         },
         {
           "mode": "mode_single_3",
           "name": "规程等级3",
           "group": "single",
-          "hp": 504000,
-          "hiddenHp": 866400
+          "hp": 529200,
+          "hiddenHp": 1126320
         },
         {
           "mode": "mode_single_4",
           "name": "规程等级4",
           "group": "single",
-          "hp": 604800,
-          "hiddenHp": 1039680
+          "hp": 635040,
+          "hiddenHp": 1351584
         },
         {
           "mode": "mode_single_5",
           "name": "规程等级5",
           "group": "single",
-          "hp": 705600,
-          "hiddenHp": 1212960
+          "hp": 740880,
+          "hiddenHp": 1576848
         },
         {
           "mode": "mode_single_6",
           "name": "规程等级6",
           "group": "single",
-          "hp": 806400,
-          "hiddenHp": 1386240
+          "hp": 846720,
+          "hiddenHp": 1802112
         },
         {
           "mode": "mode_single_7",
           "name": "规程等级7",
           "group": "single",
-          "hp": 907200,
-          "hiddenHp": 1559520
+          "hp": 952560,
+          "hiddenHp": 2027376
         },
         {
           "mode": "mode_single_8",
           "name": "规程等级8",
           "group": "single",
-          "hp": 1008000,
-          "hiddenHp": 1732800
+          "hp": 1058400,
+          "hiddenHp": 2252640
         },
         {
           "mode": "mode_single_9",
           "name": "规程等级9",
           "group": "single",
-          "hp": 1260000,
-          "hiddenHp": 2166000
+          "hp": 1323000,
+          "hiddenHp": 2815800
         },
         {
           "mode": "mode_single_10",
           "name": "规程等级10",
           "group": "single",
-          "hp": 1512000,
-          "hiddenHp": 2599200
+          "hp": 1587600,
+          "hiddenHp": 3378960
         },
         {
           "mode": "mode_single_11",
           "name": "规程等级11",
           "group": "single",
-          "hp": 1764000,
-          "hiddenHp": 3032400
+          "hp": 1852200,
+          "hiddenHp": 3942120
         },
         {
           "mode": "mode_single_12",
           "name": "规程等级12",
           "group": "single",
-          "hp": 2016000,
-          "hiddenHp": 3465600
+          "hp": 2116800,
+          "hiddenHp": 4505280
         },
         {
           "mode": "mode_single_13",
           "name": "规程等级13",
           "group": "single",
-          "hp": 2268000,
-          "hiddenHp": 3898800
+          "hp": 2381400,
+          "hiddenHp": 5068440
         },
         {
           "mode": "mode_single_14",
           "name": "规程等级14",
           "group": "single",
-          "hp": 2520000,
-          "hiddenHp": 4332000
+          "hp": 2646000,
+          "hiddenHp": 5631600
         },
         {
           "mode": "mode_single_15",
           "name": "规程等级15",
           "group": "single",
-          "hp": 2800000,
-          "hiddenHp": 4813333
+          "hp": 2940000,
+          "hiddenHp": 6257333
         },
         {
           "mode": "mode_single_16",
           "name": "规程等级16",
           "group": "single",
-          "hp": 3080000,
-          "hiddenHp": 5294667
+          "hp": 3234000,
+          "hiddenHp": 6883067
         },
         {
           "mode": "mode_single_17",
           "name": "规程等级17",
           "group": "single",
-          "hp": 3360000,
-          "hiddenHp": 5776000
+          "hp": 3528000,
+          "hiddenHp": 7508800
         },
         {
           "mode": "mode_single_18",
           "name": "规程等级18",
           "group": "single",
-          "hp": 3640000,
-          "hiddenHp": 6257333
+          "hp": 3822000,
+          "hiddenHp": 8134533
         },
         {
           "mode": "mode_single_19",
           "name": "规程等级19",
           "group": "single",
-          "hp": 3920000,
-          "hiddenHp": 6738667
+          "hp": 4116000,
+          "hiddenHp": 8760267
         },
         {
           "mode": "mode_single_20",
           "name": "规程等级20",
           "group": "single",
-          "hp": 4200000,
-          "hiddenHp": 7220000
+          "hp": 4410000,
+          "hiddenHp": 9386000
         },
         {
           "mode": "mode_multi_funny",
           "name": "标准模拟",
           "group": "multi",
-          "hp": 302400,
-          "hiddenHp": 519840
+          "hp": 317520,
+          "hiddenHp": 675792
         },
         {
           "mode": "mode_multi_normal",
           "name": "险境模拟",
           "group": "multi",
-          "hp": 1008000,
-          "hiddenHp": 1732800
+          "hp": 1058400,
+          "hiddenHp": 2252640
         },
         {
           "mode": "mode_multi_hard",
           "name": "绝境模拟",
           "group": "multi",
-          "hp": 2520000,
-          "hiddenHp": 4332000
+          "hp": 2646000,
+          "hiddenHp": 5631600
         },
         {
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 4200000,
-          "hiddenHp": 7220000
+          "hp": 6615000,
+          "hiddenHp": 14079000
         }
       ]
     },
@@ -762,7 +762,7 @@
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 4370000
+          "hp": 6555000
         }
       ]
     },
@@ -790,151 +790,151 @@
           "mode": "mode_single_funny",
           "name": "极速模拟",
           "group": "single",
-          "hp": 213120
+          "hp": 223776
         },
         {
           "mode": "mode_single_1",
           "name": "规程等级1",
           "group": "single",
-          "hp": 266400
+          "hp": 279720
         },
         {
           "mode": "mode_single_2",
           "name": "规程等级2",
           "group": "single",
-          "hp": 355200
+          "hp": 372960
         },
         {
           "mode": "mode_single_3",
           "name": "规程等级3",
           "group": "single",
-          "hp": 444000
+          "hp": 466200
         },
         {
           "mode": "mode_single_4",
           "name": "规程等级4",
           "group": "single",
-          "hp": 532800
+          "hp": 559440
         },
         {
           "mode": "mode_single_5",
           "name": "规程等级5",
           "group": "single",
-          "hp": 621600
+          "hp": 652680
         },
         {
           "mode": "mode_single_6",
           "name": "规程等级6",
           "group": "single",
-          "hp": 710400
+          "hp": 745920
         },
         {
           "mode": "mode_single_7",
           "name": "规程等级7",
           "group": "single",
-          "hp": 799200
+          "hp": 839160
         },
         {
           "mode": "mode_single_8",
           "name": "规程等级8",
           "group": "single",
-          "hp": 888000
+          "hp": 932400
         },
         {
           "mode": "mode_single_9",
           "name": "规程等级9",
           "group": "single",
-          "hp": 1110000
+          "hp": 1165500
         },
         {
           "mode": "mode_single_10",
           "name": "规程等级10",
           "group": "single",
-          "hp": 1332000
+          "hp": 1398600
         },
         {
           "mode": "mode_single_11",
           "name": "规程等级11",
           "group": "single",
-          "hp": 1554000
+          "hp": 1631700
         },
         {
           "mode": "mode_single_12",
           "name": "规程等级12",
           "group": "single",
-          "hp": 1776000
+          "hp": 1864800
         },
         {
           "mode": "mode_single_13",
           "name": "规程等级13",
           "group": "single",
-          "hp": 1998000
+          "hp": 2097900
         },
         {
           "mode": "mode_single_14",
           "name": "规程等级14",
           "group": "single",
-          "hp": 2220000
+          "hp": 2331000
         },
         {
           "mode": "mode_single_15",
           "name": "规程等级15",
           "group": "single",
-          "hp": 2466667
+          "hp": 2590000
         },
         {
           "mode": "mode_single_16",
           "name": "规程等级16",
           "group": "single",
-          "hp": 2713333
+          "hp": 2849000
         },
         {
           "mode": "mode_single_17",
           "name": "规程等级17",
           "group": "single",
-          "hp": 2960000
+          "hp": 3108000
         },
         {
           "mode": "mode_single_18",
           "name": "规程等级18",
           "group": "single",
-          "hp": 3206667
+          "hp": 3367000
         },
         {
           "mode": "mode_single_19",
           "name": "规程等级19",
           "group": "single",
-          "hp": 3453333
+          "hp": 3626000
         },
         {
           "mode": "mode_single_20",
           "name": "规程等级20",
           "group": "single",
-          "hp": 3700000
+          "hp": 3885000
         },
         {
           "mode": "mode_multi_funny",
           "name": "标准模拟",
           "group": "multi",
-          "hp": 266400
+          "hp": 279720
         },
         {
           "mode": "mode_multi_normal",
           "name": "险境模拟",
           "group": "multi",
-          "hp": 888000
+          "hp": 932400
         },
         {
           "mode": "mode_multi_hard",
           "name": "绝境模拟",
           "group": "multi",
-          "hp": 2220000
+          "hp": 2331000
         },
         {
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 3700000
+          "hp": 5827500
         }
       ]
     },
@@ -961,151 +961,151 @@
           "mode": "mode_single_funny",
           "name": "极速模拟",
           "group": "single",
-          "hp": 232704
+          "hp": 255974
         },
         {
           "mode": "mode_single_1",
           "name": "规程等级1",
           "group": "single",
-          "hp": 290880
+          "hp": 319968
         },
         {
           "mode": "mode_single_2",
           "name": "规程等级2",
           "group": "single",
-          "hp": 387840
+          "hp": 426624
         },
         {
           "mode": "mode_single_3",
           "name": "规程等级3",
           "group": "single",
-          "hp": 484800
+          "hp": 533280
         },
         {
           "mode": "mode_single_4",
           "name": "规程等级4",
           "group": "single",
-          "hp": 581760
+          "hp": 639936
         },
         {
           "mode": "mode_single_5",
           "name": "规程等级5",
           "group": "single",
-          "hp": 678720
+          "hp": 746592
         },
         {
           "mode": "mode_single_6",
           "name": "规程等级6",
           "group": "single",
-          "hp": 775680
+          "hp": 853248
         },
         {
           "mode": "mode_single_7",
           "name": "规程等级7",
           "group": "single",
-          "hp": 872640
+          "hp": 959904
         },
         {
           "mode": "mode_single_8",
           "name": "规程等级8",
           "group": "single",
-          "hp": 969600
+          "hp": 1066560
         },
         {
           "mode": "mode_single_9",
           "name": "规程等级9",
           "group": "single",
-          "hp": 1212000
+          "hp": 1333200
         },
         {
           "mode": "mode_single_10",
           "name": "规程等级10",
           "group": "single",
-          "hp": 1454400
+          "hp": 1599840
         },
         {
           "mode": "mode_single_11",
           "name": "规程等级11",
           "group": "single",
-          "hp": 1696800
+          "hp": 1866480
         },
         {
           "mode": "mode_single_12",
           "name": "规程等级12",
           "group": "single",
-          "hp": 1939200
+          "hp": 2133120
         },
         {
           "mode": "mode_single_13",
           "name": "规程等级13",
           "group": "single",
-          "hp": 2181600
+          "hp": 2399760
         },
         {
           "mode": "mode_single_14",
           "name": "规程等级14",
           "group": "single",
-          "hp": 2424000
+          "hp": 2666400
         },
         {
           "mode": "mode_single_15",
           "name": "规程等级15",
           "group": "single",
-          "hp": 2693333
+          "hp": 2962667
         },
         {
           "mode": "mode_single_16",
           "name": "规程等级16",
           "group": "single",
-          "hp": 2962667
+          "hp": 3258933
         },
         {
           "mode": "mode_single_17",
           "name": "规程等级17",
           "group": "single",
-          "hp": 3232000
+          "hp": 3555200
         },
         {
           "mode": "mode_single_18",
           "name": "规程等级18",
           "group": "single",
-          "hp": 3501333
+          "hp": 3851467
         },
         {
           "mode": "mode_single_19",
           "name": "规程等级19",
           "group": "single",
-          "hp": 3770667
+          "hp": 4147733
         },
         {
           "mode": "mode_single_20",
           "name": "规程等级20",
           "group": "single",
-          "hp": 4040000
+          "hp": 4444000
         },
         {
           "mode": "mode_multi_funny",
           "name": "标准模拟",
           "group": "multi",
-          "hp": 290880
+          "hp": 319968
         },
         {
           "mode": "mode_multi_normal",
           "name": "险境模拟",
           "group": "multi",
-          "hp": 969600
+          "hp": 1066560
         },
         {
           "mode": "mode_multi_hard",
           "name": "绝境模拟",
           "group": "multi",
-          "hp": 2424000
+          "hp": 2666400
         },
         {
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 4040000
+          "hp": 6666000
         }
       ]
     },
@@ -1134,176 +1134,176 @@
           "mode": "mode_single_funny",
           "name": "极速模拟",
           "group": "single",
-          "hp": 191520,
-          "hiddenHp": 300960
+          "hp": 153216,
+          "hiddenHp": 316008
         },
         {
           "mode": "mode_single_1",
           "name": "规程等级1",
           "group": "single",
-          "hp": 239400,
-          "hiddenHp": 376200
+          "hp": 191520,
+          "hiddenHp": 395010
         },
         {
           "mode": "mode_single_2",
           "name": "规程等级2",
           "group": "single",
-          "hp": 319200,
-          "hiddenHp": 501600
+          "hp": 255360,
+          "hiddenHp": 526680
         },
         {
           "mode": "mode_single_3",
           "name": "规程等级3",
           "group": "single",
-          "hp": 399000,
-          "hiddenHp": 627000
+          "hp": 319200,
+          "hiddenHp": 658350
         },
         {
           "mode": "mode_single_4",
           "name": "规程等级4",
           "group": "single",
-          "hp": 478800,
-          "hiddenHp": 752400
+          "hp": 383040,
+          "hiddenHp": 790020
         },
         {
           "mode": "mode_single_5",
           "name": "规程等级5",
           "group": "single",
-          "hp": 558600,
-          "hiddenHp": 877800
+          "hp": 446880,
+          "hiddenHp": 921690
         },
         {
           "mode": "mode_single_6",
           "name": "规程等级6",
           "group": "single",
-          "hp": 638400,
-          "hiddenHp": 1003200
+          "hp": 510720,
+          "hiddenHp": 1053360
         },
         {
           "mode": "mode_single_7",
           "name": "规程等级7",
           "group": "single",
-          "hp": 718200,
-          "hiddenHp": 1128600
+          "hp": 574560,
+          "hiddenHp": 1185030
         },
         {
           "mode": "mode_single_8",
           "name": "规程等级8",
           "group": "single",
-          "hp": 798000,
-          "hiddenHp": 1254000
+          "hp": 638400,
+          "hiddenHp": 1316700
         },
         {
           "mode": "mode_single_9",
           "name": "规程等级9",
           "group": "single",
-          "hp": 997500,
-          "hiddenHp": 1567500
+          "hp": 798000,
+          "hiddenHp": 1645875
         },
         {
           "mode": "mode_single_10",
           "name": "规程等级10",
           "group": "single",
-          "hp": 1197000,
-          "hiddenHp": 1881000
+          "hp": 957600,
+          "hiddenHp": 1975050
         },
         {
           "mode": "mode_single_11",
           "name": "规程等级11",
           "group": "single",
-          "hp": 1396500,
-          "hiddenHp": 2194500
+          "hp": 1117200,
+          "hiddenHp": 2304225
         },
         {
           "mode": "mode_single_12",
           "name": "规程等级12",
           "group": "single",
-          "hp": 1596000,
-          "hiddenHp": 2508000
+          "hp": 1276800,
+          "hiddenHp": 2633400
         },
         {
           "mode": "mode_single_13",
           "name": "规程等级13",
           "group": "single",
-          "hp": 1795500,
-          "hiddenHp": 2821500
+          "hp": 1436400,
+          "hiddenHp": 2962575
         },
         {
           "mode": "mode_single_14",
           "name": "规程等级14",
           "group": "single",
-          "hp": 1995000,
-          "hiddenHp": 3135000
+          "hp": 1596000,
+          "hiddenHp": 3291750
         },
         {
           "mode": "mode_single_15",
           "name": "规程等级15",
           "group": "single",
-          "hp": 2216667,
-          "hiddenHp": 3483333
+          "hp": 1773333,
+          "hiddenHp": 3657500
         },
         {
           "mode": "mode_single_16",
           "name": "规程等级16",
           "group": "single",
-          "hp": 2438333,
-          "hiddenHp": 3831667
+          "hp": 1950667,
+          "hiddenHp": 4023250
         },
         {
           "mode": "mode_single_17",
           "name": "规程等级17",
           "group": "single",
-          "hp": 2660000,
-          "hiddenHp": 4180000
+          "hp": 2128000,
+          "hiddenHp": 4389000
         },
         {
           "mode": "mode_single_18",
           "name": "规程等级18",
           "group": "single",
-          "hp": 2881667,
-          "hiddenHp": 4528333
+          "hp": 2305333,
+          "hiddenHp": 4754750
         },
         {
           "mode": "mode_single_19",
           "name": "规程等级19",
           "group": "single",
-          "hp": 3103333,
-          "hiddenHp": 4876667
+          "hp": 2482667,
+          "hiddenHp": 5120500
         },
         {
           "mode": "mode_single_20",
           "name": "规程等级20",
           "group": "single",
-          "hp": 3325000,
-          "hiddenHp": 5225000
+          "hp": 2660000,
+          "hiddenHp": 5486250
         },
         {
           "mode": "mode_multi_funny",
           "name": "标准模拟",
           "group": "multi",
-          "hp": 239400,
-          "hiddenHp": 376200
+          "hp": 191520,
+          "hiddenHp": 395010
         },
         {
           "mode": "mode_multi_normal",
           "name": "险境模拟",
           "group": "multi",
-          "hp": 798000,
-          "hiddenHp": 1254000
+          "hp": 638400,
+          "hiddenHp": 1316700
         },
         {
           "mode": "mode_multi_hard",
           "name": "绝境模拟",
           "group": "multi",
-          "hp": 1995000,
-          "hiddenHp": 3135000
+          "hp": 1596000,
+          "hiddenHp": 3291750
         },
         {
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 3325000,
-          "hiddenHp": 5225000
+          "hp": 3990000,
+          "hiddenHp": 8229375
         }
       ]
     },
@@ -1332,175 +1332,175 @@
           "name": "极速模拟",
           "group": "single",
           "hp": 239040,
-          "hiddenHp": 454176
+          "hiddenHp": 408758
         },
         {
           "mode": "mode_single_1",
           "name": "规程等级1",
           "group": "single",
           "hp": 298800,
-          "hiddenHp": 567720
+          "hiddenHp": 510948
         },
         {
           "mode": "mode_single_2",
           "name": "规程等级2",
           "group": "single",
           "hp": 398400,
-          "hiddenHp": 756960
+          "hiddenHp": 681264
         },
         {
           "mode": "mode_single_3",
           "name": "规程等级3",
           "group": "single",
           "hp": 498000,
-          "hiddenHp": 946200
+          "hiddenHp": 851580
         },
         {
           "mode": "mode_single_4",
           "name": "规程等级4",
           "group": "single",
           "hp": 597600,
-          "hiddenHp": 1135440
+          "hiddenHp": 1021896
         },
         {
           "mode": "mode_single_5",
           "name": "规程等级5",
           "group": "single",
           "hp": 697200,
-          "hiddenHp": 1324680
+          "hiddenHp": 1192212
         },
         {
           "mode": "mode_single_6",
           "name": "规程等级6",
           "group": "single",
           "hp": 796800,
-          "hiddenHp": 1513920
+          "hiddenHp": 1362528
         },
         {
           "mode": "mode_single_7",
           "name": "规程等级7",
           "group": "single",
           "hp": 896400,
-          "hiddenHp": 1703160
+          "hiddenHp": 1532844
         },
         {
           "mode": "mode_single_8",
           "name": "规程等级8",
           "group": "single",
           "hp": 996000,
-          "hiddenHp": 1892400
+          "hiddenHp": 1703160
         },
         {
           "mode": "mode_single_9",
           "name": "规程等级9",
           "group": "single",
           "hp": 1245000,
-          "hiddenHp": 2365500
+          "hiddenHp": 2128950
         },
         {
           "mode": "mode_single_10",
           "name": "规程等级10",
           "group": "single",
           "hp": 1494000,
-          "hiddenHp": 2838600
+          "hiddenHp": 2554740
         },
         {
           "mode": "mode_single_11",
           "name": "规程等级11",
           "group": "single",
           "hp": 1743000,
-          "hiddenHp": 3311700
+          "hiddenHp": 2980530
         },
         {
           "mode": "mode_single_12",
           "name": "规程等级12",
           "group": "single",
           "hp": 1992000,
-          "hiddenHp": 3784800
+          "hiddenHp": 3406320
         },
         {
           "mode": "mode_single_13",
           "name": "规程等级13",
           "group": "single",
           "hp": 2241000,
-          "hiddenHp": 4257900
+          "hiddenHp": 3832110
         },
         {
           "mode": "mode_single_14",
           "name": "规程等级14",
           "group": "single",
           "hp": 2490000,
-          "hiddenHp": 4731000
+          "hiddenHp": 4257900
         },
         {
           "mode": "mode_single_15",
           "name": "规程等级15",
           "group": "single",
           "hp": 2766667,
-          "hiddenHp": 5256667
+          "hiddenHp": 4731000
         },
         {
           "mode": "mode_single_16",
           "name": "规程等级16",
           "group": "single",
           "hp": 3043333,
-          "hiddenHp": 5782333
+          "hiddenHp": 5204100
         },
         {
           "mode": "mode_single_17",
           "name": "规程等级17",
           "group": "single",
           "hp": 3320000,
-          "hiddenHp": 6308000
+          "hiddenHp": 5677200
         },
         {
           "mode": "mode_single_18",
           "name": "规程等级18",
           "group": "single",
           "hp": 3596667,
-          "hiddenHp": 6833667
+          "hiddenHp": 6150300
         },
         {
           "mode": "mode_single_19",
           "name": "规程等级19",
           "group": "single",
           "hp": 3873333,
-          "hiddenHp": 7359333
+          "hiddenHp": 6623400
         },
         {
           "mode": "mode_single_20",
           "name": "规程等级20",
           "group": "single",
           "hp": 4150000,
-          "hiddenHp": 7885000
+          "hiddenHp": 7096500
         },
         {
           "mode": "mode_multi_funny",
           "name": "标准模拟",
           "group": "multi",
           "hp": 298800,
-          "hiddenHp": 567720
+          "hiddenHp": 510948
         },
         {
           "mode": "mode_multi_normal",
           "name": "险境模拟",
           "group": "multi",
           "hp": 996000,
-          "hiddenHp": 1892400
+          "hiddenHp": 1703160
         },
         {
           "mode": "mode_multi_hard",
           "name": "绝境模拟",
           "group": "multi",
           "hp": 2490000,
-          "hiddenHp": 4731000
+          "hiddenHp": 4257900
         },
         {
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 4150000,
-          "hiddenHp": 7885000
+          "hp": 6225000,
+          "hiddenHp": 10644750
         }
       ]
     },
@@ -1529,176 +1529,176 @@
           "mode": "mode_single_funny",
           "name": "极速模拟",
           "group": "single",
-          "hp": 120960,
-          "hiddenHp": 355680
+          "hp": 133056,
+          "hiddenHp": 314760
         },
         {
           "mode": "mode_single_1",
           "name": "规程等级1",
           "group": "single",
-          "hp": 151200,
-          "hiddenHp": 444600
+          "hp": 166320,
+          "hiddenHp": 393450
         },
         {
           "mode": "mode_single_2",
           "name": "规程等级2",
           "group": "single",
-          "hp": 201600,
-          "hiddenHp": 592800
+          "hp": 221760,
+          "hiddenHp": 524600
         },
         {
           "mode": "mode_single_3",
           "name": "规程等级3",
           "group": "single",
-          "hp": 252000,
-          "hiddenHp": 741000
+          "hp": 277200,
+          "hiddenHp": 655750
         },
         {
           "mode": "mode_single_4",
           "name": "规程等级4",
           "group": "single",
-          "hp": 302400,
-          "hiddenHp": 889200
+          "hp": 332640,
+          "hiddenHp": 786900
         },
         {
           "mode": "mode_single_5",
           "name": "规程等级5",
           "group": "single",
-          "hp": 352800,
-          "hiddenHp": 1037400
+          "hp": 388080,
+          "hiddenHp": 918050
         },
         {
           "mode": "mode_single_6",
           "name": "规程等级6",
           "group": "single",
-          "hp": 403200,
-          "hiddenHp": 1185600
+          "hp": 443520,
+          "hiddenHp": 1049200
         },
         {
           "mode": "mode_single_7",
           "name": "规程等级7",
           "group": "single",
-          "hp": 453600,
-          "hiddenHp": 1333800
+          "hp": 498960,
+          "hiddenHp": 1180350
         },
         {
           "mode": "mode_single_8",
           "name": "规程等级8",
           "group": "single",
-          "hp": 504000,
-          "hiddenHp": 1482000
+          "hp": 554400,
+          "hiddenHp": 1311500
         },
         {
           "mode": "mode_single_9",
           "name": "规程等级9",
           "group": "single",
-          "hp": 630000,
-          "hiddenHp": 1852500
+          "hp": 693000,
+          "hiddenHp": 1639375
         },
         {
           "mode": "mode_single_10",
           "name": "规程等级10",
           "group": "single",
-          "hp": 756000,
-          "hiddenHp": 2223000
+          "hp": 831600,
+          "hiddenHp": 1967250
         },
         {
           "mode": "mode_single_11",
           "name": "规程等级11",
           "group": "single",
-          "hp": 882000,
-          "hiddenHp": 2593500
+          "hp": 970200,
+          "hiddenHp": 2295125
         },
         {
           "mode": "mode_single_12",
           "name": "规程等级12",
           "group": "single",
-          "hp": 1008000,
-          "hiddenHp": 2964000
+          "hp": 1108800,
+          "hiddenHp": 2623000
         },
         {
           "mode": "mode_single_13",
           "name": "规程等级13",
           "group": "single",
-          "hp": 1134000,
-          "hiddenHp": 3334500
+          "hp": 1247400,
+          "hiddenHp": 2950875
         },
         {
           "mode": "mode_single_14",
           "name": "规程等级14",
           "group": "single",
-          "hp": 1260000,
-          "hiddenHp": 3705000
+          "hp": 1386000,
+          "hiddenHp": 3278750
         },
         {
           "mode": "mode_single_15",
           "name": "规程等级15",
           "group": "single",
-          "hp": 1400000,
-          "hiddenHp": 4116667
+          "hp": 1540000,
+          "hiddenHp": 3643056
         },
         {
           "mode": "mode_single_16",
           "name": "规程等级16",
           "group": "single",
-          "hp": 1540000,
-          "hiddenHp": 4528333
+          "hp": 1694000,
+          "hiddenHp": 4007361
         },
         {
           "mode": "mode_single_17",
           "name": "规程等级17",
           "group": "single",
-          "hp": 1680000,
-          "hiddenHp": 4940000
+          "hp": 1848000,
+          "hiddenHp": 4371667
         },
         {
           "mode": "mode_single_18",
           "name": "规程等级18",
           "group": "single",
-          "hp": 1820000,
-          "hiddenHp": 5351667
+          "hp": 2002000,
+          "hiddenHp": 4735972
         },
         {
           "mode": "mode_single_19",
           "name": "规程等级19",
           "group": "single",
-          "hp": 1960000,
-          "hiddenHp": 5763333
+          "hp": 2156000,
+          "hiddenHp": 5100278
         },
         {
           "mode": "mode_single_20",
           "name": "规程等级20",
           "group": "single",
-          "hp": 2100000,
-          "hiddenHp": 6175000
+          "hp": 2310000,
+          "hiddenHp": 5464583
         },
         {
           "mode": "mode_multi_funny",
           "name": "标准模拟",
           "group": "multi",
-          "hp": 151200,
-          "hiddenHp": 444600
+          "hp": 166320,
+          "hiddenHp": 393450
         },
         {
           "mode": "mode_multi_normal",
           "name": "险境模拟",
           "group": "multi",
-          "hp": 504000,
-          "hiddenHp": 1482000
+          "hp": 554400,
+          "hiddenHp": 1311500
         },
         {
           "mode": "mode_multi_hard",
           "name": "绝境模拟",
           "group": "multi",
-          "hp": 1260000,
-          "hiddenHp": 3705000
+          "hp": 1386000,
+          "hiddenHp": 3278750
         },
         {
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 2100000,
-          "hiddenHp": 6175000
+          "hp": 3465000,
+          "hiddenHp": 8196875
         }
       ]
     },
@@ -1724,151 +1724,151 @@
           "mode": "mode_single_funny",
           "name": "极速模拟",
           "group": "single",
-          "hp": 112320
+          "hp": 95472
         },
         {
           "mode": "mode_single_1",
           "name": "规程等级1",
           "group": "single",
-          "hp": 140400
+          "hp": 119340
         },
         {
           "mode": "mode_single_2",
           "name": "规程等级2",
           "group": "single",
-          "hp": 187200
+          "hp": 159120
         },
         {
           "mode": "mode_single_3",
           "name": "规程等级3",
           "group": "single",
-          "hp": 234000
+          "hp": 198900
         },
         {
           "mode": "mode_single_4",
           "name": "规程等级4",
           "group": "single",
-          "hp": 280800
+          "hp": 238680
         },
         {
           "mode": "mode_single_5",
           "name": "规程等级5",
           "group": "single",
-          "hp": 327600
+          "hp": 278460
         },
         {
           "mode": "mode_single_6",
           "name": "规程等级6",
           "group": "single",
-          "hp": 374400
+          "hp": 318240
         },
         {
           "mode": "mode_single_7",
           "name": "规程等级7",
           "group": "single",
-          "hp": 421200
+          "hp": 358020
         },
         {
           "mode": "mode_single_8",
           "name": "规程等级8",
           "group": "single",
-          "hp": 468000
+          "hp": 397800
         },
         {
           "mode": "mode_single_9",
           "name": "规程等级9",
           "group": "single",
-          "hp": 585000
+          "hp": 497250
         },
         {
           "mode": "mode_single_10",
           "name": "规程等级10",
           "group": "single",
-          "hp": 702000
+          "hp": 596700
         },
         {
           "mode": "mode_single_11",
           "name": "规程等级11",
           "group": "single",
-          "hp": 819000
+          "hp": 696150
         },
         {
           "mode": "mode_single_12",
           "name": "规程等级12",
           "group": "single",
-          "hp": 936000
+          "hp": 795600
         },
         {
           "mode": "mode_single_13",
           "name": "规程等级13",
           "group": "single",
-          "hp": 1053000
+          "hp": 895050
         },
         {
           "mode": "mode_single_14",
           "name": "规程等级14",
           "group": "single",
-          "hp": 1170000
+          "hp": 994500
         },
         {
           "mode": "mode_single_15",
           "name": "规程等级15",
           "group": "single",
-          "hp": 1300000
+          "hp": 1105000
         },
         {
           "mode": "mode_single_16",
           "name": "规程等级16",
           "group": "single",
-          "hp": 1430000
+          "hp": 1215500
         },
         {
           "mode": "mode_single_17",
           "name": "规程等级17",
           "group": "single",
-          "hp": 1560000
+          "hp": 1326000
         },
         {
           "mode": "mode_single_18",
           "name": "规程等级18",
           "group": "single",
-          "hp": 1690000
+          "hp": 1436500
         },
         {
           "mode": "mode_single_19",
           "name": "规程等级19",
           "group": "single",
-          "hp": 1820000
+          "hp": 1547000
         },
         {
           "mode": "mode_single_20",
           "name": "规程等级20",
           "group": "single",
-          "hp": 1950000
+          "hp": 1657500
         },
         {
           "mode": "mode_multi_funny",
           "name": "标准模拟",
           "group": "multi",
-          "hp": 140400
+          "hp": 119340
         },
         {
           "mode": "mode_multi_normal",
           "name": "险境模拟",
           "group": "multi",
-          "hp": 468000
+          "hp": 397800
         },
         {
           "mode": "mode_multi_hard",
           "name": "绝境模拟",
           "group": "multi",
-          "hp": 1170000
+          "hp": 994500
         },
         {
           "mode": "mode_multi_abyss",
           "name": "终极模拟",
           "group": "multi",
-          "hp": 1950000
+          "hp": 2486250
         }
       ]
     }

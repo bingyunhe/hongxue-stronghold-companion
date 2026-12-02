@@ -89,9 +89,9 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
                         if (includeScreenshot)
                             foreach (var frame in record.Frames)
                             {
-                                string file = $"{frames.Count + 1:00}.{frame.Extension}";
+                                string file = $"{frames.Count + 1:00}.{ExportedFrameExtension(frame)}";
                                 using var stream = zip.CreateEntry(folder + file, CompressionLevel.NoCompression).Open();
-                                stream.Write(frame.Image);
+                                stream.Write(ImageBytes.ToPng(frame.Image));
                                 frames.Add(new { file, step = Sanitize(frame.Step), frame.Time });
                             }
                         using var manifest = zip.CreateEntry(folder + "recognition.json").Open();
@@ -115,7 +115,7 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
         {
             var frames = sample.Frames.Select((frame, i) => new
             {
-                file = $"frames/{i + 1:00}.{frame.Extension}", time = frame.Time, step = Sanitize(frame.Step)
+                file = $"frames/{i + 1:00}.{ExportedFrameExtension(frame)}", time = frame.Time, step = Sanitize(frame.Step)
             }).ToArray();
             using (var manifest = zip.CreateEntry("recognition.json").Open())
                 System.Text.Json.JsonSerializer.Serialize(manifest, new { version = 1, round = sample.Round,
@@ -125,16 +125,18 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
             {
                 var frame = sample.Frames[i];
                 using var image = zip.CreateEntry(frames[i].file, CompressionLevel.NoCompression).Open();
-                image.Write(frame.Image);
+                image.Write(ImageBytes.ToPng(frame.Image));
             }
             return;
         }
         if (Recognition is { Frame.Length: > 0 } snapshot)
         {
             using var image = zip.CreateEntry("识别画面.png", CompressionLevel.NoCompression).Open();
-            image.Write(snapshot.Frame);
+            image.Write(ImageBytes.ToPng(snapshot.Frame));
         }
     }
+
+    private static string ExportedFrameExtension(SampleFrame frame) => frame.Extension == "jpg" ? "jpg" : "png";
 
     public static string Sanitize(string text)
     {

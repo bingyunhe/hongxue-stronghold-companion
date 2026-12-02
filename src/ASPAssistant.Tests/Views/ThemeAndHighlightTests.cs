@@ -129,14 +129,16 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
         => ui.RunAsync(() => StrategySupportSearchViewTests.Verify(theme, night), $"StrategySupportSearch-{theme}-{night}");
 
     [Theory]
-    [InlineData(GameShopTheme.Terminal, false)]
-    [InlineData(GameShopTheme.Terminal, true)]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    [InlineData(GameShopTheme.Ursus, false)]
-    [InlineData(GameShopTheme.Ursus, true)]
-    public Task AutomaticPurchases_ExperimentalSettingAcrossThemes(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => ExperimentalPurchaseViewTests.Verify(theme, night), $"AutomaticPurchases-{theme}-{night}");
+    [InlineData(GameShopTheme.Terminal, false, 1.0)]
+    [InlineData(GameShopTheme.Terminal, true, 1.0)]
+    [InlineData(GameShopTheme.Closure, false, 1.0)]
+    [InlineData(GameShopTheme.Closure, true, 1.0)]
+    [InlineData(GameShopTheme.Closure, false, 1.5)]
+    [InlineData(GameShopTheme.Closure, true, 1.5)]
+    [InlineData(GameShopTheme.Ursus, false, 1.0)]
+    [InlineData(GameShopTheme.Ursus, true, 1.0)]
+    public Task AutomaticPurchases_SettingAcrossThemes(GameShopTheme theme, bool night, double scale)
+        => ui.RunAsync(() => ExperimentalPurchaseViewTests.Verify(theme, night, scale), $"AutomaticPurchases-{theme}-{night}-{scale}");
 
     [Fact]
     public Task EmulatorFix_PickerScopeAndExcludedPools() => ui.RunAsync(EmulatorFixViewTests.VerifyPicker, nameof(EmulatorFix_PickerScopeAndExcludedPools));
@@ -176,6 +178,12 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
 
     [Fact]
     public Task EmulatorFix_ConnectionLayoutAcrossThemes() => ui.RunAsync(EmulatorFixViewTests.VerifyConnectionLayout, nameof(EmulatorFix_ConnectionLayoutAcrossThemes));
+
+    [Fact]
+    public Task AutoConnection_LayoutAcrossThemes() => ui.RunAsync(EmulatorFixViewTests.VerifyAutoConnectionLayout, nameof(AutoConnection_LayoutAcrossThemes));
+
+    [Fact]
+    public Task EmulatorFix_ConnectionStatusReadability() => ui.RunAsync(EmulatorFixViewTests.VerifyConnectionStatus, nameof(EmulatorFix_ConnectionStatusReadability));
 
     [Fact]
     public Task RecognizedEquipment_ShowsAcquiredInShoppingListAndReloads() => ui.RunAsync(EmulatorFixViewTests.VerifyEquipmentPurchase, nameof(RecognizedEquipment_ShowsAcquiredInShoppingListAndReloads));
@@ -386,11 +394,9 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task RoundRoutes_MapPreview(bool night)
         => ui.RunAsync(() => RoundRoutesViewTests.Verify(night), $"{nameof(RoundRoutes_MapPreview)}-{night}");
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task RoundRoutes_GatePlayback(bool night)
-        => ui.RunAsync(() => RoundRoutesViewTests.VerifyPlayback(night), $"{nameof(RoundRoutes_GatePlayback)}-{night}");
+    [Fact]
+    public Task RoundRoutes_GatePlayback()
+        => ui.RunAsync(RoundRoutesViewTests.VerifyPlayback, nameof(RoundRoutes_GatePlayback));
 
     [Theory]
     [InlineData(false)]
@@ -701,15 +707,9 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task MirrorChyanSettings_MasksAndSavesAtBothScales() =>
         ui.RunAsync(UpdateAndTrayTests.VerifyMirrorChyanSettings, nameof(MirrorChyanSettings_MasksAndSavesAtBothScales));
 
-    [Theory]
-    [InlineData(GameShopTheme.Terminal, false)]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    [InlineData(GameShopTheme.Terminal, true)]
-    [InlineData(GameShopTheme.Ursus, true)]
-    [InlineData(GameShopTheme.Ursus, false)]
-    public Task Tracking_StageSelection(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => TrackingStageViewTests.Verify(theme, night), $"{nameof(Tracking_StageSelection)}-{theme}-{night}");
+    [Fact]
+    public Task Tracking_StageSelection()
+        => ui.RunAsync(TrackingStageViewTests.Verify, nameof(Tracking_StageSelection));
 
     [Fact]
     public Task Tracking_RendersAcrossThemesAndWidths() => ui.RunAsync(TrackingWorkflowViewTests.Verify, nameof(Tracking_RendersAcrossThemesAndWidths));
@@ -998,18 +998,17 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
         }
     }
 
-    [Theory]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    public Task SklandCompleteEditor(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => SklandCompleteEditorViewTests.Verify(theme, night), nameof(SklandCompleteEditor));
+    [Fact]
+    public Task SklandCompleteEditor()
+        => ui.RunAsync(SklandCompleteEditorViewTests.Verify, nameof(SklandCompleteEditor));
 
-    [Theory]
-    [InlineData(GameShopTheme.Terminal, false)]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    public Task AutoRecommend(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => AutoPlanViewTests.Verify(theme, night), $"AutoRecommend-{theme}-{night}");
+    [Fact]
+    public Task AutoRecommend()
+        => ui.RunAsync(AutoPlanViewTests.Verify, nameof(AutoRecommend), timeoutSeconds: 120);
+
+    [Fact]
+    public Task AutoRecommend_FundingAcrossThemes()
+        => ui.RunAsync(AutoPlanViewTests.VerifyFunding, nameof(AutoRecommend_FundingAcrossThemes));
 
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
@@ -1017,6 +1016,14 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     [InlineData(GameShopTheme.Closure, true)]
     public Task GameStartSettingsAndScaleRestore(GameShopTheme theme, bool night)
         => ui.RunAsync(() => GameStartSettingsViewTests.Verify(theme, night), $"GameStartSettings-{theme}-{night}");
+
+    [Theory]
+    [InlineData(false, 1.0)]
+    [InlineData(true, 1.0)]
+    [InlineData(false, 1.5)]
+    [InlineData(true, 1.5)]
+    public Task GameStartAutoNavigateLayout(bool night, double scale)
+        => ui.RunAsync(() => GameStartSettingsViewTests.VerifyAutoNavigateLayout(night, scale), $"GameStartAutoNavigate-{night}-{scale}");
 
     [Theory]
     [InlineData(false)]

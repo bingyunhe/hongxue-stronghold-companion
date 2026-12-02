@@ -36,12 +36,12 @@ internal static class OperatorCatalogueViewTests
                 surface.UpdateLayout();
                 var core = filters.CoreChips.Last();
                 var additional = filters.OtherChips.Last();
-                Assert.Equal(("无核心盟约", 50), (core.Label, core.Count));
-                Assert.Equal(("无附加盟约", 25), (additional.Label, additional.Count));
+                Assert.Equal(("无核心盟约", 51), (core.Label, core.Count));
+                Assert.Equal(("无附加盟约", 21), (additional.Label, additional.Count));
                 var button = Desc<System.Windows.Controls.Primitives.ToggleButton>(surface).Single(b => b.DataContext == core && b.IsVisible);
                 button.BringIntoView();
                 button.IsChecked = true;
-                Assert.Equal(50, filters.MatchedCount);
+                Assert.Equal(51, filters.MatchedCount);
                 filters.SearchText = "空弦";
                 filters.OtherChips.Single(c => c.Value == "精准").IsSelected = true;
                 Assert.Equal("空弦", Assert.Single(filters.FilteredOperators).Name);
@@ -50,7 +50,7 @@ internal static class OperatorCatalogueViewTests
                 Save(surface, GameShopTheme.Closure, night, name);
                 filters.ResetFilters();
                 additional.IsSelected = true;
-                Assert.Equal(25, filters.MatchedCount);
+                Assert.Equal(21, filters.MatchedCount);
                 filters.CoreChips.Single(c => c.Value == "谢拉格").IsSelected = true;
                 Assert.Contains(filters.FilteredOperators, o => o.Name == "哈洛德");
                 core.IsSelected = true;
@@ -59,9 +59,17 @@ internal static class OperatorCatalogueViewTests
                 filters.OtherChips.Single(c => c.Value == "精准").IsSelected = true;
                 Assert.False(additional.IsSelected);
                 filters.ResetFilters();
-                Assert.Equal(143, filters.MatchedCount);
+                Assert.Equal(144, filters.MatchedCount);
             }
             Check(view, vm, "missing-catalogue");
+            vm.SearchText = "镜匠";
+            view.UpdateLayout();
+            var avatar = Desc<Avatar>(view).Single(a => a.Text == "镜匠");
+            Assert.Contains(avatar.Children.OfType<Border>(), border => border.Background is ImageBrush);
+            avatar.SetCurrentValue(Avatar.SourceProperty, null);
+            Assert.Equal("镜", avatar.Children.OfType<TextBlock>().Single().Text);
+            Assert.DoesNotContain(avatar.Children.OfType<Border>(), border => border.Background is ImageBrush);
+            vm.ResetFilters();
             vm.SetAvailableCovenants(["炎", "精准"]);
             vm.SetCovenantBanChecker(c => c == "乌萨斯");
             vm.OnlyCurrentRun = true;
@@ -116,7 +124,7 @@ internal static class OperatorCatalogueViewTests
             host.Show();
             planner.ShowGoalPageCommand.Execute(null);
             Toggle(planning, "无核心盟约");
-            Assert.Equal(48, planner.LockSuggestions.Count);
+            Assert.Equal(49, planner.LockSuggestions.Count);
             planner.LockSearchText = "空弦";
             Assert.Equal("空弦", Assert.Single(planner.LockSuggestions).Name);
             Assert.Empty(planner.LockedOperators);
@@ -259,7 +267,7 @@ internal static class OperatorCatalogueViewTests
                 var tile = Desc<ToggleButton>(tierRow).Single(b => ReferenceEquals(b.DataContext, chip));
                 tile.IsChecked = true;
                 Layout();
-                Assert.Equal(operators.Count(op => op.Tier == tier), vm.MatchedCount);
+                Assert.Equal(operators.Count(op => op.Tier == tier && op.IsAvailableForSelection), vm.MatchedCount);
                 Assert.Equal(vm.MatchedCount, chip.Count);
                 Assert.All(vm.FilteredOperators, op => Assert.Equal(tier, op.Tier));
                 filters.IsChecked = true;

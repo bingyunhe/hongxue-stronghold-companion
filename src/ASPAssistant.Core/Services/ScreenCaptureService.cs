@@ -38,16 +38,17 @@ public class ScreenCaptureService
     public byte[]? CaptureScreen()
     {
         var connection = Connection;
+        connection.RefreshAutoSource();
         if (connection.IsAdb) return connection.CaptureAdbScreen(MaxCaptureWidth);
+        if (connection.ActiveSource is null) return null;
         return CaptureDesktopScreen(connection);
     }
 
     public byte[]? CaptureEnemyPanelFrame()
     {
         var connection = Connection;
-        if (connection.IsAdb) return null;
         var hwnd = connection.FindGameWindow();
-        if (hwnd == IntPtr.Zero || User32.GetForegroundWindow() != hwnd ||
+        if (connection.IsAdb || hwnd == IntPtr.Zero || User32.GetForegroundWindow() != hwnd ||
             User32.IsIconic(hwnd) || User32.GetClientRectScreen(hwnd) is not { } bounds) return null;
         var size = new Size(bounds.Width, bounds.Height);
         var area = RoundEnemyReader.ProbeArea(size);
@@ -67,11 +68,10 @@ public class ScreenCaptureService
         return CaptureDesktopScreen(connection);
     }
 
-    public byte[]? CaptureShopFrame() => Connection.CaptureMuMuShopFrame(MaxCaptureWidth);
-
     private byte[]? CaptureDesktopScreen(GameConnectionService connection)
     {
         var hwnd = connection.FindGameWindow();
+        if (connection.IsAdb) return null;
         if (hwnd == IntPtr.Zero)
         {
             AppLogger.Warn("ScreenCapture", "Arknights window not found");
@@ -128,8 +128,7 @@ public class ScreenCaptureService
                 return null;
             }
 
-            // Downscale if the window is wider than MaxCaptureWidth. This reduces PNG
-            // encode cost here and all MAA decode/processing costs in callers.
+            // Downscale wide windows to reduce the frame size and recognition work.
             Bitmap output = raw;
             bool scaled = captureWidth > MaxCaptureWidth;
             if (scaled)
@@ -146,10 +145,9 @@ public class ScreenCaptureService
 
             try
             {
-                // BMP, not PNG: see ImageBytes (encode + every OCR decode become near memory copies).
-                var png = ImageBytes.Encode(output);
-                AppLogger.Info("ScreenCapture", $"Captured {captureWidth}x{captureHeight} ({png.Length} bytes)");
-                return png;
+                var bmp = ImageBytes.Encode(output);
+                AppLogger.Info("ScreenCapture", $"Captured {captureWidth}x{captureHeight} ({bmp.Length} bytes)");
+                return bmp;
             }
             finally
             {

@@ -23,7 +23,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         return new(origin + (int)(x * scale), (int)(y * scale), (int)(w * scale), (int)(h * scale));
     }
 
-    internal static Rectangle ProbeArea(Size size) => Area(size, 1110, 100, 165, 155);
+    internal static Rectangle ProbeArea(Size size) => Area(size, 1110, 100, 260, 155);
 
     internal static bool ProbeVisible(Bitmap strip, Size size)
     {
@@ -36,38 +36,48 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         double scale = Math.Min(size.Width / 1920d, size.Height / 1080d);
         var title = Area(size, 1170, 105, 99, 55);
         var edge = Area(size, 1125, 165, 5, 84);
+        var header = Area(size, 1268, 103, 100, 59);
+        var gutter = Area(size, 1265, 164, 30, 84);
         title.Offset(-offset.X, -offset.Y);
         edge.Offset(-offset.X, -offset.Y);
-        int white = 0, gold = 0;
+        header.Offset(-offset.X, -offset.Y);
+        gutter.Offset(-offset.X, -offset.Y);
+        int white = 0, gold = 0, darkTitle = 0;
         for (int y = title.Top; y < title.Bottom; y += 2)
         for (int x = title.Left; x < title.Right; x += 2)
         {
             var color = frame.GetPixel(x, y);
             if (color.R >= 172 && color.G >= 172 && color.B >= 172) white++;
             if (Gold(color)) gold++;
+            if (color.R + color.G + color.B < 180) darkTitle++;
         }
-        bool HasDarkEdge(Rectangle strip)
+        bool HasDarkBackground(Rectangle strip, int ceiling, double share)
         {
             int dark = 0;
             for (int y = strip.Top; y < strip.Bottom; y += 2)
             for (int x = strip.Left; x < strip.Right; x += 2)
             {
                 var p = frame.GetPixel(x, y);
-                if (p.R + p.G + p.B < 138) dark++;
+                if (p.R + p.G + p.B < ceiling) dark++;
             }
-            return dark >= (strip.Width + 1) / 2 * ((strip.Height + 1) / 2) * .68;
+            return dark >= (strip.Width + 1) / 2 * ((strip.Height + 1) / 2) * share;
         }
-        var titleThreshold = ((title.Width + 1) / 2) * ((title.Height + 1) / 2) * .012;
+        int titleSamples = ((title.Width + 1) / 2) * ((title.Height + 1) / 2);
+        var titleThreshold = titleSamples * .012;
         bool headingVisible = white >= titleThreshold;
         bool bounty = gold >= titleThreshold;
-        bool darkEdge = HasDarkEdge(edge);
+        bool darkEdge = HasDarkBackground(edge, 138, .68);
         if (!darkEdge)
         {
             // Desktop captures can place the first portrait over the usual edge sample.
             edge.Offset(-(int)(12 * scale), 0);
-            darkEdge = HasDarkEdge(edge);
+            darkEdge = HasDarkBackground(edge, 138, .68);
         }
-        return (headingVisible || bounty, bounty, darkEdge, edge);
+        // Covenant icons can supply bright pixels over a dark edge on the board.
+        // The panel also has a dark header and a gutter between portraits and names.
+        bool panelBackground = darkEdge && darkTitle >= titleSamples * .24 &&
+            HasDarkBackground(header, 180, .60) && HasDarkBackground(gutter, 165, .65);
+        return (headingVisible || bounty, bounty, panelBackground, edge);
     }
 
     internal static Layout Inspect(Bitmap frame, bool locateButton)
@@ -267,6 +277,12 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         string? inherited = layout.Scrolled ? previousPage?.LastSection : null;
         bool clippedBounty = layout.Scrolled && layout.HasBountyHeading && sections.FirstOrDefault().Name == "敌人" && bountyNames is not null;
         bool continuation = inherited is not null || clippedBounty;
+        double scrollTop = layout.ThumbTop / (double)frame.Height, scrollBottom = layout.ThumbBottom / (double)frame.Height;
+        bool leaderContinuation = layout.Scrolled && inherited == "领袖" &&
+            RoundEnemyReadResult.OverlapsLeader(previousPage, scrollTop, scrollBottom);
+        if (sections.Length == 0 && leaderContinuation)
+            return new([], [], false, false, false, "领袖", 0)
+                { ScrollTop = scrollTop, ScrollBottom = scrollBottom, LeaderContinuation = true };
         if (sections.Length == 0 && !continuation) return null;
         // Bounties precede the enemy section. Only its heading at the top of a fresh panel
         // identifies an ordinary roster; a scrolled bounty continuation can also say “敌人”.
@@ -276,8 +292,9 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
 
         double scale = Math.Min(frame.Width / 1920d, frame.Height / 1080d);
         var area = layout.Names;
-        // Align with the text column even when the panel uses a larger in-game UI size.
-        int textLeft = sections.Length > 0 ? sections[0].Box.X + (int)(74 * scale) : area.X;
+        // A heading box can include the count or portrait to its left. It may move
+        // the name column right for a larger UI, but must not pull it into portraits.
+        int textLeft = sections.Length > 0 ? Math.Max(area.X, sections[0].Box.X + (int)(74 * scale)) : area.X;
         area.Width = area.Right - textLeft;
         area.X = textLeft;
         if (layout.Scrolled)
@@ -339,13 +356,16 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         var enemies = new List<string>();
         var leaders = new List<string>();
         var bounties = new List<string>();
-        bool unread = false, validAfterUnread = false;
+        bool unread = false, validAfterUnread = false, readEnemySection = false;
         int retries = 0, section = -1;
         foreach (var (top, bottom) in bands)
         {
             if (stillRequested?.Invoke() == false) return null;
             while (section + 1 < sections.Length && sections[section + 1].Box.Y + sections[section + 1].Box.H / 2 < area.Top + top)
                 section++;
+            // The leading portion of an overlapping scrolled page can be
+            // the preceding leader's description, with no name or heading.
+            if (section < 0 && leaderContinuation) continue;
             if (section < 0 && !continuation) { unread = true; continue; }
             var band = words.Where(t => t.Box.Y + t.Box.H / 2 >= top && t.Box.Y + t.Box.H / 2 <= bottom)
                 .OrderBy(t => t.Box.X).ToArray();
@@ -361,12 +381,15 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             }
             var kind = section >= 0 ? sections[section].Name
                 : clippedBounty && (inherited is null || bountyNames!.Contains(name)) ? "悬赏" : inherited;
+            bool RegularEnemy(string value) => candidates!.Contains(value) ||
+                // This named summon appears as its own panel entry in 管's battle, outside the spawn table.
+                value == "“余音”" && candidates.Contains("假想敌：管");
+            bool CarryoverBounty(string value) => kind == "敌人" && candidates is { Count: > 0 } &&
+                !RegularEnemy(value) && bountyNames?.Contains(value) == true;
             bool Known(string value) => kind switch
             {
                 "悬赏" when bountyNames is not null => bountyNames.Contains(value),
-                // This named summon appears as its own panel entry in 管's battle, outside the spawn table.
-                "敌人" when candidates is { Count: > 0 } => candidates.Contains(value) ||
-                    value == "“余音”" && candidates.Contains("假想敌：管"),
+                "敌人" when candidates is { Count: > 0 } => RegularEnemy(value) || CarryoverBounty(value),
                 _ => true
             };
             string PanelName(string value)
@@ -380,18 +403,23 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             {
                 retries++;
                 name = PanelName(Normalize(await ReadNameLineAsync(frame, area, names, top, bottom, scale)));
+                if (!Known(name) && kind is "敌人" or "悬赏")
+                    name = CorrectSingleCharacter(name, candidates, bountyNames, kind == "悬赏") ?? name;
             }
             if (name.Length == 0 || !Known(name)) { unread = true; continue; }
             validAfterUnread |= unread;
-            (kind == "悬赏" ? bounties : kind == "领袖" ? leaders : enemies).Add(name);
+            readEnemySection |= kind == "敌人";
+            (kind == "悬赏" || CarryoverBounty(name) ? bounties : kind == "领袖" ? leaders : enemies).Add(name);
         }
         return new(enemies.Distinct(StringComparer.Ordinal).ToArray(), bounties.Distinct(StringComparer.Ordinal).ToArray(),
             singlePage || (!layout.Scrolled || clippedBounty && bounties.Count > 0 &&
                 layout.ThumbTop - title.Top < 64 * scale && layout.ThumbBottom - layout.ThumbTop > .8 * title.Height) && !layout.BottomUnknown,
             singlePage || !layout.MoreBelow && !layout.BottomUnknown,
-            unread || sections.Any(s => s.Name == "敌人") && enemies.Count == 0,
+            unread || sections.Any(s => s.Name == "敌人") && !readEnemySection,
             sections.Length > 0 ? sections[^1].Name : inherited, retries)
-        { BountyLanes = LocateBountyLanes(frame, bounties), Leaders = leaders.Distinct().ToArray(), UnreadTailAnchor = unread && !validAfterUnread && enemies.Count > 0
+        { BountyLanes = LocateBountyLanes(frame, bounties), Leaders = leaders.Distinct().ToArray(),
+            ScrollTop = scrollTop, ScrollBottom = scrollBottom, LeaderContinuation = leaderContinuation,
+            UnreadTailAnchor = unread && !validAfterUnread && enemies.Count > 0
                 ? enemies[^1] : null };
     }
 
@@ -447,15 +475,80 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         return label.Length == 3 && label[1..] is "敌人" or "悬赏" or "领袖" ? label[1..] : label;
     }
 
-    private static string Normalize(string text) => text.Trim().Replace(" ", "") switch
+    private static string Normalize(string text)
     {
-        "磨茗" => "磨砻",
-        "残党乐团圓号手" => "残党乐团圆号手",
-        "异质裂兽·a" => "异质裂兽·α",
-        "余音" or "“余音" or "余音”" => "“余音”",
-        var boss when boss.StartsWith("假想敌:") => boss.Replace(":", "："),
-        var other => other
-    };
+        text = text.Trim().Replace(" ", "");
+        if (text.StartsWith("假想敌:", StringComparison.Ordinal)) text = text.Replace(":", "：");
+        // The white mask can turn 裔 into 商 and the OCR model can return 茲.
+        if (text.Length > 5 && text[4] is '裔' or '商' &&
+            (text.StartsWith("萨卡茲子", StringComparison.Ordinal) || text.StartsWith("萨卡兹子", StringComparison.Ordinal)))
+            return "萨卡兹子裔" + text[5..];
+        return text switch
+        {
+            "磨茗" => "磨砻",
+            "残党乐团圓号手" => "残党乐团圆号手",
+            "异质裂兽·a" => "异质裂兽·α",
+            "余音" or "“余音" or "余音”" => "“余音”",
+            "假想敌：胃" or "假想敌：岗" => "假想敌：胄",
+            _ => text
+        };
+    }
+
+    private static readonly char[] NameQuotes = ['“', '”', '‘', '’', '「', '」', '『', '』', '"', '\''];
+
+    internal static string? CorrectSingleCharacter(string name, IReadOnlySet<string>? candidates,
+        IReadOnlySet<string>? bountyNames, bool bountySection)
+    {
+        var text = name.Trim(NameQuotes);
+        if (text.Length < 4 || !bountySection && candidates is not { Count: > 0 }) return null;
+        string? match = null;
+        int index = -1;
+        if (!FindUnique(bountySection ? bountyNames : candidates)) return null;
+        if (!bountySection && match is null && !FindUnique(bountyNames)) return null;
+        if (match is null || !char.IsLetterOrDigit(text[index]) || !char.IsLetterOrDigit(match.Trim(NameQuotes)[index]))
+            return null;
+        return Conflicts(candidates) || Conflicts(bountyNames) ? null : match;
+
+        bool FindUnique(IReadOnlySet<string>? pool)
+        {
+            if (pool is null) return true;
+            foreach (var candidate in pool)
+            {
+                int difference = SingleDifference(text, candidate.Trim(NameQuotes));
+                if (difference < 0) continue;
+                if (match is not null) return false;
+                match = candidate;
+                index = difference;
+            }
+            return true;
+        }
+
+        bool Conflicts(IReadOnlySet<string>? pool)
+        {
+            if (pool is null) return false;
+            foreach (var candidate in pool)
+            {
+                if (candidate == match) continue;
+                var other = candidate.Trim(NameQuotes);
+                // Exact names have priority. A sibling at the edited position makes that edit ambiguous across sections.
+                if (other == text || SingleDifference(text, other) == index) return true;
+            }
+            return false;
+        }
+    }
+
+    private static int SingleDifference(string left, string right)
+    {
+        if (left.Length != right.Length) return -1;
+        int different = -1;
+        for (int i = 0; i < left.Length; i++)
+        {
+            if (left[i] == right[i]) continue;
+            if (different >= 0) return -1;
+            different = i;
+        }
+        return different;
+    }
 
     private async Task<string> ReadNameLineAsync(Bitmap frame, Rectangle area, Bitmap mask, int top, int bottom, double scale)
     {
@@ -505,4 +598,15 @@ internal sealed record RoundEnemyReadResult(string[] Names, string[] Bounties,
     public string[] Leaders { get; init; } = [];
     public string? UnreadTailAnchor { get; init; }
     internal bool HasNames => Names.Length > 0 || Bounties.Length > 0 || Leaders.Length > 0;
+    internal bool HasProgress => HasNames || LeaderContinuation;
+    internal bool LeaderContinuation { get; init; }
+    internal double ScrollTop { get; init; }
+    internal double ScrollBottom { get; init; }
+
+    internal static bool OverlapsLeader(RoundEnemyReadResult? previous, double top, double bottom) =>
+        previous is { LastSection: "领袖" } &&
+        (previous.LeaderContinuation || previous.Leaders.Any(name => name.StartsWith("假想敌：", StringComparison.Ordinal))) &&
+        previous.ScrollBottom > previous.ScrollTop && bottom > top &&
+        top >= previous.ScrollTop - .002 && top < previous.ScrollBottom &&
+        Math.Abs((bottom - top) - (previous.ScrollBottom - previous.ScrollTop)) < .02;
 }

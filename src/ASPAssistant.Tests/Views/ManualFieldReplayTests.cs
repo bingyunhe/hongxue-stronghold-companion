@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -17,6 +18,207 @@ namespace ASPAssistant.Tests.Views;
 
 public partial class ThemeAndHighlightTests
 {
+    [Theory, Trait("Category", "UI")]
+    [InlineData(false, false, 1)]
+    [InlineData(false, true, 2)]
+    [InlineData(true, false, 2)]
+    [InlineData(true, true, 1)]
+    public Task DeploySaleUpdatesTrackingForNamedBoardAndBenchUnits(bool manual, bool bench, int copies) => ui.RunAsync(() =>
+    {
+        const string name = "灰喉";
+        var tiers = new Dictionary<string, int> { [name] = 5 };
+        var operators = new Dictionary<string, Operator> { [name] = new() { Name = name, Tier = 5 } };
+        var pool = new DeployPoolState();
+        pool.SetCount(name, copies);
+        var tracking = new TrackingViewModel();
+        tracking.AddTracking(name, TrackingType.Operator);
+        var view = new DeployView();
+        view.Initialize(operators, [], null, tracking,
+            new SettingsManager(Path.Combine(Path.GetTempPath(), $"deploy-sale-{Guid.NewGuid():N}")), pool, false);
+        ((System.Windows.Controls.Primitives.Selector)view.FindName("ModeList")).SelectedIndex = 0;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult()!;
+        var board = new BoardMatch(maps.Find("city")!, BoardCamera.Expanded, 1, 1);
+        using var bitmap = new System.Drawing.Bitmap(1280, 720);
+        var frame = ImageBytes.Encode(bitmap);
+        var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(frame))!;
+        var engine = new Moq.Mock<IOcrEngine>().Object;
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(),
+            new ShopReader(engine, []), engine, new(), []) { FieldTiers = tiers, LiveReader = new(data, maps) };
+        view.ConnectLiveField(scanner);
+        var state = new LiveFieldState(tiers);
+        var slot = new FieldSlot(4, bench ? -1 : 4);
+        var mark = new FieldMark(slot, 5, default, [12, 16], name) { StandaloneName = name };
+        List<FieldMark> marks = copies == 2 ? [mark, mark with { Slot = new FieldSlot(5, 3), Appearance = [32, 48] }] : [mark];
+        state.Observe("city", 4, marks, 1000);
+        var target = state.Roster.Units.Single(u => u.Mark.Slot == slot);
+        if (manual) Assert.True(state.Confirm(target.Id, slot, name, true));
+        target = state.Roster.Units.Single(u => u.Mark.Slot == slot);
+        Assert.Equal(manual, target.MemberId.HasValue);
+        var observation = new FieldObservation(scanner.OwnershipContext.Game,
+            new SampleFrame(DateTimeOffset.UtcNow, "测试棋盘", frame), "city", 4, state.Roster.Units, [])
+            { PersonalBoard = true, RunRevision = scanner.RunRevision };
+        const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(OcrScannerService).GetField("_liveState", privateInstance)!.SetValue(scanner, state);
+        typeof(OcrScannerService).GetField("_fieldObservations", privateInstance)!.SetValue(scanner, new[] { observation });
+        typeof(OcrScannerService).GetField("_observedBoard", privateInstance)!
+            .SetValue(scanner, (pixels, board, scanner.LiveRoster, (IReadOnlyList<FieldMark>)marks));
+        view.ShowLiveRoster(scanner.LiveRoster);
+        Assert.True(Assert.Single(tracking.TrackedOperators).IsAcquired);
+        Assert.Contains(name, tracking.OwnedOperatorNames!);
+        int notifications = 0;
+        tracking.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(TrackingViewModel.OperatorProgress)) notifications++; };
+        var menu = (ContextMenu)typeof(DeployView).GetMethod("LiveMenu", privateInstance)!.Invoke(view, [target])!;
+        var sale = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "出售干员"));
+        sale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+
+        int remaining = copies - 1;
+        Assert.Equal(remaining, pool.CountOf(name));
+        Assert.Equal(remaining > 0, Assert.Single(tracking.TrackedOperators).IsAcquired);
+        Assert.Equal(remaining > 0, tracking.OwnedOperatorNames!.Contains(name));
+        Assert.True(notifications > 0);
+        Assert.DoesNotContain(scanner.LiveRoster.Units, u => u.Mark.Slot == slot);
+        Assert.Empty(scanner.LiveRoster.Unlocated);
+        Assert.True(state.IsMarkedEmpty(slot));
+        Assert.Contains($"已出售 {name}（{copies} → {remaining}）", ((TextBlock)view.FindName("LiveMessage")).Text);
+        sale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal(remaining, pool.CountOf(name));
+    }, $"DeploySale-{manual}-{bench}-{copies}");
+
+    [Fact, Trait("Category", "UI")]
+    public Task CustomRosterExclusionsRequireConfirmedCarry() => ui.RunAsync(() =>
+    {
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var custom = data.LoadCustomOperatorsAsync().GetAwaiter().GetResult();
+        var saved = custom.First();
+        var carried = custom.Skip(1).First();
+        saved.SetRosterEntry(new(saved.Name, 5));
+        saved.SetRunEntry(false);
+        carried.SetRunEntry(true, new(carried.Name, 6));
+        var view = new DeployView();
+        view.Initialize(custom.ToDictionary(o => o.Name), [], null, new TrackingViewModel(),
+            new SettingsManager(TestOutput.Directory), new DeployPoolState(), false);
+        var exclusions = typeof(DeployView).GetMethod("PersonalScannerExclusions",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        view.RefreshCustomRoster(false);
+        Assert.Null(exclusions.Invoke(view, null));
+        view.RefreshCustomRoster(true);
+        var excluded = Assert.IsAssignableFrom<IReadOnlySet<string>>(exclusions.Invoke(view, null));
+        Assert.Contains(saved.Name, excluded);
+        Assert.DoesNotContain(carried.Name, excluded);
+    }, nameof(CustomRosterExclusionsRequireConfirmedCarry));
+
+    [Theory, Trait("Category", "UI")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task LiveCorrectionOmitsRotatedOperators(bool personal, bool withBan) => ui.RunAsync(() =>
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var operators = new JsonDataStore(data).LoadOperatorsAsync().GetAwaiter().GetResult().ToDictionary(op => op.Name);
+        var view = new DeployView();
+        view.Initialize(operators, [], null, new TrackingViewModel(), new SettingsManager(TestOutput.Directory), new DeployPoolState(), false);
+        if (withBan) view.SetRunCovenants(new([], [], null, new HashSet<string>()), ["诗怀雅"]);
+        view.ShowLiveRoster(new(null, 2, [])
+        {
+            Observations = [new(Guid.Empty, new(DateTimeOffset.UtcNow, "测试棋盘", []), "city", 2, [], []) { PersonalBoard = personal }]
+        });
+
+        const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(DeployView).GetMethod("ShowCorrection", privateInstance)!
+            .Invoke(view, new object[] { new[] { "矩", "乌有", "诗怀雅", "镜匠" } });
+        var choices = ((Panel)view.FindName("CorrectionChoices")).Children.OfType<Button>().Select(button => (string)button.Content);
+        Assert.Equal(withBan ? ["镜匠"] : new[] { "诗怀雅", "镜匠" }, choices);
+    }, $"LiveCorrectionOmitsRotatedOperators-{personal}-{withBan}");
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public Task DesktopRoundNineRightClickEmptySurvivesRosterChanges() => ui.RunAsync(() =>
+    {
+        var dir = Environment.GetEnvironmentVariable("ASPASSISTANT_DESKTOP_BOARD_REPLAY")
+            ?? Path.Combine(AppContext.BaseDirectory, "TestData", "desktop-board-replay");
+        var frame = File.ReadAllBytes(Path.Combine(dir, "field9.png"));
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult()!;
+        var operators = new JsonDataStore(data).LoadOperatorsAsync().GetAwaiter().GetResult().ToDictionary(op => op.Name);
+        using var ocr = new MaaOcrEngine(data);
+        using var connection = new GameConnectionService(new() { Source = GameCaptureSource.Adb });
+        var saved = new System.Collections.Concurrent.ConcurrentQueue<RecognitionSample>();
+        int captures = 0;
+        using var scanner = new OcrScannerService(() => { captures++; return frame; }, new GarrisonOcrStrategy(),
+            new ShopReader(ocr, []), ocr, new(), [], getConnection: () => connection)
+        {
+            EconomyReader = new(ocr), BoardRecognizer = new(maps), LiveReader = new(data, maps),
+            SaveFieldReview = (_, sample) => saved.Enqueue(sample),
+            FieldTiers = operators.ToDictionary(p => p.Key, p => p.Value.Tier)
+        };
+        var view = new DeployView();
+        var pool = new DeployPoolState();
+        view.Initialize(operators, [], maps, new TrackingViewModel(), new SettingsManager(TestOutput.Directory), pool, false);
+        view.ConnectLiveField(scanner);
+        using var output = File.CreateText(Path.Combine(TestOutput.Directory, "round-nine-right-click.txt"));
+        void Read(bool own)
+        {
+            var clock = Stopwatch.StartNew();
+            var result = Task.Run(() => scanner.ReadLiveFieldAsync(ownBoard: own)).GetAwaiter().GetResult();
+            view.Dispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle);
+            output.WriteLine($"{captures} own={own} {clock.Elapsed.TotalMilliseconds:F1} ms {result}");
+            Assert.Equal(9, scanner.LiveRoster.Round);
+        }
+        LiveUnit A4() => scanner.LiveRoster.Units.Single(u => u.Mark.Slot.ToString() == "A4");
+        var excluded = new HashSet<string> { "陨星" };
+        scanner.SetReviewExclusions(excluded);
+        Read(false);
+        Assert.Equal("陨星", A4().Name);
+        Assert.Empty(pool.Owned);
+        scanner.SetReviewExclusions(null);
+        Read(true);
+        Assert.Equal(11, scanner.LiveRoster.Units.Count);
+        Assert.Equal("陨星", A4().Name);
+        Assert.Equal(1, pool.CountOf("陨星"));
+        scanner.SetReviewExclusions(excluded);
+        Assert.Null(A4().Name);
+        Assert.Equal(0, pool.CountOf("陨星"));
+        Read(true);
+        Assert.NotEqual("陨星", A4().Name);
+        scanner.SetReviewExclusions(null);
+        Read(true);
+        Assert.True(scanner.SetLiveIdentity(A4(), "陨星"));
+        scanner.SetReviewExclusions(excluded);
+        Read(true);
+        var target = A4();
+        Assert.True(target.Manual);
+        Assert.Equal("陨星", target.Name);
+        var menu = (ContextMenu)typeof(DeployView).GetMethod("LiveMenu",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(view, [target])!;
+        menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "识别错误，此格为空"))
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal(5, captures);
+        Assert.Equal(10, scanner.LiveRoster.Units.Count);
+        Assert.True(SpinWait.SpinUntil(() => !saved.IsEmpty, 2000));
+        var correction = Assert.Single(saved);
+        Assert.Equal(("A4", "空格"), (correction.Correction!.Slot, correction.Correction.Chosen));
+        Assert.Same(frame, Assert.Single(correction.Frames).Image);
+        scanner.SetReviewExclusions(null);
+        Read(true);
+        scanner.SetReviewExclusions(excluded);
+        Read(true);
+        Assert.DoesNotContain(scanner.LiveRoster.Units, u => u.Mark.Slot == target.Mark.Slot);
+        Assert.Equal(10, scanner.LiveRoster.Units.Count);
+        Assert.Equal(0, pool.CountOf("陨星"));
+        Assert.True(scanner.PlaceMissedUnit(scanner.LiveRoster, target.Mark.Slot, "陨星"));
+        Assert.Equal(11, scanner.LiveRoster.Units.Count);
+        Assert.Equal(7, captures);
+        scanner.SetReviewExclusions(null);
+        Read(false);
+        Assert.Equal("陨星", A4().Name);
+        scanner.SetReviewExclusions(new HashSet<string> { "折桠", "陨星" });
+        Assert.Equal("陨星", A4().Name);
+        Assert.Equal(1, pool.CountOf("陨星"));
+        Assert.Equal(0, pool.CountOf("折桠"));
+    }, nameof(DesktopRoundNineRightClickEmptySurvivesRosterChanges));
+
     [Fact, Trait("Category", "LocalScreenshot")]
     public Task ManualFieldButton_ReplaysFirstRepeatAndMovedBoard() => ui.RunAsync(() =>
     {

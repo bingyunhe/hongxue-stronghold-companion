@@ -82,7 +82,8 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
         try
         {
             using var imgBuf = new MaaImageBuffer();
-            if (!imgBuf.TrySetEncodedData(pngBytes))
+            if (!ImageBytes.TrySetRecognitionImage(imgBuf, pngBytes, new Rectangle(roiX, roiY, roiWidth, roiHeight),
+                    out var roi, out var offset))
             {
                 AppLogger.RecognitionFailure("CardDetector", "decode", $"Invalid encoded image; roi={roiX},{roiY},{roiWidth},{roiHeight}");
                 return [];
@@ -92,7 +93,7 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
 
             // order_by "Horizontal" sorts results left-to-right, matching shop slot order.
             var threshold = Threshold.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var paramJson = $$"""{"roi":[{{roiX}},{{roiY}},{{roiWidth}},{{roiHeight}}],"template":"{{templateName}}","threshold":{{threshold}},"order_by":"Horizontal","green_mask":true,"method":10001}""";
+            var paramJson = $$"""{"roi":[{{roi.X}},{{roi.Y}},{{roi.Width}},{{roi.Height}}],"template":"{{templateName}}","threshold":{{threshold}},"order_by":"Horizontal","green_mask":true,"method":10001}""";
 
             var job = _tasker.AppendRecognition("TemplateMatch", paramJson, imgBuf);
             var status = job.Wait();
@@ -118,7 +119,7 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
             if (!wasHit || string.IsNullOrWhiteSpace(detailJson))
                 return [];
 
-            return ParseAllBoxes(detailJson);
+            return ParseAllBoxes(detailJson, offset);
         }
         catch (Exception ex)
         {
@@ -174,7 +175,7 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
     /// matched bounding boxes.
     /// Expected shape: <c>{"all":[{"score":0.9,"box":[x,y,w,h]},...],"best":{...}}</c>
     /// </summary>
-    private static IReadOnlyList<(int X, int Y, int W, int H)> ParseAllBoxes(string detailJson)
+    private static IReadOnlyList<(int X, int Y, int W, int H)> ParseAllBoxes(string detailJson, Point offset)
     {
         try
         {
@@ -191,7 +192,7 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
                     var arr = boxEl.EnumerateArray().ToArray();
                     if (arr.Length < 4)
                         continue;
-                    boxes.Add((arr[0].GetInt32(), arr[1].GetInt32(),
+                    boxes.Add((arr[0].GetInt32() + offset.X, arr[1].GetInt32() + offset.Y,
                                arr[2].GetInt32(), arr[3].GetInt32()));
                 }
                 if (boxes.Count > 0)
@@ -204,7 +205,7 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
             {
                 var arr = bestBox.EnumerateArray().ToArray();
                 if (arr.Length >= 4)
-                    return [(arr[0].GetInt32(), arr[1].GetInt32(),
+                    return [(arr[0].GetInt32() + offset.X, arr[1].GetInt32() + offset.Y,
                              arr[2].GetInt32(), arr[3].GetInt32())];
             }
         }

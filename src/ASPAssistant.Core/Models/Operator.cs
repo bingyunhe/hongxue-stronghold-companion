@@ -35,7 +35,8 @@ public class Operator : System.ComponentModel.INotifyPropertyChanged
     [JsonIgnore] public CustomRosterEntry? RunEntry { get; private set; }
     [JsonIgnore] public IReadOnlyList<CustomSkillOption> SkillOptions { get; set; } = [];
     [JsonIgnore] public bool IsTierPending => IsCustom && (RunEntry ?? RosterEntry)?.Tier is null;
-    [JsonIgnore] public bool IsAvailableForPlanning => !IsCustom || (CarriedThisRun ?? (IsSelectedCustom && RosterEntry is not { Tier: null }));
+    [JsonIgnore] public bool IsAvailableForPlanning => !IsRotatedOut &&
+        (!IsCustom || (CarriedThisRun ?? (IsSelectedCustom && RosterEntry is not { Tier: null })));
     [JsonIgnore] public string CarryLabel => CarriedThisRun == true ? "已携带" : "本局携带";
 
     public void SetRosterEntry(CustomRosterEntry? entry)
@@ -69,11 +70,15 @@ public class Operator : System.ComponentModel.INotifyPropertyChanged
     [JsonPropertyName("isCustom")]
     public bool IsCustom { get; set; }
 
+    // Keep old identities loadable for recorded games and saved lineups.
+    [JsonPropertyName("isRotatedOut")]
+    public bool IsRotatedOut { get; set; }
+
     [JsonIgnore]
     public bool IsSelectedCustom { get; set; }
 
     [JsonIgnore]
-    public bool IsAvailableForSelection => !IsCustom || IsSelectedCustom || CarriedThisRun == true;
+    public bool IsAvailableForSelection => !IsRotatedOut && (!IsCustom || IsSelectedCustom || CarriedThisRun == true);
 
     [JsonPropertyName("name")]
     public string Name { get; set; } = "";

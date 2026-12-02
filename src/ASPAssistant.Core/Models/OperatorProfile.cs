@@ -32,7 +32,10 @@ public class OperatorStackInfo
     /// <summary>Stacks 乌萨斯 temporary layers, which vanish unless converted.</summary>
     [JsonPropertyName("temporary")] public bool Temporary { get; set; }
     [JsonPropertyName("amplify")] public OperatorStackAmplify? Amplify { get; set; }
+    [JsonPropertyName("covenantRates")] public Dictionary<string, OperatorStackRate> CovenantRates { get; set; } = [];
 }
+
+public sealed record OperatorStackRate(double Amount, double? Cap, double PerRound);
 
 /// <summary>How an amplifier (Mon3tr, 阿米娅, 薇薇安娜, 塔露拉, 凛御银灰) boosts other stacking.</summary>
 public class OperatorStackAmplify

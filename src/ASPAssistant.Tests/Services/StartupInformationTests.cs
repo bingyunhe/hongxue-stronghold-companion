@@ -9,6 +9,91 @@ namespace ASPAssistant.Tests.Services;
 [Collection("Native OCR")]
 public class StartupInformationTests
 {
+    [Theory]
+    [InlineData(1280, 720)]
+    [InlineData(1434, 807)]
+    [InlineData(1600, 900)]
+    [InlineData(1920, 1080)]
+    public void InformationControlsMatchBothBoardLayoutsAndTheModal(int width, int height)
+    {
+        foreach (var lensX in new[] { 378, 412 })
+        {
+            var board = DrawControl(close: false, width, height, lensX);
+            var lens = OcrScannerService.InformationControl(board, false)!.Value;
+            Assert.Equal(new Size(width, height), lens.Size);
+            Assert.InRange(lens.Point.X, lensX * width / 1434 - 3, lensX * width / 1434 + 3);
+            Assert.Null(OcrScannerService.InformationControl(board, true));
+        }
+        var modal = DrawControl(close: true, width, height);
+        var cross = OcrScannerService.InformationControl(modal, true)!.Value.Point;
+        Assert.InRange(cross.X, 1355 * width / 1434 - 3, 1355 * width / 1434 + 3);
+        Assert.Null(OcrScannerService.InformationControl(modal, false));
+    }
+
+    [Theory, Trait("Category", "LocalScreenshot")]
+    [InlineData(1280, 720)]
+    [InlineData(1600, 900)]
+    [InlineData(1920, 1080)]
+    public async Task RealBoardAndInformationPageKeepDistinctControlsAtEachScale(int width, int height)
+    {
+        var testData = Path.Combine(AppContext.BaseDirectory, "TestData");
+        var desktop = Environment.GetEnvironmentVariable("ASPASSISTANT_DESERT_BOSS_FIELD");
+        var android = Environment.GetEnvironmentVariable("ASPASSISTANT_EMU_BOSS_FIELD");
+        using var ocr = new MaaOcrEngine(Path.Combine(AppContext.BaseDirectory, "data"));
+        var detector = new InformationScreenDetector(ocr, new GarrisonOcrStrategy());
+        foreach (var (board, modal, lensRatio, crossRatio) in new[]
+        {
+            (android, "solo-no-title-info.png", .263, .939),
+            (desktop, "info-ingame-1920x1080.png", .287, .944)
+        })
+        {
+            if (board is not null)
+            {
+                var pixels = Resize(board);
+                Assert.InRange(OcrScannerService.InformationControl(pixels, false)!.Value.Point.X / (double)width,
+                    lensRatio - .003, lensRatio + .003);
+                Assert.Null(OcrScannerService.InformationControl(pixels, true));
+            }
+            var page = Resize(Path.Combine(testData, modal));
+            Assert.InRange(OcrScannerService.InformationControl(page, true)!.Value.Point.X / (double)width,
+                crossRatio - .003, crossRatio + .003);
+            Assert.Null(OcrScannerService.InformationControl(page, false));
+            Assert.True(await detector.IsInformationScreenAsync(page, width, height));
+        }
+
+        byte[] Resize(string path)
+        {
+            using var source = new Bitmap(path);
+            using var scaled = new Bitmap(source, width, height);
+            return ImageBytes.Encode(scaled);
+        }
+    }
+
+    internal static byte[] DrawControl(bool close, int width = 1434, int height = 807, int lensX = 412)
+    {
+        using var frame = new Bitmap(1434, 807);
+        using var graphics = Graphics.FromImage(frame);
+        graphics.Clear(Color.FromArgb(32, 36, 39));
+        if (close)
+        {
+            using var white = new Pen(Color.White, 4);
+            graphics.DrawLine(white, 1341, 31, 1369, 59);
+            graphics.DrawLine(white, 1341, 59, 1369, 31);
+        }
+        else
+        {
+            using var cyan = new Pen(Color.FromArgb(45, 209, 219), 4);
+            graphics.DrawEllipse(cyan, lensX - 8, 21, 16, 14);
+            graphics.DrawLine(cyan, lensX + 4, 34, lensX + 7, 43);
+            graphics.DrawLine(cyan, lensX - 15, 23, lensX - 14, 28);
+            using var white = new Pen(Color.White, 4);
+            graphics.DrawLine(white, 1314, 44, 1342, 72);
+            graphics.DrawLine(white, 1314, 72, 1342, 44);
+        }
+        using var resized = new Bitmap(frame, width, height);
+        return ImageBytes.Encode(resized);
+    }
+
     [Fact]
     public async Task ReplayBlueLensRecordAndClose()
     {

@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace ASPAssistant.Core.Models;
 
 [JsonConverter(typeof(JsonStringEnumConverter<GameCaptureSource>))]
-public enum GameCaptureSource { Pc, Adb }
+public enum GameCaptureSource { Pc, Adb, Auto }
 
 [JsonConverter(typeof(JsonStringEnumConverter<EmulatorKind>))]
 public enum EmulatorKind { Unknown, MuMu, LDPlayer }
@@ -19,6 +19,8 @@ public sealed record GameConnectionSettings
     public string AndroidPackageName { get; init; } = "";
     public int? AndroidDisplayId { get; init; }
     public bool FollowFocusedGame { get; init; } = true;
+    public bool PreferMuMuEnhancedCapture { get; init; }
+    public bool PreferLDPlayerEnhancedCapture { get; init; }
 }
 
 public sealed record AdbGameDisplay(int DisplayId, string? PhysicalDisplayId, string PackageName, bool IsFocused)

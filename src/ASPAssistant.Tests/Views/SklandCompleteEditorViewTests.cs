@@ -19,9 +19,10 @@ namespace ASPAssistant.Tests.Views;
 
 internal static class SklandCompleteEditorViewTests
 {
-    public static void Verify(GameShopTheme theme, bool night)
+    public static void Verify()
     {
-        ThemeManager.Apply(theme, night);
+        const GameShopTheme theme = GameShopTheme.Closure;
+        ThemeManager.Apply(theme, false);
         var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
         var strategies = data.LoadStrategiesAsync().GetAwaiter().GetResult();
@@ -35,6 +36,18 @@ internal static class SklandCompleteEditorViewTests
         var vm = new LineupEditorViewModel(imported.Lineup, operators, equipment, new CovenantCalculator(operators, covenants, map));
         var window = new LineupEditorWindow(vm, strategies) { Width = 760, Height = 680 };
         window.ShowImportNotice(imported.Notice);
+        void CaptureBoth(Window target, string name, ContextMenu? menu = null)
+        {
+            foreach (var night in new[] { false, true })
+            {
+                if (night) ThemeManager.Apply(theme, true);
+                Pump();
+                menu?.UpdateLayout();
+                Capture(target, $"{theme}-{night}-{name}", menu);
+            }
+            ThemeManager.Apply(theme, false);
+            Pump();
+        }
         void Click(string name) => ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         LineupStageWindow Add()
         {
@@ -46,12 +59,12 @@ internal static class SklandCompleteEditorViewTests
         void Save(LineupStageWindow dialog) { ((Button)dialog.FindName("StageSaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
         try
         {
-            window.Show(); ThemeManager.Apply(theme, night); Pump(); Pump(); timer.Stop();
+            window.Show(); Pump(); timer.Stop();
             ((Panel)window.FindName("PhaseTabs")).Children.Count.Should().Be(4);
             string.Concat(((TextBlock)((Button)((Panel)window.FindName("PhaseTabs")).Children[0]).Content).Inlines.OfType<System.Windows.Documents.Run>().Select(r => r.Text)).Should().Be("成型阵容 8");
             ((Panel)window.FindName("PhaseTabs")).Children.OfType<Button>().Single(b => Equals(b.DataContext, LineupPhase.后期)).ContextMenu.Should().BeNull();
             vm.Guide!.Stages[0].RecommendedEquipments.Should().HaveCount(10);
-            Capture(window, $"{theme}-{night}-final");
+            CaptureBoth(window, "final");
             Click("SourcePageButton"); Pump();
             ((Grid)window.FindName("LineupPage")).Visibility.Should().Be(Visibility.Collapsed);
             var sourcePage = (ScrollViewer)window.FindName("GuideSourcePage");
@@ -69,7 +82,7 @@ internal static class SklandCompleteEditorViewTests
             ((TextBlock)window.FindName("GuideScopeText")).FontSize.Should().Be(14);
             ((TextBox)window.FindName("SourceUrlBox")).FontSize.Should().Be(14);
             ((TextBlock)window.FindName("ImportNoticeText")).FontSize.Should().Be(12);
-            Capture(window, $"{theme}-{night}-source");
+            CaptureBoth(window, "source");
             Click("LineupPageButton"); Pump();
             var tabs = (Panel)window.FindName("PhaseTabs");
             tabs.Children.OfType<Button>().ElementAt(1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
@@ -81,18 +94,18 @@ internal static class SklandCompleteEditorViewTests
             Click("SourcePageButton"); Click("LineupPageButton");
             vm.CurrentStage.OperationIdea.Should().EndWith("手动编辑的阶段讲解");
             var viewport = (ScrollViewer)window.FindName("EditorStageScroll");
-            viewport.ScrollToVerticalOffset(190); Pump(); Capture(window, $"{theme}-{night}-cards");
-            viewport.ScrollToTop(); window.Height = 520; Pump(); Capture(window, $"{theme}-{night}-small"); window.Height = 680;
+            viewport.ScrollToVerticalOffset(190); Pump(); CaptureBoth(window, "cards");
+            viewport.ScrollToTop(); window.Height = 520; Pump(); CaptureBoth(window, "small"); window.Height = 680;
             var dialog = Add();
-            Capture(dialog, $"{theme}-{night}-add");
+            CaptureBoth(dialog, "add");
             var start = (ComboBox)dialog.FindName("StageStartBox"); var end = (ComboBox)dialog.FindName("StageEndBox");
             start.SelectedIndex = 4;
             Save(dialog);
             ((TextBlock)dialog.FindName("StageError")).Text.Should().Contain("同时填写");
-            Capture(dialog, $"{theme}-{night}-error");
+            CaptureBoth(dialog, "error");
             end.SelectedIndex = 3; Save(dialog);
             ((TextBlock)dialog.FindName("StageError")).Text.Should().Contain("不能晚于");
-            end.SelectedIndex = 6; Pump(); Capture(dialog, $"{theme}-{night}-range");
+            end.SelectedIndex = 6; Pump(); CaptureBoth(dialog, "range");
             ((TextBox)dialog.FindName("StageNameBox")).Text.Should().Be("第 4–6 回合");
             ((TextBox)dialog.FindName("StageNameBox")).IsReadOnly.Should().BeTrue();
             Save(dialog);
@@ -116,7 +129,7 @@ internal static class SklandCompleteEditorViewTests
             var count = vm.Guide.Stages.Count;
             dialog = Add(); ((Button)dialog.FindName("StageCancelButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
             vm.Guide.Stages.Count.Should().Be(count);
-            window.Width = 1100; Pump(); Capture(window, $"{theme}-{night}-wide");
+            window.Width = 1100; Pump(); CaptureBoth(window, "wide");
             var saved = vm.ToLineup();
             saved.SklandGuide!.Stages[1].OperationIdea.Should().EndWith("手动编辑的阶段讲解");
             saved.SklandGuide.Stages.Should().HaveCount(5);
@@ -128,7 +141,7 @@ internal static class SklandCompleteEditorViewTests
             menu.PlacementTarget = current;
             menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
             menu.IsOpen = true; Pump();
-            Capture(window, $"{theme}-{night}-stage-menu", menu);
+            CaptureBoth(window, "stage-menu", menu);
             menu.IsOpen = false;
             var duplicateTimer = Stopwatch.StartNew();
             current.ContextMenu!.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "复制此阶段")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -146,7 +159,7 @@ internal static class SklandCompleteEditorViewTests
             foreach (var button in stagePanel.Children.OfType<Button>())
                 (button.TranslatePoint(new Point(), stagePanel).X + button.ActualWidth).Should().BeLessThanOrEqualTo(stagePanel.ActualWidth + 1);
             Descendants<CheckBox>(window).Should().NotContain(b => b.Content is string && ((string)b.Content).Contains("上阵"));
-            Capture(window, $"{theme}-{night}-copied");
+            CaptureBoth(window, "copied");
             DragEventArgs Drag(Button source, Point point, RoutedEvent routedEvent)
             {
                 var args = (DragEventArgs)typeof(DragEventArgs).GetConstructors(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
@@ -162,10 +175,7 @@ internal static class SklandCompleteEditorViewTests
             var targetPoint = firstTarget.TranslatePoint(new Point(1, firstTarget.ActualHeight / 2), stagePanel);
             Drag(dragged, targetPoint, DragDrop.PreviewDragOverEvent).Effects.Should().Be(DragDropEffects.Move);
             var marker = (Border)window.FindName("StageDropMarker"); marker.Visibility.Should().Be(Visibility.Visible);
-            Pump(); Capture(window, $"{theme}-{night}-drag-marker");
-            var hoverTimer = Stopwatch.StartNew();
-            for (int i = 0; i < 1000; i++) Drag(dragged, targetPoint, DragDrop.PreviewDragOverEvent);
-            hoverTimer.Stop();
+            Pump(); CaptureBoth(window, "drag-marker");
             Drag(dragged, targetPoint, DragDrop.PreviewDropEvent);
             Pump();
             vm.PhaseLabels.Keys.ElementAt(1).Should().Be(draggedPhase);
@@ -183,9 +193,7 @@ internal static class SklandCompleteEditorViewTests
             Drag((Button)stagePanel.Children[0], endPoint, DragDrop.PreviewDropEvent).Effects.Should().Be(DragDropEffects.None);
             vm.PhaseLabels.Keys.Should().Equal(order);
             marker.Visibility.Should().Be(Visibility.Collapsed);
-            Capture(window, $"{theme}-{night}-reordered");
-            File.WriteAllText(Path.Combine(TestOutput.Directory, $"stage-drag-{theme}-{night}-performance.json"), JsonSerializer.Serialize(new
-                { HoverEvents = 1000, HoverEventMilliseconds = hoverTimer.Elapsed.TotalMilliseconds, Note = "Includes test event construction and assertions; hover only, no editor rebuild." }));
+            CaptureBoth(window, "reordered");
             Click("SaveButton"); Pump();
             window.Result.Should().BeNull();
             ((TextBlock)window.FindName("EditorHint")).Text.Should().Contain("冲突");
@@ -193,7 +201,7 @@ internal static class SklandCompleteEditorViewTests
             saveError.Visibility.Should().Be(Visibility.Visible);
             saveError.Text.Should().Contain("冲突");
             saveError.TextWrapping.Should().Be(TextWrapping.Wrap);
-            Capture(window, $"{theme}-{night}-save-conflict");
+            CaptureBoth(window, "save-conflict");
             var deleteButton = stagePanel.Children.OfType<Button>().Single(b => Equals(b.DataContext, draggedPhase));
             var deleteItem = deleteButton.ContextMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "删除此阶段"));
             foreach (string answer in new[] { "CancelButton", "OkButton" })
@@ -212,32 +220,17 @@ internal static class SklandCompleteEditorViewTests
             Click("SaveButton"); Pump();
             window.Result.Should().NotBeNull();
             JsonSerializer.Serialize(imported.Lineup).Should().Be(before);
-            File.WriteAllText(Path.Combine(TestOutput.Directory, $"skland-editor-{theme}-{night}-performance.json"), JsonSerializer.Serialize(new
+            File.WriteAllText(Path.Combine(TestOutput.Directory, $"skland-editor-{theme}-performance.json"), JsonSerializer.Serialize(new
                 { FirstOpenMs = timer.Elapsed.TotalMilliseconds, SavedBytes = JsonSerializer.SerializeToUtf8Bytes(saved).Length, DuplicateWithRefreshAndFrameMs = duplicateTimer.Elapsed.TotalMilliseconds }));
         }
         finally { window.Close(); }
-        var legacyTimes = new List<double>(); var guideTimes = new List<double>();
-        for (int i = 0; i < 4; i++)
-        foreach (bool full in new[] { false, true })
-        {
-            var source = full ? imported.Lineup : new Lineup { Name = imported.Lineup.Name, Slots = imported.Lineup.Slots, Strategies = imported.Lineup.Strategies };
-            var watch = Stopwatch.StartNew();
-            var probe = new LineupEditorWindow(new LineupEditorViewModel(source, operators, equipment,
-                new CovenantCalculator(operators, covenants, map)), strategies) { Width = 760, Height = 680 };
-            probe.Show(); Pump(); watch.Stop(); probe.Close();
-            if (i > 0) (full ? guideTimes : legacyTimes).Add(watch.Elapsed.TotalMilliseconds);
-        }
-        File.WriteAllText(Path.Combine(TestOutput.Directory, $"skland-editor-{theme}-{night}-comparison.json"), JsonSerializer.Serialize(new
-        { LegacyOpenMs = legacyTimes, FullGuideOpenMs = guideTimes, Slots = 8, ImportedStages = 3,
-            Note = "Same build, alternating old lineup path and complete guide path after one warmup; includes 35ms render-frame wait." }));
     }
 
     private static void Pump()
     {
-        var frame = new DispatcherFrame();
-        var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(35) };
-        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
-        timer.Start(); Dispatcher.PushFrame(frame);
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
     }
 
     private static void Capture(Window window, string name, ContextMenu? menu = null)

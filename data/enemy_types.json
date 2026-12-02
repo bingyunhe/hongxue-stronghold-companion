@@ -499,12 +499,6 @@
           "enemyName": "冰原卫法者",
           "iconPath": "icons/enemies/enemy_1191_krgrg.png",
           "weight": 10
-        },
-        {
-          "specialEnemyId": "enemy_1431_lrmzrd",
-          "enemyName": "注能魂灵法骸",
-          "iconPath": "icons/enemies/enemy_1431_lrmzrd.png",
-          "weight": 10
         }
       ],
       "secondHalfVariants": [
@@ -545,9 +539,9 @@
           "weight": 10
         },
         {
-          "specialEnemyId": "enemy_1431_lrmzrd_2",
-          "enemyName": "粹影魂灵法骸",
-          "iconPath": "icons/enemies/enemy_1431_lrmzrd_2.png",
+          "specialEnemyId": "enemy_1431_lrmzrd",
+          "enemyName": "注能魂灵法骸",
+          "iconPath": "icons/enemies/enemy_1431_lrmzrd.png",
           "weight": 10
         },
         {
@@ -617,12 +611,6 @@
           "specialEnemyId": "enemy_1437_dsfull_2",
           "enemyName": "异光体饲育者",
           "iconPath": "icons/enemies/enemy_1437_dsfull_2.png",
-          "weight": 10
-        },
-        {
-          "specialEnemyId": "enemy_1104_lfkght_3",
-          "enemyName": "“左手”泰特斯·白杨",
-          "iconPath": "icons/enemies/enemy_1104_lfkght_3.png",
           "weight": 10
         },
         {

@@ -418,20 +418,28 @@ public partial class SidePanelWindow : Window
     }
 
     /// <summary>Settings card: source in the title, live status below, icon tinted by state (PC grey, ADB green / red).</summary>
-    public void UpdateGameConnectionStatus(bool isAdb, string status)
+    public void UpdateGameConnectionStatus(GameConnectionStatus status, GameCaptureSource? configured = null, GameCaptureSource? source = null)
     {
-        var failed = isAdb && (status.Contains("重试") || status.Contains("失败") || status.Contains("横屏"));
-        var connected = isAdb && status.StartsWith("ADB 已连接");
-        GameConnectionTitle.Text = isAdb ? "截图来源 · MuMu / ADB" : "截图来源 · PC 客户端";
-        GameConnectionStatus.Text = status;
-        GameConnectionStatus.ToolTip = status;
-        GameConnectionGlyph.Text = !isAdb ? "PC" : failed ? "!" : connected ? "✓" : "…";
+        var isAdb = configured == GameCaptureSource.Auto ? source == GameCaptureSource.Adb : status.State != GameConnectionState.Pc;
+        var failed = status.State == GameConnectionState.Failed;
+        var connected = status.State == GameConnectionState.Connected;
+        GameConnectionTitle.Text = configured == GameCaptureSource.Auto ? source switch
+        {
+            GameCaptureSource.Pc => "截图来源 · 自动（PC 客户端）",
+            GameCaptureSource.Adb => "截图来源 · 自动（模拟器 / ADB）",
+            _ => "截图来源 · 自动",
+        } : isAdb ? "截图来源 · 模拟器 / ADB" : "截图来源 · PC 客户端";
+        GameConnectionStatus.Text = status.Message;
+        GameConnectionStatus.ToolTip = status.CaptureDetails is { } details ? $"{status.Message}\n{details}" : status.Message;
+        GameConnectionGlyph.Text = configured == GameCaptureSource.Auto && source == null ? "…" :
+            !isAdb ? "PC" : failed ? "!" : connected ? "✓" : "…";
         var (fill, text) = !isAdb ? ("SectionBackgroundBrush", "TextSecondaryBrush")
             : failed ? ("DangerTintBrush", "DangerBrush")
             : connected ? ("SuccessTintBrush", "SuccessTextBrush") : ("AccentTintBrush", "AccentBrush");
         GameConnectionIcon.SetResourceReference(Border.BackgroundProperty, fill);
         GameConnectionGlyph.SetResourceReference(TextBlock.ForegroundProperty, text);
-        GameConnectionStatus.SetResourceReference(TextBlock.ForegroundProperty, failed ? "DangerBrush" : connected ? "SuccessTextBrush" : "TextSecondaryBrush");
+        GameConnectionStatus.SetResourceReference(TextBlock.ForegroundProperty,
+            failed ? "TextPrimaryBrush" : connected ? "SuccessTextBrush" : "TextSecondaryBrush");
         GameConnectionButton.Content = failed ? "重新设置…" : "更改…";
     }
 
@@ -1339,8 +1347,8 @@ public partial class SidePanelWindow : Window
     }
 
     /// <summary>Shows what the board recognizer currently sees under the overlay toggle.</summary>
-    public void SetBoardStatus(string? mapName, bool shopOpen) =>
-        BoardStatusText.Text = mapName is null
+    public void SetBoardStatus(string? mapName, bool shopOpen, bool runEnded) =>
+        BoardStatusText.Text = runEnded ? "本局已结束，等待新对局。" : mapName is null
             ? "在游戏内标出地面、特殊地面和高台。"
             : $"当前地图：{mapName} · 商店{(shopOpen ? "展开" : "收起")}";
 
@@ -1359,7 +1367,6 @@ public partial class SidePanelWindow : Window
     }
 
     public event Action<bool>? AutomaticPurchaseTrackingChanged;
-    public event Action<PurchaseRecognitionSpeed>? PurchaseRecognitionSpeedChanged;
     public event Action<bool>? AutomaticRoundEnemiesChanged;
 
     public void InitAutomaticCurrentRunFilters(bool enabled)
@@ -1403,19 +1410,6 @@ public partial class SidePanelWindow : Window
         bool enabled = StartupInformationToggle.IsChecked == true;
         StartupInformationChanged?.Invoke(enabled);
         await SavePreferenceAsync(() => _settingsManager.SaveStartupInformationAsync(enabled), StartupInformationToggle);
-    }
-
-    public void InitPurchaseRecognitionSpeed(PurchaseRecognitionSpeed speed)
-    {
-        PurchaseSpeedSelector.SelectedIndex = speed switch { PurchaseRecognitionSpeed.Fast => 1, PurchaseRecognitionSpeed.Fastest => 2, _ => 0 };
-        PurchaseSpeedSelector.SelectionChanged += OnPurchaseSpeedChanged;
-    }
-
-    private async void OnPurchaseSpeedChanged(object sender, SelectionChangedEventArgs e)
-    {
-        var speed = PurchaseSpeedSelector.SelectedIndex switch { 1 => PurchaseRecognitionSpeed.Fast, 2 => PurchaseRecognitionSpeed.Fastest, _ => PurchaseRecognitionSpeed.Standard };
-        PurchaseRecognitionSpeedChanged?.Invoke(speed);
-        await SavePreferenceAsync(() => _settingsManager.SavePurchaseRecognitionSpeedAsync(speed), PurchaseSpeedControls);
     }
 
     public void InitAutomaticPurchaseTracking(bool enabled)

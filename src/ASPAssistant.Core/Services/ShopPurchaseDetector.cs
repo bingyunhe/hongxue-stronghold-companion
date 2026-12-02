@@ -10,7 +10,7 @@ public sealed class ShopPurchaseDetector
     public DateTimeOffset ConfirmedOfferAt { get; private set; }
     private List<ShopItem> _cards = [];
     private ShopEconomy? _before;
-    private int _width, _height, _stable, _emptyFrames;
+    private int _width, _height, _stable;
     private byte[]? _refreshFrame;
 
     internal (byte[] Frame, ShopItem Card, double Pitch)? PriceToVerify(IReadOnlyList<ShopItem> current, ShopEconomy? hud)
@@ -26,23 +26,34 @@ public sealed class ShopPurchaseDetector
     }
     private string _pending = "";
     private int? _pendingMoney;
+    private PurchaseFrameEvidence? _emptyEvidence;
     private long? _shopHiddenAt;
     private bool _purchasePending, _afterEnemyPanel;
     private int? _confirmedFunds, _lastFundsRead;
     private int _candidateFundsReads;
     private const int CandidateFundsReadLimit = 4;
+    private const int CandidateFundsWindowMs = 2000;
+    private long? _candidateSince;
+    private long _lastCandidateFundsRead;
     private int? _fundsBeforeCardChange;
-    private int _fundsChangeGrace;
+    private long _debitTick;
+    private const int DebitWindowMs = 1000;
     private string? _lastCandidateDiagnostic;
-    internal bool HasStableOffer => _stable >= 2 && _emptyFrames == 0 && _confirmedFunds.HasValue;
-    public bool NeedsConfirmation => _emptyFrames == 1;
+    internal bool HasStableOffer => _stable >= 2 && !NeedsConfirmation && _confirmedFunds.HasValue;
+    public bool NeedsConfirmation => _emptyEvidence is not null;
+    internal bool HasPendingPurchase => _purchasePending;
+    internal bool NeedsFastScan(long frameTick) => _purchasePending &&
+        _candidateSince is long since && frameTick - since <= CandidateFundsWindowMs;
 
-    public bool NeedsFundsRead(IReadOnlyList<ShopItem> cards, bool shopOpen)
+    public bool NeedsFundsRead(IReadOnlyList<ShopItem> cards, bool shopOpen, long frameTick)
     {
         if (!shopOpen) return false;
         if (_shopHiddenAt.HasValue) return true;
         if (!SameRemainingCards(cards)) return true;
-        if (cards.Count < _cards.Count) return !_purchasePending || _candidateFundsReads < CandidateFundsReadLimit;
+        if (cards.Count < _cards.Count)
+            return _candidateSince is not long since || frameTick - since <= CandidateFundsWindowMs &&
+                _candidateFundsReads < CandidateFundsReadLimit &&
+                (_candidateFundsReads == 0 || frameTick - _lastCandidateFundsRead >= PurchaseFrameEvidence.MinimumSpanMs);
         return _stable == 1;
     }
 
@@ -55,7 +66,7 @@ public sealed class ShopPurchaseDetector
     internal void PauseForEnemyPanel()
     {
         _afterEnemyPanel = true;
-        _emptyFrames = 0;
+        _emptyEvidence = null;
     }
 
     public void Reset(string reason)
@@ -67,19 +78,21 @@ public sealed class ShopPurchaseDetector
         _before = null;
         _afterEnemyPanel = false;
         _shopHiddenAt = null;
-        _stable = _emptyFrames = 0;
+        _stable = 0;
+        _emptyEvidence = null;
         _pending = "";
         _pendingMoney = null;
         _purchasePending = false;
         _confirmedFunds = _lastFundsRead = null;
         _candidateFundsReads = 0;
+        _candidateSince = null;
         _fundsBeforeCardChange = null;
-        _fundsChangeGrace = 0;
         _lastCandidateDiagnostic = null;
     }
 
     public IReadOnlyList<string> Observe(byte[] image, IReadOnlyList<ShopItem> cards, bool shopOpen,
-        ShopEconomy? economy, IReadOnlySet<string> targets, bool freshFunds = true, DateTimeOffset? capturedAt = null)
+        ShopEconomy? economy, IReadOnlySet<string> targets, long frameTick, bool freshFunds = true,
+        DateTimeOffset? capturedAt = null, bool attemptedFunds = false)
     {
         // The purchase animation can hide the shop before either empty-slot observation.
         bool stableOffers = _stable >= 2 && !_purchasePending && _confirmedFunds.HasValue;
@@ -129,38 +142,45 @@ public sealed class ShopPurchaseDetector
             missing.Clear();
         }
         var relevantMissing = missing.Any(c => targets.Contains(c.Name));
+        if (_fundsBeforeCardChange.HasValue && !NeedsConfirmation && frameTick - _debitTick > DebitWindowMs)
+        {
+            _fundsBeforeCardChange = null;
+            _confirmedFunds = _lastFundsRead;
+            AppLogger.Info("ShopPurchase", "Payment baseline expired");
+        }
         if (!sameCards || missing.Count > 0 && !relevantMissing)
         {
             _confirmedFunds = _lastFundsRead = null;
             _fundsBeforeCardChange = null;
-            _fundsChangeGrace = 0;
         }
         else if (missing.Count == 0)
         {
             if (freshFunds && _stable >= 2 && _fundsBeforeCardChange is null && _confirmedFunds > economy.Money)
             {
-                // Payment can precede the name disappearing. Keep its baseline for two scans.
+                // The standard 500 ms scan still has two chances to see the slot clear.
                 AppLogger.Info("ShopPurchase", $"Payment baseline retained: money={_confirmedFunds}->{economy.Money}, stable={_stable}");
                 _fundsBeforeCardChange = _confirmedFunds;
-                _fundsChangeGrace = 2;
-            }
-            else if (_fundsChangeGrace > 0 && --_fundsChangeGrace == 0)
-            {
-                AppLogger.Info("ShopPurchase", $"Payment baseline expired: money={_fundsBeforeCardChange}->{economy.Money}");
-                _fundsBeforeCardChange = null;
+                _debitTick = frameTick;
             }
         }
         bool firstPurchase = _refreshFrame is not null && _stable == 1 && missing.Count == 1 && cards.Count >= 2 &&
             relevantMissing && freshFunds && missing[0].Price > 0 && _lastFundsRead - economy.Money == missing[0].Price;
         var beforeMoney = firstPurchase ? _lastFundsRead : _fundsBeforeCardChange ?? _confirmedFunds;
         var empty = false;
-        if (sameCards && _stable >= 2 && relevantMissing && freshFunds && _candidateFundsReads < CandidateFundsReadLimit)
-            _candidateFundsReads++;
+        if (sameCards && relevantMissing)
+        {
+            bool due = NeedsFundsRead(cards, shopOpen, frameTick);
+            _candidateSince ??= frameTick;
+            if ((freshFunds || attemptedFunds) && due)
+            {
+                _candidateFundsReads++;
+                _lastCandidateFundsRead = frameTick;
+            }
+        }
         if (sameCards && (_stable >= 2 || firstPurchase) && relevantMissing && beforeMoney > economy.Money)
         {
-            using var stream = new MemoryStream(image);
-            using var bitmap = new Bitmap(stream);
-            empty = missing.All(c => IsEmpty(bitmap, c));
+            if (BmpPixels.TryRead(ImageBytes.ToBmp(image)) is { } pixels)
+                empty = missing.All(c => IsEmpty(pixels, c));
         }
         if (missing.Count > 0)
         {
@@ -179,10 +199,14 @@ public sealed class ShopPurchaseDetector
             _purchasePending = true;
             if (!freshFunds) return [];
             var pending = string.Join('|', missing.Select(c => $"{c.Name}@{c.OcrRegion.X:F3}"));
-            _emptyFrames = pending == _pending && _pendingMoney == economy.Money ? _emptyFrames + 1 : 1;
-            _pending = pending;
-            _pendingMoney = economy.Money;
-            if (_emptyFrames < 2) return [];
+            if (_emptyEvidence is not { } first || pending != _pending || _pendingMoney != economy.Money)
+            {
+                _emptyEvidence = new(frameTick, image);
+                _pending = pending;
+                _pendingMoney = economy.Money;
+                return [];
+            }
+            if (!first.IsFollowUp(frameTick, image)) return [];
             var purchased = missing.Where((card, index) => targets.Contains(card.Name) &&
                 !missing.Take(index).Any(prior => SameSlot(prior, card))).Select(card => card.Name).ToList();
             AppLogger.Info("ShopPurchase", $"Confirmed [{string.Join(", ", purchased)}], money={beforeMoney}->{economy.Money}");
@@ -193,12 +217,12 @@ public sealed class ShopPurchaseDetector
             _cards = cards.ToList();
             _before = economy;
             _confirmedFunds = _lastFundsRead = economy.Money;
-            _emptyFrames = 0;
+            _emptyEvidence = null;
             _pending = "";
             _purchasePending = false;
             _candidateFundsReads = 0;
+            _candidateSince = null;
             _fundsBeforeCardChange = null;
-            _fundsChangeGrace = 0;
             _lastCandidateDiagnostic = null;
             return purchased;
         }
@@ -206,7 +230,7 @@ public sealed class ShopPurchaseDetector
         {
             // Keep the named card until empty pixels and funds agree; an animation or one bad funds
             // reading must not erase the only record of what occupied the now-empty position.
-            _emptyFrames = 0;
+            _emptyEvidence = null;
             _pending = "";
             _purchasePending = true;
             return [];
@@ -226,9 +250,10 @@ public sealed class ShopPurchaseDetector
         _cards = cards.ToList();
         _before = economy;
         _width = width; _height = height;
-        _emptyFrames = 0; _pending = "";
+        _emptyEvidence = null; _pending = "";
         _purchasePending = false;
         _candidateFundsReads = 0;
+        _candidateSince = null;
         return [];
     }
 

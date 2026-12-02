@@ -103,6 +103,11 @@ internal static class WindowUiScale
         window.SizeChanged += (_, _) =>
         {
             if (state.Updating || window.WindowState != WindowState.Normal) return;
+            if (state.ContentHeight)
+            {
+                window.Dispatcher.BeginInvoke(() => ClampContentWindow(state), DispatcherPriority.Loaded);
+                return;
+            }
             if (Math.Abs(window.ActualWidth - state.ExpectedWidth) > 1) state.Width = window.ActualWidth / state.Scale;
             if (Math.Abs(window.ActualHeight - state.ExpectedHeight) > 1) state.Height = window.ActualHeight / state.Scale;
         };
@@ -111,7 +116,7 @@ internal static class WindowUiScale
         {
             if (window.WindowState == WindowState.Normal) window.Dispatcher.BeginInvoke(() => Apply(state, true));
         };
-        Apply(state, false);
+        Apply(state, state.ContentHeight);
     }
 
     private static double Effective(State state)
@@ -150,6 +155,21 @@ internal static class WindowUiScale
         try
         {
             state.Scale = scale;
+            if (window is GameConnectionWindow connection)
+            {
+                // The inner scroll viewer takes the work-area limit while WPF remeasures visible sections.
+                state.ContentWork = work;
+                window.SizeToContent = SizeToContent.Manual;
+                window.MinHeight = 0;
+                window.MaxHeight = Math.Floor(work.Height / dpi);
+                window.MinHeight = Math.Min(state.MinHeight * scale, window.MaxHeight);
+                window.Width = Math.Min(state.Width * scale, Math.Floor(work.Width / dpi));
+                ((FrameworkElement)state.Root.Child).LayoutTransform = scale == 1 ? Transform.Identity : new ScaleTransform(scale, scale);
+                connection.FitContentHeight(scale);
+                window.SizeToContent = SizeToContent.Height;
+                window.Dispatcher.BeginInvoke(() => ClampContentWindow(state), DispatcherPriority.Loaded);
+                return;
+            }
             window.SizeToContent = SizeToContent.Manual;
             window.MinWidth = window.MinHeight = 0;
             window.MaxWidth = Math.Min(state.MaxWidth * scale, work.Width / dpi);
@@ -184,6 +204,27 @@ internal static class WindowUiScale
                 User32.SetWindowBounds(hwnd, Core.Services.WindowGeometry.ClampBounds(User32.ReadWindowRect(hwnd), work));
         }
         finally { state.Updating = false; }
+    }
+
+    internal static void RefitContentWindow(GameConnectionWindow window)
+    {
+        if (States.TryGetValue(window, out var state)) ClampContentWindow(state);
+    }
+
+    private static void ClampContentWindow(State state)
+    {
+        var window = state.Window;
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (!User32.IsWindow(hwnd) || window.WindowState != WindowState.Normal) return;
+        var bounds = User32.ReadWindowRect(hwnd);
+        var work = User32.GetMonitorGeometry(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2).WorkArea;
+        if (!work.Equals(state.ContentWork))
+        {
+            Apply(state, true);
+            return;
+        }
+        var clamped = Core.Services.WindowGeometry.ClampBounds(bounds, work);
+        if (!bounds.Equals(clamped)) User32.SetWindowBounds(hwnd, clamped);
     }
 
     private static double SourceScale(UIElement? target)
@@ -234,6 +275,8 @@ internal static class WindowUiScale
         public double MaxWidth { get; } = window.MaxWidth;
         public double MaxHeight { get; } = window.MaxHeight;
         public SizeToContent SizeToContent { get; } = window.SizeToContent;
+        public bool ContentHeight { get; } = window is GameConnectionWindow;
+        public RECT ContentWork { get; set; }
         public double Scale { get; set; } = 1;
         public double ExpectedWidth { get; set; } = window.ActualWidth;
         public double ExpectedHeight { get; set; } = window.ActualHeight;

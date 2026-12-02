@@ -32,7 +32,7 @@ public partial class OcrScannerService
         long capture;
         lock (_runLock)
         {
-            if (_disposed || _scanning == 0 || _probeBusy || _pauseBanScreenDetection || _banScreenActive ||
+            if (_disposed || _runEnded || _scanning == 0 || _probeBusy || _pauseBanScreenDetection || _banScreenActive ||
                 _economy.Current is not { IsPreparation: true, Round: int current } ||
                 EconomyReader is null || RoundEnemyReader is null || CaptureEnemyPanelFrame is null ||
                 _getConnection?.Invoke() is not { IsAdb: false } pc) return;
@@ -98,8 +98,15 @@ public partial class OcrScannerService
     public RoundEnemyReader? RoundEnemyReader { get; init; }
     internal Func<GameConnectionService, Point, Size, long, ClickResult> SendCapturedClick { get; init; } =
         static (connection, point, size, revision) => connection.ClickCapturedPoint(point, size.Width, size.Height, revision);
-    internal Func<GameConnectionService, Point, Size, long, bool> RoundEnemyScroll { get; init; } =
-        static (connection, point, size, revision) => connection.ScrollEnemyPanel(point, size, revision);
+    internal Func<GameConnectionService, Point, Size, long, int, bool> RoundEnemyScroll { get; init; } =
+        static (connection, point, size, revision, pulses) => connection.ScrollEnemyPanel(point, size, revision, pulses);
+
+    // The thumb travels one thumb height per viewport of content. Keep overlap between OCR reads.
+    internal static int InitialWheelPulses(bool isAdb, int thumbHeight, int trackHeight) =>
+        !isAdb && thumbHeight > 0 && thumbHeight * 1.6 >= trackHeight ? 2 : 1;
+
+    internal static int NextWheelPulses(int pulses, int thumbHeight, int travel) =>
+        travel <= 0 || thumbHeight <= 0 ? 1 : Math.Clamp((int)Math.Round(pulses * .45 * thumbHeight / travel), 1, 8);
     public event Action? RoundEnemiesChanged;
     public RoundEnemyInfo? CurrentRoundEnemies { get { lock (_runLock) return _roundEnemyState.Info; } }
 
@@ -117,13 +124,61 @@ public partial class OcrScannerService
         if (ShowPlacementOverlay) PlacementOverlayPauseChanged?.Invoke();
     }
 
+    private const string RoundPreparationHint = "请回到游戏整备阶段，等助手确认回合后再识别小怪。";
+
+    public async Task<string?> RequestRoundEnemyReadAsync()
+    {
+        var connection = _getConnection?.Invoke();
+        var game = connection?.FindGameWindow() ?? IntPtr.Zero;
+        string? hint = connection is not null && !connection.IsAdb && game != IntPtr.Zero
+            ? await RequestDesktopRoundEnemyReadAsync(connection, game, User32.GetForegroundWindow, User32.SetForegroundWindow)
+            : await ConfirmRoundEnemyRequestAsync(connection, () => true);
+        if (hint is null) _ = ScanNowAsync();
+        return hint;
+    }
+
+    internal async Task<string?> RequestDesktopRoundEnemyReadAsync(GameConnectionService connection, IntPtr game,
+        Func<IntPtr> foreground, Func<IntPtr, bool> activate)
+    {
+        if (foreground() != game && (!activate(game) || !await WaitForGameForegroundAsync(game, foreground, CancellationToken.None)))
+            return RoundPreparationHint;
+        return await ConfirmRoundEnemyRequestAsync(connection, () => foreground() == game);
+    }
+
+    private async Task<string?> ConfirmRoundEnemyRequestAsync(GameConnectionService? connection, Func<bool> currentScene)
+    {
+        bool refresh;
+        int revision;
+        long capture;
+        lock (_runLock)
+        {
+            if (_runEnded) return RunEndedMessage;
+            if (_disposed || _pauseBanScreenDetection || _banScreenActive) return RoundPreparationHint;
+            refresh = _economy.Current is not { Round: not null, IsPreparation: true } ||
+                _roundEnemyState.Info?.HasCompleteList == true;
+            revision = _runRevision;
+            capture = connection?.CaptureRevision ?? 0;
+        }
+        if (refresh)
+        {
+            if (EconomyReader is not { } economy || await Task.Run(_captureScreen) is not { } frame) return RoundPreparationHint;
+            var (width, height) = ImageBytes.GetDimensions(frame);
+            var hud = await economy.ReadPreparationAsync(frame, width, height);
+            if (hud is not { Round: not null, IsPreparation: true } || !currentScene() ||
+                PublishEconomyReading(hud, connection, revision, capture, fullHud: false, confirmRound: true) is null)
+                return RoundPreparationHint;
+        }
+        return RunRevision == revision && IsCurrentCapture(connection, capture) ? RequestRoundEnemyRead() : RoundPreparationHint;
+    }
+
     public string? RequestRoundEnemyRead()
     {
         lock (_runLock)
         {
+            if (_runEnded) return RunEndedMessage;
             if (_disposed || _pauseBanScreenDetection || _banScreenActive ||
                 _economy.Current is not { Round: int round, IsPreparation: true })
-                return "请回到游戏整备阶段，等助手确认回合后再识别小怪。";
+                return RoundPreparationHint;
             _roundEnemyState.Observe(round);
             if (_roundEnemyState.Info?.Round != round) return "正在确认当前回合，请稍后重试。";
             if (_roundEnemyState.Info.HasCompleteList) return $"第 {round} 回合的名单已识别。";
@@ -182,8 +237,10 @@ public partial class OcrScannerService
             retryPending = !manual && _roundEnemyState.HasUnsentRetry;
             autoRequested = AutomaticRoundEnemies && !_roundEnemyState.AutoAttempted;
             bool verifiedHud = hud is { IsPreparation: true } && hud.Round == round;
+            // The hidden boss has no normal board template. It still needs both the panel control
+            // and a freshly verified cyan round badge before a click is sent.
             mayOpen = connection is not null && (manual || !_roundEnemyState.Info.IsPartial) &&
-                _roundEnemyState.CanOpen(AutomaticRoundEnemies, sceneRecognized || !manual && verifiedHud, DateTime.UtcNow);
+                _roundEnemyState.CanOpen(AutomaticRoundEnemies, sceneRecognized || round == 15 || !manual && verifiedHud, DateTime.UtcNow);
         }
         bool RequestCurrent() => !_disposed && version == _roundEnemyState.ManualVersion;
         if (newRound) RoundEnemiesChanged?.Invoke();
@@ -208,7 +265,8 @@ public partial class OcrScannerService
                 }
                 else if (confirming)
                 {
-                    if (!sceneRecognized || layout.Button is null || hud?.Round is int seen && (seen != round || !hud.IsPreparation))
+                    if ((!sceneRecognized && round != 15) || layout.Button is null ||
+                        hud?.Round is int seen && (seen != round || !hud.IsPreparation))
                     {
                         _roundEnemyState.PauseConfirmationClock();
                         return;
@@ -341,6 +399,9 @@ public partial class OcrScannerService
             bool SameScrollPosition(RoundEnemyReader.Layout current) => lastLayout.ThumbBottom > 0 &&
                 current.ThumbTop == lastLayout.ThumbTop && current.ThumbBottom == lastLayout.ThumbBottom;
             int scrolls = 0, captures = 0, pageReads = 1, lineRetries = read?.Retries ?? 0;
+            // A large thumb guarantees overlap even if two pulses reach the bottom.
+            int wheelPulses = InitialWheelPulses(connection?.IsAdb != false, layout.ThumbBottom - layout.ThumbTop,
+                layout.Names.Bottom - layout.Title.Top);
             bool complete, returnToBoard, ownedReturn;
             lock (_runLock)
             {
@@ -349,7 +410,7 @@ public partial class OcrScannerService
                 if (!RequestCurrent()) { samples.Step(sampleId, "请求已结束，忽略迟到的名单"); return; }
                 manual = _roundEnemyState.Info.IsReading || _roundEnemyState.ManualContinuation;
                 returnToBoard = manual || retrying || _roundEnemyState.CanClosePanel;
-                if (read is not { HasNames: true } && !retrying && (manual || AutomaticRoundEnemies && _roundEnemyState.CanClosePanel))
+                if (read is not { HasProgress: true } && !retrying && (manual || AutomaticRoundEnemies && _roundEnemyState.CanClosePanel))
                 {
                     // Retain ownership until a subsequent main scan sees the panel or the player leaves it.
                     samples.Step(sampleId, "未读到名单，等待下一帧");
@@ -357,20 +418,22 @@ public partial class OcrScannerService
                     AppLogger.Info("RoundEnemy", $"round={round} empty-read-retry=scheduled elapsed={readTimer.ElapsedMilliseconds}ms");
                     return;
                 }
-                if (read is { HasNames: true }) _roundEnemyState.ApplyRead(read);
+                if (read is { HasProgress: true }) _roundEnemyState.ApplyRead(read);
                 else _roundEnemyState.Fail("未读到小怪，可以点击「识别小怪」重试。");
                 complete = _roundEnemyState.Info.HasCompleteList;
                 ownedReturn = complete && !buffered && _roundEnemyState.OpenedPanel == (connection, captureRevision);
                 returnToBoard |= ownedReturn;
                 requestedReturn = returnToBoard;
                 _roundEnemyState.EndConfirmation();
-                if (returnToBoard && read is { HasNames: true } && !complete)
+                if (returnToBoard && read is { HasProgress: true } && !complete)
                     _roundEnemyState.ContinuePartial(manual);
             }
             RoundEnemiesChanged?.Invoke();
-            if (!complete && returnToBoard && connection is not null && read is { HasNames: true })
+            if (!complete && returnToBoard && connection is not null && read is { HasProgress: true })
             {
-                for (int page = 0; page < 5 && !read.EndsAtBottom; page++)
+                int furthestThumbTop = layout.ThumbTop;
+                bool advancingOnDesktop = false;
+                for (int page = 0; (page < 5 || advancingOnDesktop) && !read.EndsAtBottom; page++)
                 {
                     if (!CurrentPanelRead() || _captureScreen() is not { } before) break;
                     captures++;
@@ -382,29 +445,28 @@ public partial class OcrScannerService
                     if (!visibleHud.IsPreparation || visibleHud.Round != round || !CurrentPanelRead()) break;
                     var target = new Point(beforeLayout.Names.Left + beforeLayout.Names.Width / 2,
                         beforeLayout.Names.Top + beforeLayout.Names.Height * 2 / 3);
-                    if (!RoundEnemyScroll(connection, target, beforeFrame.Size, captureRevision)) break;
+                    if (!RoundEnemyScroll(connection, target, beforeFrame.Size, captureRevision, wheelPulses)) break;
                     scrolls++;
-                    RoundEnemyReader.Layout? movingLayout = null;
-                    ulong? moving = null;
+                    var settle = new RoundEnemyScrollStability(stamp, lastLayout.ThumbTop, lastLayout.ThumbBottom);
+                    var settleClock = Stopwatch.StartNew();
                     RoundEnemyReadResult? next = null;
-                    for (int sample = 0; sample < 4; sample++)
+                    while (settleClock.ElapsedMilliseconds < 850)
                     {
                         await Task.Delay(120);
+                        if (settleClock.ElapsedMilliseconds >= 850) break;
                         if (!CurrentPanelRead() || _captureScreen() is not { } fresh) break;
                         captures++;
+                        if (settleClock.ElapsedMilliseconds >= 850) break;
                         using var freshStream = new MemoryStream(fresh);
                         using var freshFrame = new Bitmap(freshStream);
                         var freshLayout = RoundEnemyReader.Inspect(freshFrame, false);
-                        if (freshLayout.Title.IsEmpty) break;
-                        var freshStamp = RoundEnemyReader.PageStamp(freshFrame, freshLayout);
-                        if (freshStamp == stamp || SameScrollPosition(freshLayout)) continue;
-                        if (moving != freshStamp && !(freshLayout.ThumbBottom > 0 && movingLayout is { } prior &&
-                            prior.ThumbTop == freshLayout.ThumbTop && prior.ThumbBottom == freshLayout.ThumbBottom))
+                        if (freshLayout.Title.IsEmpty)
                         {
-                            moving = freshStamp;
-                            movingLayout = freshLayout;
+                            if (!settle.TolerateMissingTitle()) break;
                             continue;
                         }
+                        var freshStamp = RoundEnemyReader.PageStamp(freshFrame, freshLayout);
+                        if (!settle.Observe(freshStamp, freshLayout.ThumbTop, freshLayout.ThumbBottom, settleClock.ElapsedMilliseconds)) continue;
                         var freshHud = await economyReader.ReadPreparationAsync(fresh, freshFrame.Width, freshFrame.Height);
                         if (!freshHud.IsPreparation || freshHud.Round != round || !CurrentPanelRead()) break;
                         next = await reader.ReadAsync(fresh, freshFrame, freshLayout, read, mode, round, manualRequest ? StillRequested : null);
@@ -412,10 +474,15 @@ public partial class OcrScannerService
                         pageReads++;
                         lineRetries += next?.Retries ?? 0;
                         stamp = freshStamp;
+                        advancingOnDesktop = !connection.IsAdb && freshLayout.ThumbTop > furthestThumbTop;
+                        furthestThumbTop = Math.Max(furthestThumbTop, freshLayout.ThumbTop);
+                        if (!connection.IsAdb && beforeLayout.ThumbBottom > 0 && freshLayout.ThumbBottom > 0)
+                            wheelPulses = NextWheelPulses(wheelPulses, beforeLayout.ThumbBottom - beforeLayout.ThumbTop,
+                                freshLayout.ThumbTop - beforeLayout.ThumbTop);
                         lastLayout = freshLayout;
                         break;
                     }
-                    if (next is not { HasNames: true }) break;
+                    if (next is not { HasProgress: true }) break;
                     lock (_runLock)
                     {
                         if (!CurrentPanelRead()) return;
@@ -446,6 +513,7 @@ public partial class OcrScannerService
             string summary = $"名单{(complete ? "完整" : "待补全")} · {string.Join("、", info?.RouteNames ?? [])} · 悬赏 {string.Join("、", info?.Bounties ?? [])}";
             samples.Step(sampleId, summary);
             if (!returnToBoard || !CurrentPanelRead() || !manual && read is not { HasNames: true }) return;
+            if (!complete && read is { LeaderContinuation: true, HasNames: false }) return;
             var returnTimer = Stopwatch.StartNew();
             if (connection is null || !IsCurrentCapture(connection, captureRevision) || _captureScreen() is not { } latest)
             {
@@ -688,7 +756,8 @@ internal sealed class RoundEnemyState
         bool overlaps = _connectedPage is { } page && (read.Names.Intersect(page.Names, StringComparer.Ordinal).Any() ||
             read.Bounties.Intersect(page.Bounties, StringComparer.Ordinal).Any() || read.Leaders.Intersect(page.Leaders).Any());
         // A partly clipped final row is resolved when the next page includes its preceding name.
-        bool connected = read.StartsAtTop || overlaps &&
+        bool connected = read.StartsAtTop || read.LeaderContinuation &&
+            RoundEnemyReadResult.OverlapsLeader(_connectedPage, read.ScrollTop, read.ScrollBottom) || overlaps &&
             (_connectedPage?.UnreadTailAnchor is not { } anchor ||
                 Array.IndexOf(read.Names, anchor) is var at && at >= 0 && at + 1 < read.Names.Length);
         bool covered = connected && (!read.HasUnreadRows || read.UnreadTailAnchor is not null);

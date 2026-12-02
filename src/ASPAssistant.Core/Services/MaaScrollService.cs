@@ -1,61 +1,50 @@
-using System.Text.Json;
-using MaaFramework.Binding;
+using System.Drawing;
+using ASPAssistant.Core.Interop;
 
 namespace ASPAssistant.Core.Services;
 
-/// <summary>Scrolls the focused game window inside its left information panel.</summary>
+/// <summary>Scrolls at the specified point in the foreground game window.</summary>
 public sealed class MaaScrollService
 {
-    public bool TryScrollAtWindowCenter(IntPtr hwnd, int dy)
-        => TryScrollAtPoint(hwnd, dy, null);
+    public bool TryScrollAtWindowCenter(IntPtr hwnd, int dy) => TryScrollAtPoint(hwnd, dy, null);
 
-    internal bool TryScrollAtPoint(IntPtr hwnd, int dy, System.Drawing.Point? client)
+    internal bool TryScrollAtPoint(IntPtr hwnd, int dy, Point? client, int pulses = 1)
     {
-        if (hwnd == IntPtr.Zero || !Interop.User32.IsWindow(hwnd)) return false;
-        if (Interop.User32.GetForegroundWindow() != hwnd)
-        {
-            if (client.HasValue) return false;
-            Interop.User32.SetForegroundWindow(hwnd);
-            if (Interop.User32.GetForegroundWindow() != hwnd)
+        if (hwnd == IntPtr.Zero || !User32.IsWindow(hwnd)) return false;
+        if (!client.HasValue && User32.GetForegroundWindow() != hwnd) User32.SetForegroundWindow(hwnd);
+        if (User32.GetClientRectScreen(hwnd) is not { } rect) return false;
+        var point = client ?? new Point(rect.Width / 2, rect.Height / 2);
+        if (point.X < 0 || point.Y < 0 || point.X >= rect.Width || point.Y >= rect.Height) return false;
+        var target = new Point(rect.Left + point.X, rect.Top + point.Y);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var sent = Dispatch(hwnd, target, dy, pulses,
+            User32.CheckClickTarget,
+            () => User32.GetCursorPos(out var p) ? new Point(p.X, p.Y) : null,
+            p => User32.SetCursorPos(p.X, p.Y),
+            (delta, count) =>
             {
-                AppLogger.Warn("InformationScroll", "PC scroll cancelled: game could not acquire foreground");
-                return false;
-            }
-        }
-        var rect = Interop.User32.GetClientRectScreen(hwnd);
-        if (rect is null || !Interop.User32.GetCursorPos(out var previous)) return false;
+                if (!User32.SendMouseWheel(delta, count)) return false;
+                // Keep the pointer over the panel for a game frame. The caller waits for the resulting scroll to settle.
+                Thread.Sleep(35);
+                return true;
+            });
+        AppLogger.Info("InformationScroll", $"PC wheel dy={dy}, pulses={pulses}, sent={sent}, elapsed={timer.ElapsedMilliseconds}ms");
+        return sent;
+    }
+
+    internal static bool Dispatch(IntPtr window, Point target, int delta, int pulses,
+        Func<IntPtr, int, int, ClickResult> check, Func<Point?> cursor,
+        Func<Point, bool> move, Func<int, int, bool> sendWheel)
+    {
+        if (check(window, target.X, target.Y) != ClickResult.Sent ||
+            cursor() is not { } previous || !move(target)) return false;
         try
         {
-            var target = new DesktopWindowInfo(hwnd, "Arknights", string.Empty,
-                Win32ScreencapMethod.ScreenDC, Win32InputMethod.Seize, Win32InputMethod.Seize);
-            using var controller = new MaaWin32Controller(target, LinkOption.Start, CheckStatusOption.None);
-            if (!controller.SetOption_ScreenshotUseRawSize(true)) return false;
-            if (controller.Screencap().Wait() != MaaJobStatus.Succeeded)
-            {
-                AppLogger.Warn("InformationScroll", "PC scroll cancelled: controller coordinate initialization failed");
-                return false;
-            }
-            if (Interop.User32.GetForegroundWindow() != hwnd)
-            {
-                AppLogger.Warn("InformationScroll", "PC scroll cancelled after controller creation: game lost foreground");
-                return false;
-            }
-            using var resource = new MaaResource();
-            if (resource.AppendBundle(Path.Combine(AppContext.BaseDirectory, "data", "maa_resource")).Wait()
-                != MaaJobStatus.Succeeded) return false;
-            using var tasker = new MaaTasker(controller, resource, DisposeOptions.None);
-            // Controller.Scroll(dx, dy) resets the target to (0, 0); the action accepts an explicit target.
-            var point = client ?? new System.Drawing.Point(rect.Value.Width / 2, rect.Value.Height / 2);
-            if (client.HasValue && Interop.User32.CheckClickTarget(hwnd, rect.Value.Left + point.X, rect.Value.Top + point.Y) != Interop.ClickResult.Sent)
-                return false;
-            var status = ((IMaaTasker)tasker).AppendAction("Scroll", JsonSerializer.Serialize(new
-                { target = new[] { point.X, point.Y }, dx = 0, dy })).Wait();
-            if (!Interop.User32.GetCursorPos(out var atWheel)) return false;
-            AppLogger.Info("InformationScroll", $"PC wheel dy={dy}, status={status}, target=({rect.Value.Left + point.X},{rect.Value.Top + point.Y}), cursor=({atWheel.X},{atWheel.Y})");
-            // Keep the pointer over the panel until the game has processed the wheel event.
-            Thread.Sleep(250);
-            return status == MaaJobStatus.Succeeded;
+            return check(window, target.X, target.Y) == ClickResult.Sent && cursor() == target && sendWheel(delta, pulses);
         }
-        finally { Interop.User32.SetCursorPos(previous.X, previous.Y); }
+        finally
+        {
+            if (cursor() == target) move(previous);
+        }
     }
 }

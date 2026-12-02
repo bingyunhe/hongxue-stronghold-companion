@@ -24,7 +24,7 @@ foreach ($name in @('LICENSE','LICENSE.upstream','NOTICE')) {
 
 双击根目录 HongxueCompanion.exe 启动。app 文件夹包含主程序、运行依赖和游戏数据，请保留完整目录。
 个人配置继续保存在用户 AppData 的 HongxueCompanion 目录；实际路径可在“设置 → 关于 → 数据”查看。
-v1.9.9 用户可在助手内检查更新。仍使用 ASPAssistant.App.exe 的用户请下载完整包，解压到新目录并使用 HongxueCompanion.exe 启动。
+v1.10.0 用户可在助手内检查更新。仍使用 ASPAssistant.App.exe 的用户请下载完整包，解压到新目录并使用 HongxueCompanion.exe 启动。
 更新前请完全退出助手（包括托盘）。准备导入配置后，请完全退出并手动重开；下次启动时应用导入，并保留导入前备份。
 许可与第三方归属见 licenses 文件夹。
 "@ | Set-Content -LiteralPath (Join-Path $root '使用说明.txt') -Encoding utf8BOM

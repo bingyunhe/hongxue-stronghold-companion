@@ -24,151 +24,141 @@ internal static class FeedbackViewTests
         ThemeManager.Apply(theme, night);
         var output = Path.Combine(TestOutput.Directory, "feedback");
         Directory.CreateDirectory(output);
-        var pixels = new byte[160 * 90 * 4];
-        for (var i = 0; i < pixels.Length; i += 4) { pixels[i] = 80; pixels[i + 1] = 100; pixels[i + 2] = 160; pixels[i + 3] = 255; }
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(160, 90, 96, 96, PixelFormats.Bgra32, null, pixels, 160 * 4)));
-        using var stream = new MemoryStream();
-        encoder.Save(stream);
-        var report = new FeedbackReport("版本：界面验证\n系统：Windows", "[WARN] [ShopPurchase] 无法连接本地代理 127.0.0.1:7890",
-            new(DateTimeOffset.Now.AddSeconds(-3), "商店识别", stream.ToArray(), "{\"识别结果\":\"风絮\",\"区域\":[0.1,0.8,0.1,0.03]}"));
+        var shot = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "ban-sample-1920x1080.png"));
+        var now = DateTimeOffset.Now;
         var samples = new RecognitionSampleHistory();
         var id = samples.Begin("干员复核 · D8", 8);
-        samples.Step(id, "点击前", stream.ToArray());
-        samples.Step(id, "详情仍是宴", stream.ToArray());
-        samples.Observe(stream.ToArray(), 8, DateTimeOffset.Now);
-        report = report with { Samples = samples.Freeze() };
-        var owner = new Window { Width = 400, Height = 600, Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
-        owner.Show();
-        var dialog = new FeedbackWindow(report) { Owner = owner, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
+        samples.Step(id, "点击前", shot);
+        samples.Step(id, "详情仍是宴", shot);
+        samples.Observe(shot, 8, now);
+        var report = new FeedbackReport("版本：界面验证", "[WARN] [RoundEnemy] 回放日志",
+            new(now, "商店识别", shot, "识别结果：风絮")) { Samples = samples.Freeze() };
+        var directory = Directory.CreateTempSubdirectory("feedback-tabs-");
         var contrast = new Dictionary<string, double>();
         try
         {
-            dialog.Show(); Pump();
-            var category = (ComboBox)dialog.FindName("CategoryBox");
-            category.SelectedIndex.Should().Be(0);
-            category.SelectedIndex = 1;
-            category.SelectedIndex.Should().Be(1);
-            var screenshot = (CheckBox)dialog.FindName("ScreenshotChoice");
-            screenshot.IsChecked.Should().BeFalse();
-            screenshot.IsEnabled.Should().BeTrue();
-            ((Button)dialog.FindName("ExportButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            ((TextBlock)dialog.FindName("StatusText")).Text.Should().Contain("请先填写");
-            Pump();
-            Save(dialog, Path.Combine(output, $"{theme}-{night}-required.png"));
-            ((TextBox)dialog.FindName("DescriptionBox")).Text = "商店内风絮未高亮，希望检查识别结果。";
-            ((TextBlock)dialog.FindName("StatusText")).Text.Should().NotContain("请先填写");
-            ((TextBox)dialog.FindName("StepsBox")).Text = "打开商店 → 将风絮加入追踪 → 刷新商店，预期高亮目标。";
-            var choices = (ComboBox)dialog.FindName("EventChoice");
-            choices.Items.Count.Should().Be(2);
-            choices.SelectedIndex = 1;
-            ((TextBlock)dialog.FindName("RecognitionText")).Text.Should().Contain("顺序");
-            choices.SelectedIndex = 0;
-            screenshot.IsChecked = true; Pump();
-            var frames = (ComboBox)dialog.FindName("FrameChoice");
-            frames.Items.Count.Should().Be(2);
-            frames.SelectedIndex = 0;
-            frames.BringIntoView(); Pump();
-            Save(dialog, Path.Combine(output, $"{theme}-{night}-event-frames.png"));
-            ((Image)dialog.FindName("ScreenshotPreview")).Source.Should().NotBeNull();
-            foreach (var name in new[] { "RecognitionText", "PrivacyText", "StatusText" })
+            FieldFeedback.Save(directory.FullName, Guid.NewGuid(), report.Samples[0]);
+            FieldFeedback.Save(directory.FullName, Guid.NewGuid(), report.Samples[0]);
+            var dialog = new FeedbackWindow(report with { Samples = FieldFeedback.LoadGames(directory.FullName) })
+                { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
+            try
             {
-                var text = (TextBlock)dialog.FindName(name);
-                var background = ((SolidColorBrush)dialog.Background).Color;
-                if (name == "StatusText") background = Composite(((SolidColorBrush)((Border)((StackPanel)text.Parent).Parent).Background).Color, background);
-                contrast[name] = Ratio(((SolidColorBrush)text.Foreground).Color, background);
-                contrast[name].Should().BeGreaterThanOrEqualTo(4.5);
-            }
-            var title = (TextBlock)dialog.FindName("TitleText");
-            contrast["title"] = Ratio(((SolidColorBrush)title.Foreground).Color,
-                Composite(((SolidColorBrush)((Border)((DockPanel)title.Parent).Parent).Background).Color, ((SolidColorBrush)dialog.Background).Color));
-            contrast["title"].Should().BeGreaterThanOrEqualTo(4.5);
-            var footer = (Border)((StackPanel)((TextBlock)dialog.FindName("StatusText")).Parent).Parent;
-            foreach (var name in new[] { "IssueButton", "ExportButton" })
-            {
-                var button = (Button)dialog.FindName(name);
-                contrast[name] = Ratio(((SolidColorBrush)button.Foreground).Color,
-                    Composite(((SolidColorBrush)button.Background).Color, Composite(((SolidColorBrush)footer.Background).Color, ((SolidColorBrush)dialog.Background).Color)));
-                contrast[name].Should().BeGreaterThanOrEqualTo(4.5);
-            }
-            Save(dialog, Path.Combine(output, $"{theme}-{night}-normal.png"));
-            ((TabControl)dialog.FindName("FeedbackTabs")).SelectedIndex = 1; Pump();
-            ((TextBox)dialog.FindName("PreviewBox")).Text.Should().Contain("风絮").And.Contain("127.0.0.1:7890");
-            Save(dialog, Path.Combine(output, $"{theme}-{night}-preview.png"));
-            ((TabControl)dialog.FindName("FeedbackTabs")).SelectedIndex = 0;
-            dialog.Width = 300; dialog.Height = 380;
-            ((TextBox)dialog.FindName("DescriptionBox")).Text = string.Concat(Enumerable.Repeat("长问题描述与异常信息 ABC123。", 100));
-            Pump();
-            var root = (FrameworkElement)dialog.Content;
-            foreach (var name in new[] { "IssueButton", "ExportButton", "DescriptionBox" })
-            {
-                var element = (FrameworkElement)dialog.FindName(name);
-                var bounds = element.TransformToAncestor(root).TransformBounds(new Rect(element.RenderSize));
-                bounds.Right.Should().BeLessThanOrEqualTo(root.ActualWidth + .5, name);
-            }
-            Save(dialog, Path.Combine(output, $"{theme}-{night}-small.png"));
-            foreach (var scale in new[] { .75, 1.5 })
-            {
-                appearance.UiScale = scale;
-                WindowUiScale.Refresh(appearance);
+                dialog.Show(); Pump();
+                T Get<T>(string name) where T : FrameworkElement => (T)dialog.FindName(name);
+                var tabs = Get<TabControl>("FeedbackTabs");
+                tabs.Items.OfType<TabItem>().Select(t => t.Header).Should().Equal("对局记录导出", "问题与建议", "导出预览");
+                tabs.SelectedIndex.Should().Be(0);
+                Get<TextBox>("DescriptionBox").IsVisible.Should().BeFalse();
+                Get<RadioButton>("PendingScope").IsChecked.Should().BeTrue();
+                Get<StackPanel>("GamePicker").IsVisible.Should().BeFalse();
+                Get<TextBlock>("BatchSummary").Text.Should().Contain("2 局 · 2 条记录");
+                Get<Image>("ScreenshotPreview").Source.Should().NotBeNull();
+                var scope = Get<RadioButton>("SelectedScope");
+                scope.IsChecked = true;
+                scope.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Pump();
-                WindowUiScale.ScaleOf(dialog).Should().BeApproximately(scale, .001);
-                Save(dialog, Path.Combine(output, $"{theme}-{night}-scale-{scale}.png"));
+                var picker = Get<StackPanel>("GamePicker");
+                picker.IsVisible.Should().BeTrue();
+                var first = (CheckBox)Get<StackPanel>("GameChecks").Children[0];
+                first.IsChecked = false;
+                first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Get<TextBlock>("BatchSummary").Text.Should().Contain("1 局 · 1 条记录");
+                Get<CheckBox>("ScreenshotChoice").IsChecked = false;
+                Get<TextBlock>("BatchSummary").Text.Should().Contain("0 张截图");
+                Get<Image>("ScreenshotPreview").Source.Should().NotBeNull();
+                Get<TextBox>("ExpectedBox").Text = "应为空格";
+                FieldFeedback.LoadGames(directory.FullName).SelectMany(g => g.GameRecords)
+                    .Should().Contain(r => r.Note == "应为空格");
+
+                var root = (FrameworkElement)dialog.Content;
+                var footer = Get<Border>("Footer");
+                var background = ((SolidColorBrush)dialog.Background).Color;
+                var surface = Composite(((SolidColorBrush)dialog.FindResource("NeutralSurfaceBrush")).Color, background);
+                var footerColor = Composite(((SolidColorBrush)footer.Background).Color, background);
+                VerifyContrast("TitleText", Composite(((SolidColorBrush)((Border)((DockPanel)Get<TextBlock>("TitleText").Parent).Parent).Background).Color, background));
+                VerifyContrast("StatusText", footerColor);
+                foreach (var name in new[] { "RecognitionText", "PrivacyText", "BatchSummary" }) VerifyContrast(name, surface);
+                foreach (var name in new[] { "IssueButton", "ExportButton" })
+                {
+                    var button = Get<Button>(name);
+                    contrast[name] = Ratio(((SolidColorBrush)button.Foreground).Color,
+                        Composite(((SolidColorBrush)button.Background).Color, footerColor));
+                    contrast[name].Should().BeGreaterThanOrEqualTo(4.5);
+                }
+
+                SaveTab("records", "ScreenshotPreview", "ExportButton", "IssueButton");
+                tabs.SelectedIndex = 2; Pump();
+                var preview = Get<TextBox>("PreviewBox");
+                preview.IsReadOnly.Should().BeTrue();
+                preview.Text.Should().Contain("1 局 · 1 条记录").And.Contain("0 张截图");
+                SaveTab("archive", "PreviewBox", "ExportButton", "IssueButton");
+
+                tabs.SelectedIndex = 1; Pump();
+                var description = Get<TextBox>("DescriptionBox");
+                Get<Button>("ExportButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Get<TextBlock>("StatusText").Text.Should().Contain("请先填写");
+                description.Text = "商店内风絮未高亮，希望检查识别结果。";
+                Get<ComboBox>("CategoryBox").SelectedIndex = 1;
+                Get<Expander>("StepsExpander").IsExpanded.Should().BeFalse();
+                Get<TextBox>("StepsBox").Text = "加入追踪后刷新商店。";
+                Get<CheckBox>("SingleScreenshotChoice").IsChecked = true;
+                Get<Image>("SingleScreenshotPreview").Source.Should().NotBeNull();
+                VerifyContrast("SingleRecognitionText", surface);
+                SaveTab("issue", "DescriptionBox", "ExportButton", "IssueButton");
+                tabs.SelectedIndex = 2; Pump();
+                preview.Text.Should().Contain("包含 1 张截图").And.Contain("风絮").And.Contain("回放日志");
+                SaveTab("issue-preview", "PreviewBox", "ExportButton", "IssueButton");
+
+                tabs.SelectedIndex = 1;
+                Get<CheckBox>("SingleScreenshotChoice").IsChecked = false;
+                dialog.Width = dialog.MinWidth; dialog.Height = dialog.MinHeight;
+                description.Text = string.Concat(Enumerable.Repeat("长问题描述与异常信息 ABC123。", 100));
+                Pump();
+                VerifyBounds("IssueButton"); VerifyBounds("ExportButton"); VerifyBounds("DescriptionBox", horizontalOnly: true);
+                Save(dialog, Path.Combine(output, $"{theme}-{night}-small.png"));
+
+                void SaveTab(string name, params string[] elements)
+                {
+                    Pump();
+                    foreach (var element in elements) VerifyBounds(element);
+                    foreach (int dpi in theme == GameShopTheme.Closure ? new[] { 96, 144 } : new[] { 96 })
+                        Save(dialog, Path.Combine(output, $"{theme}-{night}-{name}-{dpi}.png"), dpi);
+                }
+
+                void VerifyBounds(string name, bool horizontalOnly = false)
+                {
+                    var element = Get<FrameworkElement>(name);
+                    element.IsVisible.Should().BeTrue(name);
+                    var bounds = element.TransformToAncestor(root).TransformBounds(new Rect(element.RenderSize));
+                    bounds.Left.Should().BeGreaterThanOrEqualTo(-.5, name);
+                    bounds.Right.Should().BeLessThanOrEqualTo(root.ActualWidth + .5, name);
+                    if (!horizontalOnly)
+                    {
+                        bounds.Top.Should().BeGreaterThanOrEqualTo(-.5, name);
+                        bounds.Bottom.Should().BeLessThanOrEqualTo(root.ActualHeight + .5, name);
+                    }
+                }
+
+                void VerifyContrast(string name, Color color)
+                {
+                    var value = Get<TextBlock>(name);
+                    contrast[name] = Ratio(((SolidColorBrush)value.Foreground).Color, color);
+                    contrast[name].Should().BeGreaterThanOrEqualTo(4.5);
+                }
             }
-            screenshot.IsChecked = false;
-            ((Image)dialog.FindName("ScreenshotPreview")).Source.Should().BeNull();
-            var group = report.Samples[0] with { IsGameReport = true, Cases =
-                [new("标记1 · A7",3,"空格",1,""),new("标记2 · C7",3,"点成B7",2,"")] };
-            choices.ItemsSource = new[] { group };
-            choices.SelectedIndex = 0;
-            var cases = (ComboBox)dialog.FindName("MarkChoice");
-            var expected = (TextBox)dialog.FindName("ExpectedBox");
-            screenshot.IsChecked.Should().BeTrue();
-            expected.Text = "应为折桠";
-            cases.SelectedIndex = 1;
-            expected.Text = "应选中暴躁铁皮";
-            cases.SelectedIndex = 0;
-            expected.Text.Should().Be("应为折桠");
-            ((TabControl)dialog.FindName("FeedbackTabs")).SelectedIndex = 1; Pump();
-            ((TextBox)dialog.FindName("PreviewBox")).Text.Should().Contain("应选中暴躁铁皮").And.Contain("应为折桠");
+            finally { dialog.Close(); }
         }
-        finally { dialog.Close(); owner.Close(); appearance.UiScale = 1; WindowUiScale.Refresh(appearance); }
+        finally { directory.Delete(true); }
         var empty = new FeedbackWindow(new("运行信息", "无日志", null)) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
         try
         {
             empty.Show(); Pump();
-            ((CheckBox)empty.FindName("ScreenshotChoice")).IsEnabled.Should().BeFalse();
-            ((TextBlock)empty.FindName("RecognitionText")).Text.Should().Contain("暂无识别记录");
+            ((TabControl)empty.FindName("FeedbackTabs")).SelectedIndex.Should().Be(1);
+            ((CheckBox)empty.FindName("SingleScreenshotChoice")).IsEnabled.Should().BeFalse();
+            ((TextBlock)empty.FindName("SingleRecognitionText")).Text.Should().Contain("暂无识别记录");
             Save(empty, Path.Combine(output, $"{theme}-{night}-empty.png"));
         }
         finally { empty.Close(); }
-        var batchDir = Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
-        try
-        {
-            FieldFeedback.Save(batchDir,Guid.NewGuid(),report.Samples[0]);
-            FieldFeedback.Save(batchDir,Guid.NewGuid(),report.Samples[0]);
-            var batch = new FeedbackWindow(report with { Samples = FieldFeedback.LoadGames(batchDir) })
-                { Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
-            try
-            {
-                batch.Show(); Pump();
-                var summary = (TextBlock)batch.FindName("BatchSummary");
-                summary.Text.Should().Contain("2 局 · 2 条记录");
-                var picker = (Expander)batch.FindName("GamePicker");
-                picker.IsExpanded = true;
-                var checks = (StackPanel)batch.FindName("GameChecks");
-                var first = (CheckBox)checks.Children[0];
-                first.IsChecked = false;
-                first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                summary.Text.Should().Contain("1 局 · 1 条记录");
-                ((CheckBox)batch.FindName("ScreenshotChoice")).IsChecked = false;
-                summary.Text.Should().Contain("0 张截图");
-                picker.BringIntoView(); Pump();
-                Save(batch,Path.Combine(output,$"{theme}-{night}-batch.png"));
-            }
-            finally { batch.Close(); }
-        }
-        finally { Directory.Delete(batchDir,true); }
         VerifyAbout(theme, night, output);
         File.WriteAllText(Path.Combine(output, $"contrast-{theme}-{night}.json"), JsonSerializer.Serialize(contrast));
     }
@@ -221,8 +211,9 @@ internal static class FeedbackViewTests
                     feedback.Opacity = 0; feedback.ShowActivated = false;
                     try
                     {
-                        var hasGames = FeedbackReport.Prepare().Samples.Any(s => s.IsGameReport);
-                        ((ComboBox)feedback.FindName("CategoryBox")).SelectedIndex.Should().Be(hasGames ? 1 : 0);
+                        var report = FeedbackReport.Prepare();
+                        var hasRecords = report.Samples.Length > 0 || report.Recognition is not null;
+                        ((TabControl)feedback.FindName("FeedbackTabs")).SelectedIndex.Should().Be(hasRecords ? 0 : 1);
                         ((Button)panel.FindName("FeedbackButton")).IsEnabled.Should().BeFalse();
                     }
                     catch (Exception ex) { error = ex; }
@@ -252,10 +243,11 @@ internal static class FeedbackViewTests
     }
 
     private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-    private static void Save(Window window, string path)
+    private static void Save(Window window, string path, int dpi = 96)
     {
         var root = (FrameworkElement)window.Content;
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth * dpi / 96),
+            (int)Math.Ceiling(root.ActualHeight * dpi / 96), dpi, dpi, PixelFormats.Pbgra32);
         var visual = new DrawingVisual();
         using (var context = visual.RenderOpen()) context.DrawRectangle(window.Background, null, new Rect(root.RenderSize));
         bitmap.Render(visual); bitmap.Render(root);

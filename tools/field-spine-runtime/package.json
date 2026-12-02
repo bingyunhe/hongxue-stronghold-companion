@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.80",
+    "@pixi-spine/base": "4.0.6",
+    "@pixi-spine/runtime-3.8": "4.0.6",
+    "@pixi/core": "7.4.3"
+  }
+}

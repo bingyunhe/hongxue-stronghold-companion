@@ -1,3 +1,5 @@
+using System.Drawing;
+
 using ASPAssistant.Core.Data;
 using ASPAssistant.Core.Models;
 using ASPAssistant.Core.Services;
@@ -38,6 +40,152 @@ public class BoardRecognizerTests
         (await GarrisonBoardStore.LoadAsync(DataDir)) ?? throw new InvalidOperationException("缺少 garrison_maps.json");
 
     private static byte[] Frame(string name) => File.ReadAllBytes(Path.Combine(FrameDir, name + ".bmp"));
+
+    [Theory]
+    [InlineData("snow", BoardSide.Left)]
+    [InlineData("desert_camo", BoardSide.Left)]
+    [InlineData("desert_camo", BoardSide.Right)]
+    public async Task BossCameraRequiresBothVisibleTerrainAndTheHealthBar(string id, BoardSide side)
+    {
+        var data = await LoadAsync();
+        var reader = new BoardRecognizer(data);
+        using var frame = new Bitmap(1280, 720);
+        using var graphics = Graphics.FromImage(frame);
+        var projection = data.Cameras[BoardCamera.Expanded];
+        var actual = new BoardProjection(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
+        {
+            var (x, y) = projection.Project(grid.Item1, grid.Item2);
+            x += .029;
+            return (grid, (side == BoardSide.Left ? x : 1 - x, y));
+        }).ToArray());
+        graphics.Clear(Color.FromArgb(2, 3, 5));
+        int index = 0;
+        var reference = data.Fingerprints[id][BoardCamera.Expanded];
+        for (int row = 0; row < 5; row++)
+        for (int col = -1; col <= 7; col++)
+        foreach (var (dx, dy) in new[] { (.32, .72), (.72, .32) })
+        {
+            var (x, y) = actual.Project(col + dx, row + dy);
+            int radius = Math.Max(2, (int)(Math.Abs(actual.Project(col + dx + .1, row + dy).X - x) * frame.Width));
+            var rgb = reference[index++];
+            using var brush = new SolidBrush(Color.FromArgb(rgb[0], rgb[1], rgb[2]));
+            graphics.FillRectangle(brush, (int)(x * frame.Width) - radius, (int)(y * frame.Height) - radius,
+                radius * 2 + 1, radius * 2 + 1);
+        }
+        int left = side == BoardSide.Left ? 882 : 183;
+        graphics.FillRectangle(Brushes.SaddleBrown, left, 130, 215, 210);
+        Assert.Null(reader.Recognize(ImageBytes.Encode(frame)));
+
+        graphics.FillRectangle(Brushes.Red, left + 8, id == "snow" ? 338 : 252, 186, 7);
+        var match = reader.Recognize(ImageBytes.Encode(frame));
+        Assert.NotNull(match);
+        Assert.Equal(id, match.Map.Id);
+        Assert.Equal(side, match.Side);
+        Assert.Equal(BoardCamera.Expanded, match.Camera);
+        Assert.Same(match.OverlayProjection, match.FieldProjection);
+        var stabilizer = new BoardMatchStabilizer();
+        Assert.True(stabilizer.Observe(match));
+        Assert.Same(match, stabilizer.Current);
+        Assert.Equal(actual.Project(4.5, 2.5).X, match.FieldProjection!.Project(4.5, 2.5).X, 8);
+
+        graphics.Clear(Color.FromArgb(2, 3, 5));
+        graphics.FillRectangle(Brushes.Red, left + 8, id == "snow" ? 338 : 252, 186, 7);
+        Assert.Null(reader.Recognize(ImageBytes.Encode(frame)));
+    }
+
+    [Fact]
+    public void TypewriterPatchRequiresTheCarriageAndKeys()
+    {
+        using var frame = new Bitmap(140, 140);
+        using var graphics = Graphics.FromImage(frame);
+        int[] colors =
+        [
+            0xbac0cb, 0x9b999e, 0xc7c6c9, 0xd7d8da, 0x9f998f,
+            0xbfb9af, 0x727173, 0x636165, 0x5c5a5c, 0x6a696c,
+            0x5c6c7e, 0x574e43, 0x736e70, 0x665c50, 0x9fa3b0,
+            0x45474a, 0x746f67, 0xaeaaa8, 0x8a898b, 0x474a55,
+        ];
+        int[] columns = [-10, -2, 7, 15, 23];
+        var foot = new Point(64, 64);
+        for (int row = 0; row < 4; row++)
+        for (int col = 0; col < columns.Length; col++)
+        {
+            using var brush = new SolidBrush(Color.FromArgb(unchecked((int)0xff000000) | colors[row * 5 + col]));
+            graphics.FillRectangle(brush, foot.X + columns[col] - 1, foot.Y - 2 + row * 6, 3, 3);
+        }
+
+        Assert.True(LiveFieldReader.IsTypewriter(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 70));
+        graphics.FillRectangle(Brushes.DarkSlateGray, 54, 68, 34, 16);
+        Assert.False(LiveFieldReader.IsTypewriter(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 70));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MobileShieldNeedsBothTheShellAndChevron(bool bench)
+    {
+        using var frame = new Bitmap(180, 180);
+        using var graphics = Graphics.FromImage(frame);
+        var foot = new Point(90, 100);
+        int x = foot.X + (bench ? -12 : -7), y = foot.Y + (bench ? -63 : -47);
+        // Paint a synthetic shell and emblem on a tile-relative sample grid.
+        int[] palette = [0x242625, 0x434540, 0x625f54, 0x89837e, 0xc59496, 0x91464e];
+        string[] decal = ["102100", "111000", "100022", "000330", "401350", "201450"];
+        for (int row = 0; row < decal.Length; row++)
+        for (int col = 0; col < decal[row].Length; col++)
+        {
+            int color = palette[decal[row][col] - '0'];
+            using var brush = new SolidBrush(Color.FromArgb(color >> 16, color >> 8 & 255, color & 255));
+            graphics.FillRectangle(brush, x + col * 5 - 1, y + row * 6 - 1, 3, 3);
+        }
+        Assert.True(LiveFieldReader.IsMobileShield(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 100, bench));
+        graphics.Clear(Color.FromArgb(47, 48, 47));
+        Assert.False(LiveFieldReader.IsMobileShield(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 100, bench));
+    }
+
+    [Theory]
+    [InlineData(BoardCamera.Expanded)]
+    [InlineData(BoardCamera.Collapsed)]
+    public async Task HighGroundReadsElevatedBadgeWithoutTakingBadgeFromPreviousRow(BoardCamera camera)
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var reader = new LiveFieldReader(data, maps);
+        using var frame = new Bitmap(1920, 1080);
+        using var badge = new Bitmap(Path.Combine(data, "template", "field-tier-1.png"));
+        var projection = maps.Cameras[camera];
+        bool expanded = camera == BoardCamera.Expanded;
+        var readings = new Dictionary<FieldSlot, SlotReading>();
+
+        DrawBadge(row: 1, elevation: 0);
+        Read(BoardCellType.High);
+        Assert.Equal(1, readings[new(3, 1)].BadgeTier);
+        Assert.Equal(0, readings[new(3, 2)].BadgeTier);
+
+        DrawBadge(row: 2, elevation: 42);
+        Read(BoardCellType.Ground);
+        Assert.Equal(0, readings[new(3, 2)].BadgeTier);
+        Read(BoardCellType.High);
+        Assert.Equal(1, readings[new(3, 2)].BadgeTier);
+
+        void DrawBadge(int row, int elevation)
+        {
+            var (x, y) = projection.Project(3.5, row + .5);
+            double tile = (projection.Project(4.5, row + .5).X - x) * frame.Width;
+            int left = (int)Math.Round(x * frame.Width - tile * (expanded ? .4 : .35)) - 20;
+            int top = (int)Math.Round(y * frame.Height) - (expanded ? 110 : 116 - 2 * row) - elevation - 20;
+            using var graphics = Graphics.FromImage(frame);
+            graphics.DrawImage(badge, new Rectangle(left, top, 40, 40));
+        }
+
+        void Read(BoardCellType type)
+        {
+            var map = new GarrisonMap("badge-test", "badge-test", 3,
+                new[,] { { BoardCellType.Blocked }, { BoardCellType.Ground }, { type } }, []);
+            var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+            reader.ReadWithTrace(pixels, new(map, camera, 1, 1), false, true, CancellationToken.None, readings);
+        }
+    }
 
     [Trait("Category", "LocalScreenshot")]
     [Theory]

@@ -56,7 +56,7 @@ public class FilterMatchAllTests
         var (vm, _) = await BuildOperatorVmAsync();
 
         vm.SetOtherCovenantFilters(["聚合", "远见"]);
-        vm.FilteredOperators.Should().HaveCount(20); // OR
+        vm.FilteredOperators.Should().HaveCount(21); // OR
 
         vm.OtherCovenantMatchAll = true;
         vm.FilteredOperators.Should().ContainSingle().Which.Name.Should().Be("纯烬艾雅法拉"); // AND
@@ -96,13 +96,13 @@ public class FilterMatchAllTests
         var (operatorVm, _) = await BuildOperatorVmAsync();
 
         operatorVm.SelectedTierFilters = [1];
-        operatorVm.FilteredOperators.Should().HaveCount(19);
+        operatorVm.FilteredOperators.Should().HaveCount(20);
         operatorVm.SelectedTierFilters = [1, 2];
-        operatorVm.FilteredOperators.Should().HaveCount(43);
+        operatorVm.FilteredOperators.Should().HaveCount(44);
         operatorVm.SelectedTierFilters = [1, 2, 3];
-        operatorVm.FilteredOperators.Should().HaveCount(69);
+        operatorVm.FilteredOperators.Should().HaveCount(70);
         operatorVm.SelectedTierFilters = [];
-        operatorVm.FilteredOperators.Should().HaveCount(141);
+        operatorVm.FilteredOperators.Should().HaveCount(142);
 
         var equipmentVm = await BuildEquipmentVmAsync();
         equipmentVm.SelectedTierFilters = [1];
@@ -128,7 +128,7 @@ public class FilterMatchAllTests
 
         vm.ResetFilters();
 
-        vm.FilteredOperators.Should().HaveCount(operators.Count);
+        vm.FilteredOperators.Should().HaveCount(operators.Count(o => o.IsAvailableForSelection));
         vm.CoreCovenantMatchAll.Should().BeFalse();
         vm.OtherCovenantMatchAll.Should().BeFalse();
         vm.SelectedTierFilters.Should().BeEmpty();

@@ -22,6 +22,83 @@ public sealed class GarrisonRoundRoutesTests
     }
 
     [Fact]
+    public async Task RightBossPreviewUsesTheDistinctMultiplayerMovement()
+    {
+        var store = (await GarrisonRoundRouteStore.LoadAsync(DataDirectory))!;
+        string[] roster = ["假想敌：铳"];
+        var left = store.Find("desert_camo", "规程等级15", 14, roster, rosterComplete: false, side: BoardSide.Left);
+        var right = store.Find("desert_camo", "规程等级15", 14, roster, rosterComplete: false, side: BoardSide.Right);
+        Assert.Equal(left.Grid, right.Grid);
+        Assert.DoesNotContain(left.Routes.SelectMany(route => route.Sources), source => source.Route.StartsWith("extraRoutes/"));
+        var movement = Assert.Single(right.Routes, route => route.Sources.Any(source => source.Route == "extraRoutes/4"));
+        var segment = Assert.Single(movement.Path.Segments);
+        Assert.Equal(new BoardCell(8, 3), segment[0]);
+        Assert.Contains(new BoardCell(15, 4), segment);
+        Assert.Equal(new BoardCell(9, 4), segment[^1]);
+    }
+
+    [Fact]
+    public async Task BossDeploymentTerrainMatchesAllTenLayoutsAndTutorial()
+    {
+        var store = (await GarrisonRoundRouteStore.LoadAsync(DataDirectory))!;
+        var boards = (await GarrisonBoardStore.LoadAsync(DataDirectory))!;
+        foreach (var (id, rows) in new (string, string[])[]
+        {
+            ("desert_crates", ["XGGGGGGX", "XGGXGGGX", "XGGXXGGX", "DGGXXXGG"]),
+            ("desert_cactus", ["XGGGGGGX", "XGGGGGGX", "XGGGGXXX", "DGGGGXXG"]),
+            ("desert_steel", ["XXXGGGGX", "XXXXGHHX", "XXXGGGGX", "DGGGGGGG"]),
+            ("desert_laser", ["XXXXXXXX", "XGGGTGGX", "XGGGTGGX", "DGGXXXGG"]),
+            ("city", ["XXHTGGGX", "XXHTGGGX", "XXHTXGGX", "DGGTXGGG"]),
+            ("desert_camo", ["XXXXHTGX", "XXXHGTGX", "XXHGGTGX", "DGGGGGGG"]),
+            ("snow", ["XGGGGGGX", "XGGGTTXX", "XGXGHTXX", "DGGGXTGG"]),
+            ("palace", ["XHGGGGGX", "XHGGGGGX", "XHGGGGGX", "DGGGGGXG"]),
+            ("snow_ice", ["XGGGGGGX", "XGGGGGGX", "XGHXGGGX", "DGGGGGXX"]),
+            ("palace_arrows", ["XGGGGTXX", "XGGGXTGX", "XGGGXGXX", "DGGGGTGG"]),
+        })
+        {
+            var map = boards.Find(id)!;
+            foreach (int round in new[] { 14, 15 })
+            {
+                CheckTerrain(store.BossMapFor(map, "险境模拟", round), rows);
+                var grid = store.Find(id, "险境模拟", round, []).Grid!;
+                Assert.Equal("#################", grid[0]);
+                Assert.Equal("#.#############.#", grid[5]);
+            }
+            Assert.Same(map, store.BossMapFor(map, "险境模拟", 13));
+        }
+        var tutorial = store.BossMapFor(boards.Find("desert_crates")!, "入门协议", 4);
+        CheckTerrain(tutorial, ["XGGGGGGX", "XGGGGGGX", "XGGGGGGX", "DGGGGGGG"]);
+        var training = store.Find("desert_crates", "入门协议", 4, []);
+        Assert.Equal(19, training.Grid!.Length);
+        Assert.All(training.Grid, row => Assert.Equal(21, row.Length));
+        Assert.Contains(training.Routes, r => r.Path.Segments.Any(s => s[^1] == new BoardCell(2, 16)));
+
+        static void CheckTerrain(GarrisonMap map, string[] rows)
+        {
+            Assert.Equal(-1, map.FirstColumn);
+            Assert.Equal(4, map.RowCount);
+            Assert.Equal(8, map.ColumnCount);
+            foreach (var (cell, type) in map.AllCells())
+                Assert.Equal(GarrisonBoardStore.CellType(rows[cell.Row][cell.Col + 1]), type);
+        }
+    }
+
+    [Fact]
+    public async Task DecemberEnemyPoolsUseNewAttachmentsAndRemoveRetiredGroups()
+    {
+        var store = (await GarrisonRoundRouteStore.LoadAsync(DataDirectory))!;
+        Assert.DoesNotContain("注能魂灵法骸", store.PossibleEnemies("规程等级13", 7)!);
+        var late = store.PossibleEnemies("规程等级13", 9)!;
+        Assert.Contains("注能魂灵法骸", late);
+        Assert.DoesNotContain("粹影魂灵法骸", late);
+        Assert.DoesNotContain("“左手”泰特斯·白杨", late);
+        var match = store.Find("desert_cactus", "规程等级13", 9, ["联合政府军犬pro", "速射劲弩手", "马特奥的近卫"]);
+        Assert.Equal(GarrisonRouteStatus.Confirmed, match.Status);
+        Assert.Equal(new SpawnCount(6, 6), match.Routes.Single(r => r.Path.Lane == "upper").Enemies["联合政府军犬pro"]);
+        Assert.Equal(new SpawnCount(9, 9), match.Routes.Single(r => r.Path.Lane == "lower").Enemies["联合政府军犬pro"]);
+    }
+
+    [Fact]
     public async Task TwoMatchingGroupsWithTheSamePathProduceOnlyOneLowerGroundLine()
     {
         var store = (await GarrisonRoundRouteStore.LoadAsync(DataDirectory))!;

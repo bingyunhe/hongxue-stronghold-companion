@@ -20,21 +20,76 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] refresh = [Card("承曦格雷伊", .33), Card("波登可", .46), Card("伺夜", .59)];
         var targets = refresh.Select(c => c.Name).ToHashSet();
-        detector.Observe(Frame(), [Card("灰喉", .33)], true, Funds(9, 6), targets);
+        Observe(detector, Frame(), [Card("灰喉", .33)], true, Funds(9, 6), targets);
         var offer = Frame();
-        detector.Observe(offer, refresh, true, Funds(8, 6), targets);
+        Observe(detector, offer, refresh, true, Funds(8, 6), targets);
         var remaining = refresh[1..];
         var probe = detector.PriceToVerify(remaining, Funds(5, 6));
         Assert.NotNull(probe);
         Assert.Same(offer, probe.Value.Frame);
         Assert.Equal("承曦格雷伊", probe.Value.Card.Name);
         probe.Value.Card.Price = readPrice;
-        detector.Observe(Frame(false), remaining, true, Funds(5, 6), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), remaining, true, Funds(5, 6), targets).Should().BeEmpty();
         Assert.Equal(confirmed, detector.NeedsConfirmation);
-        var first = detector.Observe(Frame(false), remaining, true, Funds(5, 6), targets);
+        var first = Observe(detector, Frame(false), remaining, true, Funds(5, 6), targets);
         if (confirmed) first.Should().Equal("承曦格雷伊"); else first.Should().BeEmpty();
-        detector.Observe(Frame(false, false), remaining[1..], true, Funds(2, 6), targets).Should().BeEmpty();
-        detector.Observe(Frame(false, false), remaining[1..], true, Funds(2, 6), targets).Should().Equal("波登可");
+        Observe(detector, Frame(false, false), remaining[1..], true, Funds(2, 6), targets).Should().BeEmpty();
+        Observe(detector, Frame(false, false), remaining[1..], true, Funds(2, 6), targets).Should().Equal("波登可");
+    }
+
+    [Fact]
+    public void ReplayedOrPrematureEvidenceDoesNotConfirmOrReplaceTheCandidate()
+    {
+        var detector = new ShopPurchaseDetector();
+        ShopItem[] cards = [Card("角峰", .33), Card("霜叶", .46)];
+        IReadOnlySet<string> targets = new HashSet<string> { cards[0].Name };
+        var before = Frame();
+        var paid = Frame(false);
+        var independent = DistinctFrame(paid, 11);
+        detector.Observe(before, cards, true, Funds(5), targets, 0);
+        detector.Observe(before, cards, true, Funds(5), targets, 200);
+        detector.Observe(paid, cards[1..], true, Funds(3), targets, 400).Should().BeEmpty();
+        detector.Observe(independent, cards[1..], true, Funds(3), targets, 519).Should().BeEmpty();
+        detector.Observe(paid.ToArray(), cards[1..], true, Funds(3), targets, 600).Should().BeEmpty();
+        detector.Observe(independent, cards[1..], true, Funds(3), targets, 700).Should().Equal("角峰");
+    }
+
+    [Fact]
+    public void EarlyDebitAndFundsBudgetUseElapsedEvidenceTime()
+    {
+        var detector = new ShopPurchaseDetector();
+        ShopItem[] cards = [Card("角峰", .33), Card("霜叶", .46)];
+        IReadOnlySet<string> targets = new HashSet<string> { cards[0].Name };
+        var before = Frame();
+        var paid = Frame(false);
+        detector.Observe(before, cards, true, Funds(5), targets, 0);
+        detector.Observe(before, cards, true, Funds(5), targets, 200);
+        for (int tick = 300; tick <= 900; tick += 20)
+            detector.Observe(before, cards, true, Funds(3), targets, tick).Should().BeEmpty();
+        detector.Observe(paid, cards[1..], true, Funds(3), targets, 950).Should().BeEmpty();
+        for (int tick = 960; tick < 1070; tick += 10)
+            detector.NeedsFundsRead(cards[1..], true, tick).Should().BeFalse();
+        detector.NeedsFundsRead(cards[1..], true, 1070).Should().BeTrue();
+        detector.NeedsFundsRead(cards[1..], true, 2951).Should().BeFalse();
+        detector.Observe(DistinctFrame(paid, 12), cards[1..], true, Funds(3), targets, 1070).Should().Equal("角峰");
+    }
+
+    private long _tick;
+
+    private IReadOnlyList<string> Observe(ShopPurchaseDetector detector, byte[] frame, IReadOnlyList<ShopItem> cards,
+        bool open, ShopEconomy? economy, IReadOnlySet<string> targets, bool freshFunds = true, DateTimeOffset? capturedAt = null)
+    {
+        _tick += 200;
+        if (!detector.NeedsConfirmation) return detector.Observe(frame, cards, open, economy, targets, _tick, freshFunds, capturedAt);
+        return detector.Observe(DistinctFrame(frame, (int)(_tick / 200) % 256), cards, open, economy, targets, _tick, freshFunds, capturedAt);
+    }
+
+    private static byte[] DistinctFrame(byte[] frame, int stamp)
+    {
+        using var stream = new MemoryStream(frame);
+        using var image = new Bitmap(stream);
+        image.SetPixel(0, 0, Color.FromArgb(stamp, 0, 0));
+        return ImageBytes.ToBmp(ImageBytes.Encode(image));
     }
 
     private static byte[] Frame(bool first = true, bool second = true)
@@ -64,10 +119,10 @@ public class ShopPurchaseDetectorTests
         }
         var selected = ImageBytes.Encode(image);
         var targets = new HashSet<string> { "地灵" };
-        detector.Observe(Frame(), cards, true, Funds(4), targets);
-        detector.Observe(selected, [cards[1]], true, Funds(4), targets).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(1), targets).Should().BeEmpty();
-        var bought = detector.Observe(Frame(false), [cards[1]], true, Funds(1), targets);
+        Observe(detector, Frame(), cards, true, Funds(4), targets);
+        Observe(detector, selected, [cards[1]], true, Funds(4), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(1), targets).Should().BeEmpty();
+        var bought = Observe(detector, Frame(false), [cards[1]], true, Funds(1), targets);
         if (buttonVisible) bought.Should().Equal("地灵");
         else bought.Should().BeEmpty();
     }
@@ -80,13 +135,13 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("地灵", .33), Card("地灵", .46), Card("野鬃", .65)];
         var targets = cards.Select(c => c.Name).ToHashSet();
-        detector.Observe(Frame(), cards, true, Funds(5), targets);
-        detector.Observe(Frame(), cards, true, Funds(5), targets);
+        Observe(detector, Frame(), cards, true, Funds(5), targets);
+        Observe(detector, Frame(), cards, true, Funds(5), targets);
         var paid = Frame(false, false);
-        detector.Observe(paid, [cards[2]], true, Funds(1), targets).Should().BeEmpty();
-        if (fold) detector.Observe(paid, [], false, Funds(1), targets).Should().BeEmpty();
-        detector.Observe(paid, [cards[2]], true, Funds(1), targets).Should().Equal("地灵", "地灵");
-        detector.Observe(paid, [cards[2]], true, Funds(1), targets).Should().BeEmpty();
+        Observe(detector, paid, [cards[2]], true, Funds(1), targets).Should().BeEmpty();
+        if (fold) Observe(detector, paid, [], false, Funds(1), targets).Should().BeEmpty();
+        Observe(detector, paid, [cards[2]], true, Funds(1), targets).Should().Equal("地灵", "地灵");
+        Observe(detector, paid, [cards[2]], true, Funds(1), targets).Should().BeEmpty();
     }
 
     [Theory]
@@ -106,25 +161,25 @@ public class ShopPurchaseDetectorTests
         var before = Frame();
         var funds = Funds(2, 8);
         var offeredAt = DateTimeOffset.UtcNow.AddSeconds(-5);
-        detector.Observe(before, offers, true, funds, targets, capturedAt: offeredAt);
-        detector.Observe(before, offers, true, funds, targets, capturedAt: offeredAt);
-        detector.Observe(before, [], false, funds, targets, freshFunds:false).Should().BeEmpty();
+        Observe(detector, before, offers, true, funds, targets, capturedAt: offeredAt);
+        Observe(detector, before, offers, true, funds, targets, capturedAt: offeredAt);
+        Observe(detector, before, [], false, funds, targets, freshFunds:false).Should().BeEmpty();
         var remaining = offers.Where((_, i) => i != 2 && (scenario != "multiple-missing" || i != 5)).ToArray();
         if (scenario == "refresh") remaining[1] = Card("卡达", .252);
         if (scenario == "expired") await Task.Delay(3600);
-        detector.NeedsFundsRead(remaining,true).Should().BeTrue();
+        detector.NeedsFundsRead(remaining,true, _tick + 200).Should().BeTrue();
         detector.CanReuseHudLayout(remaining,960,540).Should().BeFalse();
         var after = scenario == "name-missed" ? before : Frame(false);
         var paid = Funds(scenario == "unchanged-funds" ? 2 : 0, scenario == "round-change" ? 9 : 8);
-        detector.Observe(after,remaining,true,paid,targets).Should().BeEmpty();
-        var result = detector.Observe(after,remaining,true,paid,targets);
+        Observe(detector, after,remaining,true,paid,targets).Should().BeEmpty();
+        var result = Observe(detector, after,remaining,true,paid,targets);
         if (scenario == "purchase")
         {
             result.Should().Equal("维伊");
             detector.ConfirmedOfferAt.Should().Be(offeredAt);
         }
         else result.Should().BeEmpty();
-        detector.Observe(after,remaining,true,paid,targets).Should().BeEmpty();
+        Observe(detector, after,remaining,true,paid,targets).Should().BeEmpty();
     }
 
     [Theory]
@@ -137,13 +192,13 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] offers = [Card("砾", .33), Card("霜叶", .46)];
         var targets = offers.Select(c => c.Name).ToHashSet();
-        detector.Observe(Frame(), offers, true, Funds(10, 5), targets);
-        detector.Observe(Frame(), offers, true, Funds(10, 5), targets);
+        Observe(detector, Frame(), offers, true, Funds(10, 5), targets);
+        Observe(detector, Frame(), offers, true, Funds(10, 5), targets);
         var paid = Frame(false);
-        detector.Observe(paid, [offers[1]], true, Funds(7, 5), targets).Should().BeEmpty();
-        detector.Observe(paid, [], false, Funds(7, 5), targets).Should().BeEmpty();
+        Observe(detector, paid, [offers[1]], true, Funds(7, 5), targets).Should().BeEmpty();
+        Observe(detector, paid, [], false, Funds(7, 5), targets).Should().BeEmpty();
         ShopItem[] remaining = scene switch { "all-empty" => [], "refresh" => [Card("锡人", .46)], _ => [offers[1]] };
-        var result = detector.Observe(paid, remaining, true, Funds(7, scene == "round" ? 6 : 5), targets);
+        var result = Observe(detector, paid, remaining, true, Funds(7, scene == "round" ? 6 : 5), targets);
         if (scene == "same") result.Should().Equal("砾");
         else result.Should().BeEmpty();
     }
@@ -154,11 +209,11 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("地灵", .33), Card("深靛", .46)];
         var targets = cards.Select(c => c.Name).ToHashSet();
-        detector.Observe(Frame(), cards, true, Funds(4), targets);
-        detector.Observe(Frame(), cards, true, Funds(4), targets);
+        Observe(detector, Frame(), cards, true, Funds(4), targets);
+        Observe(detector, Frame(), cards, true, Funds(4), targets);
         detector.PauseForEnemyPanel();
-        detector.Observe(Frame(false, false), [], true, Funds(3), targets).Should().BeEmpty();
-        detector.Observe(Frame(false, false), [], true, Funds(3), targets).Should().BeEmpty();
+        Observe(detector, Frame(false, false), [], true, Funds(3), targets).Should().BeEmpty();
+        Observe(detector, Frame(false, false), [], true, Funds(3), targets).Should().BeEmpty();
     }
 
     [Theory]
@@ -194,14 +249,14 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("角峰", .33), Card("霜叶", .46)];
         IReadOnlySet<string> targets = new HashSet<string> { "角峰" };
-        detector.Observe(Frame(), cards, true, Funds(20), targets).Should().BeEmpty();
-        detector.NeedsFundsRead(cards, true).Should().BeTrue("the baseline needs a second independent balance read");
-        detector.Observe(Frame(), cards, true, Funds(20), targets).Should().BeEmpty();
-        detector.NeedsFundsRead(cards, true).Should().BeFalse("a confirmed baseline can be reused while cards stay unchanged");
-        detector.NeedsFundsRead([cards[1]], true).Should().BeTrue();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().Equal("角峰");
-        detector.Observe(Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().BeEmpty();
+        Observe(detector, Frame(), cards, true, Funds(20), targets).Should().BeEmpty();
+        detector.NeedsFundsRead(cards, true, _tick + 200).Should().BeTrue("the baseline needs a second independent balance read");
+        Observe(detector, Frame(), cards, true, Funds(20), targets).Should().BeEmpty();
+        detector.NeedsFundsRead(cards, true, _tick + 200).Should().BeFalse("a confirmed baseline can be reused while cards stay unchanged");
+        detector.NeedsFundsRead([cards[1]], true, _tick + 200).Should().BeTrue();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().Equal("角峰");
+        Observe(detector, Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().BeEmpty();
     }
 
     [Theory]
@@ -216,14 +271,14 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("角峰", .33), Card("霜叶", .46)];
         IReadOnlySet<string> targets = new HashSet<string> { "角峰" };
-        detector.Observe(Frame(), cards, true, Funds(20), targets);
-        detector.Observe(Frame(), cards, true, Funds(20), targets);
+        Observe(detector, Frame(), cards, true, Funds(20), targets);
+        Observe(detector, Frame(), cards, true, Funds(20), targets);
         if (transition == "reset") detector.Reset("test-reset");
         var image = Frame(transition == "ocr");
         var next = transition == "refresh" ? new[] { Card("拜松", .33), cards[1] } : [cards[1]];
         var funds = transition == "round" ? Funds(19, 2) : Funds(transition == "money" ? 20 : 19);
-        detector.Observe(image, next, transition != "closed", funds, targets).Should().BeEmpty();
-        detector.Observe(image, next, transition != "closed", funds, targets).Should().BeEmpty();
+        Observe(detector, image, next, transition != "closed", funds, targets).Should().BeEmpty();
+        Observe(detector, image, next, transition != "closed", funds, targets).Should().BeEmpty();
     }
 
     [Theory]
@@ -238,15 +293,15 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("角峰", .33), Card("霜叶", .46)];
         IReadOnlySet<string> targets = new HashSet<string> { "角峰" };
-        detector.Observe(Frame(), cards, true, Funds(20), targets);
-        detector.Observe(Frame(), cards, true, Funds(20), targets);
-        detector.Observe(Frame(), cards, true, Funds(20 - price), targets).Should().BeEmpty();
+        Observe(detector, Frame(), cards, true, Funds(20), targets);
+        Observe(detector, Frame(), cards, true, Funds(20), targets);
+        Observe(detector, Frame(), cards, true, Funds(20 - price), targets).Should().BeEmpty();
         for (var i = 0; i < unchangedScans; i++)
-            detector.Observe(Frame(), cards, true, Funds(20 - price), targets).Should().BeEmpty();
-        detector.NeedsFundsRead(cards, true).Should().BeFalse();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().Equal("角峰");
-        detector.Observe(Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().BeEmpty();
+            Observe(detector, Frame(), cards, true, Funds(20 - price), targets).Should().BeEmpty();
+        detector.NeedsFundsRead(cards, true, _tick + 200).Should().BeFalse();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().Equal("角峰");
+        Observe(detector, Frame(false), [cards[1]], true, Funds(20 - price), targets).Should().BeEmpty();
     }
 
     [Theory]
@@ -260,17 +315,18 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("角峰", .33), Card("霜叶", .46)];
         IReadOnlySet<string> targets = new HashSet<string> { "角峰" };
-        detector.Observe(Frame(), cards, true, Funds(5), targets);
-        detector.Observe(Frame(), cards, true, Funds(5), targets);
-        detector.Observe(Frame(), cards, true, Funds(4), targets);
+        Observe(detector, Frame(), cards, true, Funds(5), targets);
+        Observe(detector, Frame(), cards, true, Funds(5), targets);
+        Observe(detector, Frame(), cards, true, Funds(4), targets);
+        if (change == "expired") _tick += 1001;
         if (change == "reset") detector.Reset("test-reset");
-        if (change == "closed") detector.Observe(Frame(), cards, false, Funds(4), targets);
-        if (change == "round") detector.Observe(Frame(), cards, true, Funds(4, 2), targets);
-        if (change == "refresh") detector.Observe(Frame(), [Card("新卡", .33), cards[1]], true, Funds(4), targets);
+        if (change == "closed") Observe(detector, Frame(), cards, false, Funds(4), targets);
+        if (change == "round") Observe(detector, Frame(), cards, true, Funds(4, 2), targets);
+        if (change == "refresh") Observe(detector, Frame(), [Card("新卡", .33), cards[1]], true, Funds(4), targets);
         for (var i = 0; i < (change == "expired" ? 2 : 1); i++)
-            detector.Observe(Frame(), cards, true, Funds(4), targets);
-        detector.Observe(Frame(false), [cards[1]], true, Funds(4), targets).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(4), targets).Should().BeEmpty();
+            Observe(detector, Frame(), cards, true, Funds(4), targets);
+        Observe(detector, Frame(false), [cards[1]], true, Funds(4), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(4), targets).Should().BeEmpty();
     }
 
     [Fact]
@@ -279,13 +335,13 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("未追踪装备", .33), Card("角峰", .46)];
         IReadOnlySet<string> targets = new HashSet<string> { "角峰" };
-        detector.Observe(Frame(), cards, true, Funds(5), targets);
-        detector.Observe(Frame(), cards, true, Funds(5), targets);
-        detector.Observe(Frame(), cards, true, Funds(4), targets);
-        detector.Observe(Frame(false), [cards[1]], true, Funds(4), targets).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(4), targets);
-        detector.Observe(Frame(false, false), [], true, Funds(4), targets).Should().BeEmpty();
-        detector.Observe(Frame(false, false), [], true, Funds(4), targets).Should().BeEmpty();
+        Observe(detector, Frame(), cards, true, Funds(5), targets);
+        Observe(detector, Frame(), cards, true, Funds(5), targets);
+        Observe(detector, Frame(), cards, true, Funds(4), targets);
+        Observe(detector, Frame(false), [cards[1]], true, Funds(4), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(4), targets);
+        Observe(detector, Frame(false, false), [], true, Funds(4), targets).Should().BeEmpty();
+        Observe(detector, Frame(false, false), [], true, Funds(4), targets).Should().BeEmpty();
     }
 
     [Fact]
@@ -294,12 +350,12 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("源石溶剂", .33), Card("源石溶剂", .46)];
         IReadOnlySet<string> targets = new HashSet<string> { "源石溶剂" };
-        detector.Observe(Frame(), cards, true, Funds(20), targets);
-        detector.Observe(Frame(), cards, true, Funds(20), targets);
-        detector.Observe(Frame(false), [cards[1]], true, Funds(19), targets);
-        detector.Observe(Frame(false), [cards[1]], true, Funds(19), targets).Should().Equal("源石溶剂");
-        detector.Observe(Frame(false, false), [], true, Funds(18), new HashSet<string>());
-        detector.Observe(Frame(false, false), [], true, Funds(18), new HashSet<string>()).Should().BeEmpty();
+        Observe(detector, Frame(), cards, true, Funds(20), targets);
+        Observe(detector, Frame(), cards, true, Funds(20), targets);
+        Observe(detector, Frame(false), [cards[1]], true, Funds(19), targets);
+        Observe(detector, Frame(false), [cards[1]], true, Funds(19), targets).Should().Equal("源石溶剂");
+        Observe(detector, Frame(false, false), [], true, Funds(18), new HashSet<string>());
+        Observe(detector, Frame(false, false), [], true, Funds(18), new HashSet<string>()).Should().BeEmpty();
     }
 
     [Fact]
@@ -308,17 +364,17 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("角峰", .33), Card("霜叶", .46)];
         var targets = new HashSet<string> { cards[0].Name };
-        detector.Observe(Frame(), cards, true, Funds(4), targets);
-        detector.Observe(Frame(), cards, true, Funds(4), targets);
-        detector.Observe(Frame(), cards, true, Funds(20), targets);
-        detector.Observe(Frame(), cards, true, Funds(20), targets, freshFunds: false);
-        detector.Observe(Frame(false), [cards[1]], true, Funds(4), targets).Should().BeEmpty();
-        detector.NeedsFundsRead([cards[1]], true).Should().BeTrue();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(20), targets).Should().BeEmpty();
-        detector.NeedsFundsRead([cards[1]], true).Should().BeTrue();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(2), targets).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(2), targets, freshFunds: false).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(2), targets).Should().Equal("角峰");
+        Observe(detector, Frame(), cards, true, Funds(4), targets);
+        Observe(detector, Frame(), cards, true, Funds(4), targets);
+        Observe(detector, Frame(), cards, true, Funds(20), targets);
+        Observe(detector, Frame(), cards, true, Funds(20), targets, freshFunds: false);
+        Observe(detector, Frame(false), [cards[1]], true, Funds(4), targets).Should().BeEmpty();
+        detector.NeedsFundsRead([cards[1]], true, _tick + 200).Should().BeTrue();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(20), targets).Should().BeEmpty();
+        detector.NeedsFundsRead([cards[1]], true, _tick + 200).Should().BeTrue();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(2), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(2), targets, freshFunds: false).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(2), targets).Should().Equal("角峰");
     }
 
     [Theory]
@@ -329,13 +385,13 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("虹彩活血饮料", .33), Card("霜叶", .46)];
         IReadOnlySet<string> targets = new HashSet<string> { cards[0].Name };
-        detector.Observe(Frame(), cards, true, Funds(2), targets);
-        detector.Observe(Frame(), cards, true, Funds(2), targets);
-        detector.Observe(Frame(false), [cards[1]], true, Funds(2) with { Money = badMoney }, targets).Should().BeEmpty();
-        detector.NeedsFundsRead([cards[1]], true).Should().BeTrue("a pending purchase gets a short burst of balance-only reads");
-        detector.Observe(Frame(false), [cards[1]], true, Funds(1), targets).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(1), targets).Should().Equal("虹彩活血饮料");
-        detector.Observe(Frame(false), [cards[1]], true, Funds(1), targets).Should().BeEmpty();
+        Observe(detector, Frame(), cards, true, Funds(2), targets);
+        Observe(detector, Frame(), cards, true, Funds(2), targets);
+        Observe(detector, Frame(false), [cards[1]], true, Funds(2) with { Money = badMoney }, targets).Should().BeEmpty();
+        detector.NeedsFundsRead([cards[1]], true, _tick + 200).Should().BeTrue("a pending purchase gets a short burst of balance-only reads");
+        Observe(detector, Frame(false), [cards[1]], true, Funds(1), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(1), targets).Should().Equal("虹彩活血饮料");
+        Observe(detector, Frame(false), [cards[1]], true, Funds(1), targets).Should().BeEmpty();
     }
 
     [Fact]
@@ -344,16 +400,16 @@ public class ShopPurchaseDetectorTests
         var detector = new ShopPurchaseDetector();
         ShopItem[] cards = [Card("角峰", .33), Card("霜叶", .46)];
         var targets = new HashSet<string> { cards[0].Name };
-        detector.Observe(Frame(), cards, true, Funds(4), targets);
-        detector.Observe(Frame(), cards, true, Funds(4), targets);
+        Observe(detector, Frame(), cards, true, Funds(4), targets);
+        Observe(detector, Frame(), cards, true, Funds(4), targets);
         for (int i = 0; i < 4; i++)
         {
-            detector.NeedsFundsRead([cards[1]], true).Should().BeTrue();
-            detector.Observe(Frame(false), [cards[1]], true, Funds(20), targets).Should().BeEmpty();
+            detector.NeedsFundsRead([cards[1]], true, _tick + 200).Should().BeTrue();
+            Observe(detector, Frame(false), [cards[1]], true, Funds(20), targets).Should().BeEmpty();
         }
-        detector.NeedsFundsRead([cards[1]], true).Should().BeFalse();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(2), targets).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(2), targets).Should().Equal("角峰");
+        detector.NeedsFundsRead([cards[1]], true, _tick + 200).Should().BeFalse();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(2), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(2), targets).Should().Equal("角峰");
     }
 
     [Fact]
@@ -362,17 +418,17 @@ public class ShopPurchaseDetectorTests
         ShopItem[] cards = [Card("虹彩活血饮料", .33), Card("霜叶", .46)];
         IReadOnlySet<string> targets = new HashSet<string> { cards[0].Name };
         var detector = new ShopPurchaseDetector();
-        detector.Observe(Frame(), cards, true, Funds(2), targets);
-        detector.Observe(Frame(), cards, true, Funds(2), targets);
-        detector.Observe(Frame(), [cards[1]], true, Funds(1), targets).Should().BeEmpty("the card animation still covers the empty slot");
-        detector.Observe(Frame(false), [cards[1]], true, Funds(1), targets).Should().BeEmpty();
-        detector.Observe(Frame(false), [cards[1]], true, Funds(1), targets).Should().Equal("虹彩活血饮料");
+        Observe(detector, Frame(), cards, true, Funds(2), targets);
+        Observe(detector, Frame(), cards, true, Funds(2), targets);
+        Observe(detector, Frame(), [cards[1]], true, Funds(1), targets).Should().BeEmpty("the card animation still covers the empty slot");
+        Observe(detector, Frame(false), [cards[1]], true, Funds(1), targets).Should().BeEmpty();
+        Observe(detector, Frame(false), [cards[1]], true, Funds(1), targets).Should().Equal("虹彩活血饮料");
         detector.Reset("test-reset");
-        detector.Observe(Frame(), cards, true, Funds(2), targets);
-        detector.Observe(Frame(), cards, true, Funds(2), targets);
-        detector.Observe(Frame(false), [cards[1]], true, Funds(16), targets);
+        Observe(detector, Frame(), cards, true, Funds(2), targets);
+        Observe(detector, Frame(), cards, true, Funds(2), targets);
+        Observe(detector, Frame(false), [cards[1]], true, Funds(16), targets);
         ShopItem[] refreshed = [Card("新卡", .33), cards[1]];
-        detector.Observe(Frame(), refreshed, true, Funds(1), targets).Should().BeEmpty();
-        detector.Observe(Frame(), refreshed, true, Funds(1), targets).Should().BeEmpty();
+        Observe(detector, Frame(), refreshed, true, Funds(1), targets).Should().BeEmpty();
+        Observe(detector, Frame(), refreshed, true, Funds(1), targets).Should().BeEmpty();
     }
 }

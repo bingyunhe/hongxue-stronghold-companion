@@ -435,7 +435,7 @@
                                 </StackPanel>
 
                                 <TextBlock Text="游戏连接" Style="{StaticResource SettingsCaption}" />
-                                <Border Style="{StaticResource SettingsCard}">
+                                <Border x:Name="GameConnectionCard" Style="{StaticResource SettingsCard}">
                                     <DockPanel>
                                         <Border x:Name="GameConnectionIcon" Width="30" Height="30" CornerRadius="{DynamicResource RowCornerRadius}"
                                                 Background="{DynamicResource SectionBackgroundBrush}" VerticalAlignment="Center" Margin="0,0,9,0">
@@ -445,9 +445,9 @@
                                         <Button x:Name="GameConnectionButton" DockPanel.Dock="Right" Content="更改…" Click="OnGameConnection"
                                                 Style="{StaticResource SmallActionButton}" VerticalAlignment="Center" />
                                         <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                            <TextBlock x:Name="GameConnectionTitle" Text="截图来源 · PC 客户端" FontSize="12" FontWeight="Bold"
+                                            <TextBlock x:Name="GameConnectionTitle" Text="截图来源 · PC 客户端" FontSize="12" FontWeight="Bold" TextWrapping="Wrap"
                                                        Foreground="{DynamicResource TextPrimaryBrush}" />
-                                            <TextBlock x:Name="GameConnectionStatus" Text="PC 窗口截图" FontSize="11" TextTrimming="CharacterEllipsis"
+                                            <TextBlock x:Name="GameConnectionStatus" Text="PC 窗口截图" FontSize="11" TextWrapping="Wrap"
                                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                                         </StackPanel>
                                     </DockPanel>
@@ -456,6 +456,13 @@
                                 <TextBlock Text="游戏开始" Style="{StaticResource SettingsCaption}" />
                                 <Border x:Name="GameStartCard" Style="{StaticResource SettingsCard}">
                                     <StackPanel>
+                                        <DockPanel>
+                                            <CheckBox x:Name="GameStartAutoNavigateToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
+                                                      VerticalAlignment="Center" Click="OnGameStartAutoNavigateClick" AutomationProperties.Name="开局自动跳转" />
+                                            <TextBlock Text="开局自动跳转" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12" FontWeight="Bold"
+                                                       TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </DockPanel>
+                                        <Border Height="1" Margin="0,7,0,0" Background="{DynamicResource LineBrush}" />
                                         <Grid MinHeight="58">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="92" /><ColumnDefinition Width="56" /></Grid.ColumnDefinitions>
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
@@ -525,25 +532,12 @@
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
                                         <DockPanel>
                                             <CheckBox x:Name="AutomaticPurchaseTrackingToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
-                                                      AutomationProperties.Name="自动标记购买（实验性）" />
+                                                      AutomationProperties.Name="自动标记购买" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                                <TextBlock Text="自动标记购买（实验性）" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="自动记录干员与装备的购买，未追踪也会识别" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="自动标记购买" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock x:Name="AutomaticPurchaseTrackingHint" Text="自动记录干员与装备的购买。商店展开时，按连接方式与画面状态自动调整识别节奏。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
-                                        <!-- Deployment grid overlay: retired (the placement labels are enough); kept hidden for its handlers. -->
-                                        <StackPanel x:Name="PurchaseSpeedControls" Margin="0,10,0,0">
-                                            <TextBlock Text="购买识别速度" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6" />
-                                            <ListBox x:Name="PurchaseSpeedSelector" Style="{StaticResource SegmentedListBox}" SelectedIndex="0"
-                                                     IsEnabled="{Binding IsChecked, ElementName=AutomaticPurchaseTrackingToggle}"
-                                                     AutomationProperties.Name="购买识别速度">
-                                                <ListBoxItem Content="标准" />
-                                                <ListBoxItem Content="快速" />
-                                                <ListBoxItem Content="极速" />
-                                            </ListBox>
-                                            <TextBlock x:Name="PurchaseSpeedHint" Text="商店展开时生效；速度越快，处理器占用可能越高。" FontSize="11" TextWrapping="Wrap"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0" />
-                                        </StackPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
                                         <DockPanel>
                                             <CheckBox x:Name="AutomaticRoundEnemiesToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"

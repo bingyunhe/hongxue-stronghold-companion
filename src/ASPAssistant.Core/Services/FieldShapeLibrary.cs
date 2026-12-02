@@ -42,7 +42,8 @@ internal sealed partial class FieldShapeLibrary
     }
 
     internal Candidate[] Match(BmpPixels frame, double x, double y, double tile, int tier, CancellationToken cancellation,
-        int fromY=int.MinValue, int untilY=int.MaxValue, IReadOnlySet<string>? known=null)
+        int fromY=int.MinValue, int untilY=int.MaxValue, IReadOnlySet<string>? known=null, IReadOnlySet<string>? excluded=null,
+        int shortlistSize=24)
     {
         bool partial=fromY!=int.MinValue || untilY!=int.MaxValue;
         // The camera projection supplies the skeleton origin. Four neighbouring
@@ -70,7 +71,7 @@ internal sealed partial class FieldShapeLibrary
         var ranked=new List<(Pose Pose,double Score)>();
         foreach (var pose in _poses)
         {
-            if (tier!=0 && pose.Tier!=tier) continue;
+            if (tier!=0 && pose.Tier!=tier || excluded?.Contains(pose.Name)==true) continue;
             double best=double.NegativeInfinity;
             foreach (var sample in coarse)
             {
@@ -81,7 +82,7 @@ internal sealed partial class FieldShapeLibrary
         // Keep multiple poses of each candidate, but one operator's many skins
         // must not crowd the runner-up out of the decision.
         var shortlist=ranked.OrderByDescending(v=>v.Score).GroupBy(v=>v.Pose.Name)
-            .Where((g,index)=>index<24 || known?.Contains(g.Key)==true).SelectMany(g=>g.Take(4)).Select(v=>v.Pose).ToArray();
+            .Where((g,index)=>index<shortlistSize || known?.Contains(g.Key)==true).SelectMany(g=>g.Take(4)).Select(v=>v.Pose).ToArray();
         var fits=new Dictionary<string,(Pose Pose,double Score,double X,double Y,double Scale,bool Flip)>();
         var crop=new int[33*39];
         foreach (double scale in new[]{1,.95,1.05})

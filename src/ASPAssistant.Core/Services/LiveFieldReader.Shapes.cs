@@ -6,11 +6,11 @@ namespace ASPAssistant.Core.Services;
 public sealed partial class LiveFieldReader
 {
     private void InspectShapes(BmpPixels frame, BoardMatch board, List<FieldMark> marks,
-        List<(double X,double Y)> anchors, HashSet<FieldSlot> phantoms, bool identify,
-        IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, CancellationToken cancellation,
-        Dictionary<FieldSlot,SlotReading>? readings)
+        List<(double X,double Y)> anchors, HashSet<FieldSlot> summons, HashSet<FieldSlot> shields, bool identify,
+        IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, bool desertBoss, bool androidBoss, CancellationToken cancellation,
+        Dictionary<FieldSlot,SlotReading>? readings, IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? known = null)
     {
-        var projection=_maps.Cameras[board.Camera];
+        var projection=board.FieldProjection??_maps.Cameras[board.Camera];
         double dx=0,dy=0;
         if (anchors.Count>=2)
         {
@@ -21,18 +21,19 @@ public sealed partial class LiveFieldReader
         {
             if (cell.Row>=4 || !GarrisonMap.CanDeploy(type,false)) continue;
             var slot=new FieldSlot(cell.Col,cell.Row);
-            if (phantoms.Contains(slot)) continue;
+            if (summons.Contains(slot)) continue;
             int index=marks.FindIndex(m=>m.Slot==slot);
             FieldMark? mark=index<0?null:marks[index];
+            if (force && mark != null && cached?.TryGetValue(slot, out var verified) == true && ReferenceEquals(mark, verified)) continue;
             if (mark?.StandaloneName!=null && mark.Scores?.Count==1 || mark?.ShapeCandidates.Length>0 || !identify && mark!=null) continue;
             cancellation.ThrowIfCancellationRequested();
             var center=projection.Project(cell.Col+.5,cell.Row+.5);
-            double tile=(projection.Project(cell.Col+1.5,cell.Row+.5).X-center.X)*frame.Width;
+            double tile=Math.Abs(projection.Project(cell.Col+1.5,cell.Row+.5).X-center.X)*frame.Width;
             double x=center.X*frame.Width+dx*tile, y=center.Y*frame.Height+dy*tile;
             bool high=type==BoardCellType.High;
             double floor=y-(high?.18:0)*tile;
             bool crowded=marks.Exists(m=>m.Slot==new FieldSlot(slot.Col,slot.Row+1));
-            if (mark?.StandaloneName==null && _shapes.Value.MatchLowPose(frame,x,floor,tile,mark?.Tier??0,crowded) is { } low)
+            if (mark?.StandaloneName==null && _shapes.Value.MatchLowPose(frame,x,floor,tile,mark?.Tier??0,crowded,excluded) is { } low)
             {
                 var lowFoot=new Point((int)Math.Round(x-.085*tile),(int)Math.Round(floor-.11*tile));
                 mark??=new(slot,low.Tier,lowFoot,BodySample(frame,lowFoot,tile,false),null)
@@ -51,15 +52,6 @@ public sealed partial class LiveFieldReader
             // independently contain a body. A neighbour's head alone fails this test.
             bool occupied=mark!=null || body && (arrow || crowded);
             var foot=new Point((int)Math.Round(x-.085*tile),(int)Math.Round(floor-.11*tile));
-            // A different row may shift the board projection even when this crop stays still.
-            if (force && mark != null && cached != null && cached.TryGetValue(slot,out var same) &&
-                same.Foot==mark.Foot && same.Tier==mark.Tier && same.Tile==tile &&
-                (mark.StandaloneName==null || mark.StandaloneName==same.StandaloneName) &&
-                same.ShapeCenter==(x+.02*tile,floor+.16*tile))
-            {
-                marks[index]=same;
-                continue;
-            }
             if (mark==null && occupied && identify && cached != null && _map==board.Map.Id &&
                 cached.TryGetValue(slot,out var previous) && previous.Camera==board.Camera &&
                 (!force || previous.Foot==foot && previous.Tile==tile && previous.ShapeCenter==(x+.02*tile,floor+.16*tile)) &&
@@ -73,8 +65,56 @@ public sealed partial class LiveFieldReader
                     continue;
                 }
             }
-            var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,mark?.Tier??0,cancellation) : [];
+            int tier = mark?.Tier ?? 0;
+            var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,tier,cancellation,known:known,excluded:excluded,
+                shortlistSize: androidBoss && tier == 0 ? 36 : 24) : [];
             var best=Accepted(ranked);
+            if (best == null && androidBoss && mark?.Tier is > 0 && mark.Scores is { Count: >= 2 } mobileColors &&
+                ranked is [{ Score: >= .53 } mobileShape, ..] &&
+                mobileColors.TryGetValue(mobileShape.Name, out double mobileColor))
+            {
+                var closest = mobileColors.OrderBy(candidate => candidate.Value).Take(2).ToArray();
+                bool colorAgrees = closest[0].Key == mobileShape.Name && closest[1].Value - mobileColor >= 2.5;
+                if (mobileColor <= closest[0].Value + 3)
+                {
+                    // The phone layout's units can sit slightly below the desktop silhouette anchor.
+                    foreach (double heightOffset in new[] { .28, .26 })
+                    {
+                        var alternate = _shapes.Value.Match(frame, x + .02 * tile, floor + heightOffset * tile, tile, mark.Tier,
+                            cancellation, known: known, excluded: excluded);
+                        if (alternate is not [var shifted, var other, ..] || shifted.Name != mobileShape.Name ||
+                            shifted.Score < (colorAgrees ? .54 : .59) ||
+                            shifted.Score - other.Score < (colorAgrees ? .06 : .12)) continue;
+                        best = shifted;
+                        ranked = alternate;
+                        break;
+                    }
+                }
+            }
+            if (best == null && desertBoss && mark?.Scores is { Count: >= 2 } colors &&
+                ranked is [{ Score: >= .54 } shape, var rival, ..])
+            {
+                var closest = colors.OrderBy(candidate => candidate.Value).Take(2).ToArray();
+                double gap = shape.Score - rival.Score;
+                bool rivalColorMismatch = colors.TryGetValue(rival.Name, out double rivalError) && rivalError - closest[0].Value >= 6;
+                if (closest[0].Key == shape.Name && (gap >= .075 || closest[1].Value - closest[0].Value >= 3 &&
+                    (gap >= .03 || rivalColorMismatch)))
+                    best = shape;
+            }
+            const string jessica = "涤火杰西卡";
+            // A shield in the row above can cover the owner's badge. Require a
+            // clear, independent Jessica silhouette before restoring her tier.
+            if (identify && occupied && best == null && mark?.Tier is null or 0 &&
+                shields.Contains(new(slot.Col, slot.Row - 1)) && excluded?.Contains(jessica) != true)
+            {
+                var tierFour = _shapes.Value.Match(frame, x+.02*tile, floor+.16*tile, tile, 4, cancellation,
+                    known: new HashSet<string> { jessica }, excluded: excluded);
+                if (tierFour is [{ Name: jessica, Score: >= .80 } first, var second, ..] && first.Score - second.Score >= .18)
+                {
+                    best = first;
+                    ranked = tierFour;
+                }
+            }
             bool visibleShape=ranked.Length>=2 && ranked[0].Score>=.60 && ranked[0].Score-ranked[1].Score>=.08;
             if (!occupied && !visibleShape) continue;
             if (mark==null)
@@ -84,6 +124,8 @@ public sealed partial class LiveFieldReader
                 if (readings!=null) readings[slot]=readings[slot] with { Decision="人物脚下与身体轮廓匹配" };
             }
             string? name=best?.Name??mark.StandaloneName;
+            if (androidBoss && best == null && mark.Tier == 6 && ranked.Length > 0 && ranked.All(c => c.Name != name))
+                name = null;
             // A confident-looking sparse pose can belong to a similar operator.
             // When neither colour ranking supports it, leave the identity open.
             if (best==null && name!=null && mark.Scores?.TryGetValue(name,out double error)==true &&
@@ -93,13 +135,41 @@ public sealed partial class LiveFieldReader
             if (index<0) marks.Add(mark); else marks[index]=mark;
         }
         if (!identify) return;
+        bool desertBench = board.Camera == BoardCamera.Expanded && board.Map.Id.StartsWith("desert_", StringComparison.Ordinal);
         for (int i=0;i<marks.Count;i++)
         {
             var m=marks[i];
-            if (!m.Slot.Bench || m.StandaloneName!=null || m.ShapeCandidates.Length>0) continue;
+            if (!m.Slot.Bench || m.ShapeCandidates.Length>0) continue;
+            bool verifySparse = desertBench && !androidBoss && m.Tier == 4 && m.StandaloneName is { } colorName &&
+                m.Scores is { Count: >= 2 } sparse && sparse.TryGetValue(colorName, out double sparseError) &&
+                sparse.Any(pair => pair.Key != colorName && pair.Value <= sparseError + 8);
+            if (m.StandaloneName != null && !verifySparse) continue;
             cancellation.ThrowIfCancellationRequested();
-            var ranked=_shapes.Value.Match(frame,m.Foot.X+.05*m.Tile,m.Foot.Y+.039*m.Tile,m.Tile,m.Tier,cancellation);
-            marks[i]=m with { StandaloneName=Accepted(ranked)?.Name, ShapeCandidates=ranked };
+            var ranked=_shapes.Value.Match(frame,m.Foot.X+.05*m.Tile,m.Foot.Y+.039*m.Tile,m.Tile,m.Tier,cancellation,known:known,excluded:excluded);
+            var best = Accepted(ranked);
+            if (verifySparse && (best is not { Score: >= .72 } || best.Name == m.StandaloneName || best.Score - ranked[1].Score < .15))
+                continue;
+            if (best == null && androidBoss)
+            {
+                var shifted = _shapes.Value.Match(frame, m.Foot.X + .15 * m.Tile, m.Foot.Y + .139 * m.Tile, m.Tile, m.Tier,
+                    cancellation, known: known, excluded: excluded);
+                if (shifted is [{ Score: >= .65 } anchored, var rival, ..] && anchored.Score - rival.Score >= .12)
+                {
+                    ranked = shifted;
+                    best = anchored;
+                }
+                else if (m.Scores is { Count: >= 2 } colors && ranked is [var candidate, var other, ..])
+                {
+                    var closest = colors.OrderBy(entry => entry.Value).Take(2).ToArray();
+                    if (candidate.Score >= .64 && candidate.Score - other.Score >= .04 &&
+                        colors.TryGetValue(candidate.Name, out double error) && error <= closest[0].Value + 1)
+                        best = candidate;
+                    else if (closest[1].Value - closest[0].Value >= 7 && other.Name == closest[0].Key &&
+                        other.Score >= .59 && candidate.Score - other.Score <= .03)
+                        best = other;
+                }
+            }
+            marks[i]=m with { StandaloneName=best?.Name, ShapeCandidates=ranked };
         }
     }
 
@@ -118,7 +188,8 @@ public sealed partial class LiveFieldReader
         return supported.OrderByDescending(c=>c.Score+(known.Contains(c.Name)?.025:0)).Select(c=>c.Name).Distinct().ToArray();
     }
 
-    internal string? ReviewVisibleBody(BmpPixels frame, FieldMark mark, int badgeTier, IEnumerable<FieldSlot> occupied)
+    internal string? ReviewVisibleBody(BmpPixels frame, FieldMark mark, int badgeTier, IEnumerable<FieldSlot> occupied,
+        IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? known = null)
     {
         if (mark.Slot.Bench || mark.Tile <= 0) return null;
         bool above = mark.Slot.Row > 0 && occupied.Contains(new(mark.Slot.Col, mark.Slot.Row - 1));
@@ -129,13 +200,16 @@ public sealed partial class LiveFieldReader
         var (x, y) = mark.ShapeCenter ?? (mark.Foot.X + .05 * mark.Tile, mark.Foot.Y + .039 * mark.Tile);
         int top = (int)Math.Round(mark.Foot.Y - mark.Tile * (above ? .92 : 1.20));
         int bottom = (int)Math.Round(mark.Foot.Y + mark.Tile * (below ? -.10 : .19));
-        var visible = _shapes.Value.Match(frame, x, y, mark.Tile, badgeTier, CancellationToken.None, top, bottom);
+        var visible = _shapes.Value.Match(frame, x, y, mark.Tile, badgeTier, CancellationToken.None, top, bottom, known, excluded);
         return visible is [var best, var next, ..] && best.Score >= .65 && best.Score - next.Score >= .065
             ? best.Name : null;
     }
 
     private static FieldShapeLibrary.Candidate? Accepted(FieldShapeLibrary.Candidate[] ranked) =>
-        ranked.Length>=2 && ranked[0].Score>=.70 && ranked[0].Score-ranked[1].Score>=.065 ? ranked[0] : null;
+        ranked.Length >= 2 && ranked[0].Score >= .60 &&
+        (ranked[0].Score >= .70 && ranked[0].Score - ranked[1].Score >= .065 ||
+         ranked[0].Score - ranked[1].Score >= .11)
+            ? ranked[0] : null;
 
     private static bool FieldBody(BmpPixels frame,double cx,double cy,double tile,out bool arrow)
     {

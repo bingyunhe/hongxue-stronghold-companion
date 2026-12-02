@@ -1,11 +1,161 @@
 using ASPAssistant.Core.Data;
 using ASPAssistant.Core.Models;
 using ASPAssistant.Core.Services;
+using System.Drawing;
 
 namespace ASPAssistant.Tests.Services;
 
 public class FieldShapeReplayTests
 {
+    [Theory, Trait("Category", "LocalScreenshot")]
+    [InlineData(1280, 720)]
+    [InlineData(1600, 900)]
+    [InlineData(1920, 1080)]
+    public async Task AndroidBossRecoversBenchPortraitsAndAvoidsTheMaskedCasterBadge(int width, int height)
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_EMU_BOSS_FIELD") is not { } path) return;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        using var source = new Bitmap(path);
+        using var scaled = new Bitmap(source, width, height);
+        var frame = BmpPixels.TryRead(ImageBytes.Encode(scaled))!;
+        var board = new BoardRecognizer(maps).Recognize(frame)!;
+        Assert.Equal("desert_camo", board.Map.Id);
+        var marks = new LiveFieldReader(data, maps).Read(frame, board, identify: true, android: true);
+        foreach (var (slot, name) in new (FieldSlot, string)[]
+        {
+            (new(5, 1), "妮芙"), (new(3, -1), "空弦"), (new(7, -1), "老鲤"), (new(8, -1), "华法琳")
+        })
+            Assert.Equal(name, Assert.Single(marks, mark => mark.Slot == slot).StandaloneName);
+        Assert.Equal(10, marks.Count(mark => mark.Slot.Bench));
+        Assert.NotEqual("Pith", Assert.Single(marks, mark => mark.Slot.ToString() == "D8").StandaloneName);
+    }
+
+    [Theory, Trait("Category", "LocalScreenshot")]
+    [InlineData(1280, 720)]
+    [InlineData(1600, 900)]
+    [InlineData(1920, 1080)]
+    public async Task DesktopBossKeepsItsOwnProjectionAndBenchAlignment(int width, int height)
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_DESERT_BOSS_FIELD") is not { } path) return;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        using var source = new Bitmap(path);
+        using var scaled = new Bitmap(source, width, height);
+        var frame = BmpPixels.TryRead(ImageBytes.Encode(scaled))!;
+        var board = new BoardRecognizer(maps).Recognize(frame)!;
+        Assert.Equal("desert_camo", board.Map.Id);
+        Assert.Equal(BoardSide.Left, board.Side);
+        Assert.NotNull(board.FieldProjection);
+        var marks = new LiveFieldReader(data, maps).Read(frame, board, identify: true);
+        Assert.Null(Assert.Single(marks, mark => mark.Slot.ToString() == "C5").StandaloneName);
+        Assert.Equal("空弦", Assert.Single(marks, mark => mark.Slot == new FieldSlot(3, -1)).StandaloneName);
+        Assert.Equal(10, marks.Count(mark => mark.Slot.Bench));
+    }
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task DesertBossKeepsTheViBadgeAndTheBenchProgressGauge()
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_DESERT_BOSS_FIELD") is not { } path) return;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var frame = BmpPixels.TryRead(ImageBytes.ToBmp(File.ReadAllBytes(path)))!;
+        var board = new BoardRecognizer(maps).Recognize(frame)!;
+        Assert.Equal("desert_camo", board.Map.Id);
+        Assert.Equal(BoardSide.Left, board.Side);
+        Assert.NotNull(board.FieldProjection);
+        var marks = new LiveFieldReader(data, maps).Read(frame, board, identify: true);
+        foreach (var (slot, name) in new (FieldSlot, string)[]
+        {
+            (new(4, 2), "余"), (new(0, 3), "风絮"), (new(1, 3), "华法琳"), (new(3, -1), "空弦")
+        })
+            Assert.Equal(name, Assert.Single(marks, mark => mark.Slot == slot).StandaloneName);
+        Assert.Null(Assert.Single(marks, mark => mark.Slot == new FieldSlot(2, 2)).StandaloneName);
+        var tierSix = Assert.Single(marks, mark => mark.Slot == new FieldSlot(3, 2));
+        Assert.Equal(6, tierSix.Tier);
+        Assert.Equal("妮芙", tierSix.Scores!.MinBy(candidate => candidate.Value).Key);
+        Assert.Equal("仇白", Assert.Single(marks, mark => mark.Slot == new FieldSlot(2, 3)).ShapeCandidates[0].Name);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BenchCountPillKeepsSummonsFilteredButIgnoresProgressBar(bool summon)
+    {
+        using var frame = new Bitmap(192, 100);
+        using var graphics = Graphics.FromImage(frame);
+        graphics.Clear(Color.Gray);
+        graphics.FillRectangle(Brushes.Black, 65, 36, 53, 29);
+        if (summon)
+        {
+            using var stroke = new Pen(Color.White, 3);
+            graphics.DrawLine(stroke, 72, 44, 81, 55);
+            graphics.DrawLine(stroke, 81, 44, 72, 55);
+            graphics.DrawLine(stroke, 92, 46, 98, 43);
+            graphics.DrawLine(stroke, 98, 43, 98, 55);
+            graphics.DrawLine(stroke, 93, 55, 103, 55);
+        }
+        else graphics.FillRectangle(Brushes.White, 73, 48, 27, 4);
+        var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(ImageBytes.Encode(frame)))!;
+        Assert.Equal(summon, LiveFieldReader.HasSummonCount(pixels, new(40, 50, 3, 1, 32), 1));
+    }
+
+    [Fact]
+    public async Task ConfirmedBenchShapeIsReusedOnlyWithTheSameBadgeTier()
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var reader = new LiveFieldReader(data, maps);
+        var board = new BoardMatch(maps.Find("desert_camo")!, BoardCamera.Expanded, 0, 10);
+        var slot = new FieldSlot(0, -1);
+        var verified = new FieldMark(slot, 1, new(289, 741), [], null)
+        {
+            StandaloneName = "灰喉",
+            ShapeCandidates = [new("灰喉", 1, .82)],
+            Tile = 121.2,
+            Camera = BoardCamera.Expanded,
+        };
+        var stable = new Dictionary<FieldSlot, FieldMark> { [slot] = verified };
+        using var frame = new System.Drawing.Bitmap(1920, 1080);
+        using var graphics = System.Drawing.Graphics.FromImage(frame);
+        foreach (int tier in new[] { 1, 2 })
+        {
+            graphics.Clear(System.Drawing.Color.Black);
+            using var badge = new System.Drawing.Bitmap(Path.Combine(data, "template", $"field-tier-{tier}.png"));
+            graphics.DrawImage(badge, new System.Drawing.Rectangle(234, 589, 40, 40));
+            var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+            var readings = new Dictionary<FieldSlot, SlotReading>();
+            var marks = reader.ReadWithTrace(pixels, board, true, true, CancellationToken.None, readings, stable);
+            Assert.Equal(tier, readings[slot].BadgeTier);
+            Assert.Equal(tier == 1, marks.Any(mark => ReferenceEquals(mark, verified)));
+        }
+    }
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task RoundNineEmptyBenchSurvivesAnAbsentReaderMark()
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var path = Path.Combine(AppContext.BaseDirectory, "TestData", "Board", "short-field-r9.png");
+        var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(File.ReadAllBytes(path)))!;
+        var board = new BoardRecognizer(maps).Recognize(pixels)!;
+        var reader = new LiveFieldReader(data, maps);
+        var state = new LiveFieldState((await new JsonDataStore(data).LoadOperatorsAsync()).ToDictionary(o => o.Name, o => o.Tier));
+        FieldMark Sample(FieldSlot slot) => reader.SampleManualSlot(pixels, board, slot, 0);
+        var initial = reader.Read(pixels, board, true, true);
+        state.Observe(board.Map.Id, 9, initial, 0, sampleSlot: Sample);
+        var target = state.Roster.Units.Single(u => u.Mark.Slot.ToString() == "整备区右起第4席");
+        Assert.Equal("赫德雷", target.Name);
+        Assert.True(state.MarkEmpty(target, Sample(target.Mark.Slot)));
+        var filtered = reader.Read(pixels, board, true, true, excluded: new HashSet<string> { "赫德雷" });
+        Assert.DoesNotContain(filtered, m => m.Slot == target.Mark.Slot);
+        state.Observe(board.Map.Id, 9, filtered, 1, sampleSlot: Sample);
+        var restored = reader.Read(pixels, board, true, true);
+        Assert.Contains(restored, m => m.Slot == target.Mark.Slot);
+        state.Observe(board.Map.Id, 9, restored, 2, sampleSlot: Sample);
+        Assert.DoesNotContain(state.Roster.Units, u => u.Mark.Slot == target.Mark.Slot);
+    }
+
     [Fact, Trait("Category", "LocalScreenshot")]
     public async Task PalaceRosmontisAndBenchOnRecordedRounds()
     {
@@ -283,7 +433,7 @@ public class FieldShapeReplayTests
     [Trait("Category","LocalScreenshot")]
     [Theory]
     [InlineData(5,"B6","Miss.Christine",false,8,1)]
-    [InlineData(9,"整备区右起第4席","赫德雷",false,8,8)]
+    [InlineData(9,"整备区右起第4席","赫德雷",true,8,8)]
     [InlineData(10,"整备区右起第6席","赫德雷",true,8,9)]
     public async Task SingleFrameKeepsLowSpritesAndBadgedBenchSeats(int round,string slot,string name,
         bool automaticName,int deployed,int benched)
@@ -388,6 +538,28 @@ public class FieldShapeReplayTests
         }
         var review=reader.Read(pixels,board,false).Where(m=>!m.Slot.Bench).Select(m=>m.Slot.ToString()).Order();
         Assert.Equal(occupied.Split(' '),review);
+    }
+
+    [Trait("Category","LocalScreenshot")]
+    [Fact]
+    public async Task ExclusionFiltersCandidatesAndInvalidatesCache()
+    {
+        var path=Path.Combine(AppContext.BaseDirectory,"data");
+        var maps=(await GarrisonBoardStore.LoadAsync(path))!;
+        var reader=new LiveFieldReader(path,maps);
+        var image=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Board","short-field-r9.png"));
+        var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
+        var board=new BoardRecognizer(maps).Recognize(pixels)!;
+
+        var initial=reader.Read(pixels,board,true,true).Single(m=>m.Slot.ToString()=="整备区右起第4席");
+        Assert.Equal("赫德雷",initial.StandaloneName);
+
+        var excluded=new HashSet<string>(StringComparer.Ordinal) { "赫德雷" };
+        var filtered=reader.Read(pixels,board,true,false,CancellationToken.None,excluded).FirstOrDefault(m=>m.Slot.ToString()=="整备区右起第4席");
+        Assert.True(filtered is null || (filtered.StandaloneName!="赫德雷" && filtered.ShapeCandidates.All(c=>c.Name!="赫德雷")));
+
+        var restored=reader.Read(pixels,board,true,false,CancellationToken.None,null).Single(m=>m.Slot.ToString()=="整备区右起第4席");
+        Assert.Equal("赫德雷",restored.StandaloneName);
     }
 }
 

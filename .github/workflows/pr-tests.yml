@@ -72,9 +72,16 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/Invoke-TestGroup.ps1 -Group '${{ matrix.group }}' -ResultsDirectory "${{ runner.temp }}/test-results"
       - name: Capture Windows application errors
-        if: failure() && matrix.group == 'ui'
+        if: failure()
         shell: pwsh
-        run: wevtutil qe Application /q:"*[System[(Provider[@Name='.NET Runtime'] or Provider[@Name='Application Error'])]]" /c:5 /rd:true /f:text > "${{ runner.temp }}/test-results/windows-errors.log"
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'test-results'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          wevtutil qe Application /q:"*[System[(Provider[@Name='.NET Runtime'] or Provider[@Name='Application Error'])]]" /c:5 /rd:true /f:text > (Join-Path $out 'windows-errors.log')
+      - name: Write test failure summary
+        if: failure()
+        shell: pwsh
+        run: ./.github/scripts/Write-TestFailureSummary.ps1 -Group '${{ matrix.group }}' -ResultsDirectory "${{ runner.temp }}/test-results"
       - name: Upload group results
         if: always()
         uses: actions/upload-artifact@v7.0.2
@@ -85,6 +92,9 @@ jobs:
             ${{ runner.temp }}/test-results/*.json
             ${{ runner.temp }}/test-results/*.trx
             ${{ runner.temp }}/test-results/*.log
+            ${{ runner.temp }}/test-results/failure-summary.md
+            ${{ runner.temp }}/test-results/ui/**/failure-*.json
+            ${{ runner.temp }}/test-results/ui/**/failure-*.png
           retention-days: 14
           if-no-files-found: warn
 

@@ -184,6 +184,14 @@ public static class User32
     [DllImport("user32.dll")]
     private static extern uint SendInput(uint count, [In] MouseInput[] inputs, int size);
 
+    internal static bool SendMouseWheel(int delta, int pulses)
+    {
+        const uint wheel = 0x0800;
+        var inputs = new MouseInput[pulses];
+        Array.Fill(inputs, new MouseInput { Mouse = new() { Flags = wheel, Data = unchecked((uint)delta) } });
+        return SendInput((uint)pulses, inputs, Marshal.SizeOf<MouseInput>()) == (uint)pulses;
+    }
+
     internal static ClickResult CheckClickTarget(IntPtr window, int screenX, int screenY)
     {
         if (window != GetForegroundWindow()) return ClickResult.NotForeground;

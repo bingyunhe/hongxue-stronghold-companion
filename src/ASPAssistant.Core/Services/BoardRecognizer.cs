@@ -5,6 +5,8 @@ namespace ASPAssistant.Core.Services;
 public sealed record BoardMatch(GarrisonMap Map, BoardCamera Camera, double Score, double Margin)
 {
     public BoardProjection? OverlayProjection { get; init; }
+    internal BoardProjection? FieldProjection { get; init; }
+    public BoardSide? Side { get; init; }
 }
 
 /// <summary>
@@ -38,6 +40,14 @@ public sealed class BoardRecognizer
     }
 
     public BoardMatch? Recognize(BmpPixels pixels)
+    {
+        var side = FindBossSide(pixels);
+        return side is { } bossSide
+            ? RecognizeBoss(pixels, bossSide) ?? (RecognizeStandard(pixels) is { } standard ? standard with { Side = side } : null)
+            : RecognizeStandard(pixels);
+    }
+
+    private BoardMatch? RecognizeStandard(BmpPixels pixels)
     {
         if (_data.Fingerprints.Count == 0) return null;
         var samples = new Dictionary<BoardCamera, byte[][]>();
@@ -93,6 +103,81 @@ public sealed class BoardRecognizer
     }
 
     private BoardProjection? _pannedShop;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<BoardSide, BoardProjection[]> _bossProjections = new();
+
+    private BoardMatch? RecognizeBoss(BmpPixels pixels, BoardSide side)
+    {
+        const BoardCamera camera = BoardCamera.Expanded;
+        if (!_data.Cameras.TryGetValue(camera, out var projection)) return null;
+
+        var cameras = _bossProjections.GetOrAdd(side, key => new (double X, double Skew)[]
+            { (.029, 0), (.023, .0165) }
+            .Select(pan => new BoardProjection(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
+        {
+            var (x, y) = projection.Project(grid.Item1, grid.Item2);
+            x += pan.X + pan.Skew * y;
+            return (grid, (key == BoardSide.Right ? 1 - x : x, y));
+        }).ToArray())).ToArray());
+        var references = _data.Fingerprints.Where(pair => pair.Value.ContainsKey(camera))
+            .Select(pair => (Id: pair.Key, Full: pair.Value[camera], Own: LeftSamples(pair.Value[camera]))).ToArray();
+        var candidates = new List<(BoardMatch Match, double Rank)>();
+        foreach (var panned in cameras)
+        {
+            var sample = Sample(pixels, panned);
+            var own = LeftSamples(sample);
+            var scored = references.Select(reference =>
+            {
+                bool desert = reference.Id.StartsWith("desert_", StringComparison.Ordinal);
+                var (full, trimmed) = Distance(own, reference.Own, desert ? .36 : .48);
+                return (reference.Id, Full: full, Trimmed: trimmed, Rank: full + trimmed);
+            }).OrderBy(reference => reference.Rank).ToArray();
+            if (scored.Length < 2) continue;
+            var best = scored[0];
+            double margin = scored[1].Rank - best.Rank;
+            bool desert = best.Id.StartsWith("desert_", StringComparison.Ordinal);
+            if (!desert && best.Id is not ("snow" or "snow_ice")) continue;
+            if (best.Trimmed > MaxScore + (desert ? 4 : 0) || margin < MinMargin) continue;
+            var reference = references.First(r => r.Id == best.Id);
+            if (!desert && Distance(sample, reference.Full, .55).Trimmed > MaxScore) continue;
+            candidates.Add((new(_data.Find(best.Id)!, camera, best.Trimmed, margin)
+                { FieldProjection = panned, OverlayProjection = panned, Side = side }, best.Rank));
+        }
+        return candidates.Count == 0 ? null : candidates.MinBy(candidate => candidate.Rank).Match;
+    }
+
+    private static byte[][] LeftSamples(byte[][] samples)
+    {
+        const int rowSamples = (LastColumn - FirstColumn + 1) * 2;
+        return samples.Where((_, index) => index % rowSamples < 12).ToArray();
+    }
+
+    private static BoardSide? FindBossSide(BmpPixels pixels)
+    {
+        bool right = HasBar(65, 89), left = HasBar(11, 35);
+        return right == left ? null : right ? BoardSide.Left : BoardSide.Right;
+
+        bool HasBar(int first, int last)
+        {
+            int step = Math.Max(1, pixels.Width / 640);
+            int matchedRows = 0;
+            // The bar is opposite the blue gate. Short red stage markers and the
+            // preparation controls cannot span the boss's health bar.
+            for (int y = pixels.Height * 34 / 100; y < pixels.Height * 49 / 100; y += Math.Max(1, pixels.Height / 360))
+            {
+                int run = 0;
+                for (int x = pixels.Width * first / 100; x < pixels.Width * last / 100; x += step)
+                {
+                    int rgb = pixels.Color(x, y);
+                    int red = rgb >> 16, green = rgb >> 8 & 255, blue = rgb & 255;
+                    run = red >= 150 && red * 5 >= green * 8 && red * 5 >= blue * 8 ? run + step : 0;
+                    if (run >= pixels.Width * 12 / 100) break;
+                }
+                matchedRows = run >= pixels.Width * 12 / 100 ? matchedRows + 1 : 0;
+                if (matchedRows == 2) return true;
+            }
+            return false;
+        }
+    }
 
     // The desert boss staging camera pans the board horizontally while leaving the shop fixed.
     // Only use this calibration for overlay drawing; operator and badge crops use their own camera model.
@@ -186,7 +271,10 @@ public sealed class BoardMatchStabilizer
         }
         _misses = 0;
         if (Same(match, Current)) { _pending = null; return false; }
-        if (Same(match, _pending))
+        // The panned boss match already passed independent terrain and health-bar checks.
+        bool confirmedBoss = match.FieldProjection is not null && match.Side is not null &&
+            match.Score <= 15 && match.Margin >= 5;
+        if (confirmedBoss || Same(match, _pending))
         {
             Current = match;
             _pending = null;
@@ -204,7 +292,8 @@ public sealed class BoardMatchStabilizer
     }
 
     private static bool Same(BoardMatch? a, BoardMatch? b) =>
-        a is not null && b is not null && a.Map.Id == b.Map.Id && a.Camera == b.Camera && a.OverlayProjection == b.OverlayProjection;
+        a is not null && b is not null && a.Map.Id == b.Map.Id && a.Camera == b.Camera &&
+        a.OverlayProjection == b.OverlayProjection && a.Side == b.Side;
 }
 
 /// <summary>Direct pixel access to the uncompressed 24/32-bit BMP frames produced by ScreenCaptureService.</summary>

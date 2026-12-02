@@ -27,9 +27,30 @@ public sealed class GarrisonRoundRouteStore
     private sealed record Board(int? Grid, Dictionary<string, int> Routes);
     private sealed record Level(Dictionary<string, Board> Maps, Group[] Groups);
     private sealed record Mode(HashSet<string> Maps, HashSet<string> Inactive, Dictionary<int, string[]> Rounds, HashSet<int>? BossRounds);
-    private sealed record Dataset(Dictionary<string, string> BountyMotion, Dictionary<string, Mode> Modes, Dictionary<string, Level> Levels, GarrisonRoundPath[] Paths, string[][] Grids);
+    private sealed record Dataset(Dictionary<string, string> BountyMotion, Dictionary<string, Mode> Modes,
+        Dictionary<string, Level> Levels, GarrisonRoundPath[] Paths, string[][] Grids, Dictionary<string, string[]>? BossBoards);
     private readonly Dataset _data;
     private readonly Dictionary<(string Mode, int Round), HashSet<string>> _rosters = [];
+    private readonly Dictionary<(GarrisonMap Map, bool Tutorial), GarrisonMap> _bossMaps = [];
+
+    public GarrisonMap BossMapFor(GarrisonMap map, string? mode, int? round)
+    {
+        if (mode is null || round is null || !_data.Modes.TryGetValue(mode, out var rules) ||
+            rules.BossRounds?.Contains(round.Value) != true || !rules.Maps.Contains(map.Id) || _data.BossBoards is null)
+            return map;
+
+        bool tutorial = mode == "入门协议";
+        lock (_bossMaps)
+        {
+            if (_bossMaps.TryGetValue((map, tutorial), out var existing)) return existing;
+            var rows = _data.BossBoards[tutorial ? "tutorial" : map.Id];
+            var cells = new BoardCellType[rows.Length, rows[0].Length];
+            for (int row = 0; row < rows.Length; row++)
+                for (int col = 0; col < rows[row].Length; col++)
+                    cells[row, col] = GarrisonBoardStore.CellType(rows[row][col]);
+            return _bossMaps[(map, tutorial)] = new GarrisonMap(map.Id, map.Name, -1, cells, map.Routes);
+        }
+    }
 
     internal bool IsKnownNonBossRound(string? mode, int round) =>
         mode is not null && _data.Modes.TryGetValue(mode, out var rules) && rules.Rounds.ContainsKey(round) &&
@@ -67,10 +88,16 @@ public sealed class GarrisonRoundRouteStore
         return new(data);
     }
 
-    public GarrisonRoundRouteMatch Find(string map, string? mode, int round, IReadOnlyList<string> roster, bool rosterComplete = true)
+    public GarrisonRoundRouteMatch Find(string map, string? mode, int round, IReadOnlyList<string> roster, bool rosterComplete = true,
+        BoardSide? side = null)
     {
         if (mode is null || !_data.Modes.TryGetValue(mode, out var rules) || !rules.Maps.Contains(map)
             || !rules.Rounds.TryGetValue(round, out var levels)) return new(GarrisonRouteStatus.Uncovered, []);
+        // A right-side battle uses the multiplayer routes, including any distinct
+        // boss movement in that half. Solo mode data only contains the left route.
+        if (side == BoardSide.Right && rules.BossRounds?.Contains(round) == true)
+            levels = levels.Select(id => id.EndsWith("_s", StringComparison.Ordinal) && _data.Levels.ContainsKey(id[..^2])
+                ? id[..^2] : id).ToArray();
         var names = roster.ToHashSet(StringComparer.Ordinal);
         var matches = names.Count == 0 ? [] : (from id in levels
                        let level = _data.Levels[id]

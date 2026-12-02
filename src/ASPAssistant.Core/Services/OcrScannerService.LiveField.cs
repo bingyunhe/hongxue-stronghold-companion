@@ -10,7 +10,7 @@ public partial class OcrScannerService
     public LiveFieldReader? LiveReader { get; init; }
     public IReadOnlyDictionary<string, int> FieldTiers { get; init; } = new Dictionary<string,int>();
     private LiveFieldState? _liveState;
-    private (BmpPixels Frame, BoardMatch Board, LiveRoster Roster, IReadOnlyList<FieldMark> Marks)? _reviewBoard;
+    private (BmpPixels Frame, BoardMatch Board, LiveRoster Roster, IReadOnlyList<FieldMark> Marks)? _reviewBoard, _observedBoard;
     private int _manualField;
     private ShopEconomy? _manualPreparation;
     private bool _automaticLiveField;
@@ -46,6 +46,7 @@ public partial class OcrScannerService
     public event Action<FieldOwnership>? FieldOwnershipChanged;
 
     private long _ownershipSequence;
+    private FieldOwnership? _lastPersonalEvidence;
     private int _boardRevision;
     private bool _personalRoster;
     private LiveFieldState? _otherViewState;
@@ -58,9 +59,12 @@ public partial class OcrScannerService
     }
 
     // Called while holding _runLock so the action and the observed units refer to the same board.
-    private FieldOwnership? Ownership(long? track = null, string? previous = null, string? sold = null) =>
-        _fieldObservations.LastOrDefault() is { PersonalBoard: true } frame && _liveState != null
-            ? new FieldOwnership(frame, _liveState.Roster.Units, track, previous, sold) { Sequence = ++_ownershipSequence } : null;
+    private FieldOwnership? Ownership(long? track = null, string? previous = null, string? sold = null)
+    {
+        if (_fieldObservations.LastOrDefault() is not { PersonalBoard: true } frame || _liveState == null) return null;
+        _lastPersonalEvidence = new(frame, _liveState.Roster.Units) { Sequence = ++_ownershipSequence, Excluded = _reviewExcluded };
+        return _lastPersonalEvidence with { ConfirmedTrack = track, PreviousName = previous, Sold = sold };
+    }
 
     private void PublishField(FieldOwnership? ownership)
     {
@@ -89,16 +93,51 @@ public partial class OcrScannerService
     private (FieldObservation Scan,LiveRoster Roster,long Track,string[] Names)? _reviewNames;
     public LiveRoster LiveRoster { get { lock (_runLock) return _liveState is null ? new(null,null,[]) : _liveState.Roster with { Observations = _fieldObservations }; } }
 
-    private IReadOnlySet<string>? _reviewExcluded;
-
-    public void SetReviewExclusions(IReadOnlySet<string>? excluded)
+    private readonly IReadOnlySet<string>? _rotatedOutFieldOperators;
+    public IReadOnlySet<string>? RotatedOutFieldOperators
     {
+        init => _reviewExcluded = _globalReviewExcluded = _rotatedOutFieldOperators = value is { Count: > 0 } ? value : null;
+    }
+
+    private IReadOnlySet<string>? _reviewExcluded;
+    private IReadOnlySet<string>? _globalReviewExcluded;
+
+    public void SetReviewExclusions(IReadOnlySet<string>? excluded, IReadOnlySet<string>? globalBanned = null)
+    {
+        FieldOwnership? ownership;
         lock (_runLock)
         {
-            _reviewExcluded = excluded;
+            var global = new HashSet<string>(StringComparer.Ordinal);
+            if (_rotatedOutFieldOperators != null) global.UnionWith(_rotatedOutFieldOperators);
+            if (globalBanned != null) global.UnionWith(globalBanned);
+            var all = new HashSet<string>(global, StringComparer.Ordinal);
+            if (excluded != null) all.UnionWith(excluded);
+            if (SameSet(all, _reviewExcluded) && SameSet(global, _globalReviewExcluded)) return;
+            _reviewExcluded = all.Count > 0 ? all : null;
+            _globalReviewExcluded = global.Count > 0 ? global : null;
             _reviewNames = null;
+            ownership = null;
+            if (_fieldObservations.LastOrDefault() is { } frame && _liveState != null)
+            {
+                _liveState.SetExclusions(ReviewExclusions(frame.PersonalRoster));
+                _otherViewState?.SetExclusions(ReviewExclusions(!frame.PersonalRoster));
+                _fieldObservations = [.. _fieldObservations[..^1], frame with { Units = _liveState.Roster.Units }];
+                if (frame.PersonalBoard) ownership = Ownership();
+            }
+            if (ownership == null && _reviewExcluded != null && _lastPersonalEvidence is { } personal && IsCurrentOwnership(personal.Frame))
+            {
+                // Only withdraw earlier personal guesses while another board is on screen.
+                ownership = personal with { Units = personal.Units.Where(u => u.Final).ToArray(),
+                    Sequence = ++_ownershipSequence, Excluded = _reviewExcluded };
+            }
         }
+        PublishField(ownership);
+
+        static bool SameSet(IReadOnlySet<string>? a, IReadOnlySet<string>? b) =>
+            b == null ? a is null or { Count: 0 } : a?.SetEquals(b) == true;
     }
+
+    internal IReadOnlySet<string>? ReviewExclusions(bool personal) => personal ? _reviewExcluded : _globalReviewExcluded;
 
     public string[] GetLiveReviewCandidates(LiveUnit target) => GetLiveReviewCandidates(target, out _);
 
@@ -126,7 +165,7 @@ public partial class OcrScannerService
                 ReferenceEquals(cached.Roster,roster)) return cached.Names;
             mark=current.Mark;
             known=_liveState.KnownReviewNames();
-            excluded = _reviewExcluded;
+            excluded = ReviewExclusions(scan.PersonalRoster);
             shapeNames=_liveState.ReviewShapeCandidates(mark, excluded);
             // A detail retry may have moved the camera since the roster was read.
             frame = snapshot.Marks.Any(m => ReferenceEquals(m, current.Mark)) ? snapshot.Frame : null;
@@ -148,14 +187,14 @@ public partial class OcrScannerService
         if (heads.Length < 3 && frame != null && board?.Map.Id == scan.Map)
         {
             scan.Readings.TryGetValue(mark.Slot, out var reading);
-            visible = LiveReader!.ReviewVisibleBody(frame, mark, reading.BadgeTier, scan.Units.Select(u => u.Mark.Slot));
+            visible = LiveReader!.ReviewVisibleBody(frame, mark, reading.BadgeTier, scan.Units.Select(u => u.Mark.Slot), excluded, known);
         }
         // Reserve room for the original whole-body runner even when the two parts disagree.
         var names=heads.Concat(visible == null || excluded?.Contains(visible) == true ? [] : new[]{visible}).Concat(parts.Take(1)).Concat(shapeNames.Take(1)).Concat(parts.Skip(1))
             .Concat(shapeNames).Distinct().Take(3).ToArray();
         lock (_runLock)
         {
-            if (!ReferenceEquals(excluded,_reviewExcluded) || !ReferenceEquals(scan,_fieldObservations.LastOrDefault()) || !ReferenceEquals(roster,_liveState?.Roster))
+            if (!ReferenceEquals(excluded, ReviewExclusions(scan.PersonalRoster)) || !ReferenceEquals(scan,_fieldObservations.LastOrDefault()) || !ReferenceEquals(roster,_liveState?.Roster))
             {
                 observation = null;
                 return [];
@@ -175,6 +214,41 @@ public partial class OcrScannerService
                 !candidates.Roster.Units.Any(u=>u.Id==target.Id && ReferenceEquals(u.Mark,target.Mark)) ||
                 !candidates.Names.Contains(name) || !_liveState!.ConfirmReviewName(target.Id,target.Mark.Slot,name)) return false;
             ownership = Ownership(target.Id, target.Name);
+        }
+        PublishField(ownership);
+        return true;
+    }
+
+    public bool SyncDisplayedField(FieldObservation? displayed)
+    {
+        FieldOwnership? ownership;
+        lock (_runLock)
+        {
+            if (displayed == null || _liveState == null || !ReferenceEquals(displayed, _fieldObservations.LastOrDefault()) ||
+                !IsCurrentOwnership(displayed) || displayed.PersonalBoard ||
+                _economy.Current is { Round: var round } && round != displayed.Round) return false;
+            _liveState.SetExclusions(_reviewExcluded);
+            _fieldObservations = [.. _fieldObservations[..^1], displayed with { PersonalBoard = true, Units = _liveState.Roster.Units }];
+            ownership = Ownership()! with { SyncReviewedNames = true };
+        }
+        PublishField(ownership);
+        return true;
+    }
+
+    public bool MarkLiveSlotEmpty(FieldObservation? displayed, LiveUnit unit, bool ignore = false)
+    {
+        FieldOwnership? ownership;
+        lock (_runLock)
+        {
+            if (displayed == null || !ReferenceEquals(displayed, _fieldObservations.LastOrDefault()) ||
+                !IsCurrentOwnership(displayed) || _economy.Current is { Round: var round } && round != displayed.Round ||
+                _observedBoard is not { } board || _liveState?.MarkEmpty(unit,
+                    LiveReader!.SampleManualSlot(board.Frame, board.Board, unit.Mark.Slot, 0)) != true) return false;
+            var frame = displayed with { Units = _liveState.Roster.Units,
+                UncertainSlots = displayed.UncertainSlots.Where(slot => slot != unit.Mark.Slot).ToArray() };
+            _fieldObservations = [.. _fieldObservations[..^1], frame];
+            var evidence = Ownership(unit.Id, unit.Name);
+            ownership = !ignore && evidence != null ? evidence with { ClearedSlot = true } : null;
         }
         PublishField(ownership);
         return true;
@@ -252,21 +326,42 @@ public partial class OcrScannerService
         return true;
     }
 
-    public void ForgetLiveMember(long memberId, LiveRoster displayed)
+    public bool SellLiveUnit(LiveRoster displayed, LiveUnit target)
+    {
+        FieldOwnership? ownership;
+        lock (_runLock)
+        {
+            if (target.Name is not { Length: > 0 } name || !SameCorrectionBoard(displayed) ||
+                _economy.Current is { Round: var round } && round != displayed.Round) return false;
+            var current = _liveState!.Roster.Units.FirstOrDefault(unit => unit.Id == target.Id &&
+                unit.Mark.Slot == target.Mark.Slot && unit.Name == name && unit.MemberId == target.MemberId);
+            if (current is null || _observedBoard is not { } board || !_liveState.MarkEmpty(current,
+                LiveReader!.SampleManualSlot(board.Frame, board.Board, current.Mark.Slot, 0), sold: true)) return false;
+            var frame = _fieldObservations[^1] with { Units = _liveState.Roster.Units };
+            _fieldObservations = [.. _fieldObservations[..^1], frame];
+            ownership = Ownership(track: current.Id, sold: name);
+        }
+        PublishField(ownership);
+        return true;
+    }
+
+    public bool ForgetLiveMember(long memberId, LiveRoster displayed)
     {
         FieldOwnership? ownership;
         lock (_runLock)
         {
             if (_liveState == null || displayed.Observations.LastOrDefault() is not { } displayedFrame ||
-                !IsCurrentOwnership(displayedFrame) || displayedFrame.PersonalRoster != _personalRoster) return;
+                !IsCurrentOwnership(displayedFrame) || displayedFrame.PersonalRoster != _personalRoster ||
+                !displayedFrame.PersonalBoard) return false;
             var roster = _liveState.Roster;
             var unit = roster.Units.FirstOrDefault(u => u.MemberId == memberId);
             var name = unit?.Name ??
                 roster.Unlocated.FirstOrDefault(m => m.Id == memberId)?.Name;
-            if (name == null || !_liveState.Forget(memberId)) return;
+            if (name == null || !_liveState.Forget(memberId)) return false;
             ownership = Ownership(track: unit?.Id, sold: name);
         }
         PublishField(ownership);
+        return true;
     }
 
     public void LimitLiveMembers(string name,int count)
@@ -276,69 +371,97 @@ public partial class OcrScannerService
         if (removed) LiveFieldChanged?.Invoke();
     }
 
-    private void ObserveField(byte[] image, BmpPixels pixels, BoardMatch match, int round, IReadOnlyList<ShopItem> cards,
+    private bool ObserveField(byte[] image, BmpPixels pixels, BoardMatch match, int round, IReadOnlyList<ShopItem> cards,
         ShopEconomy? economy, bool open, long tick, int run, GameConnectionService? connection, long revision, bool manual, string? mode, bool freshMode, bool declaredOwn, CancellationToken cancellation = default)
     {
         var clock = Stopwatch.StartNew();
-        if (FieldDetailFocus.Visible(pixels)) return;
+        if (FieldDetailFocus.Visible(pixels)) return false;
         var readings = new Dictionary<FieldSlot, SlotReading>();
         bool solo = mode == "入门协议" || mode?.StartsWith("规程等级", StringComparison.Ordinal) == true;
-        bool personal = solo || declaredOwn;
+        bool personal = solo && freshMode || declaredOwn;
         Dictionary<FieldSlot,FieldMark>? unchanged = null;
-        if (manual)
+        IReadOnlySet<string>? excluded;
+        IReadOnlySet<string>? known;
+        FieldObservation? started;
+        LiveRoster? startingRoster;
+        bool sameView;
+        lock (_runLock)
         {
-            lock (_runLock)
+            started = _fieldObservations.LastOrDefault();
+            startingRoster = _liveState?.Roster;
+            bool sameConnection = started != null && started.RunRevision == run && started.CaptureRevision == revision &&
+                ReferenceEquals(started.Connection, connection);
+            sameView = sameConnection && _personalRoster == personal;
+            excluded = ReviewExclusions(personal);
+            known = sameConnection ? (sameView ? _liveState : _otherViewState)?.KnownReviewNames() : null;
+            if (manual && sameView && _observedBoard is {} last && startingRoster != null &&
+                started is {} prior && prior.Game == _fieldGame && prior.Map == match.Map.Id &&
+                last.Board.Camera == match.Camera && last.Board.FieldProjection == match.FieldProjection &&
+                round >= prior.Round && pixels.Width == last.Frame.Width && pixels.Height == last.Frame.Height)
             {
-                if (_manualPreparation != null && _reviewBoard is {} last && _liveState != null &&
-                    _fieldObservations.LastOrDefault() is {} prior && prior.Game == _fieldGame &&
-                    prior.RunRevision == run && prior.CaptureRevision == revision && ReferenceEquals(prior.Connection, connection) &&
-                    prior.PersonalRoster == personal && prior.Map == match.Map.Id && last.Board.Camera == match.Camera &&
-                    round >= prior.Round && pixels.Width == last.Frame.Width && pixels.Height == last.Frame.Height)
+                unchanged = [];
+                foreach (var unit in startingRoster.Units)
                 {
-                    unchanged = [];
-                    foreach (var unit in _liveState.Roster.Units)
-                    {
-                        var slot = unit.Mark.Slot;
-                        if (unit.Name == null || unit.NeedsReview || unit.Suggestion != null || prior.UncertainSlots.Contains(slot)) continue;
-                        var m = last.Marks.FirstOrDefault(old => old.Slot == slot);
-                        if (m == null) continue;
-                        // Cover the full pose, including adjacent weapons and the blur border.
-                        if (pixels.SameRegion(last.Frame, (int)(m.Foot.X-1.2*m.Tile), (int)(m.Foot.Y-2.1*m.Tile),
-                            (int)Math.Ceiling(m.Foot.X+1.2*m.Tile), (int)Math.Ceiling(m.Foot.Y+.55*m.Tile)) ||
-                            personal && !slot.Bench && round == prior.Round && m.ShapeCenter != null && m.MemoryPatch.Length > 0 &&
-                            m.StandaloneName == unit.Name && m.ShapeCandidates.FirstOrDefault()?.Name == unit.Name &&
-                            FieldMemoryAppearance.SameIdleBody(m.MemoryPatch, FieldMemoryAppearance.Sample(pixels,m)) &&
-                            !last.Marks.Any(other => other.Slot != slot && other.Tier == m.Tier && other.MemoryPatch.Length > 0 &&
-                                FieldMemoryAppearance.SameIdleBody(m.MemoryPatch,other.MemoryPatch)))
-                            unchanged.Add(m.Slot,m);
-                    }
+                    var slot = unit.Mark.Slot;
+                    if (unit.Name == null || unit.NeedsReview || unit.Suggestion != null || prior.UncertainSlots.Contains(slot)) continue;
+                    var m = last.Marks.FirstOrDefault(old => old.Slot == slot);
+                    if (m == null || m.Tier == 0 || excluded?.Contains(unit.Name) == true) continue;
+                    // Cover the full pose, including adjacent weapons and the blur border.
+                    if (pixels.SameRegion(last.Frame, (int)(m.Foot.X-1.2*m.Tile), (int)(m.Foot.Y-2.1*m.Tile),
+                        (int)Math.Ceiling(m.Foot.X+1.2*m.Tile), (int)Math.Ceiling(m.Foot.Y+.55*m.Tile)) ||
+                        m.MemoryPatch.Length > 0 &&
+                        FieldMemoryAppearance.SameIdleBody(m.MemoryPatch, FieldMemoryAppearance.Sample(pixels,m)) &&
+                        !last.Marks.Any(other => other.Slot != slot && other.Tier == m.Tier && other.MemoryPatch.Length > 0 &&
+                            FieldMemoryAppearance.SameIdleBody(m.MemoryPatch,other.MemoryPatch)))
+                        unchanged.Add(m.Slot, m.StandaloneName == unit.Name ? m : m with { StandaloneName = unit.Name });
                 }
             }
         }
-        var marks = LiveReader!.ReadWithTrace(pixels, match, true, manual, cancellation, readings, unchanged);
+        var marks = LiveReader!.ReadWithTrace(pixels, match, true, manual || !sameView, cancellation, readings, unchanged, excluded, known,
+            android: connection?.IsAdb == true);
         bool changed;
         FieldOwnership? ownership;
         lock (_runLock)
         {
             if ((!manual && !_automaticLiveField) || cancellation.IsCancellationRequested ||
-                run != _runRevision || !IsCurrentCapture(connection, revision)) return;
-            if (_fieldObservations.LastOrDefault() is { } prior)
+                run != _runRevision || !IsCurrentCapture(connection, revision) ||
+                !ReferenceEquals(started, _fieldObservations.LastOrDefault()) || !ReferenceEquals(startingRoster, _liveState?.Roster) ||
+                !ReferenceEquals(excluded, ReviewExclusions(personal))) return false;
+            if (started is { } prior)
             {
                 if (!ReferenceEquals(prior.Connection, connection) || prior.CaptureRevision != revision)
                 {
                     _boardRevision++;
                     _liveState = _otherViewState = null;
+                    _lastPersonalEvidence = null;
                 }
                 else if (_personalRoster != personal)
                     (_liveState, _otherViewState) = (_otherViewState, _liveState);
             }
             _personalRoster = personal;
             _liveState ??= new(FieldTiers);
+            _liveState.SetExclusions(excluded);
             var before = _liveState.Roster;
+            // A changed shortlist can hide an occupied slot. Unchanged pixels retain its occupancy or explicit confirmation.
+            if (sameView && excluded is { Count: > 0 } && _observedBoard is { } lastBoard &&
+                lastBoard.Board.Map.Id == match.Map.Id && lastBoard.Board.Camera == match.Camera &&
+                lastBoard.Frame.Width == pixels.Width && lastBoard.Frame.Height == pixels.Height)
+                foreach (var unit in before.Units)
+                {
+                    var m = unit.Mark;
+                    bool reviewed = unit.Final && unit.Name != null && excluded.Contains(unit.Name);
+                    if (!reviewed && (m.StandaloneName == null || !excluded.Contains(m.StandaloneName) ||
+                        marks.Any(hit => hit.Slot == m.Slot))) continue;
+                    if (!pixels.SameRegion(lastBoard.Frame, (int)(m.Foot.X - .5*m.Tile), (int)(m.Foot.Y - m.Tile),
+                        (int)Math.Ceiling(m.Foot.X + .5*m.Tile), m.Foot.Y)) continue;
+                    if (reviewed) marks.RemoveAll(hit => hit.Slot == m.Slot);
+                    marks.Add(m);
+                }
             if (!manual) _liveState.Shop(pixels, cards, economy, open, tick);
-            _liveState.Observe(match.Map.Id, round, marks, tick, (mark, name) => LiveReader.SamplePurchasePose(pixels, mark, name));
+            _liveState.Observe(match.Map.Id, round, marks, tick, (mark, name) => LiveReader.SamplePurchasePose(pixels, mark, name),
+                slot => LiveReader.SampleManualSlot(pixels, match, slot, 0));
             var after = _liveState.Roster;
-            _reviewBoard = (pixels, match, after, marks);
+            _reviewBoard = _observedBoard = (pixels, match, after, marks);
             _manualPreparation = manual ? economy : null;
             changed = !before.Bought.SequenceEqual(after.Bought) || before.Map != after.Map || before.Round != round || before.Units.Count != after.Units.Count ||
                 !before.Unlocated.SequenceEqual(after.Unlocated) || after.Units.Any(u => !before.Units.Any(p =>
@@ -349,7 +472,7 @@ public partial class OcrScannerService
                 _fieldObservations[^1].Frame.Time.ToUnixTimeSeconds() / 60 != frame.Time.ToUnixTimeSeconds() / 60;
             var observed = new FieldObservation(_fieldGame, frame, match.Map.Id, round, after.Units, after.Bought) {
                 PersonalBoard = declaredOwn || solo && freshMode, PersonalRoster = personal, RunRevision = run, CaptureRevision = revision, Connection = connection, BoardRevision = _boardRevision,
-                Readings = readings, UncertainSlots = readings.Where(p => p.Value.Decision == SlotReading.Uncertain).Select(p => p.Key).ToArray()
+                Readings = readings, UncertainSlots = readings.Where(p => p.Value.Decision == SlotReading.Uncertain && !_liveState.IsMarkedEmpty(p.Key)).Select(p => p.Key).ToArray()
             };
             changed |= _fieldObservations.Length > 0 && (!_fieldObservations[^1].UncertainSlots.SequenceEqual(observed.UncertainSlots) ||
                 observed.PersonalBoard && !_fieldObservations[^1].PersonalBoard);
@@ -372,10 +495,12 @@ public partial class OcrScannerService
             }
             PublishField(ownership);
         }
+        return true;
     }
 
     public async Task<string> ReadLiveFieldAsync(LiveUnit? target = null, bool ownBoard = false)
     {
+        if (_runEnded) return RunEndedMessage;
         if (Interlocked.CompareExchange(ref _manualField, 1, 0) != 0) return "正在识别阵容";
         using var deadline = new CancellationTokenSource();
         if (target is null) deadline.CancelAfter(ManualRecognitionLimit);
@@ -468,7 +593,8 @@ public partial class OcrScannerService
                 var board = BoardRecognizer.Recognize(pixels);
                 if (board == null || LiveFieldReader.IsDragging(pixels)) return "请回到可见完整棋盘的休整画面";
                 var preparedMs = timer.Elapsed.TotalMilliseconds;
-                ObserveField(image, pixels, board, round, [], hud, false, captureTick, run, connection, revision, true, hud.Mode, true, ownBoard, token);
+                if (!ObserveField(image, pixels, board, round, [], hud, false, captureTick, run, connection, revision, true, hud.Mode, true, ownBoard, token))
+                    return "棋盘或本局名单已变化，请重新识别";
                 token.ThrowIfCancellationRequested();
                 var roster = LiveRoster;
                 if (!Current() || roster.Map != board.Map.Id || roster.Round != round) return "对局已切换，请重新识别";
@@ -539,7 +665,7 @@ public partial class OcrScannerService
                     : new(current.Foot.X+(int)Math.Round(current.Tile*.06),current.Foot.Y-(int)Math.Round(current.Tile*.30));
                 // A unit immediately behind the target can intercept the torso tap before its name is known.
                 if (!current.Slot.Bench && marks.Any(m => !m.Slot.Bench && m.Slot.Col == current.Slot.Col && m.Slot.Row == current.Slot.Row - 1))
-                    click = LiveReader.CellCenter(current.Slot, same.Camera, freshPixels);
+                    click = LiveReader.CellCenter(current.Slot, same, freshPixels);
             }
             if (click is Point point && (!Current() || SendCapturedClick(connection, point, new Size(size.Width,size.Height), revision) != ClickResult.Sent))
             {
@@ -582,7 +708,7 @@ public partial class OcrScannerService
                         var marks = LiveReader.Read(freshFrame,board,false);
                         var current = marks.FirstOrDefault(m => m.Slot == unit.Mark.Slot && m.Tier == beforeClick!.Tier);
                         if (current == null || LiveFieldState.Difference(beforeClick!.Appearance,current.Appearance) >= 24) break;
-                        var alternate = LiveReader.CellCenter(current.Slot,board.Camera,freshFrame);
+                        var alternate = LiveReader.CellCenter(current.Slot,board,freshFrame);
                         if (alternate == click)
                             alternate = new(current.Foot.X,current.Foot.Y-(int)Math.Round(current.Tile*.16));
                         if (!Current()) break;
@@ -625,7 +751,7 @@ public partial class OcrScannerService
                 last = name;
             }
             AppLogger.Info("LiveField",$"review slot={unit.Mark.Slot} reason={reason}");
-            return Unresolved(reason == "panel-hidden" ? "未打开角色详情，请重新复核" :
+            return Unresolved(reason == "panel-hidden" ? "未打开角色详情，请重新复核。若为召唤物/装备，可右键忽略" :
                 "详情未能核实，可右键选择「更换干员并记住」", reason);
 
             async Task<string> ReturnToBoard()

@@ -15,10 +15,10 @@ public sealed class ShopEconomyTracker
         public bool HasValue { get; private set; }
 
         /// <summary>True when the shown value changed.</summary>
-        public bool Observe(T? read, bool present)
+        public bool Observe(T? read, bool present, bool confirm = false)
         {
             if (!present) return false;
-            bool confirmed = _hasCandidate && EqualityComparer<T>.Default.Equals(_candidate, read);
+            bool confirmed = confirm || _hasCandidate && EqualityComparer<T>.Default.Equals(_candidate, read);
             _candidate = read;
             _hasCandidate = true;
             if (!confirmed || HasValue && EqualityComparer<T>.Default.Equals(Value, read)) return false;
@@ -49,11 +49,11 @@ public sealed class ShopEconomyTracker
     public ShopEconomy? Current { get; private set; }
 
     /// <summary>Feeds one frame; returns true when <see cref="Current"/> changed.</summary>
-    public bool Observe(ShopEconomy read)
+    public bool Observe(ShopEconomy read, bool confirmRound = false)
     {
         bool changed = Current is not null && Current.IsPreparation != read.IsPreparation;
         bool hadRound = _round.HasValue;
-        if (_round.Observe(read.Round ?? 0, read.Round is not null))
+        if (_round.Observe(read.Round ?? 0, read.Round is not null, confirmRound))
         {
             if (hadRound)
             {

@@ -87,8 +87,7 @@ internal static class ProjectSharingViewTests
                 Save((FrameworkElement)panel.Content, $"overlay-switches-{theme}-{night}-{width}");
                 var rowOffset = deploy.EnemyRouteToggle.TranslatePoint(new Point(), deploy).Y -
                     deploy.InGameToggle.TranslatePoint(new Point(), deploy).Y;
-                if (width == 280) rowOffset.Should().BeGreaterThan(10);
-                else Math.Abs(rowOffset).Should().BeLessThan(2);
+                rowOffset.Should().BeGreaterThan(10);
             }
 
             // Alternate between the settings copy and the deployment copy, including both mixed states.

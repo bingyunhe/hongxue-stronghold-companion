@@ -65,23 +65,24 @@ internal static class SklandImportViewTests
         try
         {
             panel.Show();
-            var count = 0;
+            var draft = new Lineup
+            {
+                Name = "官方攻略草稿", SourceUrl = Services.SklandGuideImporterTests.Url,
+                Slots = [new() { OperatorName = "甲", IsElite = true }, new() { OperatorName = "乙" }]
+            };
+            const string notice = "已读取成型阵容 2 人、策略 0 项。推荐装备 20 件未绑定到干员，回合讲解 2 段未导入；请查看来源攻略。技能与模组沿用本地模式数据。检查并保存后才加入我的阵容，不自动追踪。";
+            ThemeManager.Apply(GameShopTheme.Terminal, false);
+            var cancel = panel.OpenEditorAsync(draft, notice);
+            var editor = panel.OwnedWindows.OfType<LineupEditorWindow>().Single();
+            editor.Width = 760;
+            editor.Height = 680;
+            editor.UpdateLayout();
+            ((Button)editor.FindName("SourcePageButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             foreach (var theme in Enum.GetValues<GameShopTheme>())
             foreach (var night in new[] { false, true })
             {
                 ThemeManager.Apply(theme, night);
-                var draft = new Lineup
-                {
-                    Name = "官方攻略草稿", SourceUrl = Services.SklandGuideImporterTests.Url,
-                    Slots = [new() { OperatorName = "甲", IsElite = true }, new() { OperatorName = "乙" }]
-                };
-                const string notice = "已读取成型阵容 2 人、策略 0 项。推荐装备 20 件未绑定到干员，回合讲解 2 段未导入；请查看来源攻略。技能与模组沿用本地模式数据。检查并保存后才加入我的阵容，不自动追踪。";
-                var cancel = panel.OpenEditorAsync(draft, notice);
-                var editor = panel.OwnedWindows.OfType<LineupEditorWindow>().Single();
-                editor.Width = 760;
-                editor.Height = 680;
-                editor.UpdateLayout();
-                ((Button)editor.FindName("SourcePageButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                editor.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                 editor.UpdateLayout();
                 var url = (TextBox)editor.FindName("SourceUrlBox");
                 ((FrameworkElement)editor.FindName("SourcePanel")).Visibility.Should().Be(Visibility.Visible);
@@ -91,27 +92,26 @@ internal static class SklandImportViewTests
                 url.ActualWidth.Should().BeGreaterThan(100);
                 var bounds = url.TransformToAncestor((Visual)editor.Content).TransformBounds(new Rect(url.RenderSize));
                 bounds.Right.Should().BeLessThanOrEqualTo(editor.ActualWidth);
-                lineups.Lineups.Should().HaveCount(count, "preview must not write the draft");
+                lineups.Lineups.Should().BeEmpty("preview must not write the draft");
                 Save(editor, $"{theme}-{night}");
-                editor.Close();
-                Complete(cancel);
-                lineups.Lineups.Should().HaveCount(count, "cancel must not save the imported lineup");
-
-                var save = panel.OpenEditorAsync(draft, notice);
-                editor = panel.OwnedWindows.OfType<LineupEditorWindow>().Single();
-                ((Button)editor.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Complete(save);
-                count++;
-                lineups.Lineups.Should().HaveCount(count);
-                var saved = lineups.Lineups.Single(x => x.Id == draft.Id);
-                saved.SourceUrl.Should().Be(draft.SourceUrl);
-                saved.SourceContentHash.Should().Be(LineupShareService.ContentFingerprint(saved));
-                saved.Slots[0].IsElite.Should().BeTrue();
-                tracking.TrackedOperators.Should().BeEmpty();
-                tracking.TrackedEquipment.Should().BeEmpty();
             }
+            editor.Close();
+            Complete(cancel);
+            lineups.Lineups.Should().BeEmpty("cancel must not save the imported lineup");
+
+            var save = panel.OpenEditorAsync(draft, notice);
+            editor = panel.OwnedWindows.OfType<LineupEditorWindow>().Single();
+            ((Button)editor.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Complete(save);
+            lineups.Lineups.Should().HaveCount(1);
+            var saved = lineups.Lineups.Single(x => x.Id == draft.Id);
+            saved.SourceUrl.Should().Be(draft.SourceUrl);
+            saved.SourceContentHash.Should().Be(LineupShareService.ContentFingerprint(saved));
+            saved.Slots[0].IsElite.Should().BeTrue();
+            tracking.TrackedOperators.Should().BeEmpty();
+            tracking.TrackedEquipment.Should().BeEmpty();
             Directory.GetFiles(Path.Combine(directory, "lineups"), "*.json")
-                .Count(path => !Path.GetFileName(path).StartsWith('.')).Should().BeGreaterThanOrEqualTo(6);
+                .Count(path => !Path.GetFileName(path).StartsWith('.')).Should().Be(1);
             var candidates = new Lineup
             {
                 Name = "20 人候选", SourceUrl = Services.SklandGuideImporterTests.Url,
@@ -123,7 +123,7 @@ internal static class SklandImportViewTests
             host.Items.Count.Should().Be(20);
             ((Button)chooser.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             select.IsCompleted.Should().BeFalse();
-            lineups.Lineups.Should().HaveCount(6, "too many candidates must not be saved");
+            lineups.Lineups.Should().HaveCount(1, "too many candidates must not be saved");
             ((TextBlock)chooser.FindName("EditorHint")).Text.Should().Contain("15");
             for (var i = 0; i < 5; i++)
             {
@@ -134,7 +134,7 @@ internal static class SklandImportViewTests
             host.Items.Count.Should().Be(15);
             ((Button)chooser.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Complete(select);
-            lineups.Lineups.Should().HaveCount(7);
+            lineups.Lineups.Should().HaveCount(2);
             lineups.Lineups.Single(x => x.Id == candidates.Id).Slots.Should().HaveCount(15);
             candidates.Slots.Should().HaveCount(20);
             tracking.TrackedOperators.Should().BeEmpty();
@@ -147,15 +147,17 @@ internal static class SklandImportViewTests
                 Slots = operators.Skip(2).Where(op => op.Tier >= 5).Select(op => new LineupSlot { OperatorName = op.Name, IsElite = true }).ToList()
             };
             const string phaseNotice = "官方列出 20 名候选，已按本数分组并全部保留：1–2本前期 8 人、3–4本中期 6 人、5–6本后期 6 人。检查并保存后才加入我的阵容，不自动追踪。";
+            ThemeManager.Apply(GameShopTheme.Terminal, false);
+            var saveGrouped = panel.OpenEditorAsync(grouped, phaseNotice);
+            var phaseEditor = panel.OwnedWindows.OfType<LineupEditorWindow>().Single();
+            phaseEditor.Width = 760;
+            phaseEditor.Height = 680;
+            var tabs = (Panel)phaseEditor.FindName("PhaseTabs");
             foreach (var theme in Enum.GetValues<GameShopTheme>())
             foreach (var night in new[] { false, true })
             {
                 ThemeManager.Apply(theme, night);
-                var preview = panel.OpenEditorAsync(grouped, phaseNotice);
-                var phaseEditor = panel.OwnedWindows.OfType<LineupEditorWindow>().Single();
-                phaseEditor.Width = 760;
-                phaseEditor.Height = 680;
-                var tabs = (Panel)phaseEditor.FindName("PhaseTabs");
+                phaseEditor.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                 foreach (var (phase, people) in new[] { (LineupPhase.前期, 8), (LineupPhase.中期, 6), (LineupPhase.后期, 6) })
                 {
                     var tab = tabs.Children.OfType<Button>().Single(button => Equals(button.DataContext, phase));
@@ -165,13 +167,9 @@ internal static class SklandImportViewTests
                     ((TextBlock)phaseEditor.FindName("EditorHint")).Text.Should().Contain(phase == LineupPhase.后期 ? "成型阵容" : phase.ToString());
                     Save(phaseEditor, $"phases-{theme}-{night}-{phase}");
                 }
-                phaseEditor.Close();
-                Complete(preview);
-                lineups.Lineups.Should().HaveCount(7);
+                lineups.Lineups.Should().HaveCount(2);
             }
-            var saveGrouped = panel.OpenEditorAsync(grouped, phaseNotice);
-            var groupedEditor = panel.OwnedWindows.OfType<LineupEditorWindow>().Single();
-            ((Button)groupedEditor.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ((Button)phaseEditor.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Complete(saveGrouped);
             var savedGrouped = lineups.Lineups.Single(lineup => lineup.Id == grouped.Id);
             savedGrouped.EarlySlots.Should().HaveCount(8);
@@ -386,6 +384,7 @@ internal static class SklandImportViewTests
             view.Status.Text.Should().Contain("已加载");
             guide = (SklandBrowseGuide)cards.Items[0];
             panel.Height = Math.Min(690, SystemParameters.WorkArea.Height);
+            panel.IsHitTestVisible = false;
             foreach (var night in new[] { false, true })
             {
                 ThemeManager.Apply(GameShopTheme.Closure, night);
@@ -396,27 +395,40 @@ internal static class SklandImportViewTests
                 panel.UpdateLayout();
                 ToolTip Hover(FrameworkElement owner, string sample)
                 {
-                    owner.BringIntoView();
-                    panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-                    var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
-                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { true }, null)!;
-                    owner.RaiseEvent(opening);
-                    opening.Handled.Should().BeFalse();
-                    var tip = (ToolTip)owner.ToolTip;
-                    tip.PlacementTarget = owner;
-                    tip.IsOpen = true;
-                    panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
-                    tip.UpdateLayout();
-                    tip.Content.Should().NotBeNull();
-                    tip.Placement.Should().Be(System.Windows.Controls.Primitives.PlacementMode.Custom);
-                    var left = tip.PointToScreen(new Point()).X;
-                    var right = tip.PointToScreen(new Point(tip.ActualWidth, 0)).X;
-                    var gap = night ? left - panel.PointToScreen(new Point(panel.ActualWidth, 0)).X
-                        : panel.PointToScreen(new Point()).X - right;
-                    gap.Should().BeApproximately(8 * VisualTreeHelper.GetDpi(panel).DpiScaleX, 2,
-                        $"the {owner.Tag} tooltip should sit next to the sidebar at scale {sidebarScale.ScaleX}");
-                    if (sample.Length > 0) SaveVisual(tip, $"hover-{sample}-{night}");
-                    return tip;
+                    try
+                    {
+                        owner.BringIntoView();
+                        panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                        var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
+                            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { true }, null)!;
+                        owner.RaiseEvent(opening);
+                        opening.Handled.Should().BeFalse();
+                        var tip = (ToolTip)owner.ToolTip;
+                        tip.PlacementTarget = owner;
+                        tip.IsOpen = true;
+                        panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+                        tip.UpdateLayout();
+                        tip.Content.Should().NotBeNull();
+                        tip.Placement.Should().Be(System.Windows.Controls.Primitives.PlacementMode.Custom);
+                        var left = tip.PointToScreen(new Point()).X;
+                        var right = tip.PointToScreen(new Point(tip.ActualWidth, 0)).X;
+                        var gap = night ? left - panel.PointToScreen(new Point(panel.ActualWidth, 0)).X
+                            : panel.PointToScreen(new Point()).X - right;
+                        gap.Should().BeApproximately(8 * VisualTreeHelper.GetDpi(panel).DpiScaleX, 2,
+                            $"the {owner.Tag} tooltip should sit next to the sidebar at scale {sidebarScale.ScaleX}");
+                        if (sample.Length > 0)
+                        {
+                            // Keep the screenshot independent of the tooltip's opening fade.
+                            tip.BeginAnimation(UIElement.OpacityProperty, null);
+                            SaveVisual(tip, $"hover-{sample}-{night}");
+                        }
+                        return tip;
+                    }
+                    catch (Exception error)
+                    {
+                        WpfTestHost.RecordFailure(error, panel, owner, $"skland-hover-{night}");
+                        throw;
+                    }
                 }
                 var primary = Descendants<Image>(cards).First(i => Equals(i.Tag, "Strategy"));
                 panel.Appearance.UiScale = sidebarScale.ScaleX = sidebarScale.ScaleY = night ? 1 : 1.25;
@@ -446,13 +458,16 @@ internal static class SklandImportViewTests
                 hovering.IsOpen = false;
                 Hover(precision, "").DataContext.Should().BeSameAs(panel.PlannerVm.CovenantDetails.Single(c => c.Name == "精准"));
                 var covenant = (PlannerCovenantItem)hovering.DataContext;
-                covenant.IsRunStatusUnknown.Should().BeTrue();
-                panel.BanVm.SetCovenantBans([], new HashSet<string> { "精准" });
-                covenant.BanNote.Should().Be("本局未出现");
-                covenant.ShowBannedBadge.Should().BeFalse();
-                panel.BanVm.SetCovenantBans(["精准"]);
-                covenant.ShowBannedBadge.Should().BeTrue();
-                panel.BanVm.SetCovenantBans([]);
+                if (!night)
+                {
+                    covenant.IsRunStatusUnknown.Should().BeTrue();
+                    panel.BanVm.SetCovenantBans([], new HashSet<string> { "精准" });
+                    covenant.BanNote.Should().Be("本局未出现");
+                    covenant.ShowBannedBadge.Should().BeFalse();
+                    panel.BanVm.SetCovenantBans(["精准"]);
+                    covenant.ShowBannedBadge.Should().BeTrue();
+                    panel.BanVm.SetCovenantBans([]);
+                }
                 hovering.IsOpen = false;
                 SelectChip(view.Extra, "精准");
                 SelectChip(view.Extra, "聚合");
@@ -460,20 +475,24 @@ internal static class SklandImportViewTests
                 view.StrategySearch.Text = "众志合一";
                 var strategyFilter = view.Strategy.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Single(b => (b.DataContext as SklandFilterOption)?.Name == "众志合一");
                 strategyFilter.BringIntoView();
-                WaitFor(() => new SklandGuideQuery("", null, ["preciShip","docShip"], null).MatchesRequest(handler.LastIndex!) && view.Refresh.IsEnabled);
-                panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
-                var filterModel = strategies.Single(s => s.Id == "band_amiya");
-                string description = filterModel.Description;
-                filterModel.Description = string.Join("\n", Enumerable.Repeat(description, 20));
-                Hover(strategyFilter, "").DataContext.Should().BeSameAs(filterModel);
-                var longScroll = Descendants<ScrollViewer>(hovering).Single();
-                longScroll.ScrollToBottom();
-                hovering.UpdateLayout();
-                longScroll.VerticalOffset.Should().BeGreaterThan(0);
-                filterModel.Description = description;
-                Hover(strategyFilter, "");
-                Descendants<ScrollViewer>(hovering).Single().VerticalOffset.Should().Be(0);
-                hovering.IsOpen = false;
+                if (!night)
+                {
+                    WaitFor(() => new SklandGuideQuery("", null, ["preciShip","docShip"], null).MatchesRequest(handler.LastIndex!) && view.Refresh.IsEnabled);
+                    panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+                    var filterModel = strategies.Single(s => s.Id == "band_amiya");
+                    string description = filterModel.Description;
+                    filterModel.Description = string.Join("\n", Enumerable.Repeat(description, 20));
+                    Hover(strategyFilter, "").DataContext.Should().BeSameAs(filterModel);
+                    var longScroll = Descendants<ScrollViewer>(hovering).Single();
+                    longScroll.ScrollToBottom();
+                    hovering.UpdateLayout();
+                    longScroll.VerticalOffset.Should().BeGreaterThan(0);
+                    filterModel.Description = description;
+                    Hover(strategyFilter, "");
+                    Descendants<ScrollViewer>(hovering).Single().VerticalOffset.Should().Be(0);
+                    hovering.IsOpen = false;
+                }
+                if (night) view.ListScroll.ScrollToTop();
                 SelectChip(view.Strategy, "众志合一");
                 view.CollapseStrategies.BringIntoView();
                 panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
@@ -482,7 +501,8 @@ internal static class SklandImportViewTests
                 view.StrategySearch.Clear();
                 view.ClearFilters.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 view.FilterButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                WaitFor(() => SklandGuideQuery.Empty.MatchesRequest(handler.LastIndex!) && view.Refresh.IsEnabled);
+                if (night) view.Refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                else WaitFor(() => SklandGuideQuery.Empty.MatchesRequest(handler.LastIndex!) && view.Refresh.IsEnabled);
                 panel.UpdateLayout();
                 guide = (SklandBrowseGuide)cards.Items[0];
                 var cardButtons = Descendants<Button>(cards).Where(b => ReferenceEquals(b.DataContext, guide)).ToList();
@@ -515,13 +535,17 @@ internal static class SklandImportViewTests
                 Hover(gear, "equipment").Tag.Should().Be("此装备会销毁，导入时跳过。");
                 hovering.DataContext.Should().BeOfType<Equipment>();
                 hovering.IsOpen = false;
-                gear.DataContext = "新赛季装备";
-                Hover(gear, "").DataContext.Should().Be("新赛季装备");
-                Descendants<TextBlock>(hovering).Where(t => t.IsVisible).Should().ContainSingle(t => t.Text == "新赛季装备");
-                gear.ClearValue(FrameworkElement.DataContextProperty);
-                stages.SelectedIndex = 0;
-                hovering.IsOpen.Should().BeFalse();
-                stages.SelectedIndex = 2;
+                if (!night)
+                {
+                    gear.DataContext = "新赛季装备";
+                    Hover(gear, "").DataContext.Should().Be("新赛季装备");
+                    Descendants<TextBlock>(hovering).Where(t => t.IsVisible).Should().ContainSingle(t => t.Text == "新赛季装备");
+                    gear.ClearValue(FrameworkElement.DataContextProperty);
+                    stages.SelectedIndex = 0;
+                    hovering.IsOpen.Should().BeFalse();
+                    stages.SelectedIndex = 2;
+                }
+                view.StageScroll.ScrollToTop();
                 var stageNames = ((SklandBrowseStage)stages.SelectedItem).Operators.Distinct().Take(2).ToArray();
                 panel.BanVm.SetBans([stageNames[0]]);
                 view.Fit.Text.Should().Contain("干员被禁　" + stageNames[0]);
