@@ -8,7 +8,7 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 $filters = & "$PSScriptRoot/Get-TestGroups.ps1"
 if (-not $filters.Contains($Group)) { throw "Unknown test group: $Group" }
 $repo = Split-Path (Split-Path $PSScriptRoot)
-$project = Join-Path $repo 'src/ASPAssistant.Tests/ASPAssistant.Tests.csproj'
+$project = Join-Path $repo 'src/HongxueCompanion.Tests/HongxueCompanion.Tests.csproj'
 New-Item -ItemType Directory -Path (Join-Path $ResultsDirectory 'temp') -Force | Out-Null
 $env:TEMP = $env:TMP = Join-Path $ResultsDirectory 'temp'
 $env:ASPASSISTANT_TEST_RESULTS_DIR = Join-Path $ResultsDirectory 'ui'
@@ -19,7 +19,7 @@ $buildSeconds = $clock.Elapsed.TotalSeconds
 $discovery = dotnet test $project -c Release --no-build --list-tests --filter 'Category!=LocalScreenshot'
 if ($LASTEXITCODE -ne 0) { throw 'Public test discovery failed.' }
 $discovery | Set-Content -LiteralPath (Join-Path $ResultsDirectory 'discovery.log') -Encoding utf8
-$names = @($discovery | Where-Object { $_ -match '^\s+ASPAssistant\.Tests\.' } | ForEach-Object { $_.Trim() })
+$names = @($discovery | Where-Object { $_ -match '^\s+HongxueCompanion\.Tests\.' } | ForEach-Object { $_.Trim() })
 if ($names.Count -eq 0) { throw 'No public tests were discovered.' }
 $names | Set-Content -LiteralPath (Join-Path $ResultsDirectory 'expected-tests.txt') -Encoding utf8
 

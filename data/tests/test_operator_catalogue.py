@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 DATA = Path(__file__).resolve().parents[1]
-FIXTURES = DATA.parent / "src/ASPAssistant.Tests/TestData"
+FIXTURES = DATA.parent / "src/HongxueCompanion.Tests/TestData"
 OFFICIAL = json.loads((FIXTURES / "official_operators_v3_1.json").read_text(encoding="utf-8"))
 DEFAULT_CHANGES = json.loads((FIXTURES / "official_operator_changes_v3_1_1.json").read_text(encoding="utf-8"))
 DEFAULTS = {op["name"]: op for op in OFFICIAL["operators"] if not op["isCustom"]}

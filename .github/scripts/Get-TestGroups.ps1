@@ -1,4 +1,4 @@
-$tests = 'ASPAssistant.Tests'
+$tests = 'HongxueCompanion.Tests'
 $views = "$tests.Views."
 $theme = "${views}ThemeAndHighlightTests."
 $update = "$tests.Services.UpdateScriptExecutionTests."

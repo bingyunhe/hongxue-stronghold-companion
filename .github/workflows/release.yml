@@ -41,7 +41,7 @@ jobs:
           ./.github/scripts/Resolve-ReleaseTestReuse.ps1 -CandidateTestSha $candidate
       - name: Run tests
         if: steps.reuse.outcome != 'success' || steps.reuse.outputs.reuse != 'true'
-        run: dotnet test src/ASPAssistant.Tests/ASPAssistant.Tests.csproj -c Release --filter "Category!=LocalScreenshot"
+        run: dotnet test src/HongxueCompanion.Tests/HongxueCompanion.Tests.csproj -c Release --filter "Category!=LocalScreenshot"
       - name: Run data tests
         if: steps.reuse.outcome != 'success' || steps.reuse.outputs.reuse != 'true'
         env:
@@ -55,7 +55,7 @@ jobs:
       - name: Publish Windows x64
         shell: pwsh
         run: |
-          dotnet publish src/ASPAssistant.App/ASPAssistant.App.csproj `
+          dotnet publish src/HongxueCompanion.App/HongxueCompanion.App.csproj `
             -c Release -r win-x64 --self-contained true `
             -p:Version=${{ env.VERSION }} `
             -p:DebugType=None -p:DebugSymbols=false `

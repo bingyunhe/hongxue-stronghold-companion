@@ -1,0 +1,149 @@
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace HongxueCompanion.Core.Services;
+
+public sealed record FeedbackReport(string Environment, string Logs, RecognitionSnapshot? Recognition)
+{
+    public RecognitionSample[] Samples { get; init; } = [];
+    public RecognitionSample? Selected { get; init; }
+    private static string? _latestConnectionFailure;
+    private string? ConnectionFailure { get; init; }
+
+    public static void RecordConnectionFailure(string operation, string reason)
+    {
+        var message = $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz} · {operation} · {Sanitize(reason)}";
+        AppLogger.Warn("GameConnection", message);
+        Volatile.Write(ref _latestConnectionFailure, message);
+    }
+
+    public static FeedbackReport Prepare()
+    {
+        RecognitionSample[] samples = [..FieldFeedback.LoadGames(), ..RecognitionDiagnostics.Samples.Freeze()];
+        var snapshot = RecognitionDiagnostics.Latest;
+        var version = Assembly.GetEntryAssembly()!.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        var details = $"程序版本：{version}\n系统：{RuntimeInformation.OSDescription}\n架构：{RuntimeInformation.ProcessArchitecture}\n运行时：{RuntimeInformation.FrameworkDescription}\n生成时间：{DateTimeOffset.Now:O}";
+        var logs = "本次运行未找到可读取的日志。";
+        var logPath = AppLogger.LogFilePath;
+        if (logPath is not null)
+        {
+            try
+            {
+                using var input = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                const int limit = 2 * 1024 * 1024;
+                var length = input.Length;
+                var truncated = length > limit;
+                if (truncated) input.Seek(length - limit, SeekOrigin.Begin);
+                var bytes = new byte[(int)Math.Min(length, limit)];
+                input.ReadExactly(bytes);
+                logs = Encoding.UTF8.GetString(bytes);
+                if (truncated) logs = "【日志较大，仅包含末尾约 2 MB】\n" + logs[(logs.IndexOf('\n') + 1)..];
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logs = $"无法读取日志，仍可填写问题和导出已有识别记录。\n{ex.Message}";
+            }
+        }
+        return new(Sanitize(details), Sanitize(logs), snapshot is null ? null : snapshot with { Result = Sanitize(snapshot.Result) })
+        { Samples = samples, ConnectionFailure = Volatile.Read(ref _latestConnectionFailure) };
+    }
+
+    public string Preview(string category, string description, string steps) =>
+        $"问题类型：{category}\n问题描述：\n{Sanitize(description)}\n\n复现步骤：\n{Sanitize(steps)}\n\n{Environment}" +
+        (ConnectionFailure is null ? "" : $"\n\n本次运行最近一次模拟器连接失败：\n{ConnectionFailure}") + "\n\n识别记录：\n" +
+        (Selected is { } sample ? $"{sample.Label}\n{Sanitize(sample.Result)}\n{Sanitize(string.Join("\n", sample.Actions))}\n" +
+            string.Join("\n", sample.Frames.Select((f,i) => $"{i+1:00} · {f.Time:O} · {Sanitize(f.Step)}")) +
+            string.Concat(sample.Cases.Where(c => c.Expected.Length > 0).Select(c => $"\n{c.Label} · 玩家说明：{Sanitize(c.Expected)}")) :
+            Recognition is { } frame ? $"时间：{frame.CapturedAt:O}\n来源：{frame.Source}\n{frame.Result}" : "暂无识别记录。") +
+        $"\n\n近期日志：\n{(Selected is null ? Logs : string.Join("\n", Logs.Split('\n').Where(line =>
+            line.Contains("[LiveField]") || line.Contains("[RoundEnemy]") || line.Contains("[ShopPurchase]") || line.Contains("[DeployOwnership]")).TakeLast(120)))}";
+
+    public void Export(string path, string category, string description, string steps, bool includeScreenshot, IReadOnlyList<RecognitionSample>? records = null)
+    {
+        string pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write))
+                if (records == null) WriteArchive(output, category, description, steps, includeScreenshot);
+                else
+                {
+                    using var zip = new ZipArchive(output, ZipArchiveMode.Create);
+                    using (var writer = new StreamWriter(zip.CreateEntry("反馈说明.txt").Open(), Encoding.UTF8))
+                        writer.Write($"{Sanitize(category)}\n{Sanitize(description)}\n{Sanitize(steps)}\n{Environment}\n{ConnectionFailure}\n" +
+                                     string.Join("\n",Logs.Split('\n').Where(line => line.Contains("[LiveField]") || line.Contains("[RoundEnemy]") ||
+                                         line.Contains("[ShopPurchase]")).TakeLast(120)));
+                    foreach (var game in records.Select(r => r.Game).OfType<Guid>().Distinct())
+                    {
+                        var history = Logs.Split('\n').Where(line => line.Contains("[DeployOwnership]") && line.Contains(game.ToString("N"))).ToArray();
+                        if (history.Length == 0) continue;
+                        using var ledger = new StreamWriter(zip.CreateEntry($"对局-{game:N}/持有记录.txt").Open(), Encoding.UTF8);
+                        ledger.Write(string.Join("\n", history));
+                    }
+                    foreach (var record in records)
+                    {
+                        var folder = $"对局-{record.Game:N}/{Path.GetFileNameWithoutExtension(record.StoragePath)}/";
+                        var frames = new List<object>();
+                        if (includeScreenshot)
+                            foreach (var frame in record.Frames)
+                            {
+                                string file = $"{frames.Count + 1:00}.{ExportedFrameExtension(frame)}";
+                                using var stream = zip.CreateEntry(folder + file, CompressionLevel.NoCompression).Open();
+                                stream.Write(ImageBytes.ToPng(frame.Image));
+                                frames.Add(new { file, step = Sanitize(frame.Step), frame.Time });
+                            }
+                        using var manifest = zip.CreateEntry(folder + "recognition.json").Open();
+                        System.Text.Json.JsonSerializer.Serialize(manifest, new { record.Round, record.Started, kind = Sanitize(record.Kind),
+                            result = Sanitize(record.Result), expected = Sanitize(record.Note), actions = record.Actions.Select(Sanitize), record.Correction, record.InputFrame, frames });
+                    }
+                }
+            File.Move(pending, path);
+            if (records is { Count: > 0 }) FieldFeedback.SaveStates(records,true);
+        }
+        finally { File.Delete(pending); }
+    }
+
+    private void WriteArchive(Stream output, string category, string description, string steps, bool includeScreenshot)
+    {
+        using var zip = new ZipArchive(output, ZipArchiveMode.Create);
+        using (var writer = new StreamWriter(zip.CreateEntry("反馈说明.txt").Open(), Encoding.UTF8))
+            writer.Write(Preview(category, description, steps));
+        if (!includeScreenshot) return;
+        if (Selected is { } sample)
+        {
+            var frames = sample.Frames.Select((frame, i) => new
+            {
+                file = $"frames/{i + 1:00}.{ExportedFrameExtension(frame)}", time = frame.Time, step = Sanitize(frame.Step)
+            }).ToArray();
+            using (var manifest = zip.CreateEntry("recognition.json").Open())
+                System.Text.Json.JsonSerializer.Serialize(manifest, new { version = 1, round = sample.Round,
+                    kind = Sanitize(sample.Kind), started = sample.Started, result = Sanitize(sample.Result),
+                    actions = sample.Actions.Select(Sanitize), cases = sample.Cases.Select(c => c with { Expected = Sanitize(c.Expected) }), frames });
+            for (int i = 0; i < sample.Frames.Length; i++)
+            {
+                var frame = sample.Frames[i];
+                using var image = zip.CreateEntry(frames[i].file, CompressionLevel.NoCompression).Open();
+                image.Write(ImageBytes.ToPng(frame.Image));
+            }
+            return;
+        }
+        if (Recognition is { Frame.Length: > 0 } snapshot)
+        {
+            using var image = zip.CreateEntry("识别画面.png", CompressionLevel.NoCompression).Open();
+            image.Write(ImageBytes.ToPng(snapshot.Frame));
+        }
+    }
+
+    private static string ExportedFrameExtension(SampleFrame frame) => frame.Extension == "jpg" ? "jpg" : "png";
+
+    public static string Sanitize(string text)
+    {
+        text = Regex.Replace(text, @"(?im)^(.*\b(?:authorization|cookie|set-cookie|password|passwd|secret|cdk|api[_-]?key|access[_-]?token|refresh[_-]?token)\b\s*[:=]).*$", "$1 <已隐藏>");
+        text = Regex.Replace(text, @"(?i)(https?://)[^\s/@]+:[^\s/@]+@", "$1<已隐藏>@");
+        text = Regex.Replace(text, @"(?i)(https?://[^\s?""<>]+)\?[^\s""<>]*", "$1?<参数已隐藏>");
+        text = Regex.Replace(text, @"(?i)(?<![a-z0-9])(?:[a-z]:[\\/]|\\\\)[^\r\n""<>|]*", "<本地路径>");
+        return text;
+    }
+}

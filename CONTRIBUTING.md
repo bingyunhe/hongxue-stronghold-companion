@@ -19,13 +19,13 @@
 在仓库根目录执行：
 
 ```powershell
-dotnet restore ASPAssistant.sln
-dotnet test src/ASPAssistant.Tests/ASPAssistant.Tests.csproj -c Release --filter "Category!=LocalScreenshot"
+dotnet restore HongxueCompanion.sln
+dotnet test src/HongxueCompanion.Tests/HongxueCompanion.Tests.csproj -c Release --filter "Category!=LocalScreenshot"
 python -B -m unittest discover -s data/tests -p "test_*.py"
 
 # 使用独立设置目录试运行，避免影响日用阵容和追踪记录。
 $env:ASPASSISTANT_SETTINGS_DIR = Join-Path $env:TEMP 'hongxue-companion-dev-settings'
-dotnet run --project src/ASPAssistant.App
+dotnet run --project src/HongxueCompanion.App
 ```
 
 上述环境变量仅作用于当前终端及其子进程。请手动退出已运行的日用助手再试运行开发版，不要通过测试脚本强行停止用户进程。
