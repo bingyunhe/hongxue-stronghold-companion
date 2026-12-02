@@ -32,6 +32,40 @@ public class RegulationDataTests
         Assert.Equal("截云", avatars["char_4078_bdhkgt_yun_2.png"]);
     }
 
+    [Fact]
+    public async Task MorphsHasCustomProfileSkillFeaturesAndLocalAvatars()
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var store = new JsonDataStore(data);
+        var custom = await store.LoadCustomOperatorsAsync();
+        Assert.Equal(76, custom.Count);
+        var morphs = Assert.Single(custom, op => op.Name == "莫菲丝");
+        Assert.True(morphs.IsCustom);
+        using var catalogue = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(data, "custom_operators.json")));
+        var record = Assert.Single(catalogue.RootElement.GetProperty("operators").EnumerateArray(),
+            op => op.GetProperty("name").GetString() == morphs.Name);
+        Assert.Equal("char_4152_morphs", record.GetProperty("sourceCharId").GetString());
+        Assert.Equal(new[] { "维多利亚" }, morphs.CoreCovenants);
+        Assert.Equal("塑灵术师", morphs.Profile!.SubProfession);
+        Assert.Equal(new[] { "skchr_morphs_1", "skchr_morphs_2", "skchr_morphs_3" }, morphs.SkillOptions.Select(skill => skill.Id));
+        Assert.All(morphs.SkillOptions, skill =>
+        {
+            Assert.Equal(12 * 12 * 3, skill.Signature.Length);
+            Assert.False(string.IsNullOrWhiteSpace(skill.Normal.Description));
+            Assert.False(string.IsNullOrWhiteSpace(skill.Elite.Description));
+        });
+        Assert.Equal(3, morphs.SkillOptions.Select(skill => Convert.ToBase64String(skill.Signature)).Distinct().Count());
+
+        using var portrait = new System.Drawing.Bitmap(Path.Combine(data, morphs.IconPath));
+        Assert.Equal((180, 180, System.Drawing.Imaging.PixelFormat.Format32bppArgb), (portrait.Width, portrait.Height, portrait.PixelFormat));
+        var avatars = await store.LoadSkinAvatarMapAsync();
+        foreach (string file in new[] { "char_4152_morphs.png", "char_4152_morphs_2.png" })
+        {
+            Assert.Equal(morphs.Name, avatars[file]);
+            Assert.True(File.Exists(Path.Combine(data, "icons", "skin_avatars", file)));
+        }
+    }
+
     [Theory]
     [InlineData("field-shapes.bin", "FSH1", true)]
     [InlineData("field-sprites.bin", "HSF1", false)]
@@ -56,6 +90,8 @@ public class RegulationDataTests
             Assert.Equal(count * 5, reader.ReadBytes(count * 5).Length);
             names.Add(name);
         }
+        Assert.Equal(220, names.Count);
+        Assert.Contains("莫菲丝", names);
         Assert.True(names.SetEquals(roster.Keys), string.Join("、", roster.Keys.Except(names)));
         Assert.Equal(reader.BaseStream.Length, reader.BaseStream.Position);
     }

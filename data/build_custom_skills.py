@@ -12,11 +12,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tables", type=Path)
     parser.add_argument("icons", type=Path)
+    parser.add_argument("--data", type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument("--operator", help="Regenerate only this operator, preserving the other skill entries")
     args = parser.parse_args()
-    data = Path(__file__).resolve().parent
     def read(name):
         return json.loads((args.tables / (name + ".json")).read_text(encoding="utf-8-sig"))
-    season = read("activity_table")["activity"]["AUTOCHESS"]["act3autochess"]["V3_1"]
+    catalogue = json.loads((args.data / "custom_operators.json").read_text(encoding="utf-8"))
+    season_id, version_id = catalogue["season"].split("/")
+    season = read("activity_table")["activity"]["AUTOCHESS"][season_id][version_id]
     chess = season["charChessDataDict"]
     levels = {(chess[key]["status"]["skillLevel"], chess[chess[key]["upgradeChessId"]]["status"]["skillLevel"])
               for key in season["diyChessDict"]}
@@ -24,8 +27,15 @@ def main():
     if levels:
         raise ValueError("Custom slots use different skill levels")
     chars, skills = read("character_table"), read("skill_table")
+    output = args.data / "custom_skills.json"
+    operators = catalogue["operators"]
     result = {}
-    for op in json.loads((data / "custom_operators.json").read_text(encoding="utf-8"))["operators"]:
+    if args.operator is not None:
+        operators = [op for op in operators if op["name"] == args.operator]
+        if not operators:
+            parser.error(f"Unknown custom operator: {args.operator}")
+        result = json.loads(output.read_text(encoding="utf-8"))
+    for op in operators:
         char = chars[op["sourceCharId"]]
         options = []
         for index, entry in enumerate(char["skills"]):
@@ -40,7 +50,7 @@ def main():
                             "elite": skill_of(char, index, elite, skills),
                             "signature": base64.b64encode(signature).decode()})
         result[op["name"]] = options
-    (data / "custom_skills.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    output.write_text(json.dumps(dict(sorted(result.items())), ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

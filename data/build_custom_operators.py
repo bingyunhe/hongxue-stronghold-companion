@@ -56,6 +56,7 @@ def build_catalogue(chars: dict, official_chars: list, subprofessions: dict, ran
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gamedata", type=Path, required=True)
+    parser.add_argument("--gamedata-source", default=f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/")
     parser.add_argument("--official-resource", type=Path, required=True,
                         help="Saved response from the official garrison/guide/resource endpoint")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent)
@@ -64,9 +65,11 @@ def main() -> None:
     tables = {name: json.loads((args.gamedata / f"{name}.json").read_text(encoding="utf-8-sig"))
               for name in ("character_table", "uniequip_table", "range_table")}
     resource = json.loads(args.official_resource.read_text(encoding="utf-8-sig"))
-    if resource["code"] != 0 or (resource["data"]["versionInfo"]["seasonId"],
-                                resource["data"]["versionInfo"]["versionId"]) != ("act3autochess", "V3_1"):
-        raise ValueError("Official resource must be a successful act3autochess/V3_1 response")
+    if resource["code"] != 0:
+        raise ValueError("Official resource request was unsuccessful")
+    version = resource["data"]["versionInfo"]
+    if version["seasonId"] != "act3autochess" or version["versionId"] not in ("V3_1", "V3_1_1"):
+        raise ValueError("Official resource must describe act3autochess/V3_1 or act3autochess/V3_1_1")
     operators, profiles = build_catalogue(tables["character_table"], resource["data"]["chars"],
                                          tables["uniequip_table"]["subProfDict"], tables["range_table"])
     args.output.mkdir(parents=True, exist_ok=True)
@@ -82,9 +85,9 @@ def main() -> None:
             (icons / f"{op['name']}.png").write_bytes(content)
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(download, operators))
-    notice = {"source": f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/",
+    notice = {"source": args.gamedata_source,
               "covenantSource": "https://zonai.skland.com/web/v1/game/garrison/guide/resource",
-              "season": "act3autochess/V3_1",
+              "season": f"{version['seasonId']}/{version['versionId']}",
               "notice": "PRTS 原始游戏数据；自选干员无特质，技能和模组由游戏内配置决定；Ⅴ/Ⅵ阶合并为一个候选。"}
     (args.output / "custom_operators.json").write_text(
         json.dumps({**notice, "operators": operators}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

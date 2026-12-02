@@ -12,6 +12,9 @@ DEFAULT_CHANGES = json.loads((FIXTURES / "official_operator_changes_v3_1_1.json"
 DEFAULTS = {op["name"]: op for op in OFFICIAL["operators"] if not op["isCustom"]}
 for name, changes in DEFAULT_CHANGES.items():
     DEFAULTS[name] = DEFAULTS.get(name, {}) | changes
+CUSTOM = [op for op in OFFICIAL["operators"] if op["isCustom"]] + [
+    {"charId": "char_4152_morphs", "name": "莫菲丝", "coreCovenants": ["维多利亚"], "additionalCovenants": []},
+]
 
 
 class OfficialCatalogueTests(unittest.TestCase):
@@ -24,14 +27,12 @@ class OfficialCatalogueTests(unittest.TestCase):
     def test_complete_default_and_custom_rosters(self):
         self.assertEqual({o["name"] for o in self.defaults}, set(DEFAULTS))
         self.assertEqual({o["sourceCharId"] for o in self.custom},
-                         {o["charId"] for o in OFFICIAL["operators"] if o["isCustom"]})
+                         {o["charId"] for o in CUSTOM})
         self.assertEqual(len(self.defaults), len(DEFAULTS))
 
     def test_every_custom_covenant_matches_official_season(self):
         by_id = {o["sourceCharId"]: o for o in self.custom}
-        for expected in OFFICIAL["operators"]:
-            if not expected["isCustom"]:
-                continue
+        for expected in CUSTOM:
             with self.subTest(name=expected["name"]):
                 actual = by_id[expected["charId"]]
                 self.assertEqual(sorted(actual["coreCovenants"]), sorted(expected["coreCovenants"]))

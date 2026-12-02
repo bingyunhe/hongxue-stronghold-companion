@@ -234,7 +234,7 @@ public partial class SidePanelWindow : Window
 
         OperatorView.DataContext = operatorVm;
         EquipmentView.DataContext = equipmentVm;
-        ((ListBoxItem)CodexSegment.Items[0]).Tag = allOperators.Count;
+        ((ListBoxItem)CodexSegment.Items[0]).Tag = allOperators.Count(o => !o.IsRotatedOut);
         ((ListBoxItem)CodexSegment.Items[1]).Tag = allEquipment.Count;
         ((ListBoxItem)CodexSegment.Items[2]).Tag = allStrategies.Count;
         CodexSegment.Loaded += (_, _) => ((ListBoxItem)CodexSegment.Items[4]).Tag = _codexBounties.Value.Length;

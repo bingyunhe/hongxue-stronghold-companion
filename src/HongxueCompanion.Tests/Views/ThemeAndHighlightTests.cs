@@ -740,6 +740,10 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task OperatorCatalogue_ShowsSupportAndSelectedCustom(GameShopTheme theme, bool night)
         => ui.RunAsync(() => OperatorCatalogueViewTests.Verify(theme, night), $"{nameof(OperatorCatalogue_ShowsSupportAndSelectedCustom)}-{theme}-{night}");
 
+    [Fact]
+    public Task OperatorCatalogueBadge_ExcludesRotatedOperators()
+        => ui.RunAsync(OperatorCatalogueViewTests.VerifyBadge, nameof(OperatorCatalogueBadge_ExcludesRotatedOperators));
+
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]

@@ -3657,6 +3657,68 @@
       "signature": "3lRO3nl2unp4jXNycXBwlZWVnZ2dc3JycnJyc3Jyc3JypaWl2Ts12kQ92D0321JMylZRvXJvn318U0RDPz4+JSMjLCsrcXBw2Ds11zs14W9q0kU/yDYx0mxo1356xjYwkjg1YWFhKysqc3JyqVJOu01I0UQ/12lm0XBs0IB91o6Mz21q2GxpmD47SklJdnV1bm1sVkpJaiooj2ppgD49tGln0Ht3w0M/2nh1zTg0Y01NfHx8gYGBeUpI0EZB0l5aqjEtW1FRcFlYvjUxzUZB1l1ZhktIg4OCiIiHf05L0klE1FtXxDQvhWpqe3V0sDMvzkM912JeiU1LhoaGh4eHaltbyzgy2XNvxkNA25eVyZyYhENClG9udjo4aldXh4eHjIyMYGBgmEJA0mpn4K2r3Kun3a2r4Kyq1HRxyDs4vVpYtGJglJSTVVVUfHp6kUJAyXl23sC/4cPCzYF9vTcz2XFw0T041jo0mpqaZWVlXFxbYmJikIuLjG9uqXRxvYJ+xVRPzDk01kZA1jo0wMDAm5ublZWViIiHeHh4j4+PkJCQa2lphGloqmhlymFd1khD"
     }
   ],
+  "莫菲丝": [
+    {
+      "id": "skchr_morphs_1",
+      "normal": {
+        "name": "群星高高挂",
+        "description": "对攻击范围内的敌方单位和卡尔顿造成攻击力400%的法术伤害，卡尔顿被击倒时使下次该技能的伤害提升15%（最多叠加5次）\n可充能2次，可以攻击沉睡的敌人",
+        "spCost": 12,
+        "initSp": 3,
+        "duration": -1.0,
+        "spType": "自动回复"
+      },
+      "elite": {
+        "name": "群星高高挂",
+        "description": "对攻击范围内的敌方单位和卡尔顿造成攻击力500%的法术伤害，卡尔顿被击倒时使下次该技能的伤害提升15%（最多叠加5次）\n可充能2次，可以攻击沉睡的敌人",
+        "spCost": 11,
+        "initSp": 4,
+        "duration": -1.0,
+        "spType": "自动回复"
+      },
+      "signature": "oaGhbmxsjEdE1zszqGdjbmxsbWxsw7Oy0DkxnkE8bm1toqKijXFwoDItoTEs0zoyyzkyoDIsji4p1rm4zVdQqjQtoTItkXRybW1tqTQt0UxH1W1pzkA6uTUurjIr47+9zH9722pjqTQvcHBvcXFxPSYlsFhRrZ2cjjEuv0E6ujgy2L++o3x8zZeVPSYkdHRzk3l4lVZTlywngDo3OSUkzVxXwUI7qHVzs4uKlVFQhkVDmHZzzTsyt0tFmjYydjUyNzY2rYaEyHVxyKimuoaF0ZuacTUyp1BLxT02jzw41jw0ST49mZmZwJ2czaCfsH58o4B/rEE60G9ryl1Yq2pm2Dw0rEE7REREkIiIuHx5u3h2s0E7aklIk1lWxTgw1zw02kpE00dBgVNRVlZWqpSRy6uq2K6symhkjkxIh05LkVFO2UA51EE8wmJcdnRzYWFgfD03p5qZyZGPuzIrwEhCiG9udHNztU1Ipm5ql0lFXFtbcHBwmHJwmJeXxoWBzWBazlJMclVSXlxclIWExre3qpeWm5ubmZmZo4qJr6+vyXp2yjgwzzkytV5YnZ2dwMDA"
+    },
+    {
+      "id": "skchr_morphs_2",
+      "normal": {
+        "name": "闹钟静悄悄",
+        "description": "攻击力+153%，攻击速度+57且同时攻击4个敌人，莫菲丝和卡尔顿的伤害有20%概率使目标沉睡3秒；卡尔顿召唤上限+3；技能期间，敌人的沉睡会变为噩梦，莫菲丝优先攻击噩梦中的敌人；敌人从噩梦惊醒时，莫菲丝对其周围造成攻击力300%的法术伤害\n当敌人进入噩梦时，优先于其所在位置额外召唤一只卡尔顿",
+        "spCost": 34,
+        "initSp": 18,
+        "duration": 33.0,
+        "spType": "自动回复"
+      },
+      "elite": {
+        "name": "闹钟静悄悄",
+        "description": "攻击力+177%，攻击速度+66且同时攻击4个敌人，莫菲丝和卡尔顿的伤害有20%概率使目标沉睡3.5秒；卡尔顿召唤上限+3；技能期间，敌人的沉睡会变为噩梦，莫菲丝优先攻击噩梦中的敌人；敌人从噩梦惊醒时，莫菲丝对其周围造成攻击力300%的法术伤害\n当敌人进入噩梦时，优先于其所在位置额外召唤一只卡尔顿",
+        "spCost": 33,
+        "initSp": 18,
+        "duration": 36.0,
+        "spType": "自动回复"
+      },
+      "signature": "oaGgbWxsi0ZE1jsyp2VibmxsbWxskm5s0EI8mz46bWxsoqKijXFwnjUvpVFM1ToyzTkyoDIsmj87w11Y4ZuauG5rok1LkHRybW1tozMs0Xd15qek0k5LxVxXx05IzDYvwEQ+yzkyyWJdbW1tcXFxPSYlkjo2xbe32b6+xFVPyjcwqC4nfigjrjUvcVhXc3Nzk3VwkkVAqFBMbzs1u7u748LCzj43lC0poSwosFFOnWNjlXZ0zlNOzpGOmzYxby8rMzMzy7u64JyYsX5968/O2LKxwbCwoU1ItTYvhUNA2YF/oJmZp6entYSExZiV39HRsZCQkSomsDMuxlxXq2llz1lUrZGRV1dWcmppql5csGlm1L++ZTw4kDw4zzoy1zw02khC04SAgmxrnJyctqCft5+cxp2b066si29uh0ZDlWFe1khA1jw1qFhVjYyMcHBwgFVTl42MxLSzzKOjq1NNjXR0k5OTqkI9rHJulEVChYWFtLS0tJ+fkIqKiS4roiklvEI7lHt7nZ2dk4SDxre3qpeWkpKSfn5+inZ1jYSDyFFNzlhTzD02qVdTnJycvLy8"
+    },
+    {
+      "id": "skchr_morphs_3",
+      "normal": {
+        "name": "美梦无尽时",
+        "description": "攻击范围扩大，攻击力+115%，同时攻击2个目标造成攻击力190%的法术伤害，并对目标周围其他敌人和卡尔顿造成攻击力105%的法术伤害；立即召唤4只卡尔顿且卡尔顿召唤上限+2，被击倒时有25%概率在其他位置额外生成1只卡尔顿\n技能期间，莫菲丝受到物理和法术伤害的90%直接转移给生命值最低的卡尔顿承担，可以攻击沉睡的敌人\n干员部署在卡尔顿所在位置时会将其击倒",
+        "spCost": 37,
+        "initSp": 30,
+        "duration": 31.0,
+        "spType": "自动回复"
+      },
+      "elite": {
+        "name": "美梦无尽时",
+        "description": "攻击范围扩大，攻击力+130%，同时攻击2个目标造成攻击力200%的法术伤害，并对目标周围其他敌人和卡尔顿造成攻击力105%的法术伤害；立即召唤4只卡尔顿且卡尔顿召唤上限+2，被击倒时有25%概率在其他位置额外生成1只卡尔顿\n技能期间，莫菲丝受到物理和法术伤害的90%直接转移给生命值最低的卡尔顿承担，可以攻击沉睡的敌人\n干员部署在卡尔顿所在位置时会将其击倒",
+        "spCost": 37,
+        "initSp": 30,
+        "duration": 32.0,
+        "spType": "自动回复"
+      },
+      "signature": "oJ+fa2trjUlH1j01p2Zkamppa2trl3Vy1j02mz03aGdnnJycjXFwoTo24NPT0ExI02dhwrOzmU1KwV5Z5p6Z5re0266tw7a2bW1tmzo0tDEstjIt0YiF+fT0yH98w15bynFs1JqZqXVxlZSUcXFwX0xLny8rbywkg05LoFtaoS4pkysnr5ycwKmoj4eGe3t7kXV0nmRioEA+lV1aNykouUI/z0pDk0E9llNRhz87bCknnH59yjoz79nY9fHwpKCga2trnDMuzVlVxaemv3p4tD01djQwn3Bq3ZGN19HR+vj4vr6+h4eHxVpWvjgyvI6Mv6al0ZeS04uJzJGRn3Fv6uDg0s7Os7OzVlJS3L+/zXFut2Rgwri46NnYtISCzqamv0I8l11bkn9+TU1NlYSExK6u0aqp/////f39/v7+3s3Lr3Bu0DoyoTk1t7W1qampyrm2cWdmy6Oj////4tzc////6efn6NraqXBsk0M/xsbGq6urj3JxeHV0zKCg////////////t7e3+fj4xLa0oY2M4ODg4uLij3t6j4uK9+zs////////9/f3oaGh/v7+"
+    }
+  ],
   "莱伊": [
     {
       "id": "skchr_ray_1",

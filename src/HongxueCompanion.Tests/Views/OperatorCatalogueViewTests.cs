@@ -8,8 +8,10 @@ using System.Windows.Threading;
 using HongxueCompanion.App;
 using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Views;
+using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
+using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.ViewModels;
 using FluentAssertions;
 
@@ -17,6 +19,33 @@ namespace HongxueCompanion.Tests.Views;
 
 internal static class OperatorCatalogueViewTests
 {
+    public static void VerifyBadge()
+    {
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var roster = store.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var custom = store.LoadCustomOperatorsAsync().GetAwaiter().GetResult();
+        foreach (var op in custom) op.IsSelectedCustom = true;
+        roster.AddRange(custom);
+        var browse = new OperatorBrowseViewModel { SelectedOperatorSource = OperatorSourceFilter.All };
+        browse.LoadOperators(roster);
+        var directory = Directory.CreateTempSubdirectory("catalogue-badge-");
+        var calculator = new CovenantCalculator(roster, [], new Dictionary<string, string>());
+        var panel = new SidePanelWindow(browse, new(), new(), new(), new(), new(),
+            new(new LineupStore(Path.Combine(directory.FullName, "lineups"), calculator.EquipmentRules), calculator),
+            new(calculator.EquipmentRules, Path.Combine(directory.FullName, "share")), roster, [], [],
+            new SettingsManager(directory.FullName), GameShopTheme.Terminal, new());
+        try
+        {
+            var segment = (ListBox)panel.FindName("CodexSegment");
+            var badge = Assert.IsType<int>(((ListBoxItem)segment.Items[0]).Tag);
+            Assert.Equal(220, badge);
+            Assert.Equal(browse.FilteredOperators.Count, badge);
+            Assert.DoesNotContain(browse.FilteredOperators, op => op.IsRotatedOut);
+            Assert.Contains(browse.FilteredOperators, op => op.Name == "莫菲丝");
+        }
+        finally { panel.Close(); directory.Delete(true); }
+    }
+
     public static void VerifyMissingCovenants(bool night)
     {
         ThemeManager.Apply(GameShopTheme.Closure, night);
@@ -89,7 +118,7 @@ internal static class OperatorCatalogueViewTests
             foreach (var op in custom) op.IsSelectedCustom = true;
             vm.LoadOperators(custom);
             Assert.Equal(43, vm.CoreChips.Last().Count);
-            Assert.Equal(32, vm.OtherChips.Last().Count);
+            Assert.Equal(33, vm.OtherChips.Last().Count);
         }
         finally { picker.Close(); host.Close(); }
     }

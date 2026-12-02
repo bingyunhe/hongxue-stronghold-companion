@@ -1,7 +1,7 @@
 {
-  "source": "https://torappu.prts.wiki/gamedata/latest/excel/",
+  "source": "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/",
   "covenantSource": "https://zonai.skland.com/web/v1/game/garrison/guide/resource",
-  "season": "act3autochess/V3_1",
+  "season": "act3autochess/V3_1_1",
   "notice": "PRTS 原始游戏数据；自选干员无特质，技能和模组由游戏内配置决定；Ⅴ/Ⅵ阶合并为一个候选。",
   "operators": [
     {
@@ -1002,6 +1002,23 @@
       "additionalCovenants": [
         "协防干员"
       ],
+      "normal": {
+        "traits": []
+      },
+      "elite": {
+        "traits": []
+      }
+    },
+    {
+      "name": "莫菲丝",
+      "sourceCharId": "char_4152_morphs",
+      "isCustom": true,
+      "tier": 5,
+      "iconPath": "icons/operators/莫菲丝.png",
+      "coreCovenants": [
+        "维多利亚"
+      ],
+      "additionalCovenants": [],
       "normal": {
         "traits": []
       },
