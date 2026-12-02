@@ -8,6 +8,7 @@ using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Tests.Services;
 using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
@@ -56,6 +57,7 @@ internal static class AppExitProbe
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--game-window-lookup-probe"]) return GameWindowLookupTests.RunProbe();
         if (args.Length != 2 || args[0] != "--close-behavior-probe" || args[1] is not ("button" or "system" or "dialog" or "resources" or "tray")) return 2;
         var folder = Path.Combine(Path.GetTempPath(), "close-exit-probe-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);

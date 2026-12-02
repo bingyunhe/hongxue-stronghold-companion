@@ -86,6 +86,7 @@ public partial class ReferenceCatalogueView : UserControl
         Entries.ItemsPanel = (ItemsPanelTemplate)FindResource("PortraitGrid");
         Entries.ItemTemplate = (DataTemplate)FindResource("PortraitTile");
         ScrollViewer.SetCanContentScroll(Entries, false);
+        ScrollViewer.SetVerticalScrollBarVisibility(Entries, ScrollBarVisibility.Visible);
         SetEntries("搜索策略、发起人或效果", strategies.Select(s => new Entry(s.Name,
             s.Initiator, s.Description, s.IconPath, "解锁条件", s.UnlockRequirement)
         {

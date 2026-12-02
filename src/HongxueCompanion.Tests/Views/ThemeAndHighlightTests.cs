@@ -790,6 +790,12 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task Codex_ReferencePages(bool night) => ui.RunAsync(() => ClearAndLineupSourceViewTests.VerifyReferenceCodex(night), $"{nameof(Codex_ReferencePages)}-{night}");
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Codex_StrategyResizeKeepsLayoutStable(bool night)
+        => ui.RunAsync(() => ClearAndLineupSourceViewTests.VerifyStrategyResize(night), $"{nameof(Codex_StrategyResizeKeepsLayoutStable)}-{night}");
+
+    [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     [InlineData(GameShopTheme.Ursus, false)]

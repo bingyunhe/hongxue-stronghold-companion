@@ -114,6 +114,96 @@ internal static class ClearAndLineupSourceViewTests
         }
     }
 
+    public static void VerifyStrategyResize(bool night)
+    {
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var strategies = Await(store.LoadStrategiesAsync());
+        var view = new ReferenceCatalogueView();
+        var frame = new Border { Child = view, Width = 310, Height = 822.68,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        var host = new Window
+        {
+            Content = frame, Width = 420, Height = 890, Opacity = 0,
+            Left = -20000, Top = -20000, WindowStartupLocation = WindowStartupLocation.Manual,
+            WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false
+        };
+        try
+        {
+            var ready = view.SetStrategiesAsync(strategies);
+            var entries = (ListBox)view.FindName("Entries");
+            // Fail before entering a viewport that does not settle with Auto.
+            Assert.Equal(ScrollBarVisibility.Visible, ScrollViewer.GetVerticalScrollBarVisibility(entries));
+            host.Show();
+            ThemeManager.Apply(GameShopTheme.Closure, night);
+            Await(ready);
+            Pump();
+            var scroll = Descendants<ScrollViewer>(entries).Single();
+
+            void VerifySettled(int width, string state)
+            {
+                host.UpdateLayout();
+                Pump();
+                Assert.Equal(width, view.ActualWidth, 0.1);
+                var tile = Descendants<Button>(entries).First();
+                Assert.InRange(Math.Abs(tile.ActualHeight - tile.ActualWidth), 0, 1);
+                var before = (scroll.ViewportWidth, scroll.ViewportHeight, scroll.ExtentHeight, tile.ActualWidth, tile.ActualHeight);
+                for (var pass = 0; pass < 4; pass++)
+                {
+                    Await(Task.Delay(15));
+                    host.UpdateLayout();
+                    Assert.Equal(Visibility.Visible, scroll.ComputedVerticalScrollBarVisibility);
+                    Assert.Equal(before, (scroll.ViewportWidth, scroll.ViewportHeight, scroll.ExtentHeight, tile.ActualWidth, tile.ActualHeight));
+                }
+                Save(view, $"strategy-resize-Closure-{night}-{state}");
+            }
+
+            foreach (var (width, height) in new[] { (280, 822.68), (210, 641.98) })
+            {
+                frame.Width = 310;
+                frame.Height = height;
+                host.UpdateLayout();
+                Pump();
+                Assert.True(scroll.ExtentHeight > scroll.ViewportHeight);
+                frame.Width = width;
+                VerifySettled(width, width.ToString());
+                Assert.True(scroll.ExtentHeight < scroll.ViewportHeight);
+                Assert.Equal(strategies.Count, entries.Items.Count);
+            }
+
+            frame.Width = 400;
+            VerifySettled(400, "wide");
+            frame.Width = 210;
+            ((TextBox)view.FindName("SearchBox")).Text = "精巧设计";
+            Assert.Single(entries.Items);
+            VerifySettled(210, "one-result");
+
+            var popup = (Popup)view.FindName("DetailsPopup");
+            var card = (Border)view.FindName("DetailsCard");
+            card.Opacity = 0;
+            card.IsHitTestVisible = false;
+            var found = Descendants<Button>(entries).Single();
+            found.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+            Pump();
+            Assert.True(popup.IsOpen);
+            var title = Descendants<TextBlock>(card).Single(text => text.Text == "精巧设计");
+            var description = strategies.Single(s => s.Name == title.Text).Description;
+            var body = Descendants<TextBlock>(card).Single(text => text.IsVisible && text.Text == description);
+            var background = ((SolidColorBrush)card.Background).Color;
+            Assert.Equal(255, background.A);
+            static double Luminance(Color color) => .2126 * color.ScR + .7152 * color.ScG + .0722 * color.ScB;
+            foreach (var text in new[] { title, body })
+            {
+                Assert.True(text.IsVisible);
+                var fg = Luminance(((SolidColorBrush)text.Foreground).Color);
+                var bg = Luminance(background);
+                Assert.True((Math.Max(fg, bg) + .05) / (Math.Min(fg, bg) + .05) >= 4.5);
+            }
+            found.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+            Assert.False(popup.IsOpen);
+        }
+        finally { host.Close(); }
+    }
+
     public static void VerifyReferenceCodex(bool night)
     {
         string folder = Directory.CreateTempSubdirectory("codex-reference-").FullName;
@@ -174,7 +264,7 @@ internal static class ClearAndLineupSourceViewTests
                 png.Frames.Add(BitmapFrame.Create(shot));
                 using (var file = File.Create(Path.Combine(TestOutput.Directory, $"{kind}-pinned-{night}-{scale}.png"))) png.Save(file);
             }
-            var counts = new[] { operators.Count, equipment.Count, strategies.Count, bosses.Bosses.Count, CodexBounty.Load().Length };
+            var counts = new[] { operators.Count(op => !op.IsRotatedOut), equipment.Count, strategies.Count, bosses.Bosses.Count, CodexBounty.Load().Length };
             var times = new List<object>();
             foreach (double scale in new[] { 1d, 1.25 })
             {
@@ -187,6 +277,7 @@ internal static class ClearAndLineupSourceViewTests
                     panel.UpdateLayout();
                     var content = (ReferenceCatalogueView)((ContentControl)panel.FindName("ReferenceHost")).Content;
                     var list = (ListBox)content.FindName("Entries");
+                    ScrollViewer.GetVerticalScrollBarVisibility(list).Should().Be(index == 2 ? ScrollBarVisibility.Visible : ScrollBarVisibility.Auto);
                     list.Items.Count.Should().Be(counts[index]);
                     times.Add(new { index, scale, ms = timer.Elapsed.TotalMilliseconds });
                     if (index == 2)

@@ -234,7 +234,7 @@ public static class User32
 
     public static IntPtr FindArknightsWindow()
     {
-        return FindWindow(null, "明日方舟");
+        return FindWindow("UnityWndClass", "明日方舟");
     }
 
     public static RECT? GetClientRectScreen(IntPtr hWnd)
