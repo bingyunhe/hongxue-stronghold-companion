@@ -222,7 +222,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE_TAG: ${{ github.ref_name }}
-        run: python -B .github/scripts/create_release_delta.py
+        run: RELEASE_CHECKSUM_BASH="$(cygpath -am "$BASH")" python -B .github/scripts/create_release_delta.py
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:

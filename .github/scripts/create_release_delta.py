@@ -13,8 +13,9 @@ from create_update_delta import build
 
 def verify(directory, *packages):
     verifier = Path(__file__).with_name("verify-mirror-checksum.sh").resolve()
+    bash = os.environ.get("RELEASE_CHECKSUM_BASH", "bash")
     for package in packages:
-        subprocess.run(["bash", verifier.as_posix(), package.name], cwd=directory, check=True)
+        subprocess.run([bash, verifier.as_posix(), package.name], cwd=directory, check=True)
 
 
 def create_release_delta(repository, tag, publish):

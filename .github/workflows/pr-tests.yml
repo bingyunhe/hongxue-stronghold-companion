@@ -61,7 +61,7 @@ jobs:
       - name: Verify incremental release packaging
         if: matrix.group == 'core'
         shell: bash
-        run: python -B .github/scripts/test_release_delta.py -v
+        run: RELEASE_CHECKSUM_BASH="$(cygpath -am "$BASH")" python -B .github/scripts/test_release_delta.py -v
       - name: Setup .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
