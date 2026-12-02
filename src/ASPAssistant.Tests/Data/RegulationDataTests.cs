@@ -59,7 +59,10 @@ public class RegulationDataTests
             Assert.Equal(other, op.AdditionalCovenants);
             Assert.Equal(key, initials.GetProperty(name).GetString());
         }
-        Assert.Contains("在整备区也生效", byName["镜匠"].Elite.Traits[0].TraitDescription);
+        Assert.Equal("<休整期结束时>使已激活的附加盟约层数+1", byName["镜匠"].Normal.Traits[0].TraitDescription);
+        Assert.Contains("+1（此干员在整备区也生效）", byName["镜匠"].Elite.Traits[0].TraitDescription);
+        Assert.Contains("等级两倍", byName["截云"].Elite.Traits[0].TraitDescription);
+        Assert.Contains("两枚“盟约之币”", byName["诗怀雅"].Elite.Traits[0].TraitDescription);
         Assert.Contains("灵巧", byName["海沫"].AdditionalCovenants);
         Assert.DoesNotContain("不屈", byName["海沫"].AdditionalCovenants);
         Assert.Contains("奥术", byName["荒芜拉普兰德"].AdditionalCovenants);
@@ -90,7 +93,7 @@ public class RegulationDataTests
     public async Task Operators_LoadProfilesWithSkillsAndRoles()
     {
         // Shop-pool assertions exclude strategy-only pieces.
-        var operators = (await _store.LoadOperatorsAsync()).Where(o => o.RequiredStrategyId.Length == 0 && !NewPresets.Contains(o.Name)).ToList();
+        var operators = (await _store.LoadOperatorsAsync()).Where(o => o.RequiredStrategyId.Length == 0).ToList();
 
         operators.Should().OnlyContain(o => o.Profile != null && o.Normal.Skill != null && o.Elite.Skill != null);
         var by = operators.ToDictionary(o => o.Name);
@@ -102,6 +105,13 @@ public class RegulationDataTests
         by["黑键"].Profile!.Stack!.Covenants.Should().Equal("莱塔尼亚");
         by["蕾缪安"].Profile!.Consumes.Should().Equal("精准", "迅捷");
         by["维伊"].Profile!.Consumes.Should().Contain("乌萨斯");
+        by["镜匠"].Profile!.Stack!.Amount.Should().Be(1);
+        by["引星棘刺"].Profile!.Stack!.Amount.Should().Be(16);
+        by["锏"].Profile!.Stack!.Cap.Should().Be(24);
+        by["冻河"].Profile!.Stack!.CovenantRates["乌萨斯"].Cap.Should().Be(16);
+        by["冻河"].Profile!.Stack!.CovenantRates["迅捷"].Cap.Should().Be(8);
+        by["焰尾"].Profile!.Stack!.CovenantRates["卡西米尔"].Amount.Should().Be(2);
+        by["焰尾"].Profile!.Stack!.CovenantRates["迅捷"].Amount.Should().Be(1);
         by["折桠"].Elite.Skill!.Description.Should().Contain("攻击力+120%");
         operators.Count(o => o.Profile!.IsTank).Should().BeGreaterThan(10);
         operators.Count(o => o.Profile!.IsHealer).Should().BeGreaterThan(10);
@@ -117,9 +127,14 @@ public class RegulationDataTests
         var fire = covenants.Single(c => c.Name == "炎");
         fire.Effects[0].HasCondition.Should().BeFalse();
         fire.Effects[0].Text.Should().StartWith("【炎】干员攻击力");
-        fire.Effects.Should().Contain(e => e.Condition == "在场6名不同的【炎】干员");
-        covenants.Single(c => c.Name == "叙拉古").Effects.Should().Contain(e => e.HasCondition && e.Text.Contains("隐匿") && e.Text.Contains("恐惧"));
-        covenants.Single(c => c.Name == "谢拉格").Effects.Should().Contain(e => e.HasCondition && e.Text.Contains("寒风"));
+        fire.Effects.Should().Contain(e => e.Condition == "在场6名不同的【炎】干员"
+            && e.Text.Contains("攻击力20%") && e.Text.Contains("(80+1.5×层数)%"));
+        covenants.Single(c => c.Name == "萨尔贡").Effects.Should().Contain(e => e.HasCondition && e.Text.Contains("(1200+8×层数)"));
+        covenants.Single(c => c.Name == "卡西米尔").Effects.Should().Contain(e => e.HasCondition && e.Text.Contains("攻击力55%"));
+        covenants.Single(c => c.Name == "叙拉古").Effects.Should().Contain(e => e.HasCondition
+            && e.Text.Contains("有3%概率") && e.Text.Contains("(5000+50×层数)") && e.Text.Contains("恐惧目标3秒"));
+        covenants.Single(c => c.Name == "谢拉格").Effects.Should().Contain(e => e.HasCondition
+            && e.Text.Contains("每25秒") && e.Text.Contains("敌人寒冷(20+0.1×层数)秒"));
         covenants.Single(c => c.Name == "远见").Effects.Should().Contain(e => e.Text.Contains("整备区"));
     }
 
@@ -136,7 +151,7 @@ public class RegulationDataTests
         viewModel.SearchText = "电流维式重锤";
 
         equipment.Should().HaveCount(70);
-        equipment.Single(e => e.Name == "定期存折").Normal.EffectDescription.Should().Contain("获得1资金");
+        equipment.Single(e => e.Name == "定期存折").Normal.EffectDescription.Should().Be("装备时销毁，获得1资金（持有时每回合+1）");
         viewModel.FilteredEquipment.Should().ContainSingle(e => e.Name == "电流维式重锤");
         viewModel.FilteredEquipment.Single().Type.Should().Be(EquipmentType.JobChange);
         viewModel.FilteredEquipment.Single().JobChangeCovenant.Should().Be("维多利亚");

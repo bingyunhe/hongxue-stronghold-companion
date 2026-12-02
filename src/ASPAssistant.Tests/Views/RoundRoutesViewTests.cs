@@ -198,6 +198,7 @@ internal static class RoundRoutesViewTests
             Grid Tile() => canvas.Children.OfType<Grid>().Single(child => Equals(child.Tag, duplicate));
             var contrast = new Dictionary<string, double>();
             deploy.SetRoundRouteContext(hud, boss);
+            AwaitPlan(5);
             CheckBoss("左侧战区 ⇄", 9, 0, BoardSide.Left, interact: true);
             SaveBossPlan("left");
             ClickSide();
@@ -215,6 +216,7 @@ internal static class RoundRoutesViewTests
             deploy.SetRecognizedBoard(match with { Map = maps.Find("desert_camo")!, Side = BoardSide.Right });
             AwaitPlan(5);
             deploy.SetRoundRouteContext(hud with { Mode = "绝境模拟" }, boss);
+            AwaitPlan(5);
             CheckBoss("右侧战区 ⇄", 9, 8, BoardSide.Right);
             ClickSide();
             CheckBoss("全场战区 ⇄", 17, 0, BoardSide.Right);
@@ -240,6 +242,8 @@ internal static class RoundRoutesViewTests
             var whole = Assert.Single(CrossingLine());
             Assert.Equal(new Point(7.5 * 23, 2.5 * 23), whole.Points[0]);
             Assert.Equal(new Point(1.5 * 23, 4.5 * 23), whole.Points[^1]);
+            CheckBoss("全场战区 ⇄", 17, 0, BoardSide.Right, interact: true);
+            SaveBossPlan("round-15-full");
 
             deploy.SetRoundRouteContext(hud with { Mode = "规程等级15" }, null);
             CheckBoss(null, 9, 0, BoardSide.Left, interact: true);
@@ -248,21 +252,23 @@ internal static class RoundRoutesViewTests
             AwaitPlan(5);
             foreach (var (mode, round, width, height, origin) in new[]
             {
-                ("极速模拟", 9, 9, 6, new BoardCell(2, 2)),
+                ("极速模拟", 9, 9, 6, new BoardCell(1, 1)),
                 ("入门协议", 4, 11, 19, new BoardCell(3, 13))
             })
             {
                 deploy.SetRoundRouteContext(hud with { Mode = mode, Round = round }, null);
+                AwaitPlan(5);
                 CheckBoss(null, width, 0, BoardSide.Left, interact: true, origin: origin, rows: height);
             }
             deploy.SetRoundRouteContext(hud with { Round = 8 }, null);
             deploy.SetRoundRouteContext(hud, boss);
+            AwaitPlan(5);
             CheckBoss("左侧战区 ⇄", 9, 0, BoardSide.Left);
             ClickSide();
             CheckBoss("右侧战区 ⇄", 9, 8, BoardSide.Right);
             ClickSide();
             CheckBoss("全场战区 ⇄", 17, 0, BoardSide.Left);
-            var saleMenu = deploy.CreateBoardMenuAt(Center(deploy.CurrentPlan!.Find(duplicate)!.Cell, BoardSide.Left, 0, new(2, 2)))!;
+            var saleMenu = deploy.CreateBoardMenuAt(Center(deploy.CurrentPlan!.Find(duplicate)!.Cell, BoardSide.Left, 0, new(1, 1)))!;
             Assert.Contains(saleMenu.Items.OfType<MenuItem>(), item => Equals(item.Header, "标记推荐站位有误"));
             Assert.Single(saleMenu.Items.OfType<MenuItem>(), item => Equals(item.Header, "出售干员"))
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -297,7 +303,7 @@ internal static class RoundRoutesViewTests
 
             void CheckBoss(string? label, int cols, int offset, BoardSide own, bool interact = false, BoardCell? origin = null, int rows = 6)
             {
-                var anchor = origin ?? new BoardCell(2, 2);
+                var anchor = origin ?? new BoardCell(1, 1);
                 Assert.Equal(label is null ? Visibility.Collapsed : Visibility.Visible, side.Visibility);
                 if (label != null) Assert.Equal(label, side.Content);
                 Assert.Equal(cols * 23, canvas.Width);
@@ -312,7 +318,7 @@ internal static class RoundRoutesViewTests
                 }
                 var gates = canvas.Children.OfType<System.Windows.Shapes.Rectangle>().Where(g =>
                     g.Stroke is SolidColorBrush { Color: var color } && color == Color.FromRgb(0x00, 0x7e, 0xac)).ToArray();
-                var blue = Center(new(-1, 3), own, offset, anchor);
+                var blue = Center(rows == 6 ? new(0, 4) : new(-1, 3), own, offset, anchor);
                 var ownGate = Assert.Single(gates, g => g.StrokeThickness == 2);
                 Assert.Equal(blue.X - 10.5, Canvas.GetLeft(ownGate));
                 Assert.Equal(blue.Y - 10.5, Canvas.GetTop(ownGate));
@@ -347,7 +353,7 @@ internal static class RoundRoutesViewTests
                 Press();
                 deploy.ReleaseBoardPointer(center);
                 Assert.Equal(2.5, ((Border)Tile().Children[0]).BorderThickness.Top);
-                var target = deploy.CurrentPlan.Map.AllCells().First(pair => pair.Type == BoardCellType.Ground &&
+                var target = deploy.CurrentPlan.Map.AllCells().First(pair => pair.Cell.Row == 3 && pair.Type == BoardCellType.Ground &&
                     deploy.CurrentPlan.Placed.All(p => p.Cell != pair.Cell)).Cell;
                 Press();
                 var destination = Center(target, own, offset, anchor);

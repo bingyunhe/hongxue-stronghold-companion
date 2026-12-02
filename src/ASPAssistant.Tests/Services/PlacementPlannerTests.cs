@@ -189,16 +189,24 @@ public class PlacementPlannerTests
         ["涤火杰西卡", "塞雷娅", "维娜·维多利亚", "白铁", "凯瑟琳", "哈洛德", "酒神", "慕斯", "罗比菈塔", "云迹", "空弦", "星源"];
 
     [Fact]
-    public async Task Plan_PutsJessicaInFrontOfSaria()
+    public async Task Plan_CopiesTheTraitOfTheOperatorInFrontOfSaria()
     {
         var (planner, board) = await LoadAsync();
         // On 沙漠（中央木箱） both routes meet at one cell and 杰西卡 has to hold it, so 塞雷娅 copies 罗比菈塔
-        // there instead; the palace has room for 塞雷娅 → 杰西卡 on a line.
+        // there instead. On the palace map, pin 塞雷娅 and 杰西卡 to check copying
+        // regardless of the relative score of the 1.0.1 stackers in the pool.
         var crates = planner.Plan(board.Find("desert_crates")!, VictoriaPool.Select(n => new PlacementCandidate(n, false)).ToList(), Fast(2));
         crates.Find("塞雷娅")!.Notes.Should().Contain(n => n.StartsWith("复制身前"));
         foreach (var id in new[] { "palace" })
         {
-            var plan = planner.Plan(board.Find(id)!, VictoriaPool.Select(n => new PlacementCandidate(n, false)).ToList(), Fast(2));
+            var plan = planner.Plan(board.Find(id)!, VictoriaPool.Select(n => new PlacementCandidate(n, false)).ToList(), Fast(2) with
+            {
+                Pins = new Dictionary<string, PlacementPin>
+                {
+                    ["塞雷娅"] = new(new BoardCell(1, 0), Facing.Right),
+                    ["涤火杰西卡"] = new(new BoardCell(2, 0), Facing.Right),
+                }
+            });
             var saria = plan.Find("塞雷娅");
             var jessica = plan.Find("涤火杰西卡");
             saria.Should().NotBeNull(id);

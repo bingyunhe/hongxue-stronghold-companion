@@ -61,6 +61,34 @@ def terrain(layout, top, left, height, width):
             if data["tiles"][grid[top+r][left+c]]["passableMask"] == "ALL" and (top+r, left+c) not in blocked}
 
 
+def deployment(layout, top, left, width, normal_cells):
+    data = layout["mapData"]
+    grid = data["map"]
+    tokens = {(len(grid) - 1 - t["position"]["row"], t["position"]["col"]): t["inst"]["characterKey"]
+              for preset in ("predefines", "hardPredefines") for t in (layout[preset] or {}).get("tokenInsts", [])
+              if not t["hidden"]}
+    rows = []
+    for r in range(4):
+        cells = []
+        for c in range(width):
+            position = top + r, left + c
+            tile = data["tiles"][grid[position[0]][position[1]]]
+            token = tokens.get(position)
+            if tile["tileKey"] == "tile_end":
+                cell = "D"
+            elif tile["buildableType"] == "NONE" or token == "trap_1105_accrate":
+                cell = "X"
+            elif tile["heightType"] == "HIGHLAND" or token == "trap_1106_achplat":
+                cell = "H"
+            elif tile["tileKey"] == "tile_mire" or (normal_cells and normal_cells[r][c+1] == "T"):
+                cell = "T"
+            else:
+                cell = "G"
+            cells.append(cell)
+        rows.append("".join(cells))
+    return rows
+
+
 def geometry(route, walkable, height, separate):
     flying = route["motionMode"] == "FLY"
     if route["motionMode"] not in {"WALK", "FLY"}:
@@ -103,15 +131,54 @@ def geometry(route, walkable, height, separate):
     return {"lane": lane, "flying": flying, "approx": approx, "segments": segments}
 
 
+def season_groups(source, special_enemies, enemy_attributes, enemy_data):
+    templates = {u["slot"]: u for t in source["templates"] for u in t["units"]}
+    budgets = {u["key"]: u["b"] for units in source["units"].values() for u in units}
+    rounds = {}
+    for number, groups in source["rounds"].items():
+        first_half = int(number) <= 7
+        active = []
+        for group in groups:
+            key = group["key"]
+            # The regular soul mage takes the late-wave place of its retired elite variant.
+            if key == "enemy_1431_lrmzrd_2":
+                key = "enemy_1431_lrmzrd"
+            entry = special_enemies[key]
+            if entry["randomWeight"] <= 0 or entry["isInFirstHalf"] != first_half:
+                continue
+            units = {"N": entry["attachedNormalEnemyKeys"][0],
+                     "E": entry["attachedEliteEnemyKeys"][0], "S": key}
+            actions = []
+            for action in group["acts"]:
+                slot = action["slot"]
+                enemy = units[slot[0]] if slot else action["enemy"]
+                count = action["count"]
+                if enemy != action["enemy"]:
+                    if enemy not in budgets:
+                        meta = enemy_attributes[enemy]
+                        attributes = next(e["enemyData"]["attributes"] for e in enemy_data[enemy] if e["level"] == meta["level"])
+                        hp, atk, defense, res = (attributes[k]["m_value"] for k in ("maxHp", "atk", "def", "magicResistance"))
+                        budgets[enemy] = round((hp + 5 * atk + 3 * defense + 3 * res) / meta["enemyBattleEffectivenessFactor"])
+                    count = max(1, min(5, round(action["tpl"] * templates[slot]["b"] / budgets[enemy])))
+                actions.append({**action, "enemy": enemy, "count": count})
+            active.append({**group, "key": key, "acts": actions, "units": units})
+        rounds[number] = active
+    return rounds
+
+
 def generate(bundle, gamedata, revision):
     raw = bundle.read_text(encoding="utf-8")
     datasets = [json.loads(p)["seq1"] for p in re.findall(r'JSON\.parse\(`(\{"seq1".*?\})`\)', raw)]
     source = next(d for d in datasets if "templateActions" in d)
     endgames = next(d for d in datasets if "modeRoundLimits" in d)
     bosses = {t["bossId"]: t for templates in endgames["templates"].values() for t in templates}
-    activity = json.loads((gamedata/"excel/activity_table.json").read_bytes())["activity"]["AUTOCHESS"]["act3autochess"]["V3_1"]
+    activity_table = json.loads((gamedata/"excel/activity_table.json").read_bytes())
+    activity = activity_table["activity"]["AUTOCHESS"]["act3autochess"]["V3_1_1"]
     enemy_db = json.loads((gamedata/"levels/enemydata/enemy_database.json").read_bytes())
-    names = {enemy["Key"]: enemy["Value"][0]["enemyData"]["name"]["m_value"] for enemy in enemy_db["enemies"]}
+    enemy_data = {enemy["Key"]: enemy["Value"] for enemy in enemy_db["enemies"]}
+    round_groups = season_groups(source, activity["specialEnemyInfoDict"],
+                                 activity_table["autoChessData"]["randomEnemyAttributeDict"], enemy_data)
+    names = {key: variants[0]["enemyData"]["name"]["m_value"] for key, variants in enemy_data.items()}
     names.update(source["names"])
     slots = {u["slot"]: u["key"] for t in source["templates"] for u in t["units"]}
     maps = {}
@@ -119,6 +186,11 @@ def generate(bundle, gamedata, revision):
         map_id = MAP_IDS[key.split("_")[-1]]
         maps[map_id] = json.loads((gamedata/f"levels/activities/act3autochess/level_{key}.json").read_bytes())
 
+    # The normal map marks environmental hazards such as blizzards and laser lanes.
+    normal_boards = {m["id"]: m["cells"] for m in
+                     json.loads(Path(__file__).with_name("garrison_maps.json").read_bytes())["maps"]}
+    boss_boards = {map_id: deployment(layout, 15, 2, 8, normal_boards[map_id])
+                   for map_id, layout in maps.items()}
     modes, levels, shapes, shape_ids = {}, {}, [], {}
     grids, grid_ids = [], {}
     for mode, battles in activity["battleDataDict"].items():
@@ -136,6 +208,8 @@ def generate(bundle, gamedata, revision):
                 actions = list(spawn_actions(level))
                 boss = bosses[battle["bossId"]] if battle["bossId"] and mode != "mode_training_2" else None
                 training = level_id.startswith("level_act1autochess")
+                if level_id == "level_act1autochess_tr04":
+                    boss_boards["tutorial"] = deployment(level, 13, 2, 8, None)
                 separate = bool(boss or training)
                 h, w = len(level["mapData"]["map"]), len(level["mapData"]["map"][0])
                 board_data = {}
@@ -171,9 +245,7 @@ def generate(bundle, gamedata, revision):
                         gate = "lower" if route["startPosition"]["row"] == 0 else "upper"
                         key = (act["key"], gate, act["preDelay"], act["interval"], act["count"])
                         by_action[key].add(f"{table}/{act['routeIndex']}")
-                    for group in source["rounds"][number]:
-                        if group["weight"] <= 0:
-                            continue
+                    for group in round_groups[number]:
                         choices = []
                         for act in group["acts"]:
                             key = slots[act["slot"]] if act["slot"] else act["enemy"]
@@ -187,11 +259,9 @@ def generate(bundle, gamedata, revision):
                     # Endgame templates name the replaceable slots. The actual solo / co-op
                     # level owns its route indices, random packs and multiplayer branches.
                     substitutions = {v["templateEnemy"]: k for k,v in boss["placeholderActions"].items() if v} if boss else {}
-                    pool = source["rounds"][str(min(13, int(number)))] if boss else [None]
+                    pool = round_groups[str(min(13, int(number)))] if boss else [None]
                     for group in pool:
-                        if group and group["weight"] <= 0:
-                            continue
-                        units = {u["slot"]: u["key"] for u in source["units"][group["key"]]} if group else {}
+                        units = group["units"] if group else {}
                         fixed, packs, extra = [], defaultdict(lambda: defaultdict(list)), []
                         for table, act in actions:
                             key = act["key"]
@@ -219,7 +289,7 @@ def generate(bundle, gamedata, revision):
     bounty_motion = {b["title"]: motion[Path(b["icon"]).stem] for b in bounties}
     return {"bountyMotion": bounty_motion, "source": {"spawns": "https://www.lubiao.wiki/tools/garrison-spawn-preview",
                        "generated": source["meta"]["generated"], "bundle": bundle.name, "gameDataRevision": revision},
-            "modes": modes, "levels": levels, "paths": shapes, "grids": grids}
+            "modes": modes, "levels": levels, "paths": shapes, "grids": grids, "bossBoards": boss_boards}
 
 
 def group_record(key, assignments):
@@ -237,4 +307,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     output = Path(__file__).with_name("garrison_round_routes.json")
     output.write_text(json.dumps(generate(args.bundle, args.gamedata, args.revision), ensure_ascii=False,
-                                 separators=(",", ":")) + "\n", encoding="utf-8")
+                                 separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")

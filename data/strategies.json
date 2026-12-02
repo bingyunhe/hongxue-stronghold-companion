@@ -2,7 +2,7 @@
   "_modificationNotice": "Current-season strategy data extracted from PRTS game data; see NOTICE. Game assets belong to their respective owners.",
   "source": "https://torappu.prts.wiki/gamedata/latest/excel/activity_table.json",
   "reference": "https://prts.wiki/w/卫戍协议·规程/PRTS盟约记录",
-  "season": "act3autochess/V3_1",
+  "season": "act3autochess/V3_1_1",
   "strategies": [
     {
       "id": "band_amiya",
@@ -680,7 +680,7 @@
       "name": "不融信念",
       "initiator": "耶拉",
       "iconPath": "icons/strategies/band_kjerag2.png",
-      "description": "被动效果：在指定回合（原第4、7、10、13回合）进入休整期时获得1名【谢拉格】干员<耶拉>\n<在场6名不同【谢拉格】干员> 开战时召唤可自主行动的“不眠雪山”（雪山巨人），攻击力和生命值随【谢拉格】层数提升。雪山巨人的部分属性提高，技力消耗降低。",
+      "description": "被动效果：在第4、7、10、13回合进入休整期时获得1名【谢拉格】干员<耶拉>\n<在场6名不同【谢拉格】干员> 效果替换为战斗开始时召唤可自主行动的“不眠雪山”，其攻击力和生命值随谢拉格层数提升而提升",
       "unlockRequirement": "累计获得50名【谢拉格】干员解锁",
       "initialHp": 23,
       "inactiveModes": [
@@ -704,7 +704,7 @@
       "name": "量体裁衣",
       "initiator": "裁度",
       "iconPath": "icons/strategies/band_siracusa.png",
-      "description": "被动效果：每回合首次主动刷新后获得1资金\n<在场6名不同【叙拉古】干员> 【叙拉古】干员攻击时有概率随机施加一个异常状态（冷却0.2秒，持续时间受层数影响）；目标已有至少两种异常状态时，每秒对目标及附近敌人造成一次真实伤害（受层数影响）。",
+      "description": "被动效果：每回合首次主动刷新后获得1资金\n<在场6名不同【叙拉古】干员> 效果替换为【叙拉古】干员每次攻击时有65%概率为敌人随机附加一个异常状态，持续(1.5+0.003×层数)秒（至多100秒）；敌人存在2种或以上异常状态时，每秒对自身及周围的敌人造成(1400+12×层数)点真实伤害",
       "unlockRequirement": "累计获得50名【叙拉古】干员解锁",
       "initialHp": 26,
       "inactiveModes": [

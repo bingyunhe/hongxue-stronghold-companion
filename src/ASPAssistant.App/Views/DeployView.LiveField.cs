@@ -18,7 +18,8 @@ public partial class DeployView
     private bool _reviewSlot;
     private bool _readingField;
     private bool ShowingLive => ModeList.SelectedIndex == 0;
-    private GarrisonMap? DisplayMap => ShowingLive && _roster.Map is string map ? _board?.Find(map) ?? CurrentMap : CurrentMap;
+    private GarrisonMap? DisplayMap => ShowingLive && _roster.Map is string id && _board?.Find(id) is { } map
+        ? BossMapFor(map) : CurrentMap;
     private IReadOnlyList<LiveUnit> VisibleUnits => _roster.Map == DisplayMap?.Id ? _roster.Units : [];
 
     public void ConnectLiveField(OcrScannerService scanner)

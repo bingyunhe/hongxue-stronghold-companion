@@ -24,8 +24,10 @@ import sys
 import urllib.request
 from pathlib import Path
 
+from fetch_spdatabase import strip_rich_text
+
 GAMEDATA_URL = "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/excel/{}.json"
-SEASON = ("act3autochess", "V3_1")
+SEASON = ("act3autochess", "V3_1_1")
 TABLES = ["activity_table", "character_table", "skill_table", "uniequip_table", "range_table"]
 
 PROFESSION = {"PIONEER": "先锋", "WARRIOR": "近卫", "SNIPER": "狙击", "SUPPORT": "辅助",
@@ -124,7 +126,7 @@ def parse_stack(text: str, kind: str, own: list[str], covenant_names: set[str]) 
     cap_m = re.search(r"每(?:回合|场战斗|名干员每回合)至多叠加(\d+)层", text)
     cap = int(cap_m.group(1)) if cap_m else None
     nums = [int(n) for n in re.findall(r"(?:层数|叠加|转化)\+?(\d+)层?", text)]
-    amount = nums[0] if nums else (3 if "售出价格" in text else 2)
+    amount = 1 if "叠加等同于场上所有干员售出价格" in text else (nums[0] if nums else 2)
     battle = text.startswith("<战斗中>") and "每" in text
     if "使身前一格干员获得特质" in text:
         stack_kind = "grant"
@@ -188,18 +190,23 @@ def main() -> None:
     args = parser.parse_args()
     tables = {name: load_table(name, args.gamedata) for name in TABLES}
 
-    season = tables["activity_table"]["activity"]["AUTOCHESS"][SEASON[0]][SEASON[1]]
+    seasons = tables["activity_table"]["activity"]["AUTOCHESS"][SEASON[0]]
+    season = seasons[SEASON[1]]
     chars, skills = tables["character_table"], tables["skill_table"]
     subprof = {k: v["subProfessionName"] for k, v in tables["uniequip_table"]["subProfDict"].items()}
-    chess_dict, shop = season["charChessDataDict"], season["charShopChessDatas"]
-
     operators = json.loads((DATA_DIR / "operators.json").read_text(encoding="utf-8-sig"))["operators"]
     by_name = {o["name"]: o for o in operators}
+    rotated = {o["name"] for o in operators if o.get("isRotatedOut")}
     covenant_names = {c["name"] for c in json.loads((DATA_DIR / "covenants.json").read_text(encoding="utf-8-sig"))["covenants"]}
 
     profiles: dict[str, dict] = {}
     used_ranges: set[str] = set()
-    for chess_id, entry in shop.items():
+    legacy = seasons["V3_1"]
+    shop = [(season, chess_id, entry) for chess_id, entry in season["charShopChessDatas"].items()]
+    shop.extend((legacy, chess_id, entry) for chess_id, entry in legacy["charShopChessDatas"].items()
+                if chars.get(entry["charId"], {}).get("name") in rotated)
+    for version, chess_id, entry in shop:
+        chess_dict = version["charChessDataDict"]
         chess = chess_dict.get(chess_id)
         if not chess or not chess.get("upgradeChessId") or "diy" in chess_id:
             continue
@@ -221,7 +228,31 @@ def main() -> None:
             roles.append("奶位")
         own = by_name[name]["coreCovenants"] + by_name[name]["additionalCovenants"]
         # 规划按普通版本计算（精锐需要三连，道中不能指望）
-        stack, consumes = stack_info(by_name[name]["normal"]["traits"], own, covenant_names)
+        traits = by_name[name]["normal"]["traits"]
+        garrisons = [version["garrisonDataDict"][key] for key in chess["garrisonIds"]]
+        traits = [*traits, *({"traitType": g["eventTypeDesc"], "traitDescription": strip_rich_text(g["garrisonDesc"])}
+                             for g in garrisons[1:])]
+        stack, consumes = stack_info(traits, own, covenant_names)
+        if name == "镜匠":
+            values = {p["key"]: p for p in garrisons[0]["blackboard"]}
+            targets = tables["activity_table"]["autoChessData"]["bondInfoDict"]
+            stack = {"kind": "covenant", "covenants": [targets[id]["name"] for id in values["bond"]["valueStr"].split(",")],
+                     "amount": values["count"]["value"], "cap": None, "perRound": values["count"]["value"], "temporary": False}
+        if name in {"冻河", "焰尾"}:
+            rates = {}
+            for g in garrisons:
+                values = {p["key"]: p for p in g["blackboard"]}
+                if g["effectType"] == "ADD_BOND":
+                    target = values["bond_id"]["valueStr"]
+                    amount = values["bond_add_count"]["value"]
+                    cap = values["max_add_count_per_battle"]["value"]
+                else:
+                    target = values["bond"]["valueStr"]
+                    amount = values["multi"]["value"]
+                    cap = None
+                name_of_bond = tables["activity_table"]["autoChessData"]["bondInfoDict"][target]["name"]
+                rates[name_of_bond] = {"amount": amount, "cap": cap, "perRound": cap * CAP_REACH if cap is not None else amount}
+            stack["covenantRates"] = rates
 
         profile = {
             "profession": profession,
@@ -251,7 +282,8 @@ def main() -> None:
         "ranges": {rid: sorted([g["col"], g["row"]] for g in tables["range_table"][rid]["grids"])
                    for rid in sorted(used_ranges) if rid in tables["range_table"]},
     }
-    (DATA_DIR / "operator_profiles.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    (DATA_DIR / "operator_profiles.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n",
+                                                     encoding="utf-8", newline="\n")
     print(f"已写入 {len(profiles)} 名干员", file=sys.stderr)
 
 

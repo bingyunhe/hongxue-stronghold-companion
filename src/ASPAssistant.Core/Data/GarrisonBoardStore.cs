@@ -80,7 +80,7 @@ public static class GarrisonBoardStore
         return name is "expanded" or "collapsed";
     }
 
-    private static BoardCellType CellType(char c) => c switch
+    internal static BoardCellType CellType(char c) => c switch
     {
         'G' => BoardCellType.Ground,
         'T' => BoardCellType.Special,

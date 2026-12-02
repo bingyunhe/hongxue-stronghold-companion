@@ -1,7 +1,7 @@
 {
  "_modificationNotice": "Generated for ASP Assistant Arknights; see NOTICE.",
  "_notice": "由 build_operator_profiles.py 从 ArknightsGameData 生成；角色标签供规划器使用，可在脚本 OVERRIDES 中手工修正；攻击范围见 ranges（不含天赋和模组带来的范围变化）。",
- "season": "act3autochess/V3_1",
+ "season": "act3autochess/V3_1_1",
  "operators": {
   "Miss.Christine": {
    "profession": "术师",
@@ -128,9 +128,9 @@
     "covenants": [
      "迅捷"
     ],
-    "amount": 0,
+    "amount": 12,
     "cap": null,
-    "perRound": 0,
+    "perRound": 12,
     "temporary": false
    },
    "consumes": []
@@ -142,7 +142,7 @@
    "blockCount": 3,
    "normalSkill": {
     "name": "大丑的愤怒",
-    "description": "攻击间隔缩短，攻击力+160%，生命力+60%，技能期间免疫异常状态并同时攻击敌方与我方",
+    "description": "攻击间隔缩短，攻击力+160%，生命上限+60%，技能期间免疫异常状态并同时攻击敌方与我方",
     "spCost": 21,
     "initSp": 5,
     "duration": 20.0,
@@ -150,7 +150,7 @@
    },
    "eliteSkill": {
     "name": "大丑的愤怒",
-    "description": "攻击间隔缩短，攻击力+190%，生命力+75%，技能期间免疫异常状态并同时攻击敌方与我方",
+    "description": "攻击间隔缩短，攻击力+190%，生命上限+75%，技能期间免疫异常状态并同时攻击敌方与我方",
     "spCost": 18,
     "initSp": 10,
     "duration": 20.0,
@@ -428,7 +428,17 @@
     "skill": null
    },
    "roles": [],
-   "stack": null,
+   "stack": {
+    "kind": "covenant",
+    "covenants": [
+     "叙拉古",
+     "精准"
+    ],
+    "amount": 2,
+    "cap": 8,
+    "perRound": 6.0,
+    "temporary": false
+   },
    "consumes": []
   },
   "余": {
@@ -587,7 +597,19 @@
     "amount": 1,
     "cap": 16,
     "perRound": 12.0,
-    "temporary": false
+    "temporary": false,
+    "covenantRates": {
+     "乌萨斯": {
+      "amount": 1.0,
+      "cap": 16.0,
+      "perRound": 12.0
+     },
+     "迅捷": {
+      "amount": 1.0,
+      "cap": 8.0,
+      "perRound": 6.0
+     }
+    }
    },
    "consumes": []
   },
@@ -862,7 +884,16 @@
     "skill": null
    },
    "roles": [],
-   "stack": null,
+   "stack": {
+    "kind": "covenant",
+    "covenants": [
+     "卡西米尔"
+    ],
+    "amount": 2,
+    "cap": null,
+    "perRound": 2,
+    "temporary": false
+   },
    "consumes": []
   },
   "可露希尔": {
@@ -1105,9 +1136,9 @@
     "covenants": [
      "莱塔尼亚"
     ],
-    "amount": 1,
-    "cap": 1,
-    "perRound": 0.75,
+    "amount": 2,
+    "cap": 4,
+    "perRound": 3.0,
     "temporary": false
    },
    "consumes": []
@@ -1231,9 +1262,9 @@
      "莱塔尼亚",
      "叙拉古"
     ],
-    "amount": 2,
+    "amount": 3,
     "cap": null,
-    "perRound": 2,
+    "perRound": 3,
     "temporary": false
    },
    "consumes": []
@@ -1811,9 +1842,9 @@
      "伊比利亚",
      "迅捷"
     ],
-    "amount": 12,
+    "amount": 16,
     "cap": null,
-    "perRound": 12,
+    "perRound": 16,
     "temporary": false
    },
    "consumes": []
@@ -1962,9 +1993,51 @@
     "covenants": [
      "维多利亚"
     ],
-    "amount": 1,
+    "amount": 3,
     "cap": null,
-    "perRound": 1,
+    "perRound": 3,
+    "temporary": false
+   },
+   "consumes": []
+  },
+  "截云": {
+   "profession": "狙击",
+   "subProfession": "炮手",
+   "position": "远程",
+   "blockCount": 1,
+   "normalSkill": {
+    "name": "探前路",
+    "description": "攻击力+40%，攻击速度+20",
+    "spCost": 30,
+    "initSp": 5,
+    "duration": 30.0,
+    "spType": "自动回复"
+   },
+   "eliteSkill": {
+    "name": "探前路",
+    "description": "攻击力+55%，攻击速度+20",
+    "spCost": 30,
+    "initSp": 10,
+    "duration": 30.0,
+    "spType": "自动回复"
+   },
+   "normalRange": {
+    "base": "3-8",
+    "skill": null
+   },
+   "eliteRange": {
+    "base": "3-10",
+    "skill": null
+   },
+   "roles": [],
+   "stack": {
+    "kind": "once",
+    "covenants": [
+     "炎"
+    ],
+    "amount": 0,
+    "cap": null,
+    "perRound": 0,
     "temporary": false
    },
    "consumes": []
@@ -2038,9 +2111,9 @@
      "莱塔尼亚",
      "精准"
     ],
-    "amount": 4,
+    "amount": 3,
     "cap": null,
-    "perRound": 4,
+    "perRound": 3,
     "temporary": false
    },
    "consumes": []
@@ -2332,9 +2405,9 @@
    "stack": {
     "kind": "adjacent",
     "covenants": [],
-    "amount": 3,
+    "amount": 2,
     "cap": null,
-    "perRound": 3,
+    "perRound": 2,
     "temporary": false
    },
    "consumes": []
@@ -2544,9 +2617,9 @@
      "伊比利亚",
      "奥术"
     ],
-    "amount": 0,
-    "cap": null,
-    "perRound": 0,
+    "amount": 1,
+    "cap": 16,
+    "perRound": 12.0,
     "temporary": false
    },
    "consumes": []
@@ -2589,7 +2662,7 @@
      "萨尔贡",
      "不屈"
     ],
-    "amount": 4,
+    "amount": 6,
     "cap": 12,
     "perRound": 9.0,
     "temporary": false
@@ -2735,9 +2808,9 @@
      "萨尔贡",
      "坚守"
     ],
-    "amount": 2,
-    "cap": 4,
-    "perRound": 3.0,
+    "amount": 5,
+    "cap": 5,
+    "perRound": 3.75,
     "temporary": false
    },
    "consumes": []
@@ -3056,9 +3129,9 @@
     "covenants": [
      "伊比利亚"
     ],
-    "amount": 2,
+    "amount": 3,
     "cap": null,
-    "perRound": 2,
+    "perRound": 3,
     "temporary": false
    },
    "consumes": []
@@ -3374,10 +3447,22 @@
      "卡西米尔",
      "迅捷"
     ],
-    "amount": 1,
+    "amount": 2,
     "cap": null,
-    "perRound": 1,
-    "temporary": false
+    "perRound": 2,
+    "temporary": false,
+    "covenantRates": {
+     "卡西米尔": {
+      "amount": 2.0,
+      "cap": null,
+      "perRound": 2.0
+     },
+     "迅捷": {
+      "amount": 1.0,
+      "cap": null,
+      "perRound": 1.0
+     }
+    }
    },
    "consumes": []
   },
@@ -4131,9 +4216,9 @@
     "covenants": [
      "萨尔贡"
     ],
-    "amount": 1,
-    "cap": 2,
-    "perRound": 1.5,
+    "amount": 3,
+    "cap": 3,
+    "perRound": 2.25,
     "temporary": false
    },
    "consumes": []
@@ -4525,6 +4610,39 @@
    },
    "consumes": []
   },
+  "诗怀雅": {
+   "profession": "近卫",
+   "subProfession": "教官",
+   "position": "近战",
+   "blockCount": 2,
+   "normalSkill": {
+    "name": "指挥调度",
+    "description": "第一天赋生效范围扩大，效果提升至2倍",
+    "spCost": 55,
+    "initSp": 20,
+    "duration": 21.0,
+    "spType": "自动回复"
+   },
+   "eliteSkill": {
+    "name": "指挥调度",
+    "description": "第一天赋生效范围大幅度扩大，效果提升至2倍",
+    "spCost": 50,
+    "initSp": 20,
+    "duration": 27.0,
+    "spType": "自动回复"
+   },
+   "normalRange": {
+    "base": "2-2",
+    "skill": "x-1"
+   },
+   "eliteRange": {
+    "base": "2-2",
+    "skill": "x-2"
+   },
+   "roles": [],
+   "stack": null,
+   "consumes": []
+  },
   "贝洛内": {
    "profession": "近卫",
    "subProfession": "斗士",
@@ -4790,8 +4908,7 @@
    "stack": {
     "kind": "once",
     "covenants": [
-     "奥术",
-     "远见"
+     "奥术"
     ],
     "amount": 0,
     "cap": null,
@@ -4986,16 +5103,7 @@
     "skill": null
    },
    "roles": [],
-   "stack": {
-    "kind": "covenant",
-    "covenants": [
-     "突袭"
-    ],
-    "amount": 3,
-    "cap": null,
-    "perRound": 3,
-    "temporary": false
-   },
+   "stack": null,
    "consumes": []
   },
   "锏": {
@@ -5029,11 +5137,11 @@
    },
    "roles": [],
    "stack": {
-    "kind": "once",
+    "kind": "self",
     "covenants": [],
-    "amount": 0,
-    "cap": null,
-    "perRound": 0,
+    "amount": 8,
+    "cap": 24,
+    "perRound": 18.0,
     "temporary": false
    },
    "consumes": []
@@ -5076,6 +5184,61 @@
     "amount": 0,
     "cap": null,
     "perRound": 0,
+    "temporary": false
+   },
+   "consumes": []
+  },
+  "镜匠": {
+   "profession": "重装",
+   "subProfession": "本源铁卫",
+   "position": "近战",
+   "blockCount": 3,
+   "normalSkill": {
+    "name": "“多面镜”",
+    "description": "攻击力+70%，生命上限+60%，将受到的物理与法术伤害的30%转化为一半的狂躁损伤，同时攻击阻挡的所有敌人，每次攻击额外造成相当于攻击力25%的狂躁损伤",
+    "spCost": 58,
+    "initSp": 33,
+    "duration": 35.0,
+    "spType": "自动回复"
+   },
+   "eliteSkill": {
+    "name": "“多面镜”",
+    "description": "攻击力+90%，生命上限+70%，将受到的物理与法术伤害的30%转化为一半的狂躁损伤，同时攻击阻挡的所有敌人，每次攻击额外造成相当于攻击力25%的狂躁损伤",
+    "spCost": 55,
+    "initSp": 35,
+    "duration": 35.0,
+    "spType": "自动回复"
+   },
+   "normalRange": {
+    "base": "0-1",
+    "skill": null
+   },
+   "eliteRange": {
+    "base": "0-1",
+    "skill": null
+   },
+   "roles": [
+    "盾位"
+   ],
+   "stack": {
+    "kind": "covenant",
+    "covenants": [
+     "奥术",
+     "灵巧",
+     "不屈",
+     "坚守",
+     "精准",
+     "聚合",
+     "奇迹",
+     "突袭",
+     "迅捷",
+     "远见",
+     "助力",
+     "投资人"
+    ],
+    "amount": 1.0,
+    "cap": null,
+    "perRound": 1.0,
     "temporary": false
    },
    "consumes": []
@@ -5201,9 +5364,9 @@
    "stack": {
     "kind": "self",
     "covenants": [],
-    "amount": 0,
+    "amount": 12,
     "cap": null,
-    "perRound": 0,
+    "perRound": 12,
     "temporary": false
    },
    "consumes": []
@@ -5285,8 +5448,8 @@
     "kind": "self",
     "covenants": [],
     "amount": 4,
-    "cap": 12,
-    "perRound": 9.0,
+    "cap": 8,
+    "perRound": 6.0,
     "temporary": false
    },
    "consumes": []
@@ -5574,7 +5737,6 @@
    "stack": {
     "kind": "once",
     "covenants": [
-     "炎",
      "远见"
     ],
     "amount": 0,
@@ -5620,8 +5782,8 @@
      "莱塔尼亚"
     ],
     "amount": 1,
-    "cap": 8,
-    "perRound": 6.0,
+    "cap": 14,
+    "perRound": 10.5,
     "temporary": false
    },
    "consumes": []

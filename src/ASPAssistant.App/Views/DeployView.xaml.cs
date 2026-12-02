@@ -193,6 +193,7 @@ public partial class DeployView : UserControl
             (ReferenceEquals(_routeEnemies, enemies) || (_routeEnemies is not null && enemies is not null &&
              _routeEnemies.IsPartial == enemies.IsPartial && _routeEnemies.Names.SequenceEqual(enemies.Names) && _routeEnemies.Leaders.SequenceEqual(enemies.Leaders)
              && _routeEnemies.Bounties.SequenceEqual(enemies.Bounties) && _routeEnemies.BountyLanes.SequenceEqual(enemies.BountyLanes)))) return;
+        var previousMap = CurrentMap;
         if (_routeRound != round || _routeMode != mode)
         {
             _bossViewOverride = null;
@@ -205,6 +206,18 @@ public partial class DeployView : UserControl
         _routeEnemies = enemies;
         _routeMap = null;
         if (!_ready) return;
+        if (!ReferenceEquals(previousMap, CurrentMap) && !ShowingLive)
+        {
+            _planCts?.Cancel();
+            _plan = _recommended = null;
+            _selected = null;
+            _working = [];
+            _dirty = false;
+            RefreshAll();
+            PublishPlan();
+            ScheduleReplan();
+            return;
+        }
         if (_shownPage == Page.Main) DrawBoard();
         if (_state.Mode == PlacementMode.Balanced || ShowingLive) return;
         if (_dirty)
@@ -218,8 +231,12 @@ public partial class DeployView : UserControl
 
     private GarrisonMap? _lastSeen;
 
-    private GarrisonMap? CurrentMap =>
+    private GarrisonMap? BaseMap =>
         _state.ManualMap is { } id && _board?.Find(id) is { } manual ? manual : _recognized?.Map ?? (DisplayRoster.Map is { } liveMap ? _board?.Find(liveMap) : null) ?? _lastSeen;
+
+    private GarrisonMap? CurrentMap => BaseMap is { } map ? BossMapFor(map) : null;
+
+    private GarrisonMap BossMapFor(GarrisonMap map) => _roundRouteStore?.BossMapFor(map, _routeMode, _routeRound) ?? map;
 
     private void OnMapChanged()
     {
@@ -543,8 +560,8 @@ public partial class DeployView : UserControl
             _bossColumns = bossGrid[0].Length;
             _bossColOffset = bossView == BossView.Right ? _bossColumns / 2 : 0;
             _bossColEnd = bossView == BossView.Left ? _bossColumns / 2 + 1 : _bossColumns;
-            // The tutorial's local board sits inside a larger stage at a different origin.
-            _bossPlanOrigin = _routeMode == "入门协议" ? new(3, 13) : new(2, 2);
+            // Both origins map local A1 to the first deployment row of the stage.
+            _bossPlanOrigin = _routeMode == "入门协议" ? new(3, 13) : new(1, 1);
             BoardCanvas.Width = (_bossColEnd - _bossColOffset) * S;
             BoardCanvas.Height = bossGrid.Length * S;
             BossSideButton.Visibility = SoloBoss ? Visibility.Collapsed : Visibility.Visible;
@@ -590,12 +607,23 @@ public partial class DeployView : UserControl
                 rect.Cursor = Cursors.Hand;
                 rect.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenSlot(slot); };
             }
-            Place(rect, CellX(cell.Col) + 1, CellY(cell.Row) + 1);
+            // The regular Boss route ends below the deployment rows at the teleport.
+            double y = type == BoardCellType.Defense && bossGrid is { Length: 6 }
+                ? BoardCanvas.Height - S + 1 : CellY(cell.Row) + 1;
+            double x = type == BoardCellType.Defense && bossGrid is { Length: 6 }
+                ? StageX(MirrorBossColumn(1)) + 1 : CellX(cell.Col) + 1;
+            Place(rect, x, y);
             if (_bossColumns > 0 && type == BoardCellType.Defense && bossView == BossView.Full)
             {
                 var otherGate = new Rectangle { Width = S - 2, Height = S - 2, RadiusX = 3, RadiusY = 3,
                     Stroke = BossDefenseBrush, StrokeThickness = 1, IsHitTestVisible = false };
-                Place(otherGate, BoardCanvas.Width - CellX(cell.Col) - S + 1, CellY(cell.Row) + 1);
+                Place(otherGate, BoardCanvas.Width - x - S + 2, y);
+            }
+            else if (bossGrid is { Length: 6 } && bossView == BossView.Full)
+            {
+                var otherTile = new Rectangle { Width = S - 2, Height = S - 2, RadiusX = 3, RadiusY = 3,
+                    Fill = rect.Fill, Stroke = rect.Stroke, StrokeDashArray = rect.StrokeDashArray, IsHitTestVisible = false };
+                Place(otherTile, BoardCanvas.Width - x - S + 2, y);
             }
         }
 

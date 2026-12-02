@@ -463,6 +463,8 @@ public sealed class LineupRoutePlanner
             var per = st.PerRound * Temp(st);
             result[o.Name] = st.Kind switch
             {
+                "covenant" when st.CovenantRates.Count > 0 => st.CovenantRates.Aggregate(default(StackContribution),
+                    (sum, rate) => sum + OnCovenants([rate.Key], rate.Value.PerRound * Temp(st))),
                 "covenant" => OnCovenants(st.Covenants, per),
                 "self" => OnCovenants(Own(o), per),
                 "adjacent" => OnCovenants(Own(o), per) + (BestNeighbour(o, per) is { } n ? OnCovenants(Own(n), per) : default),
