@@ -1,3 +1,5 @@
+param([string]$CandidateTestSha)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -7,6 +9,22 @@ $repository = $env:GITHUB_REPOSITORY
 $sha = $env:GITHUB_SHA
 if ($repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or $sha -notmatch '^[0-9a-f]{40}$') {
     throw 'Invalid repository or commit SHA.'
+}
+if ($CandidateTestSha) {
+    $secondParent = git rev-parse --verify --quiet "$sha^2"
+    if ($LASTEXITCODE -ne 0 -or $CandidateTestSha -cne $secondParent) {
+        Write-Output 'The candidate is not the second parent of the release commit; run the full test suite.'
+        return
+    }
+    $releaseTree = git rev-parse --verify "${sha}^{tree}"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the release tree.' }
+    $candidateTree = git rev-parse --verify "${CandidateTestSha}^{tree}"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the candidate tree.' }
+    if ($releaseTree -cne $candidateTree) {
+        Write-Output 'The release tree differs from the candidate tree; run the full test suite.'
+        return
+    }
+    $sha = $CandidateTestSha
 }
 $api = "https://api.github.com/repos/$repository/actions"
 $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }

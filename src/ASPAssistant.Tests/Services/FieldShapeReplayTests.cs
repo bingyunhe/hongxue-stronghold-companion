@@ -307,7 +307,7 @@ public class FieldShapeReplayTests
         Assert.Equal(5, readings.Single(r=>r.Key.ToString()=="A4").Value.BadgeTier);
     }
 
-    [Fact]
+    [Fact, Trait("Category", "LocalScreenshot")]
     public async Task DesertCopiesRetainNamesAcrossObservedMove()
     {
         if (Environment.GetEnvironmentVariable("ASPASSISTANT_DESERT_REPLAY") is not { } dir) return;
@@ -335,7 +335,7 @@ public class FieldShapeReplayTests
         Assert.Equal("摆渡人",state.Roster.Units.Single(u=>u.Mark.Slot.ToString()=="A6").Name);
     }
 
-    [Theory]
+    [Theory, Trait("Category", "LocalScreenshot")]
     [InlineData("092304",7)]
     [InlineData("093453",8)]
     public async Task DesertTopRowKeepsBothAdjacentOperators(string time,int deployed)

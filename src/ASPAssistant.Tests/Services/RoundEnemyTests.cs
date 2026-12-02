@@ -275,7 +275,7 @@ public sealed class RoundEnemyTests
         Assert.Equal(singlePage, read.StartsAtTop);
     }
 
-    [Theory]
+    [Theory, Trait("Category", "LocalScreenshot")]
     [InlineData(1)]
     [InlineData(2)]
     public async Task DesertRoundFourteenKeepsTheEnemySectionAcrossSmallScroll(int attempt)
@@ -341,7 +341,7 @@ public sealed class RoundEnemyTests
         Assert.Contains("冰爆源石虫", scanner.CurrentRoundEnemies.Names);
     }
 
-    [Fact]
+    [Fact, Trait("Category", "LocalScreenshot")]
     public async Task FifthRoundCapturedOrdinaryListReturnsWithoutScrolling()
     {
         if (Environment.GetEnvironmentVariable("ASPASSISTANT_ORDINARY_REPLAY") is not { } directory) return;
@@ -423,7 +423,7 @@ public sealed class RoundEnemyTests
         Assert.Equal(["萨卡兹枯朽战士", "萨卡兹枯朽战士组长", "疯狂的逐腐兽"], result.Names);
     }
 
-    [Fact]
+    [Fact, Trait("Category", "LocalScreenshot")]
     public async Task FourthRoundCapturedBountyPages()
     {
         if (Environment.GetEnvironmentVariable("ASPASSISTANT_ENEMY_PAGES") is not { } directory) return;
@@ -519,7 +519,7 @@ public sealed class RoundEnemyTests
         board.SetPixel(72,y-2,rim);
         board.SetPixel(62,y-6,rim);
         Assert.Equal(expected, RoundEnemyReader.LocateBountyLanes(board, ["遮天面包机"]).GetValueOrDefault("遮天面包机"));
-        if (Environment.GetEnvironmentVariable("ASPASSISTANT_BOUNTY_REPLAY") is { } path)
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_BOUNTY_REPLAY") is { } path) // Optional screenshot: synthetic lane assertion already ran.
         {
             using var actual = new Bitmap(path);
             var layout = RoundEnemyReader.Inspect(actual, true);

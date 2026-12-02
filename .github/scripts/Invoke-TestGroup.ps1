@@ -1,10 +1,12 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('core', 'ui', 'update')][string]$Group,
+    [Parameter(Mandatory)][string]$Group,
     [Parameter(Mandatory)][string]$ResultsDirectory
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$filters = & "$PSScriptRoot/Get-TestGroups.ps1"
+if (-not $filters.Contains($Group)) { throw "Unknown test group: $Group" }
 $repo = Split-Path (Split-Path $PSScriptRoot)
 $project = Join-Path $repo 'src/ASPAssistant.Tests/ASPAssistant.Tests.csproj'
 New-Item -ItemType Directory -Path (Join-Path $ResultsDirectory 'temp') -Force | Out-Null
@@ -21,11 +23,6 @@ $names = @($discovery | Where-Object { $_ -match '^\s+ASPAssistant\.Tests\.' } |
 if ($names.Count -eq 0) { throw 'No public tests were discovered.' }
 $names | Set-Content -LiteralPath (Join-Path $ResultsDirectory 'expected-tests.txt') -Encoding utf8
 
-$filters = @{
-    core = 'Category!=LocalScreenshot&FullyQualifiedName!~ASPAssistant.Tests.Views.&FullyQualifiedName!~ASPAssistant.Tests.Services.UpdateScriptExecutionTests'
-    ui = 'Category!=LocalScreenshot&FullyQualifiedName~ASPAssistant.Tests.Views.'
-    update = 'Category!=LocalScreenshot&FullyQualifiedName~ASPAssistant.Tests.Services.UpdateScriptExecutionTests'
-}
 dotnet test $project -c Release --no-build --filter $filters[$Group] --logger 'trx;LogFileName=tests.trx' --results-directory $ResultsDirectory *> (Join-Path $ResultsDirectory 'tests.log')
 $exitCode = $LASTEXITCODE
 Get-Content -LiteralPath (Join-Path $ResultsDirectory 'tests.log') | Write-Output

@@ -12,7 +12,7 @@ namespace ASPAssistant.Tests.Services;
 /// </summary>
 public class BoardRecognizerTests
 {
-    [Theory]
+    [Theory, Trait("Category", "LocalScreenshot")]
     [InlineData(1)]
     [InlineData(2)]
     public async Task PannedDesertOverlayUsesOwnShopAndRejectsEnemyAndTransition(int attempt)

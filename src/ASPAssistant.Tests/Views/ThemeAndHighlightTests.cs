@@ -51,7 +51,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task UpdateHistory_FoldsVersionsAcrossThemes(GameShopTheme theme, bool night)
         => ui.RunAsync(() => UpdateHistoryViewTests.Verify(theme, night), $"UpdateHistory-{theme}-{night}");
 
-    [Theory]
+    [Theory, Trait("Category", "LocalScreenshot")]
     [InlineData(false)]
     [InlineData(true)]
     public Task DesertOverlayRestoresPlanAndCells(bool night)

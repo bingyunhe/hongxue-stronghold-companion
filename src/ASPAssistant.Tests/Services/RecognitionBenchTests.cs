@@ -17,7 +17,7 @@ public sealed class RecognitionBenchTests
         WriteIndented = true
     };
 
-    [Fact, Trait("Category", "RecognitionBench")]
+    [Fact, Trait("Category", "RecognitionBench"), Trait("Category", "LocalScreenshot")]
     public async Task RunOfflineRecognitionBenchmark()
     {
         var manifestPath = Environment.GetEnvironmentVariable("ASPASSISTANT_BENCH_MANIFEST");

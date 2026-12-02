@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [core, ui, update]
+        group: [core, ui-a, ui-b, ui-c, update]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -56,6 +56,12 @@ jobs:
         run: |
           ./.github/scripts/Test-ReleaseTestReuse.ps1
           ./.github/scripts/Test-ParallelTests.ps1
+          python -B .github/scripts/check_public_screenshot_fixtures.py src/ASPAssistant.Tests
+          if ($LASTEXITCODE -ne 0) { throw 'Private screenshot fixture classification failed' }
+      - name: Verify incremental release packaging
+        if: matrix.group == 'core'
+        shell: bash
+        run: python -B .github/scripts/test_release_delta.py -v
       - name: Setup .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
@@ -135,7 +141,7 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'test-results'
           $sha = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve tested commit' }
-          foreach ($group in @('core', 'ui', 'update')) {
+          foreach ($group in (& ./.github/scripts/Get-TestGroups.ps1).Keys) {
             $folder = Join-Path $root $group
             gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name "test-results-$env:GITHUB_RUN_ATTEMPT-$group" --dir $folder
             if ($LASTEXITCODE -ne 0) { throw "Cannot download results for $group" }

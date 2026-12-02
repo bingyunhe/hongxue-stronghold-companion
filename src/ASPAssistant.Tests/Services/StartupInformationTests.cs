@@ -94,7 +94,7 @@ public class StartupInformationTests
         return ImageBytes.Encode(resized);
     }
 
-    [Fact]
+    [Fact, Trait("Category", "LocalScreenshot")]
     public async Task ReplayBlueLensRecordAndClose()
     {
         if (Environment.GetEnvironmentVariable("ASPASSISTANT_STARTUP_BOARD") is not { } path) return;

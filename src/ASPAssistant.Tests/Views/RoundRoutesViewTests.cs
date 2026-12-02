@@ -94,7 +94,7 @@ internal static class RoundRoutesViewTests
             var layer = (Canvas)canvas.Children[0];
             Assert.Equal(6, layer.Children.Count);
             Assert.Equal(2, layer.Children.OfType<Border>().Count());
-            if (Environment.GetEnvironmentVariable("ASPASSISTANT_PALACE_OVERLAY_FRAME") is not { } file) return;
+            if (Environment.GetEnvironmentVariable("ASPASSISTANT_PALACE_OVERLAY_FRAME") is not { } file) return; // Optional screenshot: overlay assertions already ran.
             canvas.Measure(new Size(1280,720)); canvas.Arrange(new Rect(0,0,1280,720)); canvas.UpdateLayout();
             var visual = new DrawingVisual();
             using (var context = visual.RenderOpen())
