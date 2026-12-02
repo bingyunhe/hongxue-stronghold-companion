@@ -132,6 +132,11 @@ internal static class EmulatorFixViewTests
             pcMode.IsChecked = true;
             path.Text = "";
             WindowUiScale.Refresh(appearance);
+            if (scale == 1.25)
+            {
+                dialog.MaxHeight = Math.Min(dialog.MaxHeight, 720);
+                dialog.FitContentHeight(scale);
+            }
             Layout();
             double pcHeight = dialog.ActualHeight;
             AssertOptions(EmulatorKind.Unknown);
@@ -161,7 +166,12 @@ internal static class EmulatorFixViewTests
             Layout();
             double adbHeight = dialog.ActualHeight;
             adbHeight.Should().BeGreaterThan(pcHeight + 80 * scale);
-            body.ScrollableHeight.Should().BeLessThanOrEqualTo(1);
+            double collapsedOverflow = body.ScrollableHeight;
+            if (collapsedOverflow > 1)
+            {
+                adbHeight.Should().BeApproximately(dialog.MaxHeight, 1);
+                body.ComputedVerticalScrollBarVisibility.Should().Be(Visibility.Visible);
+            }
             var bounds = User32.ReadWindowRect(new WindowInteropHelper(dialog).Handle);
             var work = User32.GetMonitorGeometry(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2).WorkArea;
             WindowGeometry.ClampBounds(bounds, work).Should().Be(bounds);
@@ -169,15 +179,28 @@ internal static class EmulatorFixViewTests
             {
                 var element = (FrameworkElement)dialog.FindName(name);
                 element.IsVisible.Should().BeTrue();
+                if (collapsedOverflow > 1)
+                {
+                    element.BringIntoView();
+                    Layout();
+                }
+                Bounds(element).Top.Should().BeGreaterThanOrEqualTo(Bounds(body).Top - 1);
                 Bounds(element).Bottom.Should().BeLessThanOrEqualTo(Bounds(body).Bottom + 1);
             }
             manual.IsChecked = true;
             Layout();
-            dialog.ActualHeight.Should().BeGreaterThan(adbHeight);
+            if (adbHeight < dialog.MaxHeight - 1)
+                dialog.ActualHeight.Should().BeGreaterThan(adbHeight);
+            else
+            {
+                dialog.ActualHeight.Should().BeApproximately(adbHeight, 1);
+                body.ScrollableHeight.Should().BeGreaterThan(collapsedOverflow);
+            }
             manual.IsChecked = false;
+            body.ScrollToTop();
             Layout();
             dialog.ActualHeight.Should().BeApproximately(adbHeight, 1);
-            measurements.Add(new { scale, pcHeight, adbHeight, adbWidth = dialog.ActualWidth, WorkWidth = work.Width, WorkHeight = work.Height });
+            measurements.Add(new { scale, pcHeight, adbHeight, adbWidth = dialog.ActualWidth, dialog.MaxHeight, collapsedOverflow, WorkWidth = work.Width, WorkHeight = work.Height });
             foreach (var night in new[] { false, true })
             {
                 ASPAssistant.App.ThemeManager.Apply(GameShopTheme.Closure, night);
