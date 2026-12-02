@@ -54,7 +54,13 @@ public sealed class BoardRecognizer
         foreach (var (camera, projection) in _data.Cameras)
             samples[camera] = Sample(pixels, projection);
 
+        return MatchStandard(samples, false) ?? MatchStandard(samples, true);
+    }
+
+    private BoardMatch? MatchStandard(Dictionary<BoardCamera, byte[][]> samples, bool compensate)
+    {
         var scored = new List<(GarrisonMap Map, BoardCamera Camera, double Score, double Trimmed)>();
+        byte[][]? corrected = null;
         foreach (var map in _data.Maps)
         {
             if (!_data.Fingerprints.TryGetValue(map.Id, out var refs) || refs.Count == 0) continue;
@@ -62,7 +68,13 @@ public sealed class BoardRecognizer
             {
                 // A map without a reference for this camera falls back to its other one (slightly worse match).
                 var reference = refs.TryGetValue(camera, out var r) ? r : refs.Values.First();
-                var (full, trimmed) = Distance(sample, reference);
+                var observed = sample;
+                if (compensate)
+                {
+                    if (ChannelRatios(sample, reference) is not { } correction) continue;
+                    observed = Compensate(sample, correction, corrected ??= ColorBuffer(sample.Length));
+                }
+                var (full, trimmed) = Distance(observed, reference);
                 scored.Add((map, camera, full, trimmed));
             }
         }
@@ -79,6 +91,8 @@ public sealed class BoardRecognizer
             if (margin < MinMargin * .6 || !_data.Fingerprints[best.Map.Id].TryGetValue(best.Camera, out var reference))
                 return null;
             var observed = samples[best.Camera];
+            if (compensate)
+                observed = Compensate(observed, ChannelRatios(observed, reference)!.Value, corrected!);
             foreach (var rival in rivals.Where(s => s.Score - best.Score < MinMargin))
             {
                 if (rival.Camera != best.Camera || !_data.Fingerprints[rival.Map.Id].TryGetValue(best.Camera, out var other))
@@ -103,46 +117,72 @@ public sealed class BoardRecognizer
     }
 
     private BoardProjection? _pannedShop;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<BoardSide, BoardProjection[]> _bossProjections = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<BoardSide, (BoardProjection First, BoardProjection Second)> _bossProjections = new();
 
     private BoardMatch? RecognizeBoss(BmpPixels pixels, BoardSide side)
     {
         const BoardCamera camera = BoardCamera.Expanded;
         if (!_data.Cameras.TryGetValue(camera, out var projection)) return null;
 
-        var cameras = _bossProjections.GetOrAdd(side, key => new (double X, double Skew)[]
-            { (.029, 0), (.023, .0165) }
-            .Select(pan => new BoardProjection(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
-        {
-            var (x, y) = projection.Project(grid.Item1, grid.Item2);
-            x += pan.X + pan.Skew * y;
-            return (grid, (key == BoardSide.Right ? 1 - x : x, y));
-        }).ToArray())).ToArray());
+        var (first, second) = _bossProjections.GetOrAdd(side, key => (Project(.029, 0, key), Project(.023, .0165, key)));
         var references = _data.Fingerprints.Where(pair => pair.Value.ContainsKey(camera))
             .Select(pair => (Id: pair.Key, Full: pair.Value[camera], Own: LeftSamples(pair.Value[camera]))).ToArray();
-        var candidates = new List<(BoardMatch Match, double Rank)>();
-        foreach (var panned in cameras)
+        var firstSample = Sample(pixels, first);
+        var firstOwn = LeftSamples(firstSample);
+        var secondSample = Sample(pixels, second);
+        var secondOwn = LeftSamples(secondSample);
+        return Match(false) ?? Match(true);
+
+        BoardProjection Project(double offset, double skew, BoardSide key) =>
+            new(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
         {
-            var sample = Sample(pixels, panned);
-            var own = LeftSamples(sample);
-            var scored = references.Select(reference =>
+            var (x, y) = projection.Project(grid.Item1, grid.Item2);
+            x += offset + skew * y;
+            return (grid, (key == BoardSide.Right ? 1 - x : x, y));
+        }).ToArray());
+
+        BoardMatch? Match(bool compensate)
+        {
+            var a = MatchProjection(first, firstSample, firstOwn, compensate);
+            var b = MatchProjection(second, secondSample, secondOwn, compensate);
+            return b.Match is null || (a.Match is not null && a.Rank <= b.Rank) ? a.Match : b.Match;
+        }
+
+        (BoardMatch? Match, double Rank) MatchProjection(BoardProjection panned, byte[][] sample, byte[][] own, bool compensate)
+        {
+            byte[][]? corrected = null;
+            var scores = references.Select(reference =>
             {
                 bool desert = reference.Id.StartsWith("desert_", StringComparison.Ordinal);
-                var (full, trimmed) = Distance(own, reference.Own, desert ? .36 : .48);
+                var observed = own;
+                if (compensate)
+                {
+                    if (ChannelRatios(own, reference.Own) is not { } correction)
+                        return (reference.Id, Full: double.MaxValue, Trimmed: double.MaxValue, Rank: double.MaxValue);
+                    observed = Compensate(own, correction, corrected ??= ColorBuffer(own.Length));
+                }
+                var (full, trimmed) = Distance(observed, reference.Own, desert ? .36 : .48);
                 return (reference.Id, Full: full, Trimmed: trimmed, Rank: full + trimmed);
-            }).OrderBy(reference => reference.Rank).ToArray();
-            if (scored.Length < 2) continue;
+            });
+            if (compensate) scores = scores.Where(score => score.Rank < double.MaxValue);
+            var scored = scores.OrderBy(score => score.Rank).ToArray();
+            if (scored.Length < 2) return default;
             var best = scored[0];
             double margin = scored[1].Rank - best.Rank;
             bool desert = best.Id.StartsWith("desert_", StringComparison.Ordinal);
-            if (!desert && best.Id is not ("snow" or "snow_ice")) continue;
-            if (best.Trimmed > MaxScore + (desert ? 4 : 0) || margin < MinMargin) continue;
-            var reference = references.First(r => r.Id == best.Id);
-            if (!desert && Distance(sample, reference.Full, .55).Trimmed > MaxScore) continue;
-            candidates.Add((new(_data.Find(best.Id)!, camera, best.Trimmed, margin)
-                { FieldProjection = panned, OverlayProjection = panned, Side = side }, best.Rank));
+            if (!desert && best.Id is not ("snow" or "snow_ice")) return default;
+            if (best.Trimmed > MaxScore + (desert ? 4 : 0) || margin < MinMargin) return default;
+            if (!desert)
+            {
+                var reference = references.First(r => r.Id == best.Id);
+                var observed = compensate
+                    ? Compensate(sample, ChannelRatios(own, reference.Own)!.Value, ColorBuffer(sample.Length))
+                    : sample;
+                if (Distance(observed, reference.Full, .55).Trimmed > MaxScore) return default;
+            }
+            return (new(_data.Find(best.Id)!, camera, best.Trimmed, margin)
+                { FieldProjection = panned, OverlayProjection = panned, Side = side }, best.Rank);
         }
-        return candidates.Count == 0 ? null : candidates.MinBy(candidate => candidate.Rank).Match;
     }
 
     private static byte[][] LeftSamples(byte[][] samples)
@@ -191,13 +231,76 @@ public sealed class BoardRecognizer
             var (x,y) = _data.Cameras[camera].Project(grid.Item1,grid.Item2);
             return (grid,(x + .023 + .0165*y,y));
         }).ToArray());
-        var samples = Sample(pixels,_pannedShop);
-        // The boss covers several whole tiles. Require half the samples to agree AND a margin over every rival.
-        var (full,trimmed) = Distance(samples,reference,.5);
-        if (trimmed > MaxScore) return null;
-        double rival = _data.Fingerprints.Where(kv => kv.Key != mapId && kv.Value.ContainsKey(camera))
-            .Select(kv => Distance(samples,kv.Value[camera]).Full).DefaultIfEmpty(0).Min();
-        return rival-full < MinMargin ? null : new BoardMatch(_data.Find(mapId)!,camera,trimmed,rival-full) { OverlayProjection = _pannedShop };
+        var samples = Sample(pixels, _pannedShop);
+        return Match(false) ?? Match(true);
+
+        BoardMatch? Match(bool compensate)
+        {
+            // The boss covers several whole tiles. Require half the samples to agree AND a margin over every rival.
+            byte[][]? corrected = null;
+            var (full, trimmed) = Score(reference, .5);
+            if (trimmed > MaxScore) return null;
+            var rivals = _data.Fingerprints.Where(kv => kv.Key != mapId && kv.Value.ContainsKey(camera))
+                .Select(kv => Score(kv.Value[camera], KeptShare).Full);
+            if (compensate) rivals = rivals.Where(score => score < double.MaxValue);
+            double margin = rivals.DefaultIfEmpty(0).Min() - full;
+            return margin < MinMargin ? null : new BoardMatch(_data.Find(mapId)!, camera, trimmed, margin) { OverlayProjection = _pannedShop };
+
+            (double Full, double Trimmed) Score(byte[][] target, double keptShare)
+            {
+                if (!compensate) return Distance(samples, target, keptShare);
+                return ChannelRatios(samples, target) is { } correction
+                    ? Distance(Compensate(samples, correction, corrected ??= ColorBuffer(samples.Length)), target, keptShare)
+                    : (double.MaxValue, double.MaxValue);
+            }
+        }
+    }
+
+    private static (double R, double G, double B)? ChannelRatios(byte[][] observed, byte[][] reference)
+    {
+        const int minimumSamples = 8;
+        int length = Math.Min(observed.Length, reference.Length);
+        Span<double> ratios = stackalloc double[length];
+        Span<double> medians = stackalloc double[3];
+        for (int channel = 0; channel < medians.Length; channel++)
+        {
+            int count = 0;
+            for (int i = 0; i < length; i++)
+            {
+                int value = reference[i][channel];
+                if (value >= 16) ratios[count++] = (double)observed[i][channel] / value;
+            }
+            if (count < minimumSamples) return null;
+            ratios[..count].Sort();
+            double median = (ratios[(count - 1) / 2] + ratios[count / 2]) / 2;
+            if (median < .58 || median > 1.35) return null;
+            medians[channel] = median;
+        }
+        double min = Math.Min(medians[0], Math.Min(medians[1], medians[2]));
+        double max = Math.Max(medians[0], Math.Max(medians[1], medians[2]));
+        return max / min <= 1.25 ? (medians[0], medians[1], medians[2]) : null;
+    }
+
+    private static byte[][] ColorBuffer(int length)
+    {
+        var buffer = new byte[length][];
+        for (int i = 0; i < length; i++) buffer[i] = new byte[3];
+        return buffer;
+    }
+
+    private static byte[][] Compensate(byte[][] samples, (double R, double G, double B) ratios, byte[][] corrected)
+    {
+        for (int i = 0; i < samples.Length; i++)
+        {
+            var rgb = samples[i];
+            var result = corrected[i];
+            result[0] = Scale(rgb[0], ratios.R);
+            result[1] = Scale(rgb[1], ratios.G);
+            result[2] = Scale(rgb[2], ratios.B);
+        }
+        return corrected;
+
+        static byte Scale(byte value, double ratio) => (byte)Math.Clamp(Math.Round(value / ratio), 0, 255);
     }
 
     private static byte[][] Sample(BmpPixels px, BoardProjection projection)
