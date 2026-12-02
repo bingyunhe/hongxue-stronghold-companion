@@ -29,6 +29,8 @@ public partial class OperatorBrowseView : UserControl
     public event Action? RecognizeCustomRequested;
     public event Action<Operator, FrameworkElement>? CarryRequested;
     public event Action? CarryAdviceRequested;
+    internal event Action<OperatorFilterSections, Button>? FilterSectionsChanged;
+    private OperatorFilterSections _filterSections = new();
     private void OnCarryAdvice(object sender, RoutedEventArgs e) => CarryAdviceRequested?.Invoke();
     private void OnRecognizeCustom(object sender, RoutedEventArgs e) => RecognizeCustomRequested?.Invoke();
     internal void ToggleCarry(Operator op, FrameworkElement anchor) => CarryRequested?.Invoke(op, anchor);
@@ -38,8 +40,34 @@ public partial class OperatorBrowseView : UserControl
     public OperatorBrowseView()
     {
         InitializeComponent();
+        RestoreFilterSections(_filterSections);
         DataContextChanged += OnViewDataContextChanged;
         SizeChanged += (_, args) => LayoutLabel.Visibility = args.NewSize.Width < 320 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal void RestoreFilterSections(OperatorFilterSections sections)
+    {
+        _filterSections = sections;
+        SetFilterSection(TraitFilterToggle, TraitFilterChips, "词条", sections.TraitCollapsed);
+        SetFilterSection(TimingFilterToggle, TimingFilterChips, "触发时机", sections.TimingCollapsed);
+    }
+
+    private static void SetFilterSection(Button button, ItemsControl chips, string title, bool collapsed)
+    {
+        chips.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+        button.Content = collapsed ? "▸" : "▾";
+        var action = (collapsed ? "展开" : "收起") + title;
+        button.ToolTip = action;
+        AutomationProperties.SetName(button, action);
+    }
+
+    private void OnFilterSectionToggle(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        RestoreFilterSections(button == TraitFilterToggle
+            ? _filterSections with { TraitCollapsed = !_filterSections.TraitCollapsed }
+            : _filterSections with { TimingCollapsed = !_filterSections.TimingCollapsed });
+        FilterSectionsChanged?.Invoke(_filterSections, button);
     }
 
     private void OnViewDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)

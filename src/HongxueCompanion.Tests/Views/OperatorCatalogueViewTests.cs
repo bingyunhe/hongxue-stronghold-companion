@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -192,7 +195,7 @@ internal static class OperatorCatalogueViewTests
             manage.Show();
             manage.FilterToggle.IsChecked = true;
             Toggle(manage, "无附加盟约");
-            Assert.Equal(32, manage.ChoicesPanel.Children.Cast<Border>().Count(c => c.IsVisible));
+            Assert.Equal(33, manage.ChoicesPanel.Children.Cast<Border>().Count(c => c.IsVisible));
             var selected = manage.ChoicesPanel.Children.Cast<Border>().First(c => c.IsVisible);
             var selectedCheck = Desc<CheckBox>(selected).Single();
             selectedCheck.IsChecked = true;
@@ -258,6 +261,170 @@ internal static class OperatorCatalogueViewTests
             Save(view, theme, night, "custom-pith");
         }
         finally { host.Close(); }
+    }
+
+    public static void VerifyFilterSections(GameShopTheme theme, bool night)
+    {
+        var operators = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"))
+            .LoadOperatorsAsync().GetAwaiter().GetResult();
+        var directory = Directory.CreateTempSubdirectory("operator-filters-");
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var calculator = new CovenantCalculator(operators, [], new Dictionary<string, string>());
+        OperatorFilterSections ReadSections() => Task.Run(() => new SettingsManager(directory.FullName)
+            .LoadOperatorFilterSectionsAsync()).GetAwaiter().GetResult();
+        SidePanelWindow OpenPanel(OperatorBrowseViewModel vm)
+        {
+            vm.LoadOperators(operators);
+            var panel = new SidePanelWindow(vm, new(), new(), new(), new(), new(),
+                new(new LineupStore(Path.Combine(directory.FullName, "lineups"), calculator.EquipmentRules), calculator),
+                new(calculator.EquipmentRules, Path.Combine(directory.FullName, "share")), operators, [], [],
+                new SettingsManager(directory.FullName), theme, new(),
+                appearance: new SidebarAppearance { Theme = theme, Night = { [theme] = night } })
+            {
+                Height = 820, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000,
+                WindowStartupLocation = WindowStartupLocation.Manual
+            };
+            panel.InitOperatorFilterSections(ReadSections());
+            panel.Show();
+            ThemeManager.Apply(theme, night);
+            ((TabControl)panel.FindName("MainTabs")).SelectedItem = panel.FindName("CodexTab");
+            var view = (OperatorBrowseView)panel.FindName("OperatorView");
+            ((ToggleButton)view.FindName("FilterToggle")).IsChecked = true;
+            Layout(panel);
+            return panel;
+        }
+
+        void Layout(SidePanelWindow panel)
+        {
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            panel.UpdateLayout();
+        }
+
+        try
+        {
+            var vm = new OperatorBrowseViewModel();
+            var panel = OpenPanel(vm);
+            try
+            {
+                var root = (FrameworkElement)panel.Content;
+                Assert.Equal(310, root.ActualWidth, 0.1);
+                var view = (OperatorBrowseView)panel.FindName("OperatorView");
+                var filterCard = (Border)view.FindName("FilterContentPanel");
+                var filterScroll = (ScrollViewer)filterCard.Child;
+                var matchMode = (ToggleButton)view.FindName("CovenantMatchMode");
+                var matchStyle = view.FindResource("MatchModeToggle");
+                Assert.Same(matchMode, Assert.Single(Desc<ToggleButton>(filterCard), toggle => toggle.Style == matchStyle));
+                matchMode.IsChecked = true;
+                Assert.True(vm.CoreCovenantMatchAll);
+                Assert.True(vm.OtherCovenantMatchAll);
+                ((Button)view.FindName("ResetFiltersButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.False(matchMode.IsChecked);
+
+                var trait = (Button)view.FindName("TraitFilterToggle");
+                var timing = (Button)view.FindName("TimingFilterToggle");
+                var traitChips = (ItemsControl)view.FindName("TraitFilterChips");
+                var timingChips = (ItemsControl)view.FindName("TimingFilterChips");
+                var tags = (ItemsControl)view.FindName("FilterTagsControl");
+                var countLabel = (TextBlock)view.FindName("FilterMatchCount");
+                var filterToggle = (ToggleButton)view.FindName("FilterToggle");
+
+                Desc<ToggleButton>(traitChips).Single(button => button.DataContext is FilterChip { Value: "持续叠加" }).IsChecked = true;
+                Desc<ToggleButton>(timingChips).Single(button => button.DataContext is FilterChip { Value: "休整期结束时" }).IsChecked = true;
+                Layout(panel);
+                var results = vm.FilteredOperators.ToArray();
+                Assert.InRange(results.Length, 1, operators.Count - 1);
+
+                void VerifySections(bool traitCollapsed, bool timingCollapsed)
+                {
+                    Assert.Equal(traitCollapsed ? Visibility.Collapsed : Visibility.Visible, traitChips.Visibility);
+                    Assert.Equal(timingCollapsed ? Visibility.Collapsed : Visibility.Visible, timingChips.Visibility);
+                    Assert.Equal(traitCollapsed ? "展开词条" : "收起词条", AutomationProperties.GetName(trait));
+                    Assert.Equal(timingCollapsed ? "展开触发时机" : "收起触发时机", AutomationProperties.GetName(timing));
+                    Assert.Equal(results, vm.FilteredOperators);
+                    Assert.Equal($"符合条件 {results.Length} 名", countLabel.Text);
+                    Assert.Equal(traitCollapsed || timingCollapsed, tags.IsVisible);
+                    Assert.Equal(new[] { "持续叠加", "休整期结束时" }, tags.Items.Cast<FilterChip>().Select(chip => chip.Value));
+                }
+
+                void Click(Button button)
+                {
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var clock = Stopwatch.StartNew();
+                    while (!button.IsEnabled && clock.Elapsed < TimeSpan.FromSeconds(5))
+                    {
+                        Layout(panel);
+                        Thread.Sleep(5);
+                    }
+                    Assert.True(button.IsEnabled);
+                    Layout(panel);
+                }
+
+                VerifySections(false, false);
+                Save(root, theme, night, "filters-310-covenant");
+                filterScroll.ScrollToEnd();
+                Layout(panel);
+                Save(root, theme, night, "filters-310-expanded");
+                Click(trait);
+                VerifySections(true, false);
+                Assert.Equal(new OperatorFilterSections { TraitCollapsed = true }, ReadSections());
+                Save(root, theme, night, "filters-310-traits-collapsed");
+
+                Click(trait);
+                Click(timing);
+                VerifySections(false, true);
+                Assert.Equal(new OperatorFilterSections { TimingCollapsed = true }, ReadSections());
+                Save(root, theme, night, "filters-310-timing-collapsed");
+
+                var cardColor = ((SolidColorBrush)filterCard.Background).Color;
+                Assert.Equal(255, cardColor.A);
+                var contrast = new Dictionary<string, double>();
+                foreach (var button in new[] { trait, timing })
+                {
+                    var bounds = button.TransformToAncestor(filterCard).TransformBounds(new Rect(button.RenderSize));
+                    Assert.InRange(bounds.Right, bounds.Width, filterCard.ActualWidth);
+                    Assert.InRange(bounds.Bottom, bounds.Height, filterCard.ActualHeight);
+                    var ratio = Contrast(((SolidColorBrush)button.Foreground).Color, cardColor);
+                    Assert.True(ratio >= 4.5, $"{button.Name}: contrast {ratio:F2}");
+                    contrast.Add(button.Name, ratio);
+                }
+                File.WriteAllText(Path.Combine(TestOutput.Directory, "operator-catalogue", $"contrast-operator-filters-{theme}-{night}.json"),
+                    JsonSerializer.Serialize(contrast));
+
+                filterToggle.IsChecked = false;
+                Layout(panel);
+                Assert.True(tags.IsVisible);
+                Assert.Equal(2, tags.Items.Count);
+            }
+            finally { panel.Close(); }
+
+            var reopened = OpenPanel(new OperatorBrowseViewModel());
+            try
+            {
+                var view = (OperatorBrowseView)reopened.FindName("OperatorView");
+                Assert.Equal(Visibility.Visible, ((ItemsControl)view.FindName("TraitFilterChips")).Visibility);
+                Assert.Equal(Visibility.Collapsed, ((ItemsControl)view.FindName("TimingFilterChips")).Visibility);
+            }
+            finally { reopened.Close(); }
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            directory.Delete(true);
+        }
+    }
+
+    private static double Contrast(Color foreground, Color background)
+    {
+        static double Linear(byte channel)
+        {
+            var value = channel / 255.0;
+            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+        static double Luminance(Color color) => 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+        var a = Luminance(foreground);
+        var b = Luminance(background);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
     }
 
     public static void VerifyLayouts(bool night)

@@ -233,6 +233,8 @@ public partial class SidePanelWindow : Window
         trackingVm.GameState = gameStateVm;
 
         OperatorView.DataContext = operatorVm;
+        OperatorView.FilterSectionsChanged += async (sections, button) =>
+            await SavePreferenceAsync(() => _settingsManager.SaveOperatorFilterSectionsAsync(sections), button);
         EquipmentView.DataContext = equipmentVm;
         ((ListBoxItem)CodexSegment.Items[0]).Tag = allOperators.Count(o => !o.IsRotatedOut);
         ((ListBoxItem)CodexSegment.Items[1]).Tag = allEquipment.Count;
@@ -451,6 +453,8 @@ public partial class SidePanelWindow : Window
         if (!string.IsNullOrWhiteSpace(message))
             BanProcessingMaskText.Text = message;
     }
+
+    internal void InitOperatorFilterSections(OperatorFilterSections sections) => OperatorView.RestoreFilterSections(sections);
 
     public async Task StartUpdateCheckAsync()
     {

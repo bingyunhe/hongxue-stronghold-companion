@@ -746,6 +746,13 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
 
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    public Task OperatorCatalogue_FilterSectionsAtDefaultWidth(GameShopTheme theme, bool night)
+        => ui.RunAsync(() => OperatorCatalogueViewTests.VerifyFilterSections(theme, night), $"{nameof(OperatorCatalogue_FilterSectionsAtDefaultWidth)}-{theme}-{night}");
+
+    [Theory]
+    [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     [InlineData(GameShopTheme.Ursus, false)]
     [InlineData(GameShopTheme.Ursus, true)]

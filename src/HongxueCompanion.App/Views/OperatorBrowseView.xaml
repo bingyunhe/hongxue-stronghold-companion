@@ -28,6 +28,12 @@
         <DataTemplate x:Key="ChipTemplate">
             <ToggleButton Style="{StaticResource FilterChipToggle}" />
         </DataTemplate>
+        <Style x:Key="FilterSectionToggle" TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
     </UserControl.Resources>
 
     <DockPanel>
@@ -130,18 +136,34 @@
             <TextBlock Margin="1,5,0,3" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
                        Visibility="{Binding Visibility,ElementName=ManageCustomOperatorsButton}" TextWrapping="Wrap"><Run Text="{Binding CarrySummary, Mode=OneWay}"/><Run Text="{Binding CarryStatus, Mode=OneWay}"/></TextBlock>
         </StackPanel>
-        <!-- Collapsed: chosen conditions as removable tags -->
+        <!-- Keep active conditions visible when their chips are hidden. -->
         <ItemsControl x:Name="FilterTagsControl" DockPanel.Dock="Top" Margin="10,8,10,0" Focusable="False"
                       ItemsSource="{Binding ActiveChips}" ItemTemplate="{StaticResource FilterTagTemplate}" ItemsPanel="{StaticResource ChipWrap}">
             <ItemsControl.Style>
                 <Style TargetType="ItemsControl">
+                    <Setter Property="Visibility" Value="Collapsed" />
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding HasActiveChips}" Value="False">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding IsChecked, ElementName=FilterToggle}" Value="True">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                        </DataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasActiveChips}" Value="True" />
+                                <Condition Binding="{Binding IsChecked, ElementName=FilterToggle}" Value="False" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Visible" />
+                        </MultiDataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasTraitFilter}" Value="True" />
+                                <Condition Binding="{Binding Visibility, ElementName=TraitFilterChips}" Value="Collapsed" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Visible" />
+                        </MultiDataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasTimingFilter}" Value="True" />
+                                <Condition Binding="{Binding Visibility, ElementName=TimingFilterChips}" Value="Collapsed" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Visible" />
+                        </MultiDataTrigger>
                     </Style.Triggers>
                 </Style>
             </ItemsControl.Style>
@@ -153,23 +175,32 @@
             <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="430">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,7">
-                        <ToggleButton DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}" IsChecked="{Binding CoreCovenantMatchAll}" />
+                        <ToggleButton x:Name="CovenantMatchMode" DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}"
+                                      IsChecked="{Binding CovenantMatchAll}" ToolTip="同时设置核心盟约与附加盟约各自匹配任一项或全部项"
+                                      AutomationProperties.Name="核心盟约与附加盟约匹配方式" />
                         <TextBlock Text="核心盟约" Style="{StaticResource FilterSectionTitle}" />
                     </DockPanel>
                     <ItemsControl ItemsSource="{Binding CoreChips}" Focusable="False" ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
 
-                    <DockPanel Margin="0,7,0,7">
-                        <ToggleButton DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}" IsChecked="{Binding OtherCovenantMatchAll}" />
-                        <TextBlock Text="附加盟约" Style="{StaticResource FilterSectionTitle}" />
-                    </DockPanel>
+                    <TextBlock Text="附加盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,7,0,7" />
                     <ItemsControl ItemsSource="{Binding OtherChips}" Focusable="False" ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
 
                     <Border Height="1" Margin="0,7,0,12" Background="{DynamicResource LineBrush}" />
 
-                    <TextBlock Text="词条" Style="{StaticResource FilterSectionTitle}" Margin="0,0,0,7" />
-                    <ItemsControl ItemsSource="{Binding TraitChips}" Focusable="False" ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
-                    <TextBlock Text="触发时机" Style="{StaticResource FilterSectionTitle}" Margin="0,7,0,7" />
-                    <ItemsControl ItemsSource="{Binding TimingChips}" Focusable="False" ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
+                    <DockPanel Margin="0,0,0,7">
+                        <Button x:Name="TraitFilterToggle" DockPanel.Dock="Right" Style="{StaticResource FilterSectionToggle}"
+                                Click="OnFilterSectionToggle" />
+                        <TextBlock Text="词条" Style="{StaticResource FilterSectionTitle}" />
+                    </DockPanel>
+                    <ItemsControl x:Name="TraitFilterChips" ItemsSource="{Binding TraitChips}" Focusable="False"
+                                  ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
+                    <DockPanel Margin="0,7,0,7">
+                        <Button x:Name="TimingFilterToggle" DockPanel.Dock="Right" Style="{StaticResource FilterSectionToggle}"
+                                Click="OnFilterSectionToggle" />
+                        <TextBlock Text="触发时机" Style="{StaticResource FilterSectionTitle}" />
+                    </DockPanel>
+                    <ItemsControl x:Name="TimingFilterChips" ItemsSource="{Binding TimingChips}" Focusable="False"
+                                  ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
 
                     <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,7,0,0" Padding="0,10,0,0">
                         <DockPanel>
@@ -177,7 +208,7 @@
                                     Style="{StaticResource SmallActionButton}" Click="OnCollapseFiltersClicked" />
                             <Button x:Name="ResetFiltersButton" DockPanel.Dock="Right" Content="重置" Height="30" Padding="12,0"
                                     Style="{StaticResource SmallActionButton}" ToolTip="把所有筛选恢复为默认" Click="OnResetFiltersClicked" />
-                            <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
+                            <TextBlock x:Name="FilterMatchCount" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
                                 <Run Text="符合条件 " /><Run Text="{Binding MatchedCount, Mode=OneWay}" FontWeight="Bold" FontSize="13"
                                      FontFamily="{DynamicResource NumberFontFamily}" Foreground="{DynamicResource TextPrimaryBrush}" /><Run Text=" 名" />
                             </TextBlock>

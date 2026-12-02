@@ -41,6 +41,49 @@ public class OperatorBrowseViewModelTests
     }
 
     [Fact]
+    public void CovenantMatchAllChangesBothGroupsAndResetsTogether()
+    {
+        var vm = new OperatorBrowseViewModel();
+        vm.LoadOperators([
+            new() { Name = "两组全部", CoreCovenants = ["拉特兰", "谢拉格"], AdditionalCovenants = ["迅捷", "坚守"] },
+            new() { Name = "仅核心全部", CoreCovenants = ["拉特兰", "谢拉格"], AdditionalCovenants = ["迅捷"] },
+            new() { Name = "仅附加全部", CoreCovenants = ["拉特兰"], AdditionalCovenants = ["迅捷", "坚守"] }
+        ]);
+        vm.SetCoreCovenantFilters(["拉特兰", "谢拉格"]);
+        vm.SetOtherCovenantFilters(["迅捷", "坚守"]);
+        Assert.Equal(3, vm.MatchedCount);
+        var changes = new List<string?>();
+        vm.PropertyChanged += (_, args) => changes.Add(args.PropertyName);
+
+        vm.CovenantMatchAll = true;
+
+        Assert.True(vm.CoreCovenantMatchAll);
+        Assert.True(vm.OtherCovenantMatchAll);
+        Assert.Equal("两组全部", Assert.Single(vm.FilteredOperators).Name);
+        Assert.Contains(nameof(vm.CoreCovenantMatchAll), changes);
+        Assert.Contains(nameof(vm.OtherCovenantMatchAll), changes);
+        Assert.Contains(nameof(vm.CovenantMatchAll), changes);
+        Assert.Single(changes, name => name == nameof(vm.MatchedCount));
+
+        vm.CovenantMatchAll = false;
+        Assert.False(vm.CoreCovenantMatchAll);
+        Assert.False(vm.OtherCovenantMatchAll);
+        Assert.Equal(3, vm.MatchedCount);
+
+        vm.CoreCovenantMatchAll = true;
+        Assert.False(vm.CovenantMatchAll);
+        Assert.False(vm.OtherCovenantMatchAll);
+        Assert.Equal(2, vm.MatchedCount);
+        vm.OtherCovenantMatchAll = true;
+        Assert.True(vm.CovenantMatchAll);
+        vm.ResetFilters();
+        Assert.False(vm.CovenantMatchAll);
+        Assert.False(vm.CoreCovenantMatchAll);
+        Assert.False(vm.OtherCovenantMatchAll);
+        Assert.Equal(3, vm.MatchedCount);
+    }
+
+    [Fact]
     public void SearchByName_ReturnsMatchingOnly()
     {
         var vm = new OperatorBrowseViewModel();

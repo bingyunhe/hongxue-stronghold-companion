@@ -7,6 +7,35 @@ namespace HongxueCompanion.Tests.Data;
 
 public class SettingsManagerTests : IDisposable
 {
+    [Theory]
+    [InlineData(null, false, false)]
+    [InlineData("{}", false, false)]
+    [InlineData("{\"TraitCollapsed\":true}", true, false)]
+    [InlineData("{\"TimingCollapsed\":true}", false, true)]
+    public async Task OperatorFilterSectionsDefaultsMissingValuesToExpanded(string? json, bool trait, bool timing)
+    {
+        if (json is not null)
+        {
+            Directory.CreateDirectory(_tempDir);
+            await File.WriteAllTextAsync(Path.Combine(_tempDir, "operator-filter-sections.json"), json);
+        }
+        Assert.Equal(new OperatorFilterSections { TraitCollapsed = trait, TimingCollapsed = timing },
+            await _manager.LoadOperatorFilterSectionsAsync());
+    }
+
+    [Fact]
+    public async Task OperatorFilterSectionsPersistsBothValuesInClickOrder()
+    {
+        var first = new OperatorFilterSections { TraitCollapsed = true };
+        await _manager.SaveOperatorFilterSectionsAsync(first);
+        Assert.Equal(first, await new SettingsManager(_tempDir).LoadOperatorFilterSectionsAsync());
+
+        var both = first with { TimingCollapsed = true };
+        var timingOnly = both with { TraitCollapsed = false };
+        await Task.WhenAll(_manager.SaveOperatorFilterSectionsAsync(both), _manager.SaveOperatorFilterSectionsAsync(timingOnly));
+        Assert.Equal(timingOnly, await new SettingsManager(_tempDir).LoadOperatorFilterSectionsAsync());
+    }
+
     [Fact]
     public async Task AutomaticCurrentRunFiltersDefaultOffAndPersist()
     {

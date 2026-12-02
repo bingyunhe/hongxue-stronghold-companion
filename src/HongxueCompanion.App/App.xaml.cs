@@ -347,6 +347,7 @@ public partial class App : Application
             operators, equipment, strategies, _settingsManager, gameTheme, sidePanelPosition,
             new LineupPlanner(operators, covenantInfos), covenantInfos, appearance: appearance,
             closeBehavior: await _settingsManager.LoadMainWindowCloseBehaviorAsync());
+        sidePanel.InitOperatorFilterSections(await _settingsManager.LoadOperatorFilterSectionsAsync());
         sidePanel.SklandView.RestoreAccountOnFirstVisit = true;
         sidePanel.SetCodexBosses(bossDataService.Bosses);
         sidePanel.InitGameStartSettings(await _settingsManager.LoadGameStartSettingsAsync());

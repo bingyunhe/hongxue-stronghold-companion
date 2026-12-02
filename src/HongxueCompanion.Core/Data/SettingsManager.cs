@@ -8,6 +8,7 @@ namespace HongxueCompanion.Core.Data;
 
 public class SettingsManager
 {
+    private const string OperatorFilterSectionsFile = "operator-filter-sections.json";
     private readonly string _settingsDir;
     public string DirectoryPath => Path.GetFullPath(_settingsDir);
     private readonly SemaphoreSlim _sidePanelPositionLock = new(1, 1);
@@ -59,6 +60,28 @@ public class SettingsManager
 
     public Task SaveMainWindowCloseBehaviorAsync(MainWindowCloseBehavior behavior)
         => SavePreferenceAsync("close-behavior.json", JsonSerializer.Serialize(behavior.ToString()));
+
+    public async Task<OperatorFilterSections> LoadOperatorFilterSectionsAsync()
+    {
+        try
+        {
+            var json = await File.ReadAllTextAsync(Path.Combine(_settingsDir, OperatorFilterSectionsFile));
+            return JsonSerializer.Deserialize<OperatorFilterSections>(json, JsonOptions)
+                ?? throw new JsonException("图鉴筛选区设置为空");
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            AppLogger.Warn("Settings", $"图鉴筛选区设置读取失败：{ex.Message}");
+            return new();
+        }
+    }
+
+    public Task SaveOperatorFilterSectionsAsync(OperatorFilterSections sections)
+        => SavePreferenceAsync(OperatorFilterSectionsFile, JsonSerializer.Serialize(sections, JsonOptions));
 
     public async Task<GameStartSettings> LoadGameStartSettingsAsync()
     {

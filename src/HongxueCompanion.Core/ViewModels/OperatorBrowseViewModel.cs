@@ -47,7 +47,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
     public ObservableCollection<FilterChip> TraitChips { get; } = [];
     public ObservableCollection<FilterChip> TimingChips { get; } = [];
 
-    /// <summary>Selected chips, shown as removable tags while the filter card is collapsed.</summary>
+    /// <summary>Selected chips, ready to show as removable tags when their controls are hidden.</summary>
     public IReadOnlyList<FilterChip> ActiveChips =>
         TierChips.Concat(CoreChips).Concat(OtherChips).Concat(TraitChips).Concat(TimingChips).Where(c => c.IsSelected).ToList();
 
@@ -77,13 +77,40 @@ public partial class OperatorBrowseViewModel : ObservableObject
 
     private List<int> _selectedTierFilters = [];
 
-    /// <summary>When true, selected core covenants must all be present (AND) instead of any (OR).</summary>
-    [ObservableProperty]
     private bool _coreCovenantMatchAll;
-
-    /// <summary>When true, selected additional covenants must all be present (AND).</summary>
-    [ObservableProperty]
     private bool _otherCovenantMatchAll;
+
+    public bool CoreCovenantMatchAll
+    {
+        get => _coreCovenantMatchAll;
+        set => SetCovenantMatchModes(value, _otherCovenantMatchAll);
+    }
+
+    public bool OtherCovenantMatchAll
+    {
+        get => _otherCovenantMatchAll;
+        set => SetCovenantMatchModes(_coreCovenantMatchAll, value);
+    }
+
+    public bool CovenantMatchAll
+    {
+        get => _coreCovenantMatchAll && _otherCovenantMatchAll;
+        set => SetCovenantMatchModes(value, value);
+    }
+
+    private void SetCovenantMatchModes(bool core, bool other)
+    {
+        var coreChanged = _coreCovenantMatchAll != core;
+        var otherChanged = _otherCovenantMatchAll != other;
+        if (!coreChanged && !otherChanged) return;
+        var wasAll = CovenantMatchAll;
+        _coreCovenantMatchAll = core;
+        _otherCovenantMatchAll = other;
+        ApplyFilters();
+        if (coreChanged) OnPropertyChanged(nameof(CoreCovenantMatchAll));
+        if (otherChanged) OnPropertyChanged(nameof(OtherCovenantMatchAll));
+        if (wasAll != CovenantMatchAll) OnPropertyChanged(nameof(CovenantMatchAll));
+    }
 
     [ObservableProperty]
     private AvailabilityFilter _selectedAvailabilityFilter = AvailabilityFilter.All;
@@ -101,10 +128,15 @@ public partial class OperatorBrowseViewModel : ObservableObject
         SelectedOperatorSource == OperatorSourceFilter.Custom && _allOperators.Any(o => o.CarriedThisRun.HasValue);
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTraitFilter))]
     private string? _selectedTraitTypeFilter;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTimingFilter))]
     private string? _selectedTriggerTimingFilter;
+
+    public bool HasTraitFilter => !string.IsNullOrEmpty(SelectedTraitTypeFilter);
+    public bool HasTimingFilter => !string.IsNullOrEmpty(SelectedTriggerTimingFilter);
 
     public List<int?> AvailableTiers { get; private set; } = [];
     public ObservableCollection<string?> AvailableCoreCovenants { get; private set; } = [];
@@ -387,8 +419,6 @@ public partial class OperatorBrowseViewModel : ObservableObject
     }
 
     partial void OnSearchTextChanged(string value) => ApplyFilters();
-    partial void OnCoreCovenantMatchAllChanged(bool value) => ApplyFilters();
-    partial void OnOtherCovenantMatchAllChanged(bool value) => ApplyFilters();
     partial void OnSelectedTraitTypeFilterChanged(string? value) => ApplyFilters();
     partial void OnSelectedTriggerTimingFilterChanged(string? value) => ApplyFilters();
     partial void OnSelectedAvailabilityFilterChanged(AvailabilityFilter value) => ApplyFilters();
@@ -513,8 +543,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
         _selectedOtherCovenantFilters.Clear();
         SelectedTraitTypeFilter = null;
         SelectedTriggerTimingFilter = null;
-        CoreCovenantMatchAll = false;
-        OtherCovenantMatchAll = false;
+        CovenantMatchAll = false;
         ApplyFilters();
     }
 }
