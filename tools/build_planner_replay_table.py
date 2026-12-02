@@ -67,6 +67,6 @@ if __name__ == "__main__":
     args = ap.parse_args()
     repo = Path(__file__).resolve().parents[1]
     table = build(args.recordings,read(repo/"data/operator_profiles.json")["operators"],args.batches)
-    target = repo/"src/ASPAssistant.Core/Data/PlannerReplaySamples.json.gz"
+    target = repo/"src/HongxueCompanion.Core/Data/PlannerReplaySamples.json.gz"
     target.write_bytes(gzip.compress(json.dumps(table, ensure_ascii=False,separators=(",",":")).encode(),mtime=0))
     print(f"{table['PurchaseRuns']} trajectories; {len(table['Routes'])} main covenants; {target.stat().st_size} compressed bytes")

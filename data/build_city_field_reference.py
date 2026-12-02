@@ -16,7 +16,7 @@ def build(game_frame, top_row_frame, double_leto_frame):
     # Floor intersections bordering the central three columns in the 320 × 166 map thumbnail.
     reference = homography([((2, 0), (142, 40)), ((5, 0), (202, 40)),
                             ((2, 4), (135, 113.5)), ((5, 4), (208, 113.5))])
-    thumb = Image.open(DATA_DIR.parent / "src/ASPAssistant.App/Resources/MapThumbs/city.jpg").convert("RGB")
+    thumb = Image.open(DATA_DIR.parent / "src/HongxueCompanion.App/Resources/MapThumbs/city.jpg").convert("RGB")
     frames = [Image.open(path).convert("RGB") for path in (game_frame, top_row_frame)]
     empty, looks, top_looks = {}, [], []
     labelled = {"C4": ("陨星", 1), "B5": ("地灵", 1), "A6": ("烈夏", 1),

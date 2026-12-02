@@ -6,25 +6,31 @@ $savedSummary = $env:GITHUB_STEP_SUMMARY
 $env:GITHUB_STEP_SUMMARY = $null
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
+    $filters = & "$PSScriptRoot/Get-TestGroups.ps1"
+    $workflow = Get-Content -LiteralPath "$PSScriptRoot/../workflows/pr-tests.yml" -Raw
+    $matrix = [regex]::Match($workflow, '(?m)^\s+group: \[(.+)\]').Groups[1].Value
+    if ($matrix -cne ($filters.Keys -join ', ')) { throw 'The PR matrix and test filters differ.' }
     $cases = @('valid', 'truncated-names', 'unicode-display', 'missing', 'duplicate', 'unexpected', 'failed', 'empty-group', 'skipped-group', 'missing-trx', 'empty-discovery')
     foreach ($case in $cases) {
         $folder = Join-Path $root $case
         New-Item -ItemType Directory -Path $folder | Out-Null
-        $expected = @('Core.Pass', 'Core.Skip', 'Ui.Pass', 'Update.Pass')
+        $expected = @('Core.Pass', 'Core.Skip', 'Ui.A', 'Ui.B', 'Ui.C', 'Update.Pass')
         $groups = [ordered]@{
             core = @(@{Name='Core.Pass'; Outcome='Passed'}, @{Name='Core.Skip'; Outcome='NotExecuted'})
-            ui = @(@{Name='Ui.Pass'; Outcome='Passed'})
+            'ui-a' = @(@{Name='Ui.A'; Outcome='Passed'})
+            'ui-b' = @(@{Name='Ui.B'; Outcome='Passed'})
+            'ui-c' = @(@{Name='Ui.C'; Outcome='Passed'})
             update = @(@{Name='Update.Pass'; Outcome='Passed'})
         }
         switch ($case) {
             'truncated-names' { $expected += 'Core.Pass'; $groups.core += @{Name='Core.Pass'; Outcome='Passed'} }
             'unicode-display' { $expected[0] = 'Core.🎆'; $groups.core[0].Name = 'Core.\ud83c\udf86' }
             'missing' { $expected += 'Missing.Pass' }
-            'duplicate' { $groups.ui += @{Name='Core.Pass'; Outcome='Passed'} }
-            'unexpected' { $groups.ui += @{Name='Unexpected.Pass'; Outcome='Passed'} }
-            'failed' { $groups.ui[0].Outcome = 'Failed' }
-            'empty-group' { $groups.ui = @() }
-            'skipped-group' { $groups.ui[0].Outcome = 'NotExecuted' }
+            'duplicate' { $groups['ui-b'] += @{Name='Ui.A'; Outcome='Passed'} }
+            'unexpected' { $groups['ui-c'] += @{Name='Unexpected.Pass'; Outcome='Passed'} }
+            'failed' { $groups['ui-a'][0].Outcome = 'Failed' }
+            'empty-group' { $groups['ui-b'] = @() }
+            'skipped-group' { $groups['ui-c'][0].Outcome = 'NotExecuted' }
             'empty-discovery' { $expected = @() }
         }
         [IO.File]::WriteAllLines((Join-Path $folder 'expected-tests.txt'), [string[]]$expected)
@@ -46,7 +52,7 @@ try {
         if ($case -in @('valid', 'truncated-names', 'unicode-display')) {
             $report = Get-Content -LiteralPath (Join-Path $folder 'timing-summary.json') -Raw | ConvertFrom-Json
             $extra = [int]($case -eq 'truncated-names')
-            if ($report.Executed -ne (4 + $extra) -or $report.Passed -ne (3 + $extra) -or $report.Skipped -ne 1 -or $report.Failed -ne 0) {
+            if ($report.Executed -ne (6 + $extra) -or $report.Passed -ne (5 + $extra) -or $report.Skipped -ne 1 -or $report.Failed -ne 0) {
                 throw 'Incorrect test counts in timing summary.'
             }
         }
@@ -78,7 +84,7 @@ try {
 
         if ($case -eq 'failed-with-attachments') {
             $env:GITHUB_STEP_SUMMARY = $stepSummary
-            & "$PSScriptRoot/Write-TestFailureSummary.ps1" -Group ui -ResultsDirectory $folder
+            & "$PSScriptRoot/Write-TestFailureSummary.ps1" -Group ui-b -ResultsDirectory $folder
             $env:GITHUB_STEP_SUMMARY = $null
         } else {
             & "$PSScriptRoot/Write-TestFailureSummary.ps1" -Group core -ResultsDirectory $folder -StepSummaryPath $stepSummary

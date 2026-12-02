@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('core', 'ui', 'update')][string]$Group,
+    [Parameter(Mandatory)][ValidateSet('core', 'ui-a', 'ui-b', 'ui-c', 'update')][string]$Group,
     [Parameter(Mandatory)][string]$ResultsDirectory,
     [string]$StepSummaryPath = $env:GITHUB_STEP_SUMMARY
 )

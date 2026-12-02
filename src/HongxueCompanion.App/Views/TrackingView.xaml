@@ -1,0 +1,402 @@
+<!-- Modified for ASP Assistant Arknights on 2026-11-13; see NOTICE. -->
+<UserControl x:Class="HongxueCompanion.App.Views.TrackingView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:HongxueCompanion.App.Views"
+             xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
+             xmlns:models="clr-namespace:HongxueCompanion.Core.Models;assembly=HongxueCompanion.Core"
+             xmlns:converters="clr-namespace:HongxueCompanion.App.Converters"
+             Background="{DynamicResource PanelBackgroundBrush}">
+    <UserControl.Resources>
+        <Style x:Key="UpgradeReminderLink" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="Template">
+                <Setter.Value><ControlTemplate TargetType="Button"><ContentPresenter VerticalAlignment="Center" /></ControlTemplate></Setter.Value>
+            </Setter>
+        </Style>
+        <converters:TrackedEquipmentConverter x:Key="TrackedEquipment" />
+        <converters:LocalPathToImageConverter x:Key="PathToImage" />
+
+        <converters:TrackedTransformationsConverter x:Key="TrackedTransformations" />
+        <converters:EquipmentWantersConverter x:Key="EquipmentWanters" />
+        <DataTemplate DataType="{x:Type models:Equipment}">
+            <controls:EquipmentCell IsTrackingList="True" TrackingToggled="OnTrackedEquipmentToggled"
+                                   IsAcquired="{Binding Tag.IsAcquired, RelativeSource={RelativeSource AncestorType=ContentControl}}"
+                                   AcquisitionRequested="OnTrackedEquipmentAcquired" />
+        </DataTemplate>
+
+        <!-- Tracked equipment that is not in the data -->
+        <DataTemplate DataType="{x:Type models:TrackingEntry}">
+            <Border Height="53" Padding="9,0,3,0" Margin="0,0,5,5" CornerRadius="{DynamicResource RowCornerRadius}" BorderThickness="1"
+                    Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}"
+                    ToolTip="当前数据中没有该追踪项的详情">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Width="22" Height="22" Padding="0" Tag="{StaticResource IconClose}"
+                            Style="{StaticResource RowIconButton}" Click="OnRemoveTracking" ToolTip="取消追踪" />
+                    <Button DockPanel.Dock="Right" Click="OnToggleAcquired" Margin="0,0,3,0" Padding="6,3" FontSize="11" VerticalAlignment="Center">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
+                                <Setter Property="Content" Value="获取" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsAcquired}" Value="True">
+                                        <Setter Property="Content" Value="已获取" />
+                                        <Setter Property="IsEnabled" Value="False" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimaryBrush}"
+                               FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsAcquired}" Value="True">
+                    <Setter Property="Opacity" Value="0.55" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- Group marker dot -->
+        <Style x:Key="GroupDot" TargetType="Border">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Height" Value="8" />
+            <Setter Property="CornerRadius" Value="{DynamicResource DotCornerRadius}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <!-- One tracked operator: avatar ringed in the role color, name, covenants or route stages -->
+        <DataTemplate x:Key="TrackedCellTemplate" DataType="{x:Type views:TrackedCell}">
+            <Border x:Name="cell" Height="53" Margin="0,0,5,5" Background="{DynamicResource CardBackgroundBrush}"
+                    BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}"
+                    ToolTipService.InitialShowDelay="250" ToolTipService.ShowDuration="60000" ToolTipService.IsEnabled="{Binding HasDetails}">
+                <Border.ToolTip>
+                    <ToolTip Placement="Left" Background="Transparent" BorderThickness="0" Padding="0" HasDropShadow="False" MaxHeight="700">
+                        <Border Background="{DynamicResource PanelBackgroundBrush}" CornerRadius="{DynamicResource CardCornerRadius}" Padding="6"
+                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ContentControl Content="{Binding Operator}" ContentTemplate="{StaticResource OperatorDetailsTemplate}" />
+                            </ScrollViewer>
+                        </Border>
+                    </ToolTip>
+                </Border.ToolTip>
+                <Grid>
+                    <Border Style="{StaticResource HoverFadeOverlay}" />
+                    <Grid Margin="8,0,4,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal">
+                    <ContentPresenter Content="{Binding Operator}" ContentTemplate="{StaticResource TrackingTierBadge}" />
+                    <controls:Avatar x:Name="ring" Width="34" Height="34" VerticalAlignment="Center" Margin="2,0,0,0"
+                                     Text="{Binding Name}" Source="{Binding IconPath}" Ring="{DynamicResource FinalBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Margin="8,0,2,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock x:Name="sub" Text="{Binding Sub}" FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="取消转职" Click="OnCellClearTransform" Style="{StaticResource SmallActionButton}" Margin="0,0,3,0" Padding="4,2" FontSize="10"
+                            Visibility="{Binding HasTransform, Converter={StaticResource DetailsBoolToVis}}" ToolTip="{Binding TransformedCovenant}" />
+                    <Button Content="{Binding Progress}" Click="OnCellOpenStatus" Margin="0,0,3,0" Padding="6,3" FontSize="11" Style="{StaticResource SmallActionButton}" ToolTip="前往干员状态修改获取与精锐" />
+                    <Button x:Name="remove" Width="20" Height="20" Padding="0" VerticalAlignment="Center"
+                            Tag="{StaticResource IconClose}" Style="{StaticResource TitleBarButton}"
+                            Click="OnCellRemove" ToolTip="取消追踪" />
+                    </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Kind}" Value="Transition">
+                    <Setter TargetName="ring" Property="Ring" Value="{DynamicResource TransitionBrush}" />
+                    <Setter TargetName="sub" Property="Foreground" Value="{DynamicResource TransitionTextBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Kind}" Value="Past">
+                    <Setter TargetName="ring" Property="Ring" Value="{DynamicResource BorderBrush}" />
+                    <Setter TargetName="cell" Property="Opacity" Value="0.5" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsAcquired}" Value="True">
+                    <Setter TargetName="ring" Property="Ring" Value="{DynamicResource SuccessBrush}" />
+                    <Setter TargetName="sub" Property="Foreground" Value="{DynamicResource SuccessTextBrush}" />
+                    <Setter TargetName="cell" Property="BorderBrush" Value="{DynamicResource SuccessBorderBrush}" />
+                    <Setter TargetName="cell" Property="Opacity" Value="0.7" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <ItemsPanelTemplate x:Key="TwoColumns">
+            <StackPanel />
+        </ItemsPanelTemplate>
+    </UserControl.Resources>
+
+    <DockPanel>
+        <!-- 购买清单 / 站位 / 地图模拟 -->
+        <ListBox x:Name="TrackingPageList" DockPanel.Dock="Top" Margin="10,10,10,0" Style="{StaticResource SegmentedListBox}"
+                 SelectionChanged="OnTrackingPageChanged" SelectedIndex="0">
+            <ListBox.ItemsPanel>
+                <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
+                    <Setter Property="MinHeight" Value="26" />
+                    <Setter Property="FontSize" Value="12" />
+                </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBoxItem Content="购买清单" />
+            <ListBoxItem Content="干员状态" />
+            <ListBoxItem Content="地图模拟" />
+        </ListBox>
+        <Grid>
+        <views:DeployView x:Name="DeployPage" Visibility="Collapsed" />
+    <Grid x:Name="ShoppingPage">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="10,10,5,8">
+                <Border x:Name="TrackingStatusCard" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                        CornerRadius="{DynamicResource CardCornerRadius}" Padding="9" Margin="0,0,5,8">
+                    <StackPanel>
+                        <DockPanel>
+                            <ComboBox DockPanel.Dock="Right" Width="66" FontSize="11" ItemsSource="{Binding TerminalLevelChoices}"
+                                      SelectedItem="{Binding TerminalLevelChoice, Mode=TwoWay}" ToolTip="自动识别；可手动指定，自动识别追上后恢复自动">
+                                <ComboBox.ItemTemplate><DataTemplate><TextBlock x:Name="choice" Text="{Binding StringFormat={}{0} 级}" />
+                                    <DataTemplate.Triggers><DataTrigger Binding="{Binding}" Value="0"><Setter TargetName="choice" Property="Text" Value="自动" /></DataTrigger></DataTemplate.Triggers>
+                                </DataTemplate></ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock x:Name="LevelTitle" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </DockPanel>
+                        <TextBlock x:Name="LevelDetail" FontSize="10.5" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
+                        <DockPanel Margin="0,8,0,0" MinHeight="26">
+                            <Button DockPanel.Dock="Right" x:Name="ClearAllButton" Content="清空追踪" Tag="danger" Style="{StaticResource SmallActionButton}"
+                                    Click="OnClearAllTracking" ToolTip="清空追踪目标，保留已拥有、精锐和数量" />
+                            <TextBlock x:Name="ProgressSummary" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </DockPanel>
+                        <!-- Shop HUD: round, funds, upgrade price (read while the shop is open) -->
+                        <Border x:Name="EconomyRow" Visibility="Collapsed" Margin="0,10,0,0" Padding="10,6"
+                                CornerRadius="{DynamicResource RowCornerRadius}" Background="{DynamicResource SectionBackgroundBrush}"
+                                ToolTip="打开商店时自动读取顶部回合和模式、右下角资金及升级卡上方的升级价；读不清时保留上次的数">
+                            <DockPanel>
+                                <TextBlock x:Name="EconomyMode" DockPanel.Dock="Right" FontSize="10" VerticalAlignment="Bottom" Margin="0,0,0,3"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <UniformGrid Columns="3">
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Text="回合" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <TextBlock x:Name="EconomyRound" Text="–" FontFamily="{DynamicResource NumberFontFamily}" FontSize="16" FontWeight="Bold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Text="资金" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <TextBlock x:Name="EconomyMoney" Text="–" FontFamily="{DynamicResource NumberFontFamily}" FontSize="16" FontWeight="Bold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,6,0">
+                                    <TextBlock Text="升级价" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <TextBlock x:Name="EconomyCost" Text="–" FontFamily="{DynamicResource NumberFontFamily}" FontSize="16" FontWeight="Bold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </StackPanel>
+                                </UniformGrid>
+                            </DockPanel>
+                        </Border>
+                        <StackPanel x:Name="UpgradeReminderArea" Visibility="Collapsed" Margin="0,8,0,0">
+                            <DockPanel x:Name="UpgradeReminderSourceRow" Visibility="Collapsed" Margin="0,0,0,5">
+                                <TextBlock Text="计划来源" DockPanel.Dock="Left" FontSize="10.5" Margin="0,0,6,0" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <ComboBox x:Name="UpgradeReminderSourceBox" FontSize="10.5" DisplayMemberPath="Name" SelectedValuePath="Id"
+                                          SelectionChanged="OnUpgradeReminderSourceChanged" ToolTip="同时追踪多个阵容时，选择本局使用的升本计划" />
+                            </DockPanel>
+                            <Border x:Name="UpgradeReminderCard" Padding="9,8" BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}"
+                                    Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="UpgradeReminderTitle" FontSize="11.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" Margin="0,0,5,0"
+                                                   Foreground="{DynamicResource AccentBrush}" />
+                                        <TextBlock x:Name="UpgradeReminderRange" Grid.Column="1" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}" />
+                                    </Grid>
+                                    <DockPanel Margin="0,6,0,0">
+                                        <Button x:Name="IgnoreUpgradeReminderButton" DockPanel.Dock="Right" Content="本局忽略" FontSize="10" Padding="0" Margin="6,0,0,0"
+                                                Style="{StaticResource UpgradeReminderLink}" Click="OnIgnoreUpgradeReminder" />
+                                        <TextBlock x:Name="UpgradeReminderDetail" FontSize="10" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Grid Margin="0,0,5,8">
+                    <ListBox x:Name="CompletionFilterList" SelectedIndex="0" SelectionChanged="OnCompletionFilterChanged" Style="{StaticResource SegmentedListBox}">
+                        <ListBoxItem Content="待完成" /><ListBoxItem Content="已完成" /><ListBoxItem Content="全部" />
+                    </ListBox>
+                    <ToggleButton x:Name="AllStagesToggle" Content="全程全部" IsChecked="{Binding ShowAllStages, Mode=TwoWay}"
+                                  Style="{StaticResource VariantToggleButton}" Background="{DynamicResource NeutralTintBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="11"
+                                  ToolTip="汇总查看全部阶段的干员及装备需求；不改变当前阶段和自动跟随设置" />
+                </Grid>
+                <TextBlock x:Name="TrackedCovenantTitle" Text="目标盟约 · 成型阵容干员合计" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" Margin="2,0,5,4" />
+                <!-- Covenants the 成型阵容 operators bring -->
+                <ItemsControl x:Name="TrackedCovenantChips" Margin="0,0,0,8" Focusable="False" Visibility="Collapsed"
+                              ToolTip="目标成型阵容干员带来的盟约人数，包含已完成干员与计划转职，不计过渡干员">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border x:Name="chip" controls:PanelToolTip.Covenant="{Binding Name}" controls:PanelToolTip.Note="人数包含计划转职，不计过渡干员" CornerRadius="{DynamicResource RowCornerRadius}" Padding="8,2" Margin="0,0,5,5" BorderThickness="1"
+                                    Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="chipName" Text="{Binding Name}" FontSize="11" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <TextBlock Text="{Binding Count}" FontSize="12" FontWeight="Bold" Margin="5,0,0,0" VerticalAlignment="Center"
+                                               FontFamily="{DynamicResource NumberFontFamily}" Foreground="{Binding Foreground, ElementName=chipName}" />
+                                </StackPanel>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsCore}" Value="True">
+                                    <Setter TargetName="chip" Property="BorderBrush" Value="{DynamicResource FinalBrush}" />
+                                    <Setter TargetName="chipName" Property="Foreground" Value="{DynamicResource SuccessTextBrush}" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- 成型阵容 -->
+                <StackPanel x:Name="FinalSection" Margin="0,0,0,8">
+                    <Grid Margin="2,0,7,6">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <Button x:Name="FinalToggle" AutomationProperties.Name="展开或收起干员列表" Grid.Column="0" Tag="{Binding ElementName=FinalCells}" Width="22" Height="26"
+                                Click="OnToggleGroup" Style="{StaticResource SmallActionButton}" Background="Transparent" BorderThickness="0" Padding="3" Margin="0,0,4,0" ToolTip="收起干员列表">
+                            <Path Data="M3,6 L8,11 L13,6" Width="11" Height="7" Stretch="Fill" Stroke="{DynamicResource TextSecondaryBrush}"
+                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        </Button>
+                        <Grid Grid.Column="1">
+                            <TextBlock x:Name="FinalTitle" Text="成型阵容干员" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <ComboBox x:Name="StageSelector" Visibility="Collapsed" DisplayMemberPath="Label" MinWidth="0" Height="30"
+                                      SelectionChanged="OnStageSelectionChanged" ToolTip="选择当前追踪的阵容阶段" />
+                        </Grid>
+                        <TextBlock x:Name="FinalCount" Grid.Column="2" FontSize="10" Width="30" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <StackPanel x:Name="AutoStagePanel" Grid.Column="3" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center">
+                            <TextBlock Text="自动" FontSize="11" Margin="0,0,4,0" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <CheckBox x:Name="AutoStageToggle" Style="{StaticResource SwitchToggle}" Checked="OnAutomaticStageChanged" Unchecked="OnAutomaticStageChanged"
+                                      ToolTip="按已识别回合自动切换；手动选择阶段会关闭自动" />
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock x:Name="StageSwitchHint" TextWrapping="Wrap" Margin="2,0,5,6" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed" />
+                    <ItemsControl x:Name="FinalCells" Focusable="False" ItemTemplate="{StaticResource TrackedCellTemplate}"
+                                  ItemsPanel="{StaticResource TwoColumns}" />
+                </StackPanel>
+
+                <!-- 过渡 -->
+                <StackPanel x:Name="TransitionSection" Margin="0,0,0,8">
+                    <DockPanel Margin="2,0,7,6">
+                        <Button x:Name="TransitionToggle" DockPanel.Dock="Right" Content="收起" Tag="{Binding ElementName=TransitionCells}"
+                                Click="OnToggleGroup" Style="{StaticResource SmallActionButton}" Padding="6,0" Margin="6,0,0,0" />
+                        <Border Style="{StaticResource GroupDot}" Background="{DynamicResource TransitionBrush}" />
+                        <TextBlock Text="过渡干员" FontSize="12" FontWeight="Bold" Margin="7,0,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock x:Name="TransitionCount" FontSize="10" Margin="7,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock DockPanel.Dock="Right" Text="道中用，成型阵容前换掉" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <Border Height="1" Margin="8,0" VerticalAlignment="Center" Background="{DynamicResource LineBrush}" />
+                    </DockPanel>
+                    <ItemsControl x:Name="TransitionCells" Focusable="False" ItemTemplate="{StaticResource TrackedCellTemplate}"
+                                  ItemsPanel="{StaticResource TwoColumns}" />
+                </StackPanel>
+
+                <!-- 已过 -->
+                <StackPanel x:Name="PastSection" Margin="0,0,5,8">
+                <Button x:Name="PastToggle" Content="▸ 已过期的过渡干员" Click="OnTogglePast" HorizontalAlignment="Left" Style="{StaticResource SmallActionButton}" Margin="0,0,0,5" />
+                <StackPanel x:Name="PastBody" Visibility="Collapsed">
+                    <DockPanel Margin="2,0,7,6">
+                        <Border Style="{StaticResource GroupDot}" Background="{DynamicResource BorderBrush}" />
+                        <TextBlock Text="已过" FontSize="12" FontWeight="Bold" Margin="7,0,0,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock x:Name="PastCount" FontSize="10" Margin="7,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock x:Name="PastHint" DockPanel.Dock="Right" FontSize="10" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <Border Height="1" Margin="8,0" VerticalAlignment="Center" Background="{DynamicResource LineBrush}" />
+                    </DockPanel>
+                    <ItemsControl x:Name="PastCells" Focusable="False" ItemTemplate="{StaticResource TrackedCellTemplate}"
+                                  ItemsPanel="{StaticResource TwoColumns}" />
+                </StackPanel>
+                </StackPanel>
+
+                <!-- Equipment -->
+                <StackPanel x:Name="EquipmentSection" Margin="0,0,5,0">
+                    <DockPanel Margin="2,0,2,6">
+                        <Button x:Name="EquipmentToggle" AutomationProperties.Name="展开或收起装备列表" DockPanel.Dock="Left" Tag="{Binding ElementName=EquipmentCells}" Width="22" Height="26"
+                                Click="OnToggleGroup" Style="{StaticResource SmallActionButton}" Background="Transparent" BorderThickness="0" Padding="3" Margin="0,0,4,0" ToolTip="收起装备列表">
+                            <Path Data="M3,6 L8,11 L13,6" Width="11" Height="7" Stretch="Fill" Stroke="{DynamicResource TextSecondaryBrush}"
+                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                        </Button>
+                        <TextBlock x:Name="EquipmentTitle" Text="装备" FontSize="12" FontWeight="Bold" Margin="0" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock x:Name="EquipmentCount" FontSize="10" Margin="7,0,0,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <Border Height="1" Margin="8,0,0,0" VerticalAlignment="Center" Background="{DynamicResource LineBrush}" />
+                    </DockPanel>
+                    <ItemsControl x:Name="EquipmentCells" Focusable="False" Margin="0,0,-5,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                <ContentControl Focusable="False" Tag="{Binding}">
+                                    <ContentControl.Style>
+                                        <Style TargetType="ContentControl">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAcquired}" Value="True">
+                                                    <Setter Property="Opacity" Value="0.55" />
+                                                    <Setter Property="ToolTip" Value="已获取" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ContentControl.Style>
+                                    <ContentControl.Content>
+                                        <MultiBinding Converter="{StaticResource TrackedEquipment}" Mode="OneWay">
+                                            <Binding />
+                                            <Binding Path="EquipmentDatabase" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                        </MultiBinding>
+                                    </ContentControl.Content>
+                                </ContentControl>
+                                <!-- 候选 / 优先 from the lineup's candidate equipment; 装备格 equipment has no badge -->
+                                <Border x:Name="kindBadge" Width="34" Margin="8,0,0,8" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                        BorderThickness="1" CornerRadius="{DynamicResource DotCornerRadius}" Visibility="Collapsed"
+                                        Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                                    <Border.ToolTip>
+                                        <MultiBinding Converter="{StaticResource EquipmentWanters}">
+                                            <Binding />
+                                            <Binding Path="DataContext" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                        </MultiBinding>
+                                    </Border.ToolTip>
+                                    <TextBlock x:Name="kindText" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Border>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding EquipmentKind}" Value="Priority">
+                                        <Setter TargetName="kindBadge" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="kindBadge" Property="Background" Value="{DynamicResource EliteTintBrush}" />
+                                        <Setter TargetName="kindBadge" Property="BorderBrush" Value="{DynamicResource EliteBrush}" />
+                                        <Setter TargetName="kindText" Property="Text" Value="★ 优先" />
+                                        <Setter TargetName="kindText" Property="Foreground" Value="{DynamicResource EliteBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding EquipmentKind}" Value="Candidate">
+                                        <Setter TargetName="kindBadge" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="kindText" Property="Text" Value="候选" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsManual}" Value="True">
+                                        <Setter TargetName="kindBadge" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Empty state -->
+        <controls:EmptyState x:Name="EmptyState" Visibility="Collapsed" Margin="0,200,0,0" IsHitTestVisible="False" Icon="{StaticResource IconTracking}" Title="还没有追踪目标"
+                             Hint="在干员、装备页点 ☆，或在阵容、规划页点“追踪”，商店刷出目标时就会提示。" />
+    </Grid>
+        </Grid>
+    </DockPanel>
+</UserControl>

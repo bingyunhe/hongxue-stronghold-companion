@@ -1,0 +1,52 @@
+<!-- Modified for ASP Assistant Regulation on 2026-11-09; see NOTICE. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.17763.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <StartupObject>HongxueCompanion.Tests.Views.AppExitProbe</StartupObject>
+    <WindowsSdkPackageVersion>10.0.17763.56</WindowsSdkPackageVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="System.IO" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="Moq" Version="4.20.72" />
+    <PackageReference Include="FluentAssertions" Version="8.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HongxueCompanion.Core\HongxueCompanion.Core.csproj" />
+    <ProjectReference Include="..\HongxueCompanion.App\HongxueCompanion.App.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="TestData\**\*.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Offline 1920×1080 sample of the "确认本局信息" screen used by BanCovenantReaderTests. -->
+    <Content Include="TestData\**\*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- 400×225 preparation-board frames used by BoardRecognizerTests. -->
+    <Content Include="TestData\**\*.bmp">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\data\operators.json;..\..\data\equipment.json;..\..\data\covenants.json;..\..\data\equipment_categories.json;..\..\data\strategies.json;..\..\data\covenant_effects.json;..\..\data\operator_profiles.json;..\..\data\garrison_maps.json;..\..\data\garrison_map_refs.json;..\..\data\garrison_round_routes.json;..\..\data\bosses.json"
+             Link="TestData\Regulation\%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>
