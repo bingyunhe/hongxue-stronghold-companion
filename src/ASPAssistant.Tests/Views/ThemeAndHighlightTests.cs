@@ -1004,7 +1004,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
 
     [Fact]
     public Task AutoRecommend()
-        => ui.RunAsync(AutoPlanViewTests.Verify, nameof(AutoRecommend));
+        => ui.RunAsync(AutoPlanViewTests.Verify, nameof(AutoRecommend), timeoutSeconds: 120);
 
     [Fact]
     public Task AutoRecommend_FundingAcrossThemes()

@@ -53,7 +53,7 @@ public sealed class WpfTestHost : IAsyncLifetime
         await _ready.Task.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
-    public async Task RunAsync(Action test, string name)
+    public async Task RunAsync(Action test, string name, int timeoutSeconds = 60)
     {
         if (_timedOutScenario is not null)
             throw new InvalidOperationException($"WPF dispatcher is blocked by timed-out scenario {_timedOutScenario}.");
@@ -82,12 +82,12 @@ public sealed class WpfTestHost : IAsyncLifetime
                 SynchronizationContext.SetSynchronizationContext(context);
             }
         });
-        try { await operation.Task.WaitAsync(TimeSpan.FromSeconds(60)); }
+        try { await operation.Task.WaitAsync(TimeSpan.FromSeconds(timeoutSeconds)); }
         catch (TimeoutException error) when (!operation.Task.IsCompleted)
         {
             _timedOutScenario = name;
             operation.Abort();
-            throw new TimeoutException($"WPF scenario {name} did not finish within 60 seconds.", error);
+            throw new TimeoutException($"WPF scenario {name} did not finish within {timeoutSeconds} seconds.", error);
         }
     }
 
