@@ -166,9 +166,9 @@ public partial class SklandHistoryView : UserControl
             ApplyFilters();
             Status.Text = $"同步完成 · 读取 {fetched.Length} 局";
         }
-        catch (TimeoutException) { Status.Text = "同步战绩超时，请重试。"; }
+        catch (TimeoutException) { Status.Text = interactive ? "同步战绩超时，请重试。" : "自动同步超时，可稍后手动同步。"; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or COMException)
-        { Status.Text = "同步失败。" + ex.Message; }
+        { Status.Text = (interactive ? "同步失败。" : "自动同步暂未完成，可稍后手动同步。") + ex.Message; }
         finally
         {
             working = false;
@@ -313,7 +313,12 @@ public partial class SklandHistoryView : UserControl
         var entry = (IconEntry)((ContentControl)element).Content;
         if (entry.Name.Length == 0) { e.Handled = true; return; }
         var tip = DetailTip;
-        tip.Content = entry.Details ?? entry.Name;
+        var origin = element.PointToScreen(new Point());
+        var area = User32.GetMonitorGeometry((int)origin.X, (int)origin.Y).WorkArea;
+        var dpi = VisualTreeHelper.GetDpi(element);
+        tip.MaxWidth = area.Width / dpi.DpiScaleX;
+        tip.MaxHeight = Math.Min(700, area.Height / dpi.DpiScaleY);
+        tip.Content = tip.DataContext = entry.Details ?? entry.Name;
         tip.ContentTemplate = (DataTemplate)FindResource(entry.Details switch
         {
             Operator => "HistoryOperatorDetails",
@@ -323,6 +328,12 @@ public partial class SklandHistoryView : UserControl
             BossDetails => "HistoryBossDetails",
             _ => "CovenantNameOnly"
         });
+    }
+
+    private void OnDetailTipClosed(object sender, RoutedEventArgs e)
+    {
+        var tip = (ToolTip)sender;
+        tip.Content = tip.DataContext = null;
     }
 
     private sealed record IconEntry(string Name, string? IconPath, object? Details = null, string Badge = "");
@@ -362,7 +373,7 @@ public partial class SklandHistoryView : UserControl
             }).ToArray();
             Bosses = record.Bosses.Select(boss =>
             {
-                var model = bosses.FirstOrDefault(item => item.EnemyId == boss.Id || item.EnemyIndex == boss.Id);
+                var model = SklandHistoryService.FindBoss(boss.Id, bosses);
                 return new IconEntry(model?.Name ?? boss.Id, model?.IconPath, model == null ? null : new BossDetails(model),
                     boss.IsKilled ? "已击杀" : "未击杀");
             }).ToArray();
@@ -389,9 +400,9 @@ public partial class SklandHistoryView : UserControl
         {
             "" => "难度未记录",
             "FUNNY" => Record.Mode == SklandHistoryMode.Solo ? "极速模拟" : "标准模拟",
-            "NORMAL" when Record.Mode == SklandHistoryMode.Cooperative => "险境模拟",
-            "HARD" when Record.Mode == SklandHistoryMode.Cooperative => "绝境模拟",
-            "ABYSS" when Record.Mode == SklandHistoryMode.Cooperative => "终极模拟",
+            "NORMAL" => "险境模拟",
+            "HARD" => "绝境模拟",
+            "ABYSS" => "终极模拟",
             _ => int.TryParse(Record.Difficulty, out int level) ? $"规程等级 {level}" : Record.Difficulty
         };
         public string Stats => $"花费金币 {Record.CoinSpent?.ToString() ?? "—"}  ·  击杀 {Record.Kills?.ToString() ?? "—"}";

@@ -260,13 +260,20 @@ internal sealed class SklandSessionWindow : Window
         {
             if (AccountId != accountId) throw new IOException("当前账号已变化，请重新同步。");
             var raw = await CaptureHistoryAsync("history", accountId);
-            if (raw == null)
+            int? firstCode = raw is { ValueKind: JsonValueKind.Object } envelope
+                && envelope.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var number)
+                ? number : null;
+            if (raw == null || firstCode is not (null or 0))
             {
                 var returnPage = browser.CoreWebView2.Source;
                 try
                 {
                     await NavigateAsync(Home + "/edit");
-                    raw = await CaptureHistoryAsync("history-editor", accountId);
+                    raw = await CaptureHistoryAsync("history-editor", accountId) ?? raw;
+                }
+                catch (Exception ex) when (firstCode is not (null or 0) && AccountId == accountId && ex is IOException or TimeoutException)
+                {
+                    throw new IOException($"编辑页同步未完成（首次业务码 {firstCode}）。" + ex.Message, ex);
                 }
                 finally
                 {

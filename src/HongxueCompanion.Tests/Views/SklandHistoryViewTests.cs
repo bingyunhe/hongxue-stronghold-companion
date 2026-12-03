@@ -41,10 +41,23 @@ public partial class ThemeAndHighlightTests
         ui.RunAsync(SklandHistoryViewTests.VerifyFiltersAndImport, nameof(SklandHistory_FiltersCachedRecordsAndOpensTheRealLineupEditor));
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task SklandHistory_SyncCapturesRawResponseAndKeepsAccountArchives(bool useEditor) =>
-        ui.RunAsync(() => SklandHistoryViewTests.VerifySync(useEditor), $"Skland-history-sync-{useEditor}");
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public Task SklandHistory_SyncCapturesRawResponseAndKeepsAccountArchives(bool useEditor, bool rejectDirect) =>
+        ui.RunAsync(() => SklandHistoryViewTests.VerifySync(useEditor, rejectDirect), $"Skland-history-sync-{useEditor}-{rejectDirect}");
+
+    [Fact]
+    public Task SklandHistory_AutoSyncKeepsArchiveOnSecondRejection() =>
+        ui.RunAsync(SklandHistoryViewTests.VerifyRejectedSync, nameof(SklandHistory_AutoSyncKeepsArchiveOnSecondRejection));
+
+    [Theory]
+    [InlineData("NORMAL", "险境模拟")]
+    [InlineData("HARD", "绝境模拟")]
+    [InlineData("ABYSS", "终极模拟")]
+    [InlineData("8", "规程等级 8")]
+    public Task SklandHistory_DisplaysSoloDifficulty(string code, string label) =>
+        ui.RunAsync(() => SklandHistoryViewTests.VerifySoloDifficulty(code, label), $"Skland-difficulty-{code}");
 
     [Fact]
     public Task SklandHistory_LoginImmediatelySyncsWithoutASecondClick() =>
@@ -57,9 +70,16 @@ public partial class ThemeAndHighlightTests
 
 internal static class SklandHistoryViewTests
 {
+    internal static void VerifySoloDifficulty(string code, string label)
+    {
+        using var fixture = new SidebarFixture(code);
+        fixture.OpenHistory();
+        Assert.Contains(Descendants<TextBlock>(MatchCards(fixture.Panel.HistoryView).First()), text => text.Text == label);
+    }
+
     internal static void VerifyTheme(GameShopTheme theme, bool night)
     {
-        using var fixture = new SidebarFixture();
+        using var fixture = new SidebarFixture(extraMatches: 10);
         ThemeManager.Apply(theme, night);
         var output = Path.Combine(TestOutput.Directory, "skland-history");
         Directory.CreateDirectory(output);
@@ -79,7 +99,7 @@ internal static class SklandHistoryViewTests
             Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-current.png"));
 
             panel.RunInfoSegment.SelectedIndex = 1;
-            WaitFor(() => view.Cards.Items.Count == 2);
+            WaitFor(() => view.Cards.Items.Count == 12);
             Pump(panel);
             Assert.False(panel.RunBanView.IsVisible);
             Assert.False(panel.EnemyView.IsVisible);
@@ -88,13 +108,15 @@ internal static class SklandHistoryViewTests
             view.DatePreset.SelectedIndex = 2;
             Pump(panel);
             var firstCard = MatchCards(view).First();
-            var secondCard = MatchCards(view).Last();
+            var secondCard = MatchCards(view).Skip(1).First();
             Assert.NotSame(firstCard, secondCard);
             AssertWithin(root, firstCard);
             Hover(firstCard, Mouse.MouseEnterEvent);
             Pump(panel);
             Assert.True(view.DetailsPopup.IsOpen);
             Assert.Equal("单击固定", view.PinnedLabel.Text);
+            var resultBar = ((DockPanel)view.PinnedLabel.Parent).Children.OfType<Border>().Single();
+            var hoverWidth = resultBar.ActualWidth;
             Hover(firstCard, Mouse.MouseLeaveEvent);
             Assert.False(view.DetailsPopup.IsOpen);
             Click(firstCard);
@@ -104,6 +126,8 @@ internal static class SklandHistoryViewTests
             Click(secondCard);
             Assert.Same(secondCard.DataContext, view.DetailsCard.DataContext);
             Assert.Equal("已固定", view.PinnedLabel.Text);
+            Pump(view.DetailsCard);
+            Assert.Equal(hoverWidth, resultBar.ActualWidth);
             Click(secondCard);
             Assert.False(view.DetailsPopup.IsOpen);
             Click(firstCard);
@@ -124,7 +148,7 @@ internal static class SklandHistoryViewTests
             AssertIcon(detail, "icons/modules/uniequip_002_yak.png");
             var covenantIcon = Descendants<CovenantIcon>(detail).Single(icon => icon.Covenant == "乌萨斯");
             Assert.IsType<ImageBrush>(((Border)covenantIcon.Children[0]).OpacityMask);
-            AssertIcon(detail, "icons/bosses/enemy_9013_acstmk.png");
+            AssertIcon(detail, "icons/bosses/enemy_9033_acdeer.png");
             AssertIcon(detail, "icons/strategies/band_amiya.png");
             Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "已击杀");
             Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "未击杀");
@@ -158,6 +182,31 @@ internal static class SklandHistoryViewTests
             VerifyContrast(contrasts, $"{width}-covenant", scrolled, covenant, detail, covenant.Foreground, new Point(-1, 1));
             Save(scrolled, Path.Combine(output, $"{theme}-{night}-{width}-details-scrolled.png"));
             if (width == 360) VerifySecondaryTips(view, firstCard, output, $"{theme}-{night}");
+            var bar = Descendants<ScrollBar>(view.Cards).Single(b => b.IsVisible && b.Orientation == Orientation.Vertical);
+            Assert.Equal(12, bar.ActualWidth);
+            var track = (Track)bar.Template.FindName("PART_Track", bar);
+            Assert.Equal(12, track.Thumb.ActualWidth);
+            Assert.IsAssignableFrom<DependencyObject>(track.Thumb.InputHitTest(new Point(1, track.Thumb.ActualHeight / 2)));
+            var fill = Descendants<Border>(track.Thumb).Single();
+            var rail = (Border)bar.Template.FindName("Rail", bar);
+            Assert.True(track.Thumb.ActualHeight > 0 && fill.ActualWidth == rail.ActualWidth,
+                $"Thumb {track.Thumb.RenderSize}, fill {fill.RenderSize}, rail {rail.RenderSize}, brush {fill.Background}");
+            var right = firstCard.TranslatePoint(new Point(firstCard.ActualWidth, 0), view).X;
+            var left = bar.TranslatePoint(new Point(), view).X;
+            Assert.InRange(left - right, 4, 6);
+            var edgeGap = view.ActualWidth - bar.TranslatePoint(new Point(bar.ActualWidth, 0), view).X;
+            Assert.InRange(edgeGap, 1, 3);
+            var dragState = typeof(Thumb).GetProperty(nameof(Thumb.IsDragging))!;
+            dragState.SetValue(track.Thumb, true);
+            WaitFor(() => Math.Abs(rail.ActualWidth - 8) < .01 && Math.Abs(fill.ActualWidth - 8) < .01);
+            Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-scrollbar.png"));
+            dragState.SetValue(track.Thumb, false);
+            var scroller = Descendants<ScrollViewer>(view.Cards).Single();
+            ScrollBar.PageDownCommand.Execute(null, track.IncreaseRepeatButton);
+            Pump(panel);
+            Assert.True(scroller.VerticalOffset > 0);
+            scroller.ScrollToTop();
+            Pump(panel);
             var previousPosition = detail.PointToScreen(new Point());
             panel.Left += 30;
             Pump(panel);
@@ -255,10 +304,11 @@ internal static class SklandHistoryViewTests
         Assert.Equal(["人事部文档"], Assert.Single(saved.EditorStages!).RecommendedEquipments);
     }
 
-    internal static void VerifySync(bool useEditor)
+    internal static void VerifySync(bool useEditor, bool rejectDirect)
     {
         using var fixture = new SidebarFixture();
         using var http = new HttpClient(new CatalogueFixture());
+        fixture.RejectDirect = rejectDirect;
         var (session, web) = fixture.StartBrowser(http, useEditor);
         Execute(web, "localStorage.setItem('fixture-account', 'fixture')");
         var browse = fixture.Panel.SklandView;
@@ -292,7 +342,7 @@ internal static class SklandHistoryViewTests
         Assert.Equal(73, fetched.Kills);
         Assert.Equal("人事部文档", fetched.Names?.Equipment["gear_id"]);
         Assert.Equal("测试技能", fetched.Names?.Skills["skill_id"]);
-        Assert.Equal(useEditor ? 1 : 0, fixture.EditorNavigations);
+        Assert.Equal(useEditor || rejectDirect ? 1 : 0, fixture.EditorNavigations);
         Assert.EndsWith("/stronghold-guide", web.Source);
         var requests = fixture.HistoryRequests;
         Assert.Equal(1, requests);
@@ -324,6 +374,25 @@ internal static class SklandHistoryViewTests
         Assert.Single(view.Cards.Items);
         Assert.Equal(3, fixture.Cache.Read("fixture").Length);
         Assert.Equal("other-match", Assert.Single(fixture.Cache.Read("second")).Id);
+    }
+
+    internal static void VerifyRejectedSync()
+    {
+        using var fixture = new SidebarFixture { RejectDirect = true, RejectEditor = true };
+        using var http = new HttpClient(new CatalogueFixture());
+        var (session, web) = fixture.StartBrowser(http, false);
+        Execute(web, "localStorage.setItem('fixture-account', 'fixture')");
+        Complete(session.RestoreAccountAsync());
+        fixture.OpenHistory();
+        var view = fixture.Panel.HistoryView;
+        WaitFor(() => view.AccountAction.IsEnabled);
+        Assert.Contains("自动同步暂未完成", view.Status.Text);
+        Assert.Contains("业务码 403", view.Status.Text);
+        Assert.Equal(1, fixture.EditorNavigations);
+        Assert.Equal(1, fixture.HistoryRequests);
+        Assert.Equal(2, view.Cards.Items.Count);
+        Assert.Equal(2, fixture.Cache.Read("fixture").Length);
+        Assert.EndsWith("/stronghold-guide", web.Source);
     }
 
     internal static void VerifyLoginSync()
@@ -421,7 +490,7 @@ internal static class SklandHistoryViewTests
         var cases = new (FrameworkElement Root, string Name, string Template)[]
         {
             (firstCard, "众志合一", "HistoryStrategyDetails"), (firstCard, "角峰", "HistoryOperatorDetails"),
-            (view.DetailsCard, "假想敌：胄", "HistoryBossDetails"), (view.DetailsCard, "乌萨斯", "ScrollableCovenantDetails"),
+            (view.DetailsCard, "角峰", "HistoryOperatorDetails"), (view.DetailsCard, "“萨米的意志”", "HistoryBossDetails"), (view.DetailsCard, "乌萨斯", "ScrollableCovenantDetails"),
             (view.DetailsCard, "人事部文档", "HistoryEquipmentDetails")
         };
         foreach (var (root, name, template) in cases)
@@ -440,8 +509,26 @@ internal static class SklandHistoryViewTests
             Assert.True(tip.IsVisible);
             Assert.True(tip.ActualWidth > 0);
             tip.BeginAnimation(UIElement.OpacityProperty, null);
-            Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-tip-{template}.png"));
+            Assert.Same(tip.Content, tip.DataContext);
+            if (tip.DataContext is Operator op)
+            {
+                Assert.Equal(name, op.Name);
+                Assert.Equal(2, op.Tier);
+                var halves = Descendants<ContentControl>(tip).Where(c => c.Content is OperatorVariant).ToArray();
+                Assert.Equal(2, halves.Length);
+                foreach (var half in halves)
+                {
+                    AssertWithin(tip, half);
+                    Assert.Contains(Descendants<TextBlock>(half), t => t.Text == name);
+                    Assert.Contains(Descendants<TextBlock>(half), t => t.Text == "Ⅱ");
+                    AssertIcon(half, op.IconPath);
+                }
+            }
+            Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-tip-{template}-{(root == firstCard ? "card" : "detail")}.png"));
             tip.IsOpen = false;
+            Pump(view);
+            Assert.Null(tip.Content);
+            Assert.Null(tip.DataContext);
             tip.PlacementTarget = null;
         }
     }
@@ -454,9 +541,11 @@ internal static class SklandHistoryViewTests
         private Task? browserExit;
         public int EditorNavigations { get; private set; }
         public int HistoryRequests { get; private set; }
+        public bool RejectDirect { get; set; }
+        public bool RejectEditor { get; init; }
         public bool MalformedHistory { get; set; }
 
-        public SidebarFixture()
+        public SidebarFixture(string soloDifficulty = "8", int extraMatches = 0)
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             Operator[] operators = [new() { Name = "角峰", Tier = 2, IconPath = "icons/operators/角峰.png", CoreCovenants = ["乌萨斯"] }];
@@ -472,7 +561,7 @@ internal static class SklandHistoryViewTests
                 new SettingsManager(folder.FullName), GameShopTheme.Terminal, new SidePanelPositionSettings { FreeMovement = true },
                 covenants: calculator.AllCovenants)
             { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = 480, Top = 30, MaxWidth = 420, Width = 360 };
-            Panel.SetCodexBosses([new() { EnemyId = "enemy_9013_acstmk", Name = "假想敌：胄", IconPath = "icons/bosses/enemy_9013_acstmk.png",
+            Panel.SetCodexBosses([new() { EnemyId = "enemy_9033_acdeer", Name = "“萨米的意志”", IconPath = "icons/bosses/enemy_9033_acdeer.png",
                 AttackType = "近战", DamageTypes = ["PHYSICAL"], AbilityList = ["首领能力"],
                 Hp = [new() { Name = "规程等级8", Group = "single", Hp = 20000 }] }]);
             Cache = new SklandHistoryCache(Path.Combine(folder.FullName, "skland-history.json"));
@@ -480,12 +569,14 @@ internal static class SklandHistoryViewTests
             {
                 EndTime = DateTimeOffset.Now, Operators = [new("角峰", true, "skchr_yak_1", "uniequip_002_yak") { EquipmentIds = ["人事部文档"] },
                     new("旧干员", false, "", "未知模组")],
-                EquipmentIds = ["人事部文档", "old-gear-id"], StrategyId = "core", Difficulty = "8", PassRound = 15, Success = true,
-                Covenants = [new("ursus", 30)], Bosses = [new("enemy_9013_acstmk", true), new("retired-boss", false)],
+                EquipmentIds = ["人事部文档", "old-gear-id"], StrategyId = "core", Difficulty = soloDifficulty, PassRound = 15, Success = true,
+                Covenants = [new("ursus", 30)], Bosses = [new("boss_7", true), new("boss_5", false)],
                 CoinSpent = 108, Kills = 75
             };
-            Cache.MergeAndSave("fixture", [solo, solo with { Id = "multi", ModeType = "MULTI", Difficulty = "HARD",
-                Success = false, EndTime = DateTimeOffset.Now.AddDays(-5), PassRound = 9 }]);
+            var multi = solo with { Id = "multi", ModeType = "MULTI", Difficulty = "HARD",
+                Success = false, EndTime = DateTimeOffset.Now.AddDays(-5), PassRound = 9 };
+            Cache.MergeAndSave("fixture", [solo, multi, .. Enumerable.Range(0, extraMatches)
+                .Select(i => multi with { Id = $"older-{i}", EndTime = multi.EndTime!.Value.AddMinutes(-i - 1) })]);
             Panel.Show();
         }
 
@@ -565,12 +656,13 @@ internal static class SklandHistoryViewTests
                             calculateActiveFactions: () => [{ id: 'ursusShip' }],
                             createGuide() { window.fixtureSubmissions++; return { guideId: 'never-publish' }; }
                         };
-                        """ + (useEditor ? "" : "client.fetchGameHistoryRecord = window.requestFixtureHistory;"),
+                        """ + (RejectDirect ? "client.fetchGameHistoryRecord = async () => ({ code: 401 });" : useEditor ? "" : "client.fetchGameHistoryRecord = window.requestFixtureHistory;"),
+                    "/web/v1/game/garrison/guide/history-log" when RejectEditor => """{"code":403}""",
                     "/web/v1/game/garrison/guide/history-log" => MalformedHistory
                         ? """{"code":0,"data":{"records":[{"id":"malformed","bondInfo":{}}]}}"""
                         : """
                             {"code":0,"data":{"records":[{"id":"synced","bandId":"core","modeType":"MULTI","completeState":1,
-                              "kills":73,"passRound":15,"activityId":"season","versionId":"version",
+                              "killCnt":73,"passRound":15,"activityId":"season","versionId":"version",
                               "chessSquad":[{"charId":"char_199_yak","mergeLevel":1,"skillId":"skill_id","moduleId":"module_id",
                                              "equips":[{"equipId":"gear_id"}]}],
                               "bondInfo":[{"bondId":"ursusShip","layer":60}]}]}}

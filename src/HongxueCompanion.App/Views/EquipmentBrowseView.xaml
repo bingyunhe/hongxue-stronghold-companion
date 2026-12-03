@@ -134,8 +134,8 @@
                           VirtualizingPanel.ScrollUnit="Pixel">
                 <ItemsControl.Template>
                     <ControlTemplate TargetType="ItemsControl">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="False" Focusable="False">
-                            <ItemsPresenter Margin="10,0,5,10" />
+                        <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" CanContentScroll="False" Focusable="False">
+                            <ItemsPresenter Margin="10,0,0,10" />
                         </ScrollViewer>
                     </ControlTemplate>
                 </ItemsControl.Template>

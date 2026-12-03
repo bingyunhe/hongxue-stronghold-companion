@@ -53,7 +53,9 @@ async function runGuideCommand(command, args) {
         if (typeof client.fetchGameHistoryRecord !== "function") return false;
         await client.getStaticInfo();
         const result = await client.fetchGameHistoryRecord();
-        // The current client returns a decoded list. The host captures the original response.
+        // Preserve a direct rejection for the host's single editor retry and diagnostic.
+        if (typeof result?.code === "number" && result.code !== 0) return { code: result.code };
+        // A decoded list needs the original network response.
         return typeof result?.code === "number" ? result : true;
     }
     if (command === "history-resources") {

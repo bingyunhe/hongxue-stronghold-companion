@@ -343,8 +343,8 @@
             </Button>
         </WrapPanel>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,0,10,10">
-            <StackPanel>
+        <ScrollViewer Style="{StaticResource SidePanelScrollViewer}">
+            <StackPanel Margin="10,0,0,10">
                 <!-- 筛选 panel -->
                 <Border Style="{StaticResource FilterCard}" Margin="0,0,0,8"
                         Visibility="{Binding IsChecked, ElementName=FilterToggle, Converter={StaticResource BoolToVis}}">

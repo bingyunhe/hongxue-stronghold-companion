@@ -356,30 +356,101 @@
         </Setter>
     </Style>
 
-    <!-- Scrollbar: slim, no arrows, rounded thumb -->
+    <ControlTemplate x:Key="ScrollPageButton" TargetType="RepeatButton">
+        <Border Background="Transparent" />
+    </ControlTemplate>
     <Style TargetType="ScrollBar">
-        <Setter Property="Width" Value="6" />
-        <Setter Property="MinWidth" Value="6" />
+        <Style.Triggers>
+            <Trigger Property="Orientation" Value="Vertical">
+                <Setter Property="Width" Value="12" />
+                <Setter Property="MinWidth" Value="12" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ScrollBar">
+                            <Grid Background="Transparent">
+                                <Border x:Name="Rail" Width="6" Margin="0,0,1,0" HorizontalAlignment="Right"
+                                        Background="{DynamicResource ScrollTrackBrush}" CornerRadius="4" />
+                                <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False" Template="{StaticResource ScrollPageButton}" />
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb x:Name="Handle" Padding="5,0,1,0" Background="{DynamicResource AccentBrush}">
+                                            <Thumb.Template>
+                                                <ControlTemplate TargetType="Thumb">
+                                                    <Grid Background="Transparent">
+                                                        <Border Margin="{TemplateBinding Padding}"
+                                                                Background="{TemplateBinding Background}" CornerRadius="4" />
+                                                    </Grid>
+                                                </ControlTemplate>
+                                            </Thumb.Template>
+                                        </Thumb>
+                                    </Track.Thumb>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False" Template="{StaticResource ScrollPageButton}" />
+                                    </Track.IncreaseRepeatButton>
+                                </Track>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="False" />
+                                        <Condition SourceName="Handle" Property="IsDragging" Value="False" />
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="Handle" Property="Background" Value="{DynamicResource ScrollThumbBrush}" />
+                                    <MultiTrigger.EnterActions>
+                                        <BeginStoryboard><Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Rail" Storyboard.TargetProperty="Width" To="6" Duration="0:0:0.12" />
+                                            <ThicknessAnimation Storyboard.TargetName="Handle" Storyboard.TargetProperty="Padding" To="5,0,1,0" Duration="0:0:0.12" />
+                                        </Storyboard></BeginStoryboard>
+                                    </MultiTrigger.EnterActions>
+                                    <MultiTrigger.ExitActions>
+                                        <BeginStoryboard><Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Rail" Storyboard.TargetProperty="Width" To="8" Duration="0:0:0.12" />
+                                            <ThicknessAnimation Storyboard.TargetName="Handle" Storyboard.TargetProperty="Padding" To="3,0,1,0" Duration="0:0:0.12" />
+                                        </Storyboard></BeginStoryboard>
+                                    </MultiTrigger.ExitActions>
+                                </MultiTrigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Thickness x:Key="SidePanelScrollMargin">0,0,2,0</Thickness>
+    <Thickness x:Key="SidePanelContentGap">0,0,5,0</Thickness>
+    <Style x:Key="SidePanelScrollViewer" TargetType="ScrollViewer">
         <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Margin" Value="{StaticResource SidePanelScrollMargin}" />
+        <Setter Property="Padding" Value="{StaticResource SidePanelContentGap}" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style x:Key="SidePanelCardList" TargetType="ListBox">
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
         <Setter Property="Template">
+            <Setter.Value><ControlTemplate TargetType="ListBox">
+                <ScrollViewer x:Name="PART_ScrollViewer" Style="{StaticResource SidePanelScrollViewer}" Focusable="False"
+                              VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                              CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}">
+                    <ItemsPresenter />
+                </ScrollViewer>
+            </ControlTemplate></Setter.Value>
+        </Setter>
+        <Setter Property="ItemContainerStyle">
             <Setter.Value>
-                <ControlTemplate TargetType="ScrollBar">
-                    <Grid>
-                        <Border Background="{DynamicResource ScrollTrackBrush}" CornerRadius="3" />
-                        <Track x:Name="PART_Track" IsDirectionReversed="True">
-                            <Track.Thumb>
-                                <Thumb>
-                                    <Thumb.Template>
-                                        <ControlTemplate TargetType="Thumb">
-                                            <Border Background="{DynamicResource ScrollThumbBrush}" CornerRadius="3"
-                                                    Margin="1,0" />
-                                        </ControlTemplate>
-                                    </Thumb.Template>
-                                </Thumb>
-                            </Track.Thumb>
-                        </Track>
-                    </Grid>
-                </ControlTemplate>
+                <Style TargetType="ListBoxItem">
+                    <Setter Property="Focusable" Value="False" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                    <Setter Property="Template">
+                        <Setter.Value><ControlTemplate TargetType="ListBoxItem">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                        </ControlTemplate></Setter.Value>
+                    </Setter>
+                </Style>
             </Setter.Value>
         </Setter>
     </Style>

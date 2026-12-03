@@ -1098,9 +1098,9 @@
 
         <Grid>
             <!-- ① Targets -->
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,0,10,10"
+            <ScrollViewer Style="{StaticResource SidePanelScrollViewer}"
                           Visibility="{Binding ShowGoals, Converter={StaticResource BoolToVis}}">
-                <StackPanel>
+                <StackPanel Margin="10,0,0,10">
                     <Border CornerRadius="{DynamicResource CardCornerRadius}" Padding="10,8" Margin="0,0,0,6" BorderThickness="1"
                             BorderBrush="{DynamicResource AccentBorderBrush}" Background="{DynamicResource PanelBackgroundBrush}"
                             Visibility="{Binding HasTransferGoalDetail, Converter={StaticResource BoolToVis}}">
@@ -1265,9 +1265,9 @@
                 </StackPanel>
             </ScrollViewer>
 
-            <ScrollViewer x:Name="AutoPlanScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="10,0,10,10"
+            <ScrollViewer x:Name="AutoPlanScroll" Style="{StaticResource SidePanelScrollViewer}"
                           Visibility="{Binding ShowAutoList, Converter={StaticResource BoolToVis}}">
-                <StackPanel>
+                <StackPanel Margin="10,0,0,10">
                     <CheckBox Content="9 人阵容" IsChecked="{Binding AutoNinePeople}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
                     <TextBlock Text="必带干员" Style="{StaticResource PlannerSectionTitle}" />
                     <TextBox x:Name="AutoLockSearchBox" Height="30" Padding="7,3" FontSize="11" Background="{DynamicResource CardBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrush}" Text="{Binding LockSearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,5,0,5"
@@ -1305,9 +1305,9 @@
             </ScrollViewer>
 
             <!-- ② Results -->
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,0,10,10"
+            <ScrollViewer Style="{StaticResource SidePanelScrollViewer}"
                           Visibility="{Binding ShowResultsPanel, Converter={StaticResource BoolToVis}}">
-                <Grid>
+                <Grid Margin="10,0,0,10">
                 <!-- 道中路线 of one candidate -->
                 <StackPanel Visibility="{Binding ShowRouteView, Converter={StaticResource BoolToVis}}">
                     <TextBlock x:Name="AutoRouteHeading" Text="{Binding RouteTitle}" FontSize="13" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,6"

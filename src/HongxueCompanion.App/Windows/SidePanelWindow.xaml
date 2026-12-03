@@ -371,8 +371,8 @@
                             <TabItem Header="按键" />
                             <TabItem Header="关于" />
                         </TabControl>
-                        <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <StackPanel Margin="10,0,10,14">
+                        <ScrollViewer x:Name="SettingsScroll" Style="{StaticResource SidePanelScrollViewer}">
+                            <StackPanel Margin="10,0,0,14">
                                 <StackPanel x:Name="GameSettingsPage">
                                 <StackPanel x:Name="GameThemePanel">
                                 <DockPanel>

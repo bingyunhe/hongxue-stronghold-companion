@@ -47,6 +47,34 @@ public sealed class SklandHistoryServiceTests
     }
 
     [Fact]
+    public void OfficialCountersTakePrecedenceIncludingZero()
+    {
+        var record = Assert.Single(Parse("""{"code":0,"data":{"records":[{"id":"one","coinCost":0,"coinSpent":15,"killCnt":"42","kills":1}]}}"""));
+        Assert.Equal(0, record.CoinSpent);
+        Assert.Equal(42, record.Kills);
+    }
+
+    [Fact]
+    public async Task OfficialBossIdsResolveBundledEnemiesAndIcons()
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var catalogue = new BossDataService();
+        await catalogue.LoadAsync(data);
+        string?[] ids = ["enemy_9013_acstmk", "enemy_9017_achunt", "enemy_9021_acduml", "enemy_1521_dslily",
+            null, "enemy_9032_aclionk", "enemy_9033_acdeer", "enemy_9013_acstmk", "enemy_9017_achunt", "enemy_9021_acduml",
+            "enemy_9029_acfnc", "enemy_9035_acspider", "enemy_9037_aceel", "enemy_9029_acfnc", "enemy_9035_acspider",
+            "enemy_9037_aceel", "enemy_2124_dyjsfg"];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            var id = $"boss_{i + 1}";
+            var boss = SklandHistoryService.FindBoss(id, catalogue.Bosses);
+            Assert.Equal(ids[i], boss?.EnemyId);
+            if (boss != null) Assert.True(File.Exists(Path.Combine(data, boss.IconPath!)), id);
+            else Assert.Equal(id, SklandHistoryService.BossName(id, catalogue.Bosses));
+        }
+    }
+
+    [Fact]
     public void OldArchiveWithoutMemberEquipmentIsReadable()
     {
         var json = JsonSerializer.SerializeToNode(Row("old", "SINGLE") with

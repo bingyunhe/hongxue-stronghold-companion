@@ -190,11 +190,11 @@
         </Style>
         <ItemsPanelTemplate x:Key="HistoryWrap"><WrapPanel/></ItemsPanelTemplate>
         <converters:LocalPathToImageConverter x:Key="HistoryIcon"/>
-        <ToolTip x:Key="HistoryDetailTip" Placement="Left" MaxHeight="700" Background="Transparent"
+        <ToolTip x:Key="HistoryDetailTip" Closed="OnDetailTipClosed" Placement="Left" MaxHeight="700" Background="Transparent"
                  BorderThickness="0" Padding="0" HasDropShadow="False"/>
         <DataTemplate x:Key="HistoryOperatorDetails">
-            <Border Width="310" Style="{StaticResource SettingsCard}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Border Style="{StaticResource SettingsCard}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource OperatorDetailsTemplate}"/>
                 </ScrollViewer>
             </Border>
@@ -326,8 +326,9 @@
             </ItemsControl>
         </DataTemplate>
         <Style x:Key="HistoryCardButton" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-                <Border x:Name="Frame" Style="{StaticResource SettingsCard}" Padding="5" Margin="0,0,0,6"><ContentPresenter/></Border>
+                <Border x:Name="Frame" Style="{StaticResource SettingsCard}" Padding="5" Margin="0,0,0,6"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/></Border>
                 <ControlTemplate.Triggers>
                     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}"/></Trigger>
                     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}"/></Trigger>
@@ -340,8 +341,9 @@
             <Setter Property="Margin" Value="0,8,0,4"/>
         </Style>
     </UserControl.Resources>
-    <DockPanel Margin="10,8,10,0">
-        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,5">
+    <Grid Margin="10,8,0,0">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+        <StackPanel Margin="0,0,10,5">
             <WrapPanel Margin="0,0,0,5">
                 <Button x:Name="AccountAction" Content="登录" MinWidth="74" Click="OnAccountAction" Style="{StaticResource HistoryAction}"/>
                 <ComboBox x:Name="ModeFilter" Width="72" SelectedIndex="0" SelectionChanged="OnModeChanged" AutomationProperties.Name="对局模式">
@@ -369,19 +371,9 @@
             <TextBlock x:Name="Status" Style="{StaticResource HistoryMessage}" AutomationProperties.LiveSetting="Polite"/>
             <TextBlock x:Name="FilterHint" Style="{StaticResource HistoryMessage}" AutomationProperties.LiveSetting="Polite"/>
         </StackPanel>
-        <ListBox x:Name="Cards" Background="Transparent" BorderThickness="0"
-                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+        <ListBox x:Name="Cards" Grid.Row="1" Style="{StaticResource SidePanelCardList}"
                  ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling"
                  AutomationProperties.Name="历史对局记录">
-            <ListBox.ItemContainerStyle>
-                <Style TargetType="ListBoxItem">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                    <Setter Property="Focusable" Value="False"/>
-                    <Setter Property="Template">
-                        <Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value>
-                    </Setter>
-                </Style>
-            </ListBox.ItemContainerStyle>
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <Button x:Name="MatchCard" Style="{StaticResource HistoryCardButton}" MouseEnter="OnCardEnter" MouseLeave="OnCardLeave" Click="OnCardClick"
@@ -415,7 +407,7 @@
             <Border x:Name="DetailsCard" Style="{StaticResource StrategyDetailsFrame}" Width="350" Padding="10">
                 <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                        <TextBlock x:Name="PinnedLabel" DockPanel.Dock="Right" Text="单击固定" VerticalAlignment="Center" Margin="6,0,0,0"
+                        <TextBlock x:Name="PinnedLabel" Width="56" TextAlignment="Right" DockPanel.Dock="Right" Text="单击固定" VerticalAlignment="Center" Margin="6,0,0,0"
                                    Style="{StaticResource HistorySecondary}"/>
                         <Border Style="{StaticResource HistoryResult}">
                             <TextBlock Text="{Binding Result}" Style="{StaticResource HistoryText}" FontWeight="Bold"/>
@@ -487,5 +479,5 @@
                 </DockPanel>
             </Border>
         </Popup>
-    </DockPanel>
+    </Grid>
 </UserControl>

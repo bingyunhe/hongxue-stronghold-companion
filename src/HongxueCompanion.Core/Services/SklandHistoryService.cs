@@ -52,8 +52,9 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
     {
         try
         {
-            if (root.GetProperty("code").GetInt32() != 0)
-                throw new InvalidDataException("森空岛拒绝读取历史战绩，请检查登录状态和绑定角色。");
+            var code = root.GetProperty("code").GetInt32();
+            if (code != 0)
+                throw new InvalidDataException($"森空岛暂未提供历史战绩（业务码 {code}），请检查登录状态和绑定角色。");
             return root.GetProperty("data").GetProperty("records").EnumerateArray().Select(ReadRecord).ToArray();
         }
         catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or FormatException
@@ -75,8 +76,8 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
             squad.Where(op => op.CharId.Length > 0).ToArray(),
             ReadEquipmentIds(row).Concat(squad.SelectMany(op => op.EquipmentIds)).ToArray(),
             Flag(Field(row, "completeState", "success")), Timestamp(Field(row, "gameStartTs", "startTime")),
-            Timestamp(Field(row, "gameEndTs", "endTime")), Number(Field(row, "coinSpent", "costCoin", "costGold")),
-            Number(Field(row, "kills", "killCount", "enemyKilled")), Items(row, "bondInfo")
+            Timestamp(Field(row, "gameEndTs", "endTime")), Number(Field(row, "coinCost", "coinSpent", "costCoin", "costGold")),
+            Number(Field(row, "killCnt", "kills", "killCount", "enemyKilled")), Items(row, "bondInfo")
                 .Select(bond => new SklandHistoryCovenant(NormalizeBondId(Text(bond, "bondId")), Number(Field(bond, "layer")) ?? 0))
                 .Where(bond => bond.Id.Length > 0).ToArray(),
             Items(row, "acBossInfo").Select(boss => new SklandHistoryBoss(Text(boss, "bossId"), Flag(Field(boss, "isKilled"))))
@@ -186,8 +187,27 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
     public Strategy? FindStrategy(string id) => strategiesById.GetValueOrDefault(id);
     public string StrategyName(string id) => FindStrategy(id)?.Name ?? id;
 
+    public static BossInfo? FindBoss(string id, IReadOnlyList<BossInfo> bosses)
+    {
+        var enemyId = id switch
+        {
+            "boss_1" or "boss_8" => "enemy_9013_acstmk",
+            "boss_2" or "boss_9" => "enemy_9017_achunt",
+            "boss_3" or "boss_10" => "enemy_9021_acduml",
+            "boss_4" => "enemy_1521_dslily",
+            "boss_6" => "enemy_9032_aclionk",
+            "boss_7" => "enemy_9033_acdeer",
+            "boss_11" or "boss_14" => "enemy_9029_acfnc",
+            "boss_12" or "boss_15" => "enemy_9035_acspider",
+            "boss_13" or "boss_16" => "enemy_9037_aceel",
+            "boss_17" => "enemy_2124_dyjsfg",
+            _ => id
+        };
+        return bosses.FirstOrDefault(boss => boss.EnemyId == enemyId || boss.EnemyIndex == id);
+    }
+
     public static string BossName(string id, IReadOnlyList<BossInfo> bosses) =>
-        bosses.FirstOrDefault(boss => id == boss.EnemyId || id == boss.EnemyIndex)?.Name ?? id;
+        FindBoss(id, bosses)?.Name ?? id;
 
     public SklandGuideImportResult ToLineupDraft(SklandHistoryRecord record)
     {
