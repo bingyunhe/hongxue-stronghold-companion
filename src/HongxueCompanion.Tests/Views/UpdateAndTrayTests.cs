@@ -205,7 +205,7 @@ internal static class UpdateAndTrayTests
                 ThemeManager.Apply(GameShopTheme.Closure, night);
                 var info = new UpdateInfo("v1.9.5", "1.9.5", "测试更新", address, "full.zip", null)
                 {
-                    FullSize = 209144815, Delta = new UpdateDelta("delta.zip", address, 7185940)
+                    FromMirrorChyan = true, FullSize = 209144815, Delta = new UpdateDelta("delta.zip", address, 7185940)
                 };
                 var dialog = new UpdateDialog(info) { Owner = panel };
                 dialog.Show();

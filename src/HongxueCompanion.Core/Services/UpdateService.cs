@@ -27,8 +27,8 @@ public record UpdateInfo(
     public string DownloadSizeText => (FromMirrorChyan, MirrorSize, Delta?.Size, FullSize) switch
     {
         (true, > 0, _, _) => $"预计下载 {MirrorSize / 1_000_000d:0.00} MB（{(MirrorIncremental ? "增量包" : "完整包")}）",
+        (_, _, long size, _) => $"预计下载 {size / 1_000_000d:0.00} MB（增量包）",
         (true, _, _, > 0) => $"GitHub 完整包参考大小 {FullSize / 1_000_000d:0.00} MB",
-        (false, _, long size, _) => $"预计下载 {size / 1_000_000d:0.00} MB（增量包）",
         (false, _, _, > 0) => $"预计下载 {FullSize / 1_000_000d:0.00} MB（完整包）",
         _ => "下载开始后确认大小"
     };
@@ -104,21 +104,22 @@ public partial class UpdateService
         if (version is not null && version > CurrentVersion)
         {
             var mirrorSize = hasMirrorCdk && release!.UpdateType is "incremental" or "full" ? release.FileSize.GetValueOrDefault() : 0;
-            long referenceSize = 0;
+            UpdateInfo? reference = null;
             if (mirrorSize <= 0)
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(2));
-                var reference = await CheckGitHubVersionAsync($"v{version}", timeout.Token);
+                reference = await CheckGitHubVersionAsync($"v{version}", timeout.Token);
                 ct.ThrowIfCancellationRequested();
-                if (reference?.Version == version.ToString()) referenceSize = reference.FullSize;
+                if (reference?.Version != version.ToString()) reference = null;
             }
             LastError = null;
             return new UpdateInfo($"v{version}", version.ToString(), release!.ReleaseNote ?? "", "",
                 $"hongxue-stronghold-companion-v{version}-win-x64.zip", null)
             {
                 FromMirrorChyan = true, MirrorSize = mirrorSize,
-                MirrorIncremental = release.UpdateType == "incremental", FullSize = referenceSize
+                MirrorIncremental = release.UpdateType == "incremental",
+                FullSize = reference?.FullSize ?? 0, Delta = reference?.Delta
             };
         }
 
@@ -196,21 +197,29 @@ public partial class UpdateService
         TransferStatus = null;
         TransferProgress = null;
         HasSavedDownload = false;
-        try
+        bool fullOnly = false;
+        bool retriedConnection = false;
+        while (true)
         {
-            await PrepareDownloadAsync(info, progress, ct, mirrorCdk);
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested && TransientDownloadError(ex))
-        {
-            SetTransferStatus("连接中断，3 秒后自动重试（1/1）");
-            await Task.Delay(TimeSpan.FromSeconds(3), ct);
-            SetTransferStatus("正在重新连接更新源（1/1）");
-            await PrepareDownloadAsync(info, progress, ct, mirrorCdk);
+            try
+            {
+                var fallback = await PrepareDownloadAsync(info, progress, ct, mirrorCdk, fullOnly);
+                if (fallback is null) return;
+                info = fallback;
+                fullOnly = true;
+            }
+            catch (Exception ex) when (!retriedConnection && !ct.IsCancellationRequested && TransientDownloadError(ex))
+            {
+                retriedConnection = true;
+                SetTransferStatus("连接中断，3 秒后自动重试（1/1）");
+                await Task.Delay(TimeSpan.FromSeconds(3), ct);
+                SetTransferStatus("正在重新连接更新源（1/1）");
+            }
         }
     }
 
-    private async Task PrepareDownloadAsync(UpdateInfo info, IProgress<double>? progress, CancellationToken ct, string? mirrorCdk,
-        bool fullMirrorOnly = false)
+    private async Task<UpdateInfo?> PrepareDownloadAsync(UpdateInfo info, IProgress<double>? progress, CancellationToken ct,
+        string? mirrorCdk, bool fullOnly)
     {
         LastError = null;
         DownloadNotice = null;
@@ -220,13 +229,14 @@ public partial class UpdateService
         CleanupStaleUpdateDirs();
         var tempDir = Directory.CreateTempSubdirectory("ASPAssistant-Update-").FullName;
         bool mirrorPatch = false;
+        bool restoringGitHubDelta = false;
         try
         {
             var zipPath = Path.Combine(tempDir, Path.GetFileName(info.AssetName));
             string? expectedHash = null;
             if (info.FromMirrorChyan)
             {
-                var release = await TryDownloadMirrorChyanAsync(info, mirrorCdk, zipPath, fullMirrorOnly, progress, ct);
+                var release = await TryDownloadMirrorChyanAsync(info, mirrorCdk, zipPath, fullOnly, progress, ct);
                 expectedHash = release?.Sha256;
                 mirrorPatch = release?.UpdateType == "incremental";
                 if (expectedHash is null)
@@ -236,12 +246,12 @@ public partial class UpdateService
                     ct.ThrowIfCancellationRequested();
                     if (fallback is null || fallback.Version != info.Version)
                         throw new InvalidOperationException($"{DownloadNotice}。GitHub Releases 暂无相同版本的下载包，请稍后重新检查更新。");
-                    info = fallback with { Delta = null };
+                    info = fullOnly ? fallback with { Delta = null } : fallback;
                     zipPath = Path.Combine(tempDir, Path.GetFileName(info.AssetName));
                 }
             }
 
-            var delta = expectedHash is null ? info.Delta : null;
+            var delta = !fullOnly && expectedHash is null ? info.Delta : null;
             if (delta is not null) zipPath = Path.Combine(tempDir, delta.Name);
             var selectedName = delta?.Name ?? info.AssetName;
             if (expectedHash is null)
@@ -272,8 +282,13 @@ public partial class UpdateService
             var appDir = ResolveInstallationDirectory(mainDirectory);
             if (mirrorPatch) await Task.Run(() => MirrorPatchInstaller.Restore(zipPath, appDir, extractDir, info.TagName, ct), ct);
             else if (delta is null) ZipFile.ExtractToDirectory(zipPath, extractDir);
-            else await Task.Run(() => DeltaInstaller.Restore(zipPath, appDir, extractDir,
-                CurrentVersion.ToString(3), info.Version, ct), ct);
+            else
+            {
+                restoringGitHubDelta = true;
+                await Task.Run(() => DeltaInstaller.Restore(zipPath, appDir, extractDir,
+                    CurrentVersion.ToString(3), info.Version, ct), ct);
+                restoringGitHubDelta = false;
+            }
 
             progress?.Report(0.96);
 
@@ -304,19 +319,19 @@ public partial class UpdateService
             PendingScriptPath = scriptPath;
             PendingStagingDir = Path.Combine(parentDir, $"ASPAssistant-Staging-{stamp}");
             progress?.Report(1.0);
-            return;
+            return null;
         }
-        catch (Exception ex) when (mirrorPatch && !ct.IsCancellationRequested &&
+        catch (Exception ex) when ((mirrorPatch || restoringGitHubDelta) && !ct.IsCancellationRequested &&
             ex is InvalidDataException or JsonException or FileNotFoundException or DirectoryNotFoundException or UpdateIntegrityException)
         {
-            SetTransferStatus("Mirror酱 增量包无法还原，正在重新请求完整包");
+            SetTransferStatus(mirrorPatch ? "Mirror酱 增量包无法还原，正在重新请求完整包" : "增量包无法还原，正在重新下载完整包");
         }
         finally
         {
             if (PendingScriptPath != Path.Combine(tempDir, "update.ps1"))
                 Directory.Delete(tempDir, true);
         }
-        await PrepareDownloadAsync(info, progress, ct, mirrorCdk, fullMirrorOnly: true);
+        return info;
     }
 
     // The optional manifest is the package boundary: legacy releases have no layout file.

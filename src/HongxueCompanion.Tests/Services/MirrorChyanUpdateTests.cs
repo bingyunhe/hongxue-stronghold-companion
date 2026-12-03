@@ -16,6 +16,7 @@ namespace HongxueCompanion.Tests.Services;
 public class MirrorChyanUpdateTests
 {
     private const string Asset = "hongxue-stronghold-companion-v99.1.0-win-x64.zip";
+    private const string DeltaAsset = "delta-v1.9.4-to-v99.1.0.zip";
     private const string Cdk = "example+/=&only";
     private const string Cdn = "https://cdn.test/update?expires=example";
 
@@ -40,23 +41,124 @@ public class MirrorChyanUpdateTests
     }
 
     [Theory]
-    [InlineData(1360000L, true, "v99.1.0", "预计下载 1.36 MB（增量包）", 1)]
-    [InlineData(null, true, "v99.1.0", "GitHub 完整包参考大小 211.69 MB", 2)]
-    [InlineData(1360000L, false, "v99.1.0", "GitHub 完整包参考大小 211.69 MB", 2)]
-    [InlineData(null, true, "v99.2.0", "下载开始后确认大小", 2)]
+    [InlineData(1360000L, true, "v99.1.0", 240000L, "预计下载 1.36 MB（增量包）", 1)]
+    [InlineData(null, true, "v99.1.0", null, "GitHub 完整包参考大小 211.69 MB", 2)]
+    [InlineData(1360000L, false, "v99.1.0", 240000L, "预计下载 0.24 MB（增量包）", 2)]
+    [InlineData(null, true, "v99.1.0", 240000L, "预计下载 0.24 MB（增量包）", 2)]
+    [InlineData(null, true, "v99.2.0", 240000L, "下载开始后确认大小", 2)]
     public async Task ShowsKnownSizeOrSameVersionReferenceWithoutRequestingCdk(
-        long? mirrorSize, bool hasCdk, string githubTag, string expected, int requests)
+        long? mirrorSize, bool hasCdk, string githubTag, long? deltaSize, string expected, int requests)
     {
         var handler = new Feed(address => address.Host == "mirrorchyan.com"
             ? Mirror("v99.1.0", type: "incremental", size: mirrorSize)
-            : GitHub(githubTag));
+            : GitHub(githubTag, deltaSize: deltaSize));
         using var http = new HttpClient(handler);
         var service = new UpdateService(http, new Version(1, 9, 4));
         var info = await service.CheckForUpdateAsync(hasMirrorCdk: hasCdk);
         info!.DownloadSizeText.Should().Be(expected);
+        var hasSameVersionReference = requests == 2 && githubTag == "v99.1.0";
+        info.FullSize.Should().Be(hasSameVersionReference ? 211691279 : 0);
+        info.Delta.Should().Be(hasSameVersionReference && deltaSize is long size
+            ? new UpdateDelta(DeltaAsset, "https://github.test/delta", size) : null);
         handler.Requests.Should().HaveCount(requests);
         handler.Requests[0].Query.Should().NotContain("cdk=");
         if (requests == 2) handler.Requests[1].AbsolutePath.Should().EndWith("/tags/v99.1.0");
+    }
+
+    [Theory]
+    [InlineData("missing-cdk", "valid")]
+    [InlineData("invalid-cdk", "valid")]
+    [InlineData("github", "valid")]
+    [InlineData("missing-cdk", "modified")]
+    [InlineData("github", "missing")]
+    [InlineData("github", "broken-full")]
+    [InlineData("github", "interrupted-full")]
+    public async Task GitHubDeltaPreparesUpdateOrFallsBackToFullPackage(string route, string scenario)
+    {
+        var root = Directory.CreateTempSubdirectory("github-delta-");
+        var installed = root.CreateSubdirectory("installed").FullName;
+        const string executable = "ASPAssistant.App.exe";
+        const string fallbackStatus = "增量包无法还原，正在重新下载完整包";
+        var baseFile = Path.Combine(installed, executable);
+        string? pending = null;
+        try
+        {
+            var baseContents = scenario == "valid" ? "base program" : scenario == "modified" ? "edited program" : null;
+            if (baseContents is not null) File.WriteAllText(baseFile, baseContents);
+            string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+            const string targetContents = "target program";
+            var delta = Archive(new()
+            {
+                ["plan.json"] = JsonSerializer.Serialize(new
+                {
+                    Format = 1, Base = "1.9.4", Target = "99.1.0",
+                    Old = new Dictionary<string, string> { [executable] = Digest(Encoding.UTF8.GetBytes("base program")) },
+                    Files = new Dictionary<string, object>
+                    {
+                        [executable] = new { Mode = "file", Hash = Digest(Encoding.UTF8.GetBytes(targetContents)) }
+                    }
+                }),
+                ["payload/" + executable] = targetContents
+            });
+            var full = Archive(new()
+            {
+                [scenario == "broken-full" ? "unexpected.exe" : executable] = targetContents,
+                ["data/full-package.txt"] = new string('x', 1024)
+            }, CompressionLevel.NoCompression);
+            var fullInterrupted = false;
+            var handler = new Feed(address => address.Host switch
+            {
+                "mirrorchyan.com" when route == "github" => new(HttpStatusCode.BadGateway),
+                "mirrorchyan.com" when address.Query.Contains("cdk=") =>
+                    new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { code = 7002 }) },
+                "mirrorchyan.com" => Mirror("v99.1.0"),
+                "api.github.com" => GitHub(size: full.Length, deltaSize: delta.Length),
+                "github.test" when address.AbsolutePath == "/checksum" =>
+                    new() { Content = new StringContent($"{Digest(full)}  {Asset}\n{Digest(delta)}  {DeltaAsset}") },
+                "github.test" when address.AbsolutePath == "/delta" => new() { Content = new ByteArrayContent(delta) },
+                "github.test" when address.AbsolutePath == "/package" => FullPackage(),
+                _ => throw new InvalidOperationException("Unexpected test endpoint")
+            });
+            HttpResponseMessage FullPackage()
+            {
+                if (scenario != "interrupted-full" || fullInterrupted) return new() { Content = new ByteArrayContent(full) };
+                fullInterrupted = true;
+                return new(HttpStatusCode.ServiceUnavailable);
+            }
+            using var http = new HttpClient(handler);
+            var service = new UpdateService(http, new Version(1, 9, 4))
+            {
+                MainDirectory = installed, DownloadCacheDirectory = root.CreateSubdirectory("cache").FullName
+            };
+            var info = (await service.CheckForUpdateAsync(hasMirrorCdk: route == "invalid-cdk"))!;
+            info.FromMirrorChyan.Should().Be(route != "github");
+            var statuses = new List<string>();
+            service.TransferStatusChanged += statuses.Add;
+            Func<Task> download = () => service.DownloadAndApplyUpdateAsync(info, mirrorCdk: route == "invalid-cdk" ? Cdk : null);
+            if (scenario == "broken-full")
+            {
+                await download.Should().ThrowAsync<InvalidDataException>().WithMessage($"*{executable}");
+                service.PendingScriptPath.Should().BeNull();
+            }
+            else
+            {
+                await download();
+                pending = Path.GetDirectoryName(service.PendingScriptPath!)!;
+                File.ReadAllText(Path.Combine(pending, "extracted", executable)).Should().Be(targetContents);
+                File.Exists(Path.Combine(pending, "extracted", "data", "full-package.txt")).Should().Be(scenario != "valid");
+            }
+            File.Exists(baseFile).Should().Be(baseContents is not null);
+            if (baseContents is not null) File.ReadAllText(baseFile).Should().Be(baseContents);
+            handler.Requests.Where(u => u.AbsolutePath == "/delta").Should().ContainSingle();
+            handler.Requests.Count(u => u.AbsolutePath == "/package").Should()
+                .Be(scenario switch { "valid" => 0, "interrupted-full" => 2, _ => 1 });
+            statuses.Count(s => s == fallbackStatus).Should().Be(scenario == "valid" ? 0 : 1);
+        }
+        finally
+        {
+            if (pending is not null) Directory.Delete(pending, true);
+            root.Delete(true);
+        }
     }
 
     [Theory]
@@ -147,6 +249,7 @@ public class MirrorChyanUpdateTests
     [InlineData("wrong-version")]
     [InlineData("unsafe-deletion")]
     [InlineData("missing-cdn")]
+    [InlineData("github-full")]
     public async Task MirrorIncrementalPreparesExactTargetOrFetchesSameTagFullPackage(string scenario)
     {
         var root = Directory.CreateTempSubdirectory("mirror-incremental-");
@@ -168,7 +271,7 @@ public class MirrorChyanUpdateTests
             string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
             string inventory = JsonSerializer.Serialize(new
             {
-                Version = scenario == "wrong-version" ? "v99.2.0" : "v99.1.0",
+                Version = scenario is "wrong-version" or "github-full" ? "v99.2.0" : "v99.1.0",
                 Files = files.ToDictionary(e => e.Key, e => Digest(Encoding.UTF8.GetBytes(e.Value))),
                 Directories = Array.Empty<string>()
             });
@@ -182,17 +285,6 @@ public class MirrorChyanUpdateTests
                 deleted = new[] { scenario == "unsafe-deletion" ? "../lineups.json" : "obsolete", "old-dir/old.txt" },
                 added_dir = new[] { "new-dir" }, deleted_dir = new[] { "old-dir" }
             });
-            byte[] Archive(Dictionary<string, string> contents)
-            {
-                using var buffer = new MemoryStream();
-                using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
-                    foreach (var (name, data) in contents)
-                    {
-                        using var entry = zip.CreateEntry(name).Open();
-                        entry.Write(Encoding.UTF8.GetBytes(data));
-                    }
-                return buffer.ToArray();
-            }
             var patch = Archive(patchFiles);
             var full = Archive(files);
             var handler = new Feed(address => address.Host switch
@@ -200,10 +292,15 @@ public class MirrorChyanUpdateTests
                 "mirrorchyan.com" when !address.Query.Contains("cdk=") => Mirror("v99.1.0"),
                 "mirrorchyan.com" when address.Query.Contains("current_version=v1.9.4") =>
                     Mirror("v99.1.0", "https://cdn.test/patch", scenario == "bad-hash" ? new string('0', 64) : Digest(patch), "incremental"),
+                "mirrorchyan.com" when scenario == "github-full" => Mirror("v99.1.0"),
                 "mirrorchyan.com" when !address.Query.Contains("current_version") =>
                     Mirror("v99.1.0", "https://cdn.test/full", Digest(full)),
                 "cdn.test" when address.AbsolutePath == "/patch" && scenario == "missing-cdn" => new(HttpStatusCode.NotFound),
                 "cdn.test" => new() { Content = new ByteArrayContent(address.AbsolutePath == "/patch" ? patch : full) },
+                "api.github.com" when address.AbsolutePath.EndsWith("/tags/v99.1.0", StringComparison.Ordinal) =>
+                    GitHub(size: full.Length, deltaSize: full.Length - 1),
+                "github.test" when address.AbsolutePath == "/checksum" => new() { Content = new StringContent($"{Digest(full)}  {Asset}") },
+                "github.test" when address.AbsolutePath == "/package" => new() { Content = new ByteArrayContent(full) },
                 _ => throw new InvalidOperationException("Unexpected endpoint")
             });
             using var http = new HttpClient(handler);
@@ -219,7 +316,8 @@ public class MirrorChyanUpdateTests
                 File.ReadAllText(Path.Combine(output, name)).Should().Be(data);
             File.Exists(Path.Combine(output, "obsolete")).Should().BeFalse();
             Directory.Exists(Path.Combine(output, "old-dir")).Should().BeFalse();
-            handler.Requests.Count(u => u.AbsolutePath == "/full").Should().Be(scenario == "valid" ? 0 : 1);
+            handler.Requests.Where(u => u.AbsolutePath is "/full" or "/package").Select(u => u.AbsolutePath)
+                .Should().Equal(scenario switch { "valid" => [], "github-full" => ["/package"], _ => ["/full"] });
             File.ReadAllText(Path.Combine(installed, "obsolete")).Should().Be("old");
             File.ReadAllText(personal).Should().Be("my lineups");
         }
@@ -256,19 +354,29 @@ public class MirrorChyanUpdateTests
         long? size = 211691279) =>
         new() { Content = JsonContent.Create(new { code = 0, data = new { version_name = tag, update_type = type, release_note = "测试", url = address, sha256 = hash, filesize = address is null ? size : null } }) };
 
-    private static HttpResponseMessage GitHub(string tag = "v99.1.0", long size = 211691279) => new()
+    private static byte[] Archive(Dictionary<string, string> contents, CompressionLevel compression = CompressionLevel.Optimal)
     {
-        Content = JsonContent.Create(new
-        {
-            tag_name = tag,
-            body = "GitHub",
-            assets = new[]
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
+            foreach (var (name, data) in contents)
             {
-                new { name = Asset, browser_download_url = "https://github.test/package", size },
-                new { name = "SHA256SUMS.txt", browser_download_url = "https://github.test/checksum", size = 500L },
-            },
-        })
-    };
+                using var entry = zip.CreateEntry(name, compression).Open();
+                entry.Write(Encoding.UTF8.GetBytes(data));
+            }
+        return buffer.ToArray();
+    }
+
+    private static HttpResponseMessage GitHub(string tag = "v99.1.0", long size = 211691279, long? deltaSize = null)
+    {
+        var assets = new[]
+        {
+            new { name = Asset, browser_download_url = "https://github.test/package", size },
+            new { name = "SHA256SUMS.txt", browser_download_url = "https://github.test/checksum", size = 500L },
+        }.ToList();
+        if (deltaSize is long patchSize)
+            assets.Add(new { name = DeltaAsset, browser_download_url = "https://github.test/delta", size = patchSize });
+        return new() { Content = JsonContent.Create(new { tag_name = tag, body = "GitHub", assets }) };
+    }
 
     private sealed class Feed(Func<Uri, HttpResponseMessage> respond) : HttpMessageHandler
     {
