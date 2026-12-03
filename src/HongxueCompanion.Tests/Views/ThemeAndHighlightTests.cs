@@ -814,6 +814,18 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     [Fact]
     public Task SklandBrowse_FiltersSwitchesStagesAndImports() => ui.RunAsync(SklandImportViewTests.VerifyBrowse, nameof(SklandBrowse_FiltersSwitchesStagesAndImports));
 
+    [Theory]
+    [InlineData("default")]
+    [InlineData("search")]
+    [InlineData("filter")]
+    [InlineData("tab")]
+    [InlineData("detail")]
+    [InlineData("restore-failure")]
+    [InlineData("prefetch-failure")]
+    [InlineData("public-pending")]
+    public Task SklandBrowse_FirstSquareDuringAccountRestore(string action) =>
+        ui.RunAsync(() => SklandImportViewTests.VerifyFirstSquare(action), $"SklandFirstSquare-{action}");
+
     [Fact]
     public Task LocalNameSearch_CompactInputsAndKeyboardSelection() =>
         ui.RunAsync(SklandImportViewTests.VerifyLocalNameSearch, nameof(LocalNameSearch_CompactInputsAndKeyboardSelection));

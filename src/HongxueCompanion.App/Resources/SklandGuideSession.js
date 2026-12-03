@@ -1,18 +1,22 @@
 async function runGuideCommand(command, args) {
     if (location.origin !== "https://game.skland.com") throw Error("请先完成官网登录。");
+    const bridge = window.__hongxueSklandBridge ??= {};
     // Use the same guide client already loaded by the official page. Its browser profile owns authentication.
     const assets = () => performance.getEntriesByType("resource")
         .filter(entry => entry.name.startsWith("https://assets.skland.com/_static_assets/game-tools/"))
         .map(entry => new URL(entry.name));
-    let entry;
-    for (let i = 0; i < 60; i++) {
-        entry = assets().find(url => /\/entry_index-[\w-]+\.js$/.test(url.pathname));
-        if (entry) break;
-        await new Promise(resolve => setTimeout(resolve, 250));
-    }
-    if (!entry) throw Error("官网攻略模块未加载，请重新连接。");
-    const account = (await import(entry.href)).n;
-    if (typeof account?.ready !== "function") throw Error("官网登录组件已更新。");
+    const account = await (bridge.account ??= (async () => {
+        for (let i = 0; i < 180; i++) {
+            const entry = assets().find(url => /\/entry_index-[\w-]+\.js$/.test(url.pathname));
+            if (entry) {
+                const account = (await import(entry.href)).n;
+                if (typeof account?.ready !== "function") throw Error("官网登录组件已更新。");
+                return account;
+            }
+            await new Promise(resolve => setTimeout(resolve, 80));
+        }
+        throw Error("官网攻略模块未加载，请重新连接。");
+    })().catch(error => { delete bridge.account; throw error; }));
     await account.ready();
     if (command === "login") {
         if (!account.isLogin) await account.login();
@@ -24,16 +28,18 @@ async function runGuideCommand(command, args) {
     if (command === "account") return user ? { id: String(user.id), name: user.nickname } : null;
     if (!user || String(user.id) !== args.accountId)
         throw Object.assign(Error("当前账号已变化，请重新连接森空岛。"), { name: "GuideAccountChanged" });
-    let client;
-    for (const url of assets().filter(url => /\/dist-[\w-]+\.js$/.test(url.pathname))) {
-        const module = await import(url.href);
-        client = Object.values(module).find(value => typeof value?.getMyCollectedList === "function");
-        if (client) break;
-    }
-    if (!client) throw Error("官网攻略组件已更新或尚未加载。");
+    const client = await (bridge.client ??= (async () => {
+        for (const url of assets().filter(url => /\/dist-[\w-]+\.js$/.test(url.pathname))) {
+            const module = await import(url.href);
+            const client = Object.values(module).find(value => typeof value?.getMyCollectedList === "function");
+            if (client) return client;
+        }
+        throw Error("官网攻略组件已更新或尚未加载。");
+    })().catch(error => { delete bridge.client; throw error; }));
     if (command === "list") {
-        const info = await client.getStaticInfo();
-        const query = { seasonId: args.season || info.latestSeasonId, pageSize: 10, pageToken: args.cursor || "", sortType: 1 };
+        const seasonId = args.season || await (bridge.latestSeasonId ??= client.getStaticInfo()
+            .then(info => info.latestSeasonId).catch(error => { delete bridge.latestSeasonId; throw error; }));
+        const query = { seasonId, pageSize: 10, pageToken: args.cursor || "", sortType: 1 };
         if (args.titleKeyword) query.titleKeyword = args.titleKeyword;
         if (args.seasonBondId) query.seasonBondId = args.seasonBondId;
         if (args.regularBondIds.length) query.regularBondIds = args.regularBondIds;

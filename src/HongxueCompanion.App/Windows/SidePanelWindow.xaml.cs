@@ -1700,6 +1700,20 @@ public partial class SidePanelWindow : Window
         }
     }
 
+    internal void EnableSklandStartup()
+    {
+        SklandView.RestoreAccountOnFirstVisit = true;
+        Loaded += PrefetchSklandOnLoaded;
+    }
+
+    private async void PrefetchSklandOnLoaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= PrefetchSklandOnLoaded;
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        if (IsLoaded) await SklandView.PrefetchAsync();
+    }
+
     private async void OnLineupsSegmentChanged(object sender, SelectionChangedEventArgs e)
     {
         e.Handled = true;

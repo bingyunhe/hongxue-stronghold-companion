@@ -348,7 +348,7 @@ public partial class App : Application
             new LineupPlanner(operators, covenantInfos), covenantInfos, appearance: appearance,
             closeBehavior: await _settingsManager.LoadMainWindowCloseBehaviorAsync());
         sidePanel.InitOperatorFilterSections(await _settingsManager.LoadOperatorFilterSectionsAsync());
-        sidePanel.SklandView.RestoreAccountOnFirstVisit = true;
+        sidePanel.EnableSklandStartup();
         sidePanel.SetCodexBosses(bossDataService.Bosses);
         sidePanel.InitGameStartSettings(await _settingsManager.LoadGameStartSettingsAsync());
         if (configurationImport is not null) sidePanel.ShowConfigurationImportResult(configurationImport);
