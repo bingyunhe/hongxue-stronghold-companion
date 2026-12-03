@@ -28,6 +28,19 @@ async function runGuideCommand(command, args) {
     if (command === "account") return user ? { id: String(user.id), name: user.nickname } : null;
     if (!user || String(user.id) !== args.accountId)
         throw Object.assign(Error("当前账号已变化，请重新连接森空岛。"), { name: "GuideAccountChanged" });
+    if (command === "history-editor") {
+        for (let attempt = 0; attempt < 100; attempt++) {
+            const trigger = Array.from(document.querySelectorAll("button, [role=button], a, [tabindex], div, span")).find(
+                element => element.childElementCount === 0 && element.textContent.trim() === "导入历史战绩"
+                    && element.getClientRects().length && !element.closest("button:disabled, [aria-disabled=true]"));
+            if (trigger) {
+                trigger.click();
+                return true;
+            }
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw Error("官网编辑页未提供「导入历史战绩」，请核对角色绑定与官网权限。");
+    }
     const client = await (bridge.client ??= (async () => {
         for (const url of assets().filter(url => /\/dist-[\w-]+\.js$/.test(url.pathname))) {
             const module = await import(url.href);
@@ -36,6 +49,37 @@ async function runGuideCommand(command, args) {
         }
         throw Error("官网攻略组件已更新或尚未加载。");
     })().catch(error => { delete bridge.client; throw error; }));
+    if (command === "history") {
+        if (typeof client.fetchGameHistoryRecord !== "function") return false;
+        await client.getStaticInfo();
+        const result = await client.fetchGameHistoryRecord();
+        // The current client returns a decoded list. The host captures the original response.
+        return typeof result?.code === "number" ? result : true;
+    }
+    if (command === "history-resources") {
+        const results = await Promise.allSettled(args.versions.map(async version => {
+            const scope = version.seasonId && version.versionId
+                ? { seasonId: version.seasonId, versionId: version.versionId } : undefined;
+            const info = await client.getStaticInfo(scope);
+            const named = (ids, lookup) => Object.fromEntries(ids.map(id => [id, lookup(id)?.name])
+                .filter(([, name]) => typeof name === "string" && name.length));
+            const operators = version.charIds.map(id => info.operatorMap[id]).filter(Boolean);
+            const skills = new Map(operators.flatMap(op => op.skills.map(skill => [skill.id, skill])));
+            const modules = new Map(operators.flatMap(op => op.modules.map(module => [module.id, module])));
+            const bonds = new Map(Object.entries(info.factionMap).map(([id, bond]) => [id.replace(/Ship$/i, ""), bond]));
+            return {
+                key: version.key,
+                names: {
+                    Operators: named(version.charIds, id => info.operatorMap[id]),
+                    Equipment: named(version.equipIds, id => info.equipMap[id]),
+                    Covenants: named(version.bondIds, id => bonds.get(id)),
+                    Skills: named(version.skillIds, id => skills.get(id)),
+                    Modules: named(version.moduleIds, id => modules.get(id))
+                }
+            };
+        }));
+        return Object.fromEntries(results.filter(result => result.status === "fulfilled").map(({ value }) => [value.key, value.names]));
+    }
     if (command === "list") {
         const seasonId = args.season || await (bridge.latestSeasonId ??= client.getStaticInfo()
             .then(info => info.latestSeasonId).catch(error => { delete bridge.latestSeasonId; throw error; }));

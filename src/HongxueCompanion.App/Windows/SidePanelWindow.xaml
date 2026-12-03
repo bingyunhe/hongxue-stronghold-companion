@@ -298,9 +298,30 @@
                         </DockPanel>
                     </TabItem>
                     <TabItem x:Name="RunInfoTab" Header="对局信息" Tag="{StaticResource IconEnemy}">
-                        <DockPanel>
-                            <views:RunBanView x:Name="RunBanView" DockPanel.Dock="Top" Margin="10,10,10,0" />
-                            <views:EnemyView x:Name="EnemyView" />
+                        <DockPanel Background="{DynamicResource PanelBackgroundBrush}">
+                            <Border DockPanel.Dock="Top" Padding="10,10,10,0">
+                                <ListBox x:Name="RunInfoSegment" Style="{StaticResource SegmentedListBox}" HorizontalAlignment="Stretch"
+                                         SelectedIndex="0" SelectionChanged="OnRunInfoSegmentChanged">
+                                    <ListBox.ItemsPanel>
+                                        <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
+                                    </ListBox.ItemsPanel>
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
+                                            <Setter Property="MinHeight" Value="26" />
+                                            <Setter Property="FontSize" Value="12" />
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBoxItem Content="本局信息" />
+                                    <ListBoxItem Content="历史对局" />
+                                </ListBox>
+                            </Border>
+                            <Grid>
+                                <DockPanel x:Name="CurrentRunInfo">
+                                    <views:RunBanView x:Name="RunBanView" DockPanel.Dock="Top" Margin="10,10,10,0" />
+                                    <views:EnemyView x:Name="EnemyView" />
+                                </DockPanel>
+                                <views:SklandHistoryView x:Name="HistoryView" Visibility="Collapsed" />
+                            </Grid>
                         </DockPanel>
                     </TabItem>
                 </TabControl>

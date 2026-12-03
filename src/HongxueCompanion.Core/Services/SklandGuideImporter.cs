@@ -14,7 +14,10 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
         @"^\s*(?:<[^>]+>)*(?:装备时销毁|使用后销毁|装备后下个回合开始时销毁|装备时目标干员和本装备销毁)(?=<|[，,。；;\s]|$)");
 
     internal static bool KeepEquipmentOnImport(JsonElement item) =>
-        item.GetProperty("name").GetString() == "人事部文档" || !DestroysItself.IsMatch(item.GetProperty("effectDesc").GetString()!);
+        KeepEquipmentOnImport(item.GetProperty("name").GetString()!, item.GetProperty("effectDesc").GetString()!);
+
+    internal static bool KeepEquipmentOnImport(string name, string description) =>
+        name == "人事部文档" || !DestroysItself.IsMatch(description);
 
     public static bool IsOfficialGuideUrl(string input) => Uri.TryCreate(input.Trim(), UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps && uri.IdnHost.Equals("game.skland.com", StringComparison.OrdinalIgnoreCase)

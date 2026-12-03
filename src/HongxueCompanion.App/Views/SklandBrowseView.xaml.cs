@@ -30,6 +30,7 @@ public partial class SklandBrowseView : UserControl
     private bool restoringAccount;
     private string? restoreError;
     private bool accountBusy;
+    private string? lastNotifiedAccount;
     private readonly DispatcherTimer searchDelay = new() { Interval = TimeSpan.FromMilliseconds(280) };
     private int queryRevision;
     private CancellationTokenSource? activeRead;
@@ -54,6 +55,7 @@ public partial class SklandBrowseView : UserControl
     }
     private bool SignedIn => session?.AccountId != null;
     internal SklandSessionWindow? SignedSession => SignedIn ? session : null;
+    internal event Action<string?>? AccountChanged;
 
     private static bool AccountError(Exception ex) => ex is IOException or InvalidOperationException or TimeoutException
         or System.Runtime.InteropServices.COMException or UnauthorizedAccessException or System.Text.Json.JsonException
@@ -71,6 +73,10 @@ public partial class SklandBrowseView : UserControl
         Refresh.IsEnabled = section == "collected" ? favoritesCancellation?.IsCancellationRequested != true : !loading;
         Cards.Tag = section != "collected" || SignedIn && !accountBusy && !restoringAccount;
         Back.Content = "‹  " + (section == "square" ? "攻略广场" : section == "collected" ? "我的收藏" : "我发布的");
+        var account = SignedSession?.AccountId;
+        if (lastNotifiedAccount == account) return;
+        lastNotifiedAccount = account;
+        AccountChanged?.Invoke(account);
     }
 
     private void ResetFeed()
@@ -113,12 +119,19 @@ public partial class SklandBrowseView : UserControl
     {
         await EnsureAccountRestoredAsync();
         if (SignedIn) return true;
-        if (restoreError != null) { Status.Text = restoreError; return false; }
         if (accountBusy || loading) return false;
+        if (restoreError != null)
+        {
+            initialRestore = RestoreAccountAsync();
+            await initialRestore;
+            if (SignedIn) return true;
+            if (restoreError != null) { Status.Text = restoreError; return false; }
+        }
         accountBusy = true;
         try
         {
             if (!await Session.LoginAsync()) return false;
+            UpdateAccount();
             await CheckFavoritesOwnerAsync();
             ResetFeed();
             await LoadAsync(false);
@@ -279,7 +292,7 @@ public partial class SklandBrowseView : UserControl
         resolveDetails = lookup;
     }
 
-    private Task EnsureAccountRestoredAsync() => initialRestore ??=
+    internal Task EnsureAccountRestoredAsync() => initialRestore ??=
         RestoreAccountOnFirstVisit && Directory.Exists(session?.Profile ?? SklandSessionWindow.UserProfile)
             ? RestoreAccountAsync() : Task.CompletedTask;
 

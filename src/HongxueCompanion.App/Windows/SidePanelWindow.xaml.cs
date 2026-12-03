@@ -247,6 +247,9 @@ public partial class SidePanelWindow : Window
         EnemyView.DataContext = enemyVm;
         TrackingView.DeployPage.RoundEnemyPanel.DataContext = enemyVm;
         RunBanView.DataContext = operatorVm;
+        HistoryView.Configure(SklandView, new SklandHistoryCache(Path.Combine(settingsManager.DirectoryPath, "skland-history.json")),
+            names => new SklandHistoryService(_allOperators, _allEquipment, _allStrategies, lineupVm.Calculator, names),
+            () => _codexBosses, OpenEditorAsync, PublishLineupToSklandAsync);
         LineupView.DataContext = lineupVm;
         LineupView.SetTracking(trackingVm);
         bool CovenantBlocked(string name) => allOperators.Any(op => op.Name == name &&
@@ -1567,21 +1570,7 @@ public partial class SidePanelWindow : Window
             finally { LineupView.IsEnabled = true; }
         };
 
-        LineupView.PublishLineupRequested += async lineup =>
-        {
-            try
-            {
-                _ = SklandPublishDraft.FromLineup(lineup);
-                if (SklandView.SignedSession == null && !await SklandView.ConnectAsync())
-                {
-                    ShowToast(SklandView.Status.Text);
-                    return;
-                }
-                var preview = new SklandPublishWindow(lineup, _allStrategies, SklandView.SignedSession!) { Owner = this };
-                preview.ShowDialog();
-            }
-            catch (InvalidDataException ex) { ShowToast(ex.Message); }
-        };
+        LineupView.PublishLineupRequested += async lineup => await PublishLineupToSklandAsync(lineup);
         LineupView.ShareLineupRequested += async lineup =>
         {
             string url;
@@ -1728,6 +1717,31 @@ public partial class SidePanelWindow : Window
             UpdateLineupRunInfo();
             await SklandView.ShowAsync();
         }
+    }
+
+    private void OnRunInfoSegmentChanged(object sender, SelectionChangedEventArgs e)
+    {
+        e.Handled = true;
+        if (HistoryView is null) return;
+        bool history = RunInfoSegment.SelectedIndex == 1;
+        CurrentRunInfo.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
+        HistoryView.Visibility = history ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task PublishLineupToSklandAsync(Lineup lineup)
+    {
+        try
+        {
+            _ = SklandPublishDraft.FromLineup(lineup);
+            if (SklandView.SignedSession == null && !await SklandView.ConnectAsync())
+            {
+                ShowToast(SklandView.Status.Text);
+                return;
+            }
+            var preview = new SklandPublishWindow(lineup, _allStrategies, SklandView.SignedSession!) { Owner = this };
+            preview.ShowDialog();
+        }
+        catch (InvalidDataException ex) { ShowToast(ex.Message); }
     }
 
     private readonly Dictionary<int, ReferenceCatalogueView> _referencePages = [];

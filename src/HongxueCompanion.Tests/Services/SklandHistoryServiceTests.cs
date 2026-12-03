@@ -1,0 +1,208 @@
+using System.Text.Json;
+using HongxueCompanion.Core.Models;
+using HongxueCompanion.Core.Services;
+
+namespace HongxueCompanion.Tests.Services;
+
+public sealed class SklandHistoryServiceTests
+{
+    [Fact]
+    public void ReadsOfficialRecordAndSquadEquipment()
+    {
+        var row = Assert.Single(Parse("""
+            {"code":0,"data":{"records":[{"id":"game-1","bandId":"strategy","completeState":1,
+             "gameStartTs":"1796250000","gameEndTs":"1796253600000","coinSpent":108,"kills":"75",
+             "modeType":"MULTI","modeDifficulty":"HARD","passRound":"15","versionId":"v1","activityId":"season",
+             "chessSquad":[{"charId":"char_1","mergeLevel":1,"skillId":"sk1","moduleId":"m1","equips":[{"equipId":"gear"}]},
+                           {"charId":"char_2","mergeLevel":0,"equips":null}],
+             "bondInfo":[{"bondId":"ursusShip","layer":25}],
+             "acBossInfo":[{"bossId":"enemy_9013_acstmk","isKilled":true},{"bossId":"unknown","isKilled":false}]}]}}
+            """));
+        Assert.Equal("game-1", row.Id);
+        Assert.Equal("strategy", row.StrategyId);
+        Assert.Equal("v1", row.VersionId);
+        Assert.Equal("season", row.SeasonId);
+        Assert.True(row.Success);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796250000), row.StartTime);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796253600), row.EndTime);
+        Assert.Equal(108, row.CoinSpent);
+        Assert.Equal(75, row.Kills);
+        Assert.Equal("HARD", row.Difficulty);
+        Assert.Equal(15, row.PassRound);
+        Assert.Equal(new("char_1", true, "sk1", "m1"), row.Operators[0]);
+        Assert.Equal(new("char_2", false, "", ""), row.Operators[1]);
+        Assert.Equal(["gear"], row.EquipmentIds);
+        Assert.Equal(new("ursus", 25), Assert.Single(row.Covenants));
+        Assert.Equal(new("enemy_9013_acstmk", true), row.Bosses[0]);
+        Assert.Equal(new("unknown", false), row.Bosses[1]);
+        BossInfo[] bosses = [new() { EnemyId = "enemy_9013_acstmk", EnemyIndex = "SP08", Name = "假想敌：胄" }];
+        Assert.Equal("假想敌：胄", SklandHistoryService.BossName(row.Bosses[0].Id, bosses));
+        Assert.Equal("假想敌：胄", SklandHistoryService.BossName("SP08", bosses));
+        Assert.Equal("unknown", SklandHistoryService.BossName(row.Bosses[1].Id, bosses));
+    }
+
+    [Theory]
+    [InlineData("""{"id":"game"}""")]
+    [InlineData("""{"id":"game","chessSquad":null,"bondInfo":null,"acBossInfo":null,"equips":null}""")]
+    public void AllowsAbsentOrNullCollections(string record)
+    {
+        var row = Assert.Single(Parse($$$"""{"code":0,"data":{"records":[{{{record}}}]}}"""));
+        Assert.Empty(row.Operators);
+        Assert.Empty(row.EquipmentIds);
+        Assert.Empty(row.Covenants);
+        Assert.Empty(row.Bosses);
+        Assert.Null(row.PlayedAt);
+        Assert.Null(row.Kills);
+        Assert.False(row.Success);
+    }
+
+    [Theory]
+    [InlineData("""{"code":1,"data":{"records":[]}}""")]
+    [InlineData("""{"code":0,"data":{"records":null}}""")]
+    [InlineData("""{"code":0,"data":{"records":[{"chessSquad":[]}]}}""")]
+    [InlineData("""{"code":0,"data":{"records":[{"id":"game","chessSquad":{}}]}}""")]
+    [InlineData("""{"code":0,"data":{"records":[{"id":"game","gameEndTs":"broken"}]}}""")]
+    public void RejectsIncompleteOrMalformedResponses(string json) => Assert.Throws<InvalidDataException>(() => Parse(json));
+
+    [Theory]
+    [InlineData("SINGLE", SklandHistoryMode.Solo)]
+    [InlineData("LOCAL", SklandHistoryMode.Solo)]
+    [InlineData("MULTI", SklandHistoryMode.Cooperative)]
+    [InlineData("COOP", SklandHistoryMode.Cooperative)]
+    [InlineData("MULTI_HARD", SklandHistoryMode.Cooperative)]
+    public void ClassifiesModes(string mode, SklandHistoryMode expected) => Assert.Equal(expected, Row("a", mode).Mode);
+
+    [Theory]
+    [InlineData(SklandHistoryDates.All, 0)]
+    [InlineData(SklandHistoryDates.Today, 1)]
+    [InlineData(SklandHistoryDates.Last7Days, 7)]
+    [InlineData(SklandHistoryDates.Last30Days, 30)]
+    public void PresetsIncludeTodayAndUseInclusiveLocalDates(SklandHistoryDates preset, int days)
+    {
+        var today = new DateOnly(2026, 12, 3);
+        var (start, end) = SklandHistoryService.DateRange(preset, today);
+        if (days == 0) Assert.Equal((null, null), (start, end));
+        else Assert.Equal((today.AddDays(1 - days), today), (start, end));
+    }
+
+    [Fact]
+    public void FiltersWithLocalEndDateAndFallsBackToStartWhenMissing()
+    {
+        var midnight = new DateTimeOffset(new DateTime(2026, 12, 3, 0, 0, 0)).ToUniversalTime();
+        var records = new[] { Row("a", "SINGLE") with { EndTime = midnight, StartTime = midnight.AddDays(-1) },
+            Row("b", "COOP") with { StartTime = midnight.AddHours(23) },
+            Row("c", "SINGLE") with { EndTime = midnight.AddTicks(-1) }, Row("d", "COOP") };
+        var date = new DateOnly(2026, 12, 3);
+        Assert.Equal(["a", "b"], SklandHistoryService.Filter(records, SklandHistoryMode.All, date, date).Select(r => r.Id));
+        Assert.Equal("a", Assert.Single(SklandHistoryService.Filter(records, SklandHistoryMode.Solo, date, null)).Id);
+        Assert.Equal("b", Assert.Single(SklandHistoryService.Filter(records, SklandHistoryMode.Cooperative, null, date)).Id);
+        Assert.Equal(4, SklandHistoryService.Filter(records, SklandHistoryMode.All, null, null).Count());
+    }
+
+    [Fact]
+    public void MergesAtomicallyAndKeepsSeparateAccountBuckets()
+    {
+        var folder = Directory.CreateTempSubdirectory("skland-history-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "skland-history.json");
+            var cache = new SklandHistoryCache(path);
+            var old = Row("alpha", "SINGLE") with { EndTime = DateTimeOffset.Now.AddDays(-2) };
+            var newer = Row("beta", "COOP") with { EndTime = DateTimeOffset.Now.AddDays(-1) };
+            Assert.Empty(cache.Read(null));
+            cache.MergeAndSave("account-a", [old, newer]);
+            cache.MergeAndSave("account-b", [Row("alpha", "MULTI")]);
+            Assert.Equal("MULTI", Assert.Single(new SklandHistoryCache(path).Read(null)).ModeType);
+            Assert.Empty(cache.Read("unknown"));
+            Assert.Equal(["beta", "alpha"], cache.SelectAccount("account-a").Select(r => r.Id));
+            var update = old with { EndTime = DateTimeOffset.Now, Success = true };
+            var merged = new SklandHistoryCache(path).MergeAndSave("account-a", [update, update]);
+            Assert.Equal(["alpha", "beta"], merged.Select(r => r.Id));
+            Assert.True(cache.Read(null)[0].Success);
+            Assert.False(Assert.Single(cache.Read("account-b")).Success);
+            Assert.Single(folder.GetFiles());
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task ParallelWritersKeepBothBuckets()
+    {
+        var folder = Directory.CreateTempSubdirectory("skland-concurrent-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "skland-history.json");
+            await Task.WhenAll(Task.Run(() => new SklandHistoryCache(path).MergeAndSave("alice", [Row("a", "SINGLE")])),
+                Task.Run(() => new SklandHistoryCache(path).MergeAndSave("bob", [Row("b", "MULTI")])));
+            var cache = new SklandHistoryCache(path);
+            Assert.Equal("a", Assert.Single(cache.Read("alice")).Id);
+            Assert.Equal("b", Assert.Single(cache.Read("bob")).Id);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void CorruptArchiveIsLeftInPlace()
+    {
+        var folder = Directory.CreateTempSubdirectory("skland-corrupt-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "skland-history.json");
+            File.WriteAllText(path, """{"Accounts":{"account":null}}""");
+            var cache = new SklandHistoryCache(path);
+            Assert.Throws<InvalidDataException>(() => cache.MergeAndSave("account", [Row("a", "SINGLE")]));
+            Assert.Equal("""{"Accounts":{"account":null}}""", File.ReadAllText(path));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void BuildsEditableFormationWithKnownGearAndReportsOmissions()
+    {
+        Operator[] operators = [new() { Name = "角峰", CoreCovenants = ["乌萨斯"] }, new() { Name = "轮替干员", IsRotatedOut = true }];
+        Equipment[] equipment = [new() { Name = "常驻装备" }, new() { Name = "一次性装备", Normal = new() { EffectDescription = "使用后销毁，获得金币" } },
+            new() { Name = "人事部文档", Normal = new() { EffectDescription = "使用后销毁" } }];
+        var calc = new CovenantCalculator(operators, [new() { Name = "乌萨斯", BondType = "SEASON", ActivateCount = 1 }], new Dictionary<string, string>());
+        var service = new SklandHistoryService(operators, equipment, [new() { Id = "strategy", Name = "策略" }], calc,
+            new Dictionary<string, string> { ["char_199_yak.png"] = "角峰" });
+        var record = Row("draft", "SINGLE") with
+        {
+            StrategyId = "strategy",
+            Operators = [new("char_199_yak", true, "skill", "module"), new("missing-char", false, "", ""), new("轮替干员", false, "", "")],
+            EquipmentIds = ["known", "known", "一次性装备", "人事部文档", "missing-gear"],
+            Covenants = [new("ursus", 50), new("missing-bond", 2)],
+            Names = new([], new() { ["known"] = "常驻装备" }, [], new() { ["skill"] = "技能名" }, new() { ["module"] = "模组名" })
+        };
+        var result = service.ToLineupDraft(record);
+        var slot = Assert.Single(result.Lineup.Slots);
+        Assert.True(slot.IsElite);
+        Assert.Equal("角峰", slot.OperatorName);
+        Assert.Equal("skill", slot.GuideLoadout!.SkillId);
+        Assert.Equal("技能名", Assert.Single(slot.GuideLoadout.Skills).Name);
+        Assert.Equal("module", slot.GuideLoadout.ModuleId);
+        Assert.Equal("strategy", Assert.Single(result.Lineup.Strategies).StrategyId);
+        var stage = Assert.Single(result.Lineup.EditorStages!);
+        Assert.True(stage.IsFinal);
+        Assert.Equal(["常驻装备", "人事部文档"], stage.RecommendedEquipments);
+        Assert.Equal(["乌萨斯"], stage.ActiveCovenants);
+        Assert.Equal(1, Assert.Single(result.Lineup.TargetCovenants).Tier);
+        Assert.Equal("module", Assert.Single(Assert.Single(SklandPublishDraft.FromLineup(result.Lineup).Tabs).Operators).Module);
+        Assert.Contains("missing-char", result.Notice);
+        Assert.Contains("missing-gear", result.Notice);
+        Assert.Contains("missing-bond", result.Notice);
+        Assert.Contains("轮替干员", result.Notice);
+        Assert.Contains("一次性装备", result.Notice);
+        var old = service.ToLineupDraft(record with { StrategyId = "missing-strategy" });
+        Assert.Empty(old.Lineup.Strategies);
+        Assert.Contains("missing-strategy", old.Notice);
+    }
+
+    internal static SklandHistoryRecord Row(string id, string mode) =>
+        new(id, "", [], [], false, null, null, null, null, [], [], mode, "", null, "");
+
+    private static SklandHistoryRecord[] Parse(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        return SklandHistoryService.Parse(document.RootElement);
+    }
+}
