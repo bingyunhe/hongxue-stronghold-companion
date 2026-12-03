@@ -42,6 +42,133 @@ public class BoardRecognizerTests
     private static byte[] Frame(string name) => File.ReadAllBytes(Path.Combine(FrameDir, name + ".bmp"));
 
     [Theory]
+    [InlineData("desert_laser", BoardCamera.Collapsed, .75, .77, .76, 5.5, 4.7, 12.1)]
+    [InlineData("palace_arrows", BoardCamera.Expanded, 1.27, 1.20, 1.18, 2, 1, 0)]
+    public async Task Recognize_CompensatesForExposureAndColorCast(string id, BoardCamera camera,
+        double red, double green, double blue, double redOffset, double greenOffset, double blueOffset)
+    {
+        var data = await LoadAsync();
+        using var frame = new Bitmap(1280, 720);
+        DrawTerrain(frame, data.Cameras[camera], data.Fingerprints[id][camera],
+            (red, green, blue), (redOffset, greenOffset, blueOffset));
+        var match = new BoardRecognizer(data).Recognize(ImageBytes.Encode(frame));
+        Assert.NotNull(match);
+        Assert.Equal(id, match.Map.Id);
+        Assert.Equal(camera, match.Camera);
+    }
+
+    [Theory]
+    [InlineData("snow", BoardSide.Left)]
+    [InlineData("desert_camo", BoardSide.Right)]
+    public async Task BossCamera_CompensatesForExposureAndColorCast(string id, BoardSide side)
+    {
+        var data = await LoadAsync();
+        const BoardCamera camera = BoardCamera.Expanded;
+        using var frame = new Bitmap(1280, 720);
+        var projection = Pan(data.Cameras[camera], .029, 0, side);
+        DrawTerrain(frame, projection, data.Fingerprints[id][camera], (.73, .76, .77), (4, 4, 8));
+        using var graphics = Graphics.FromImage(frame);
+        using var healthBar = new SolidBrush(Color.FromArgb(190, 4, 8));
+        graphics.FillRectangle(healthBar, side == BoardSide.Left ? 890 : 191, id == "snow" ? 338 : 252, 186, 7);
+        var match = new BoardRecognizer(data).Recognize(ImageBytes.Encode(frame));
+        Assert.NotNull(match);
+        Assert.Equal(id, match.Map.Id);
+        Assert.Equal(side, match.Side);
+        Assert.Equal(camera, match.Camera);
+        Assert.NotNull(match.FieldProjection);
+    }
+
+    [Fact]
+    public async Task PannedDesertOverlay_CompensatesForExposureAndColorCast()
+    {
+        var data = await LoadAsync();
+        const BoardCamera camera = BoardCamera.Expanded;
+        using var frame = new Bitmap(1280, 720);
+        var projection = Pan(data.Cameras[camera], .023, .0165, BoardSide.Left);
+        DrawTerrain(frame, projection, data.Fingerprints["desert_crates"][camera], (.72, .74, .76), (3, 4, 7));
+        var match = new BoardRecognizer(data).RecognizePannedDesertOverlay(BmpPixels.TryRead(ImageBytes.Encode(frame))!);
+        Assert.NotNull(match);
+        Assert.Equal("desert_crates", match.Map.Id);
+        Assert.Equal(camera, match.Camera);
+        Assert.Equal(projection.Project(4.5, 2.5), match.OverlayProjection!.Project(4.5, 2.5));
+    }
+
+    [Theory]
+    [InlineData(.49, .49, .49)]
+    [InlineData(1.43, 1.43, 1.43)]
+    [InlineData(.67, .87, 1.08)]
+    public async Task Recognize_RejectsTerrainOutsideCompensationLimits(double red, double green, double blue)
+    {
+        var data = await LoadAsync();
+        const BoardCamera camera = BoardCamera.Collapsed;
+        using var frame = new Bitmap(1280, 720);
+        DrawTerrain(frame, data.Cameras[camera], data.Fingerprints["desert_laser"][camera], (red, green, blue), (0, 0, 0));
+        Assert.Null(new BoardRecognizer(data).Recognize(ImageBytes.Encode(frame)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recognize_RejectsSolidAndGradientFrames(bool gradient)
+    {
+        var data = await LoadAsync();
+        using var frame = new Bitmap(1280, 720);
+        using var graphics = Graphics.FromImage(frame);
+        var start = Color.FromArgb(111, 92, 74);
+        var end = gradient ? Color.FromArgb(149, 124, 100) : start;
+        using var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
+            new Rectangle(0, 0, frame.Width, frame.Height), start, end, 0f);
+        graphics.FillRectangle(brush, 0, 0, frame.Width, frame.Height);
+        var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+        var recognizer = new BoardRecognizer(data);
+        Assert.Null(recognizer.Recognize(pixels));
+        Assert.Null(recognizer.RecognizePannedDesertOverlay(pixels));
+    }
+
+    [Theory]
+    [InlineData("ban-sample-1920x1080.png")]
+    [InlineData("info-ingame-1920x1080.png")]
+    [InlineData("gameplay-markers-1920x1080.png")]
+    [InlineData("single_player1.png")]
+    [InlineData("user-ban-3-xianjing-1936x1119.png")]
+    public async Task Recognize_RejectsNonBoardScreens(string file)
+    {
+        var data = await LoadAsync();
+        var frame = ImageBytes.ToBmp(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", file)));
+        Assert.Null(new BoardRecognizer(data).Recognize(frame));
+    }
+
+    private static BoardProjection Pan(BoardProjection projection, double offset, double skew, BoardSide side) =>
+        new(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
+        {
+            var (x, y) = projection.Project(grid.Item1, grid.Item2);
+            x += offset + skew * y;
+            return (grid, (side == BoardSide.Left ? x : 1 - x, y));
+        }).ToArray());
+
+    private static void DrawTerrain(Bitmap frame, BoardProjection projection, byte[][] reference,
+        (double R, double G, double B) scales, (double R, double G, double B) offsets)
+    {
+        using var graphics = Graphics.FromImage(frame);
+        graphics.Clear(Color.FromArgb(2, 3, 5));
+        int index = 0;
+        for (int row = 0; row < 5; row++)
+        for (int col = -1; col <= 7; col++)
+        foreach (var (dx, dy) in new[] { (.32, .72), (.72, .32) })
+        {
+            var (x, y) = projection.Project(col + dx, row + dy);
+            int radius = Math.Max(2, (int)(Math.Abs(projection.Project(col + dx + .1, row + dy).X - x) * frame.Width));
+            var rgb = reference[index++];
+            using var brush = new SolidBrush(Color.FromArgb(
+                Scale(rgb[0], scales.R, offsets.R), Scale(rgb[1], scales.G, offsets.G), Scale(rgb[2], scales.B, offsets.B)));
+            graphics.FillRectangle(brush, (int)(x * frame.Width) - radius, (int)(y * frame.Height) - radius,
+                radius * 2 + 1, radius * 2 + 1);
+        }
+
+        static int Scale(byte value, double scale, double offset) => (int)Math.Clamp(Math.Round(value * scale + offset), 0, 255);
+    }
+
+    [Theory]
     [InlineData("snow", BoardSide.Left)]
     [InlineData("desert_camo", BoardSide.Left)]
     [InlineData("desert_camo", BoardSide.Right)]

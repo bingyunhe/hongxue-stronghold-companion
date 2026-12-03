@@ -341,7 +341,7 @@ public partial class UpdateService
         [property: JsonPropertyName("formatVersion")] int FormatVersion,
         [property: JsonPropertyName("executable")] string? Executable);
 
-    internal static string ResolveInstallationDirectory(string mainDirectory)
+    public static string ResolveInstallationDirectory(string mainDirectory)
     {
         var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mainDirectory));
         var parent = Path.GetDirectoryName(directory);

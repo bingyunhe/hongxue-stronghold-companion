@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,11 +15,25 @@ namespace HongxueCompanion.App.Windows;
 public partial class FeedbackWindow : Window
 {
     private readonly FeedbackReport _report;
+    private readonly string _mainDirectory;
+    private readonly Action<ProcessStartInfo> _openGuideLocation;
+    private readonly Action<Window, string> _showGuidePrompt;
     private int _exportTab;
     private RecognitionSample? SelectedRecord => EventChoice.SelectedItem as RecognitionSample;
     public FeedbackWindow(FeedbackReport report)
+        : this(report, AppContext.BaseDirectory,
+            startInfo => { using var process = Process.Start(startInfo); },
+            (owner, message) => MessageBox.Show(owner, message, "反馈与诊断", MessageBoxButton.OK, MessageBoxImage.Information))
+    {
+    }
+
+    internal FeedbackWindow(FeedbackReport report, string mainDirectory, Action<ProcessStartInfo> openGuideLocation,
+        Action<Window, string> showGuidePrompt)
     {
         _report = report;
+        _mainDirectory = mainDirectory;
+        _openGuideLocation = openGuideLocation;
+        _showGuidePrompt = showGuidePrompt;
         InitializeComponent();
         WindowUiScale.PrepareCentered(this);
         foreach (var game in report.Samples.Where(s => s.GameRecords.Count > 0))
@@ -239,6 +254,25 @@ public partial class FeedbackWindow : Window
             if (FeedbackTabs.SelectedIndex == 2) UpdatePreview();
             else RefreshBatch();
         }
+    }
+
+    private void OnOpenTroubleshootingGuide(object sender, RoutedEventArgs e)
+    {
+        var directory = _mainDirectory;
+        try
+        {
+            directory = UpdateService.ResolveInstallationDirectory(directory);
+            var guidePath = Path.Combine(directory, "问题排查指南.md");
+            _openGuideLocation(File.Exists(guidePath)
+                ? new ProcessStartInfo("explorer.exe", $"/select,\"{guidePath}\"") { UseShellExecute = true }
+                : new ProcessStartInfo(directory) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException
+            or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            StatusText.Text = $"无法打开资源管理器，请手动打开目录：{directory}";
+        }
+        _showGuidePrompt(this, "把问题排查指南发给任意AI，让AI帮你描述");
     }
 
     private void OnOpenIssue(object sender, RoutedEventArgs e)

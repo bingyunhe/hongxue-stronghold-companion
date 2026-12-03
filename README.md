@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/game-卫戍协议·规程-orange?style=flat-square" alt="卫戍协议·规程"/>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-green?style=flat-square" alt="Apache 2.0"/></a>
   </p>
-  <p><a href="https://github.com/Moonfair/ASP_Assistant">原项目</a> · <a href="https://github.com/bingyunhe/hongxue-stronghold-companion/issues">问题反馈</a></p>
+  <p><a href="https://qm.qq.com/q/x5Z2uPdJRK">QQ反馈群</a> · <a href="https://github.com/bingyunhe/hongxue-stronghold-companion/issues">问题反馈</a></p>
 </div>
 
 ---

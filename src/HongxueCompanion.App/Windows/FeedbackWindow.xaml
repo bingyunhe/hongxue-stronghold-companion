@@ -67,6 +67,7 @@
             <Border x:Name="Footer" DockPanel.Dock="Bottom" Style="{StaticResource DialogFooter}">
                 <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <Button x:Name="GuideButton" Content="不知道怎么描述问题" Click="OnOpenTroubleshootingGuide" Style="{StaticResource DialogSecondaryButton}" Margin="0,0,8,0"/>
                         <Button x:Name="IssueButton" Content="打开反馈页面" Click="OnOpenIssue" Style="{StaticResource DialogSecondaryButton}" Margin="0,0,8,0"/>
                         <Button x:Name="ExportButton" Content="导出反馈包" Click="OnExport" Style="{StaticResource DialogPrimaryButton}"/>
                     </StackPanel>
