@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Text.Json;
 using System.Diagnostics;
 using System.Windows;
@@ -45,8 +46,11 @@ internal static class FeedbackViewTests
             {
                 dialog.Show(); Pump();
                 T Get<T>(string name) where T : FrameworkElement => (T)dialog.FindName(name);
+                var root = (FrameworkElement)dialog.Content;
                 var tabs = Get<TabControl>("FeedbackTabs");
                 var export = Get<Button>("ExportButton");
+                Get<Button>("GuideButton").Content.Should().Be("不知道怎么描述问题");
+                VerifyFooter();
                 tabs.Items.OfType<TabItem>().Select(t => t.Header).Should().Equal("对局记录导出", "问题与建议", "导出预览");
                 tabs.SelectedIndex.Should().Be(0);
                 Get<TextBox>("DescriptionBox").IsVisible.Should().BeFalse();
@@ -72,7 +76,6 @@ internal static class FeedbackViewTests
                 FieldFeedback.LoadGames(directory.FullName).SelectMany(g => g.GameRecords)
                     .Should().Contain(r => r.Note == "应为空格");
 
-                var root = (FrameworkElement)dialog.Content;
                 var footer = Get<Border>("Footer");
                 var background = ((SolidColorBrush)dialog.Background).Color;
                 var surface = Composite(((SolidColorBrush)dialog.FindResource("NeutralSurfaceBrush")).Color, background);
@@ -80,7 +83,7 @@ internal static class FeedbackViewTests
                 VerifyContrast("TitleText", Composite(((SolidColorBrush)((Border)((DockPanel)Get<TextBlock>("TitleText").Parent).Parent).Background).Color, background));
                 VerifyContrast("StatusText", footerColor);
                 foreach (var name in new[] { "RecognitionText", "PrivacyText", "BatchSummary" }) VerifyContrast(name, surface);
-                foreach (var name in new[] { "IssueButton", "ExportButton" })
+                foreach (var name in new[] { "GuideButton", "IssueButton", "ExportButton" })
                 {
                     var button = Get<Button>(name);
                     contrast[name] = Ratio(((SolidColorBrush)button.Foreground).Color,
@@ -154,7 +157,7 @@ internal static class FeedbackViewTests
                 dialog.Width = dialog.MinWidth; dialog.Height = dialog.MinHeight;
                 description.Text = string.Concat(Enumerable.Repeat("长问题描述与异常信息 ABC123。", 100));
                 Pump();
-                VerifyBounds("IssueButton"); VerifyBounds("ExportButton"); VerifyBounds("DescriptionBox", horizontalOnly: true);
+                VerifyFooter(); VerifyBounds("DescriptionBox", horizontalOnly: true);
                 Save(dialog, Path.Combine(output, $"{theme}-{night}-small.png"));
                 tabs.SelectedIndex = 2; Pump();
                 VerifyBounds("PreviewMode"); VerifyBounds("PreviewBox");
@@ -168,7 +171,21 @@ internal static class FeedbackViewTests
                         Save(dialog, Path.Combine(output, $"{theme}-{night}-{name}-{dpi}.png"), dpi);
                 }
 
-                void VerifyBounds(string name, bool horizontalOnly = false)
+                void VerifyFooter()
+                {
+                    var previous = VerifyBounds("StatusText");
+                    foreach (var name in new[] { "GuideButton", "IssueButton", "ExportButton" })
+                    {
+                        var button = Get<Button>(name);
+                        var bounds = VerifyBounds(name);
+                        bounds.Left.Should().BeGreaterThan(previous.Right, name);
+                        button.ActualWidth.Should().BeGreaterThanOrEqualTo(
+                            button.DesiredSize.Width - button.Margin.Left - button.Margin.Right - .5, name);
+                        previous = bounds;
+                    }
+                }
+
+                Rect VerifyBounds(string name, bool horizontalOnly = false)
                 {
                     var element = Get<FrameworkElement>(name);
                     element.IsVisible.Should().BeTrue(name);
@@ -180,6 +197,7 @@ internal static class FeedbackViewTests
                         bounds.Top.Should().BeGreaterThanOrEqualTo(-.5, name);
                         bounds.Bottom.Should().BeLessThanOrEqualTo(root.ActualHeight + .5, name);
                     }
+                    return bounds;
                 }
 
                 void VerifyContrast(string name, Color color)
@@ -218,8 +236,59 @@ internal static class FeedbackViewTests
             ((TextBox)single.FindName("PreviewBox")).Text.Should().Contain("对局识别核对");
         }
         finally { single.Close(); }
+        VerifyGuideButton(theme, night, output);
         VerifyAbout(theme, night, output);
         File.WriteAllText(Path.Combine(output, $"contrast-{theme}-{night}.json"), JsonSerializer.Serialize(contrast));
+    }
+
+    private static void VerifyGuideButton(GameShopTheme theme, bool night, string output)
+    {
+        var fixture = Directory.CreateTempSubdirectory("feedback-guide-");
+        try
+        {
+            var portable = fixture.CreateSubdirectory("portable");
+            var app = portable.CreateSubdirectory("app");
+            File.WriteAllText(Path.Combine(portable.FullName, "update-layout.json"),
+                """{"formatVersion":1,"executable":"app/HongxueCompanion.exe"}""");
+            File.WriteAllText(Path.Combine(app.FullName, "HongxueCompanion.exe"), "fixture");
+            var guide = Path.Combine(portable.FullName, "问题排查指南.md");
+            File.WriteAllText(guide, "fixture");
+            var flat = fixture.CreateSubdirectory("flat");
+
+            ClickGuide(app.FullName, "explorer.exe", $"/select,\"{guide}\"", openingFails: false);
+            ClickGuide(flat.FullName, flat.FullName, "", openingFails: false);
+            ClickGuide(flat.FullName, flat.FullName, "", openingFails: true);
+
+            void ClickGuide(string mainDirectory, string expectedFile, string expectedArguments, bool openingFails)
+            {
+                var opened = new List<ProcessStartInfo>();
+                var prompts = new List<string>();
+                var dialog = new FeedbackWindow(new("运行信息", "无日志", null), mainDirectory, startInfo =>
+                {
+                    opened.Add(startInfo);
+                    if (openingFails) throw new Win32Exception(5);
+                }, (_, message) => prompts.Add(message))
+                { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
+                try
+                {
+                    dialog.Show(); Pump();
+                    ((Button)dialog.FindName("GuideButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var startInfo = opened.Should().ContainSingle().Subject;
+                    startInfo.FileName.Should().Be(expectedFile);
+                    startInfo.Arguments.Should().Be(expectedArguments);
+                    startInfo.UseShellExecute.Should().BeTrue();
+                    prompts.Should().Equal("把问题排查指南发给任意AI，让AI帮你描述");
+                    if (openingFails)
+                    {
+                        ((TextBlock)dialog.FindName("StatusText")).Text.Should().Contain("请手动打开目录").And.Contain(mainDirectory);
+                        Pump();
+                        Save(dialog, Path.Combine(output, $"{theme}-{night}-guide-error.png"));
+                    }
+                }
+                finally { dialog.Close(); }
+            }
+        }
+        finally { fixture.Delete(true); }
     }
 
     private static void VerifyAbout(GameShopTheme theme, bool night, string output)
