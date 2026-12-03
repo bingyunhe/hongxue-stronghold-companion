@@ -31,7 +31,7 @@ public partial class BossHealthViewModel : ObservableObject
     public IEnumerable<BossHpCell> OtherBossHpSingle => BossHpSingle.Where(cell => cell.Name != CurrentBossHp?.Name).Except(HistoryBossHp);
 
     public IReadOnlyList<BossHpCell> HistoryBossHp { get; private set; } = [];
-    public IEnumerable<BossHpCell> OtherBossHpMulti => BossHpMulti.Except(HistoryBossHp);
+    public IEnumerable<BossHpCell> OtherBossHpMulti => HistoryBossHp.Count == 0 ? BossHpMulti : BossHpMulti.Except(HistoryBossHp);
 
     public void SelectHistoryDifficulty(string difficulty)
     {
