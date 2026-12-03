@@ -247,7 +247,7 @@
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock x:Name="chipName" Text="{Binding Name}" FontSize="11" VerticalAlignment="Center"
                                                Foreground="{DynamicResource TextSecondaryBrush}" />
-                                    <TextBlock Text="{Binding Count}" FontSize="12" FontWeight="Bold" Margin="5,0,0,0" VerticalAlignment="Center"
+                                    <TextBlock Text="{Binding DisplayCount}" FontSize="12" FontWeight="Bold" Margin="5,0,0,0" VerticalAlignment="Center"
                                                FontFamily="{DynamicResource NumberFontFamily}" Foreground="{Binding Foreground, ElementName=chipName}" />
                                 </StackPanel>
                             </Border>

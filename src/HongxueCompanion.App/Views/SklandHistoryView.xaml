@@ -48,7 +48,7 @@
             </Border>
         </DataTemplate>
         <DataTemplate x:Key="HistoryBossDetails">
-            <Border Width="280" Style="{StaticResource StrategyDetailsFrame}">
+            <Border Width="350" Style="{StaticResource StrategyDetailsFrame}">
                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource BossDetailsTemplate}"/>
             </Border>
         </DataTemplate>
@@ -191,13 +191,18 @@
             </DataTrigger></DataTemplate.Triggers>
         </DataTemplate>
         <DataTemplate x:Key="CompactCovenant">
-            <StackPanel Orientation="Horizontal">
-                <controls:CovenantIcon Covenant="{Binding Name}" Width="18" Height="18"/>
-                <Border x:Name="Layer" CornerRadius="6" Padding="5,0" Margin="3,0" Background="{DynamicResource AccentTintBrush}">
-                    <TextBlock Text="{Binding Badge}" Style="{StaticResource HistoryText}" FontWeight="SemiBold" FontSize="11"/>
-                </Border>
-            </StackPanel>
-            <DataTemplate.Triggers><DataTrigger Binding="{Binding Badge}" Value=""><Setter TargetName="Layer" Property="Visibility" Value="Collapsed"/></DataTrigger></DataTemplate.Triggers>
+            <Border x:Name="Pill" Height="22" CornerRadius="11" Padding="4,0" Margin="0,0,3,0" Background="{DynamicResource AccentTintBrush}">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <controls:CovenantIcon Covenant="{Binding Name}" Width="18" Height="18"/>
+                    <TextBlock x:Name="Layer" Text="{Binding Badge}" Margin="3,0,0,0" VerticalAlignment="Center"
+                               Style="{StaticResource HistoryText}" FontWeight="SemiBold" FontSize="11"/>
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers><DataTrigger Binding="{Binding Badge}" Value="">
+                <Setter TargetName="Layer" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="Pill" Property="Padding" Value="0"/>
+                <Setter TargetName="Pill" Property="Background" Value="Transparent"/>
+            </DataTrigger></DataTemplate.Triggers>
         </DataTemplate>
         <DataTemplate x:Key="PreferenceRow">
             <DockPanel Margin="2,2">
@@ -206,6 +211,7 @@
                 <ContentControl x:Name="Entry" Content="{Binding Icon}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}"/>
             </DockPanel>
             <DataTemplate.Triggers><DataTrigger Binding="{Binding IsCovenant}" Value="True">
+                <Setter TargetName="Entry" Property="ToolTip" Value="{x:Null}"/>
                 <Setter TargetName="Entry" Property="ContentTemplate"><Setter.Value><DataTemplate>
                     <StackPanel Orientation="Horizontal"><controls:CovenantIcon Covenant="{Binding Name}" Width="20" Height="20" Margin="0,0,5,0"/>
                         <TextBlock Text="{Binding Name}" Style="{StaticResource HistoryText}" VerticalAlignment="Center"/></StackPanel>
@@ -276,7 +282,7 @@
                     <TextBlock x:Name="StrategyHint" Style="{StaticResource HistoryMessage}"/>
                     <TextBlock Text="常用盟约" Style="{StaticResource HistorySection}"/>
                     <ItemsControl x:Name="Bonds"><ItemsControl.ItemTemplate><DataTemplate>
-                        <Button Style="{StaticResource HistoryCardButton}" Click="OnBestMatch" AutomationProperties.Name="{Binding Icon.Name}">
+                        <Button Style="{StaticResource HistoryCardButton}" MouseEnter="OnCardEnter" MouseLeave="OnCardLeave" Click="OnCardClick" AutomationProperties.Name="{Binding Icon.Name}">
                             <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource PreferenceRow}"/>
                         </Button>
                     </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>

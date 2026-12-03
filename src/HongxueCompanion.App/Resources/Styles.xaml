@@ -1510,7 +1510,13 @@
             <TextBlock Margin="0,6,0,8" Text="{Binding Subtitle}" FontSize="11"
                        Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
             <Border Height="1" Background="{DynamicResource LineBrush}"/>
-            <ScrollViewer x:Name="BossDetailsScroll" MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="BossDetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer.Style><Style TargetType="ScrollViewer">
+                    <Setter Property="MaxHeight" Value="580"/>
+                    <Style.Triggers><DataTrigger Binding="{Binding Health.HistoryBossHp.Count}" Value="0">
+                        <Setter Property="MaxHeight" Value="360"/>
+                    </DataTrigger></Style.Triggers>
+                </Style></ScrollViewer.Style>
                 <StackPanel>
                     <TextBlock Margin="0,8,0,0" Text="{Binding Boss.Description}" FontSize="12" LineHeight="18"
                                Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>

@@ -819,15 +819,20 @@ public partial class LineupEditorWindow : Window
         DockPanel.SetDock(icon, Dock.Left);
         row.Children.Add(icon);
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var count = Text(stat.Count.ToString(), 13, stat.Activated ? "TextPrimaryBrush" : "TextSecondaryBrush", bold: true);
-        count.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
-        right.Children.Add(count);
-        if (level > 0) right.Children.Add(LevelBadge(Roman[level], isCore));
+        if (stat.Name == CovenantCalculator.StuntName)
+            right.Children.Add(LevelBadge(CovenantCalculator.StuntGrade(stat.Count), false));
         else
         {
-            var missing = Text($"差 {Math.Max(1, activate - stat.Count)}", 10, "TextSecondaryBrush");
-            missing.Margin = new Thickness(6, 0, 0, 0);
-            right.Children.Add(missing);
+            var count = Text(stat.Count.ToString(), 13, stat.Activated ? "TextPrimaryBrush" : "TextSecondaryBrush", bold: true);
+            count.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
+            right.Children.Add(count);
+            if (level > 0) right.Children.Add(LevelBadge(Roman[level], isCore));
+            else
+            {
+                var missing = Text($"差 {Math.Max(1, activate - stat.Count)}", 10, "TextSecondaryBrush");
+                missing.Margin = new Thickness(6, 0, 0, 0);
+                right.Children.Add(missing);
+            }
         }
         DockPanel.SetDock(right, Dock.Right);
         row.Children.Add(right);

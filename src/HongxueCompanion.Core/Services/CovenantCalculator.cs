@@ -19,6 +19,17 @@ public class CovenantCalculator
     /// <summary>「变形同构体」装备名。</summary>
     public const string ShapeshifterEquipment = "变形同构体";
 
+    public const string StuntName = "绝技";
+
+    public static string StuntGrade(int eliteOperators) => eliteOperators switch
+    {
+        >= 5 => "II",
+        >= 2 => "I",
+        _ => ""
+    };
+
+    public static int EliteCount(Lineup lineup) => lineup.Slots.Count(s => s.IsElite && s.OperatorName.Length > 0);
+
     private readonly Dictionary<string, Operator> _operatorByName;
     private readonly Dictionary<string, CovenantInfo> _covenantByName;
     public LineupEquipmentService EquipmentRules { get; }
@@ -105,6 +116,13 @@ public class CovenantCalculator
         var result = new List<CovenantStat>(AllCovenants.Count);
         foreach (var def in AllCovenants)
         {
+            if (def.Name == StuntName)
+            {
+                var elites = EliteCount(lineup);
+                if (StuntGrade(elites).Length > 0)
+                    result.Add(new(def.Name, def.BondType, elites, 2, true));
+                continue;
+            }
             counts.TryGetValue(def.Name, out var count);
             bool activated = def.ActivateCount.HasValue
                 && count >= def.ActivateCount.Value

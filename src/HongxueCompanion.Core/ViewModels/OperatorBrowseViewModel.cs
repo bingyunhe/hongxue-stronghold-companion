@@ -34,7 +34,6 @@ public partial class OperatorBrowseViewModel : ObservableObject
 
     partial void OnSelectedOperatorSourceChanged(OperatorSourceFilter value)
     {
-        ResetFilters();
         LoadOperators(_allOperators);
     }
     private Func<string, bool>? _isBannedCheck;
@@ -77,6 +76,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
 
     private List<int> _selectedTierFilters = [];
 
+    public bool IndependentCovenantGroups { get; init; }
     private bool _coreCovenantMatchAll;
     private bool _otherCovenantMatchAll;
 
@@ -194,7 +194,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
         OnPropertyChanged(nameof(CarrySummary));
         OnPropertyChanged(nameof(HasRunInfo));
 
-        AvailableTiers = [null, .. operators.Select(o => (int?)o.Tier).Distinct().OrderBy(t => t)];
+        AvailableTiers = [null, .. operators.Select(o => o.Tier).Union(_selectedTierFilters).Order().Cast<int?>()];
 
         var coreSet = operators
             .SelectMany(o => o.CoreCovenants)
@@ -205,12 +205,13 @@ public partial class OperatorBrowseViewModel : ObservableObject
         var extraChoices = pickerRun is null ? operators.SelectMany(o => o.AdditionalCovenants)
             .Where(c => !string.IsNullOrEmpty(c) && !coreSet.Contains(c) && (!OnlyCurrentRun || !_missingCovenants.Contains(c)))
             : pickerRun.AdditionalCovenants.Select(c => c.Name);
-        AvailableCoreCovenants = ["", .. coreChoices.Order()];
-        AvailableOtherCovenants = ["", .. extraChoices.Distinct().Order()];
+        AvailableCoreCovenants = ["", .. coreChoices.Union(_selectedCoreCovenantFilters).Order()];
+        AvailableOtherCovenants = ["", .. extraChoices.Union(_selectedOtherCovenantFilters).Order()];
 
         AvailableTraitTypes = [null, .. operators
             .SelectMany(o => o.Normal.Traits.Select(t => t.TraitType)
                 .Concat(o.Elite.Traits.Select(t => t.TraitType)))
+            .Append(SelectedTraitTypeFilter)
             .Where(t => !string.IsNullOrEmpty(t))
             .Distinct().Order()];
 
@@ -219,6 +220,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
             .SelectMany(o => o.Normal.Traits.Select(t => t.TraitDescription)
                 .Concat(o.Elite.Traits.Select(t => t.TraitDescription)))
             .SelectMany(desc => timingRegex.Matches(desc).Select(m => m.Groups[1].Value))
+            .Append(SelectedTriggerTimingFilter).Where(t => !string.IsNullOrEmpty(t))
             .Distinct().Order()];
 
         BuildChips();
@@ -482,14 +484,17 @@ public partial class OperatorBrowseViewModel : ObservableObject
             filtered = filtered.Where(o => SearchMatch.Matches(SearchText, o.Name));
 
         var matches = new List<Operator>();
+        bool anyAcrossGroups = !CoreCovenantMatchAll && !OtherCovenantMatchAll && !IndependentCovenantGroups;
+        bool hasCore = _missing.Core.IsSelected || _selectedCoreCovenantFilters.Count > 0;
+        bool hasAdditional = _missing.Additional.IsSelected || _selectedOtherCovenantFilters.Count > 0;
         int noCore = 0, noAdditional = 0;
         foreach (var op in filtered)
         {
             bool core = MatchesGroup(op.CoreCovenants, _selectedCoreCovenantFilters, CoreCovenantMatchAll, _missing.Core.IsSelected);
             bool additional = MatchesGroup(op.AdditionalCovenants, _selectedOtherCovenantFilters, OtherCovenantMatchAll, _missing.Additional.IsSelected);
-            if (additional && op.CoreCovenants.Count == 0) noCore++;
-            if (core && op.AdditionalCovenants.Count == 0) noAdditional++;
-            if (core && additional) matches.Add(op);
+            if ((anyAcrossGroups || additional) && op.CoreCovenants.Count == 0) noCore++;
+            if ((anyAcrossGroups || core) && op.AdditionalCovenants.Count == 0) noAdditional++;
+            if (anyAcrossGroups && hasCore && hasAdditional ? core || additional : core && additional) matches.Add(op);
         }
         _missing.Core.Count = noCore;
         _missing.Additional.Count = noAdditional;

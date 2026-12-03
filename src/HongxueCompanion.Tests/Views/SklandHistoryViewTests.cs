@@ -36,6 +36,13 @@ public partial class ThemeAndHighlightTests
     public Task SklandHistory_RendersSeasonAndRecordsAtNarrowWidths(GameShopTheme theme, bool night) =>
         ui.RunAsync(() => SklandHistoryViewTests.VerifyTheme(theme, night), $"Skland-history-{theme}-{night}");
 
+    [Theory]
+    [InlineData(1, "")]
+    [InlineData(2, "I")]
+    [InlineData(5, "II")]
+    public Task SklandHistory_DerivesStuntGradeFromMatchMembers(int elites, string grade) =>
+        ui.RunAsync(() => SklandHistoryViewTests.VerifyStunt(elites, grade), $"Skland-history-stunt-{elites}");
+
     [Fact]
     public Task SklandHistory_DefaultChartShowsPlayableDataAndAllowsAnEmptyDifficulty() =>
         ui.RunAsync(SklandHistoryViewTests.VerifyChartDefaults, nameof(SklandHistory_DefaultChartShowsPlayableDataAndAllowsAnEmptyDifficulty));
@@ -74,6 +81,25 @@ public partial class ThemeAndHighlightTests
 
 internal static class SklandHistoryViewTests
 {
+    internal static void VerifyStunt(int elites, string grade)
+    {
+        using var fixture = new SidebarFixture();
+        var first = fixture.Cache.Read("fixture").First();
+        fixture.Cache.MergeAndSave("fixture", [first with {
+            Id = "stunt", EndTime = first.EndTime!.Value.AddHours(1),
+            Operators = Enumerable.Range(1, elites).Select(i => new SklandHistoryOperator($"干员{i}", true, "", "")).ToArray(),
+            Covenants = elites == 1 ? [new("sunt", 8)] : []
+        }]);
+        fixture.OpenHistory();
+        var view = fixture.Panel.HistoryView;
+        Click(MatchCards(view).First());
+        Pump(view.DetailsCard);
+        var badges = Descendants<CovenantIcon>(view.CovenantIcons).Where(icon => icon.Covenant == "绝技").ToArray();
+        if (grade.Length == 0) Assert.Empty(badges);
+        else
+            Assert.Contains(Descendants<TextBlock>((FrameworkElement)Assert.Single(badges).Parent), t => t.Text == grade);
+    }
+
     internal static void VerifyChartDefaults()
     {
         using var fixture = new SidebarFixture();
@@ -169,7 +195,18 @@ internal static class SklandHistoryViewTests
             Click(view.ChartFilter);
             view.ChartDifficulty.SelectedValue = "绝境模拟";
             Click(view.ApplyChart);
-            Click(Descendants<Button>(view.Bonds).First());
+            var preference = Descendants<Button>(view.Bonds).First();
+            Hover(preference, Mouse.MouseEnterEvent);
+            Assert.True(view.DetailsPopup.IsOpen);
+            Assert.Equal("单击固定", view.PinnedLabel.Text);
+            Pump(view.DetailsCard);
+            Assert.Contains(Descendants<TextBlock>(view.DetailsCard), t => t.Text == "62 层");
+            Hover(preference, Mouse.MouseLeaveEvent);
+            Assert.False(view.DetailsPopup.IsOpen);
+            Hover(preference, Mouse.MouseEnterEvent);
+            Click(preference);
+            Hover(preference, Mouse.MouseLeaveEvent);
+            Assert.Equal("已固定", view.PinnedLabel.Text);
             Assert.True(view.DetailsPopup.IsOpen);
             view.SectionTabs.SelectedIndex = 1;
             Pump(panel);
@@ -214,6 +251,14 @@ internal static class SklandHistoryViewTests
             AssertIcon(detail, "icons/modules/uniequip_002_yak.png");
             var covenantIcon = Descendants<CovenantIcon>(detail).Single(icon => icon.Covenant == "乌萨斯");
             Assert.IsType<ImageBrush>(((Border)covenantIcon.Children[0]).OpacityMask);
+            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "I");
+            Assert.DoesNotContain(Descendants<TextBlock>(detail), text => text.Text == "0 层");
+            Assert.DoesNotContain(Descendants<CovenantIcon>(firstCard), icon => icon.Covenant is "绝技" or "零层");
+            Assert.Contains(Descendants<CovenantIcon>(detail), icon => icon.Covenant == "绝技");
+            var icons = Descendants<CovenantIcon>(firstCard).ToArray();
+            Assert.Equal(["乌萨斯", "精准"], icons.Select(i => i.Covenant));
+            var centers = icons.Select(i => i.TranslatePoint(new Point(0, i.ActualHeight / 2), firstCard).Y).ToArray();
+            Assert.Equal(centers[0], centers[1], 1);
             AssertIcon(detail, "icons/bosses/enemy_9033_acdeer.png");
             AssertIcon(detail, "icons/strategies/band_amiya.png");
             Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "已击杀");
@@ -555,6 +600,12 @@ internal static class SklandHistoryViewTests
             Assert.True(tip.ActualWidth > 0);
             tip.BeginAnimation(UIElement.OpacityProperty, null);
             Assert.Same(tip.Content, tip.DataContext);
+            if (tip.DataContext is BossDetails boss)
+            {
+                Assert.Equal(4, boss.Health.HistoryBossHp.Count);
+                Assert.False(boss.Health.OtherBossHpExpanded);
+                Assert.Equal(0, Descendants<ScrollViewer>(tip).Single(s => s.Name == "BossDetailsScroll").ScrollableHeight);
+            }
             if (tip.DataContext is Operator op)
             {
                 Assert.Equal(name, op.Name);
@@ -606,16 +657,16 @@ internal static class SklandHistoryViewTests
                 new SettingsManager(folder.FullName), GameShopTheme.Terminal, new SidePanelPositionSettings { FreeMovement = true },
                 covenants: calculator.AllCovenants)
             { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = 480, Top = 30, MaxWidth = 420, Width = 360 };
-            Panel.SetCodexBosses([new() { EnemyId = "enemy_9033_acdeer", Name = "“萨米的意志”", IconPath = "icons/bosses/enemy_9033_acdeer.png",
-                AttackType = "近战", DamageTypes = ["PHYSICAL"], AbilityList = ["首领能力"],
-                Hp = [new() { Name = "规程等级8", Group = "single", Hp = 20000 }] }]);
+            var bossData = new BossDataService();
+            Task.Run(() => bossData.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data"))).GetAwaiter().GetResult();
+            Panel.SetCodexBosses(bossData.Bosses);
             Cache = new SklandHistoryCache(Path.Combine(folder.FullName, "skland-history.json"));
             var solo = SklandHistoryServiceTests.Row("solo", "SINGLE") with
             {
                 StartTime = DateTimeOffset.Parse("2026-12-01T15:41:00+08:00"), EndTime = DateTimeOffset.Parse("2026-12-02T04:44:00+08:00"), Operators = [new("角峰", true, "skchr_yak_1", "uniequip_002_yak") { EquipmentIds = ["人事部文档"] },
-                    new("旧干员", false, "", "未知模组")],
+                    new("旧干员", true, "", "未知模组")],
                 EquipmentIds = ["人事部文档", "old-gear-id"], StrategyId = "core", Difficulty = soloDifficulty, PassRound = 15, Success = true,
-                Covenants = [new("ursus", 30)], Bosses = [new("boss_7", true), new("boss_5", false)],
+                Covenants = [new("ursus", 30), new("sunt", 0), new("零层", 0), new("精准", 12)], Bosses = [new("boss_7", true), new("boss_5", false)],
                 CoinSpent = 108, Kills = 75
             };
             var multi = solo with { Id = "multi", ModeType = "MULTI", Difficulty = "HARD",

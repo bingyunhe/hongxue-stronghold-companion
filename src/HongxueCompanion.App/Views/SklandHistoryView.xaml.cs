@@ -37,6 +37,7 @@ public partial class SklandHistoryView : UserControl
     private int accountRevision;
     private bool syncedThisSession;
     private Window? popupOwner;
+    private Button? detailAnchor;
     private bool pinned;
 
     public SklandHistoryView()
@@ -316,14 +317,14 @@ public partial class SklandHistoryView : UserControl
 
     private void OnCardLeave(object sender, MouseEventArgs e)
     {
-        if (!pinned && ReferenceEquals(((Button)sender).DataContext, DetailsCard.DataContext)) CloseDetails();
+        if (!pinned && ReferenceEquals(sender, detailAnchor)) CloseDetails();
     }
 
     private void OnCardClick(object sender, RoutedEventArgs e)
     {
         if (!PanelToolTip.Enabled) return;
         var button = (Button)sender;
-        pinned = !pinned || !ReferenceEquals(button.DataContext, DetailsCard.DataContext);
+        pinned = !pinned || !ReferenceEquals(button, detailAnchor);
         if (pinned || button.IsMouseOver) ShowDetails(button);
         else CloseDetails();
     }
@@ -334,10 +335,16 @@ public partial class SklandHistoryView : UserControl
         ShowDetails(button, Card(scoped.First(row => row.Id == record.Id)));
     }
 
-    private void ShowDetails(Button button) => ShowDetails(button, (HistoryCard)button.DataContext);
+    private void ShowDetails(Button button)
+    {
+        var card = button.DataContext is Preference preference
+            ? Card(scoped.First(row => row.Id == preference.Best.Id)) : (HistoryCard)button.DataContext;
+        ShowDetails(button, card);
+    }
 
     private void ShowDetails(Button button, HistoryCard card)
     {
+        detailAnchor = button;
         if (popupOwner is null)
         {
             popupOwner = Window.GetWindow(this);
@@ -379,6 +386,7 @@ public partial class SklandHistoryView : UserControl
         LayerPopup.IsOpen = false;
         DetailTip.IsOpen = DetailsPopup.IsOpen = false;
         DetailsCard.DataContext = null;
+        detailAnchor = null;
         pinned = false;
         if (popupOwner == null) return;
         popupOwner.LocationChanged -= OnOwnerMoved;
@@ -447,19 +455,22 @@ public partial class SklandHistoryView : UserControl
             Slots = new Member?[10];
             Array.Copy(Members, Slots, Math.Min(Members.Length, Slots.Length));
             Equipment = record.EquipmentIds.Select(Gear).ToArray();
-            Covenants = record.Covenants.Select(bond =>
-            {
-                var name = catalogue.CovenantName(record, bond.Id);
-                return new IconEntry(name, null, covenants.FirstOrDefault(c => c.Name == name), $"{bond.Layer} 层");
-            }).ToArray();
+            IconEntry Bond(string name, string badge) =>
+                new(name, null, covenants.FirstOrDefault(c => c.Name == name), badge);
+            var detailBonds = record.Covenants.Where(b => !b.IsStunt)
+                .Select(b => Bond(catalogue.CovenantName(record, b.Id), b.Layer > 0 ? $"{b.Layer} 层" : "")).ToList();
+            var stunt = CovenantCalculator.StuntGrade(Members.Count(m => m.IsElite));
+            if (stunt.Length > 0) detailBonds.Add(Bond(CovenantCalculator.StuntName, stunt));
+            Covenants = detailBonds.ToArray();
             CompactSlots = Slots.Take(8).ToArray();
-            CompactCovenants = record.Covenants.Select((bond, index) => (bond, icon: Covenants[index]))
-                .OrderByDescending(pair => pair.bond.Layer).Select((pair, index) =>
-                    pair.icon with { Badge = index == 0 ? pair.bond.Layer.ToString() : "" }).ToArray();
+            CompactCovenants = record.Covenants.Where(b => b.IsStacking).OrderByDescending(b => b.Layer)
+                .Select((b, i) => Bond(catalogue.CovenantName(record, b.Id), i == 0 ? b.Layer.ToString() : "")).ToArray();
             Bosses = record.Bosses.Select(boss =>
             {
                 var model = SklandHistoryService.FindBoss(boss.Id, bosses);
-                return new IconEntry(model?.Name ?? boss.Id, model?.IconPath, model == null ? null : new BossDetails(model),
+                var details = model == null ? null : new BossDetails(model);
+                details?.Health.SelectHistoryDifficulty(Difficulty);
+                return new IconEntry(model?.Name ?? boss.Id, model?.IconPath, details,
                     boss.IsKilled ? "已击杀" : "未击杀");
             }).ToArray();
         }

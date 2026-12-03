@@ -170,13 +170,13 @@
         </ItemsControl>
 
         <!-- Expanded: the filter card -->
-        <Border x:Name="FilterContentPanel" DockPanel.Dock="Top" Margin="10,8,10,2" Style="{StaticResource FilterCard}"
+        <Border x:Name="FilterContentPanel" DockPanel.Dock="Top" Margin="10,6,10,2" Padding="9,6" Style="{StaticResource FilterCard}"
                 Visibility="{Binding IsChecked, ElementName=FilterToggle, Converter={StaticResource DetailsBoolToVis}}">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="430">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="232">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,7">
                         <ToggleButton x:Name="CovenantMatchMode" DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}"
-                                      IsChecked="{Binding CovenantMatchAll}" ToolTip="同时设置核心盟约与附加盟约各自匹配任一项或全部项"
+                                      IsChecked="{Binding CovenantMatchAll}" ToolTip="任一：命中任一已选盟约；全部：同时命中所有已选盟约"
                                       AutomationProperties.Name="核心盟约与附加盟约匹配方式" />
                         <TextBlock Text="核心盟约" Style="{StaticResource FilterSectionTitle}" />
                     </DockPanel>

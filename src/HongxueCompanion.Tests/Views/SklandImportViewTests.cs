@@ -663,6 +663,9 @@ internal static class SklandImportViewTests
                 view.Extra.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().First().ToolTip.Should().BeNull();
                 view.Extra.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Should().NotContain(b => Equals(b.Content, "绝技"));
                 var special = Descendants<Border>(cards).First(b => Equals(b.Tag, "Covenant") && Equals(b.DataContext, "绝技"));
+                var stuntIcon = Descendants<HongxueCompanion.App.Controls.CovenantIcon>(special).Single();
+                ((Border)stuntIcon.Children[0]).OpacityMask.Should().BeOfType<ImageBrush>();
+                Descendants<TextBlock>(cards).Should().Contain(t => t.Text == "规程 · 协议开放");
                 Hover(special, "elite-count").DataContext.Should().BeSameAs(panel.PlannerVm.CovenantDetails.Single(c => c.Name == "绝技"));
                 Descendants<TextBlock>(hovering).Should().Contain(t => t.IsVisible && t.Text.Contains("在场5名精锐"));
                 panel.PlannerVm.AllCovenants.Should().NotContain(c => c.Name == "绝技");

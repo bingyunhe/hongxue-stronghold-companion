@@ -22,6 +22,7 @@ public sealed record SklandBrowseGuide(string Title, string Author, string Seaso
     public string Id => Item.GetProperty("guide").GetProperty("guideId").GetString()!;
     public bool IsCollected { get; init; } = Item.TryGetProperty("rel", out var rel) && rel.GetProperty("collected").GetBoolean();
     public bool IsLiked { get; init; } = Item.TryGetProperty("rel", out var relation) && relation.GetProperty("liked").GetBoolean();
+    public string SeasonVersion => $"{SeasonName} · {SklandSeasonStatistics.VersionName(Item.GetProperty("guide").GetProperty("versionId").GetString()!)}";
     public string CollectLabel => (IsCollected ? "已收藏 " : "收藏 ") + Collected;
     public string LikeLabel => (IsLiked ? "已赞 " : "赞 ") + Liked;
     public string ReviewStatus => Item.GetProperty("guide").TryGetProperty("auditStatus", out var status)

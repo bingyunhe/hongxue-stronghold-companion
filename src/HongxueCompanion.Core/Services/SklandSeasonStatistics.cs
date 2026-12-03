@@ -30,16 +30,26 @@ public static class SklandSeasonStatistics
     }
 
     public static string Season(SklandHistoryRecord row) => string.IsNullOrEmpty(row.SeasonId) ? SequenceOne : row.SeasonId;
+    private sealed record Phase(string Id, string Version, string Name, DateTime Start, DateTime End)
+    {
+        public string Label => $"{Name} {Start:MM-dd}~{End:MM-dd} · {(End - Start).Days}天";
+    }
+
+    private static readonly Phase[] KnownPhases =
+    [
+        new("P0", "V3_1", "协议开放", new(2026, 11, 8), new(2026, 12, 2)),
+        new("P1", "V3_1_1", "1.0.1", new(2026, 12, 2), new(2027, 5, 1))
+    ];
+
+    public static string VersionName(string version) => KnownPhases.FirstOrDefault(p => p.Version == version)?.Name ?? version;
+
     public static HistoryChoice[] Phases(string season, IEnumerable<SklandHistoryRecord> rows)
     {
         List<HistoryChoice> choices = [new("", "全部阶段")];
         if (season == SequenceOne)
-        {
-            choices.Add(new("P0", "P0版本 11-08 ~ 12-02"));
-            choices.Add(new("P1", "P1版本 12-02 ~ 05-01"));
-        }
+            choices.AddRange(KnownPhases.Select(p => new HistoryChoice(p.Id, p.Label)));
         choices.AddRange(rows.Where(r => Season(r) == season).Select(r => r.VersionId).Distinct().Order()
-            .Where(id => id.Length > 0 && (season != SequenceOne || id is not ("V3_1" or "V3_1_1")))
+            .Where(id => id.Length > 0 && (season != SequenceOne || !KnownPhases.Any(p => p.Version == id)))
             .Select(id => new HistoryChoice("version:" + id, id)));
         return choices.ToArray();
     }
@@ -51,12 +61,7 @@ public static class SklandSeasonStatistics
         if (phase.StartsWith("version:", StringComparison.Ordinal)) return row.VersionId == phase[8..];
         if (row.PlayedAt is not { } time) return false;
         var date = time.ToOffset(TimeSpan.FromHours(8)).Date;
-        return phase switch
-        {
-            "P0" => date >= new DateTime(2026, 11, 8) && date < new DateTime(2026, 12, 2),
-            "P1" => date >= new DateTime(2026, 12, 2) && date < new DateTime(2027, 5, 1),
-            _ => false
-        };
+        return KnownPhases.Any(p => p.Id == phase && date >= p.Start && date < p.End);
     }
 
     public static TimeSpan Duration(SklandHistoryRecord row) =>
@@ -87,7 +92,7 @@ public static class SklandSeasonStatistics
             .OrderByDescending(p => p.Games).ThenBy(p => p.Id, StringComparer.Ordinal).Take(5).ToArray();
 
     public static HistoryPreference[] Covenants(IEnumerable<SklandHistoryRecord> rows) =>
-        rows.SelectMany(r => r.Covenants.GroupBy(c => c.Id).Select(g => new HistoryLayerPoint(r, g.MaxBy(c => c.Layer)!)))
+        rows.SelectMany(r => r.Covenants.Where(c => c.IsStacking).GroupBy(c => c.Id).Select(g => new HistoryLayerPoint(r, g.MaxBy(c => c.Layer)!)))
             .GroupBy(p => p.Covenant.Id).Select(g =>
             {
                 var best = g.OrderByDescending(p => p.Covenant.Layer).ThenByDescending(p => p.Record.PlayedAt)
@@ -98,7 +103,7 @@ public static class SklandSeasonStatistics
     public static HistoryLayerPoint[] Layers(IEnumerable<SklandHistoryRecord> rows, string difficulty, string covenant) =>
         rows.Where(r => Difficulty(r) == difficulty && r.PlayedAt.HasValue)
             .OrderByDescending(r => r.PlayedAt).ThenBy(r => r.Id, StringComparer.Ordinal)
-            .SelectMany(r => r.Covenants.Where(c => covenant.Length == 0 || c.Id == covenant)
+            .SelectMany(r => r.Covenants.Where(c => c.IsStacking && (covenant.Length == 0 || c.Id == covenant))
                 .OrderByDescending(c => c.Layer).ThenBy(c => c.Id, StringComparer.Ordinal).Take(1)
                 .Select(c => new HistoryLayerPoint(r, c))).Take(10).Reverse().ToArray();
 }

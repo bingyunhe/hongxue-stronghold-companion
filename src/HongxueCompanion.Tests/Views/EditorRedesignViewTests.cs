@@ -45,7 +45,7 @@ internal static class EditorRedesignViewTests
                 Name = "编辑器回归", SourceUrl = "https://www.skland.com/article?id=example",
                 Slots = [new() { OperatorName = people[0].Name, IsElite = true, Equipments = [gear[0].Name],
                     CandidateEquipments = [new() { Name = gear[1].Name, IsPriority = true }], Tags = [LineupTag.阵容核心] },
-                    new() { OperatorName = people[1].Name }],
+                    new() { OperatorName = people[1].Name, IsElite = true }],
                 EarlySlots = [new() { OperatorName = people[2].Name }], MidSlots = [new() { OperatorName = people[3].Name }],
                 SupportSlots = [new() { OperatorName = people[2].Name, Tags = [LineupTag.输出] }],
                 Strategies = savedStrategies, TargetCovenants = [new() { Name = "乌萨斯", Tier = 2 }]
@@ -62,6 +62,10 @@ internal static class EditorRedesignViewTests
                 ((TextBox)editor.FindName("LineupNameBox")).ActualWidth.Should().BeGreaterThan(100);
                 ((FrameworkElement)((ItemsControl)editor.FindName("SlotsHost")).Items[0]).ActualWidth.Should().BeGreaterThanOrEqualTo(200);
                 Descendants<CheckBox>(editor).Should().Contain(c => Equals(c.Content, "精锐") && c.IsChecked == true);
+                var stuntRow = Descendants<DockPanel>((StackPanel)editor.FindName("CovenantList"))
+                    .Single(row => PanelToolTip.GetCovenant(row) == "绝技");
+                Descendants<TextBlock>(stuntRow).Where(t => t.IsVisible && t.Text.Length > 0)
+                    .Select(t => t.Text).Should().BeEquivalentTo("绝技", "I");
                 Save(editor, prefix + "-editor");
                 ((Button)editor.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             });

@@ -66,14 +66,16 @@
             </ControlTemplate></Setter.Value></Setter>
         </Style>
         <DataTemplate x:Key="GuideTitle">
-            <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding SeasonName}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="6,2"/>
+            <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding SeasonVersion}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="6,2"/>
                 <Image DockPanel.Dock="Left" Width="29" Height="29" Margin="0,0,7,0" Tag="Strategy" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000" Source="{Binding Primary.Id, Converter={StaticResource Icon}, ConverterParameter=strategies}"/>
                 <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Center"/>
             </DockPanel>
         </DataTemplate>
         <DataTemplate x:Key="Bond">
             <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="5" Tag="Covenant" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="{x:Static controls:PanelToolTip.CovenantInitialDelay}" ToolTipService.BetweenShowDelay="{x:Static controls:PanelToolTip.CovenantSwitchInterval}" ToolTipService.ShowDuration="60000" Padding="6,2" Margin="0,2,4,2">
-                <TextBlock Text="{Binding}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11"/>
+                <StackPanel Orientation="Horizontal"><controls:CovenantIcon Covenant="{Binding}" Width="16" Height="16" Margin="0,0,4,0"/>
+                    <TextBlock Text="{Binding}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" VerticalAlignment="Center"/>
+                </StackPanel>
             </Border>
         </DataTemplate>
         <DataTemplate x:Key="Gear">

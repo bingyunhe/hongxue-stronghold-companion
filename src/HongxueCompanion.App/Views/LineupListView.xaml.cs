@@ -358,6 +358,9 @@ public sealed class LineupCardItem
             targets = [.. vm.TargetsOf(lineup).Select(t => new LineupTargetPill(t.Name,
                 $"{t.Name} {(t.Tier >= 2 ? "Ⅱ" : "Ⅰ")}", core.Contains(t.Name) ? "accent" : "neutral", null))];
         }
+        var stunt = CovenantCalculator.StuntGrade(CovenantCalculator.EliteCount(lineup));
+        if (stunt.Length > 0)
+            targets.Add(new(CovenantCalculator.StuntName, $"绝技 {stunt}", "neutral", null));
         var banned = rec?.Banned.ToHashSet() ?? [];
         return new LineupCardItem
         {

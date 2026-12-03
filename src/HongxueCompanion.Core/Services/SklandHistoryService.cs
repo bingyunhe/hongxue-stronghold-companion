@@ -8,7 +8,13 @@ public sealed record SklandHistoryOperator(string CharId, bool IsElite, string S
 {
     public string[] EquipmentIds { get; init; } = [];
 }
-public sealed record SklandHistoryCovenant(string Id, int Layer);
+public sealed record SklandHistoryCovenant(string Id, int Layer)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsStunt => SklandHistoryService.NormalizeBondId(Id) == "sunt";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsStacking => Layer > 0 && !IsStunt;
+}
 public sealed record SklandHistoryBoss(string Id, bool IsKilled);
 public sealed record SklandHistoryNames(Dictionary<string, string> Operators, Dictionary<string, string> Equipment,
     Dictionary<string, string> Covenants, Dictionary<string, string> Skills, Dictionary<string, string> Modules);
@@ -255,6 +261,7 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
         var active = new HashSet<string>(StringComparer.Ordinal);
         foreach (var bond in record.Covenants)
         {
+            if (bond.IsStunt) continue;
             var name = CovenantName(record, bond.Id);
             if (covenantNames.Contains(name)) active.Add(name);
             else unknown.Add(name);

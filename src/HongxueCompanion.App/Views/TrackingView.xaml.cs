@@ -353,7 +353,10 @@ public partial class TrackingView : UserControl
     }
 }
 
-public sealed record TrackedCovenantChip(string Name, int Count, bool IsCore);
+public sealed record TrackedCovenantChip(string Name, int Count, bool IsCore)
+{
+    public string DisplayCount => Name == CovenantCalculator.StuntName ? CovenantCalculator.StuntGrade(Count) : Count.ToString();
+}
 
 public enum TrackedCellKind { Final, Transition, Past }
 

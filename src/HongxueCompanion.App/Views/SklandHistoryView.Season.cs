@@ -34,7 +34,7 @@ public partial class SklandHistoryView
         Bonds.ItemsSource = SklandSeasonStatistics.Covenants(scoped).Select(p =>
         {
             var name = service!.CovenantName(p.Best, p.Id);
-            return new Preference(new(name, null, covenants().FirstOrDefault(c => c.Name == name)),
+            return new Preference(new(name, null),
                 $"{p.Games} 场", $"最高 {p.Layer} ›", p.Best, true);
         }).ToArray();
         StrategyHint.Text = Strategies.HasItems ? "" : "暂无策略记录";
@@ -42,7 +42,7 @@ public partial class SklandHistoryView
         var choices = difficulties.OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => new HistoryChoice(g.Key, $"{g.Key}（{g.Count()} 场）")).ToArray();
         if (!choices.Any(d => d.Id == chartDifficulty))
-            chartDifficulty = choices.FirstOrDefault(d => difficulties[d.Id].Any(r => r.PlayedAt.HasValue && r.Covenants.Length > 0))?.Id
+            chartDifficulty = choices.FirstOrDefault(d => difficulties[d.Id].Any(r => r.PlayedAt.HasValue && r.Covenants.Any(c => c.IsStacking)))?.Id
                 ?? choices.FirstOrDefault()?.Id ?? "";
         ChartDifficulty.ItemsSource = choices;
         ChartDifficulty.SelectedValue = chartDifficulty;
@@ -54,12 +54,6 @@ public partial class SklandHistoryView
 
     private void OnDistribution(object sender, RoutedEventArgs e) =>
         DistributionPanel.Visibility = DistributionPanel.IsVisible ? Visibility.Collapsed : Visibility.Visible;
-
-    private void OnBestMatch(object sender, RoutedEventArgs e)
-    {
-        var button = (Button)sender;
-        OpenMatch(button, ((Preference)button.DataContext).Best);
-    }
 
     private void OnChartFilter(object sender, RoutedEventArgs e)
     {
@@ -75,7 +69,7 @@ public partial class SklandHistoryView
         var difficulty = ChartDifficulty.SelectedValue as string;
         List<BondChoice> choices = [new("", "全部", "")];
         choices.AddRange(scoped.Where(r => SklandSeasonStatistics.Difficulty(r) == difficulty)
-            .SelectMany(r => r.Covenants.Select(c => (c.Id, Name: service!.CovenantName(r, c.Id))))
+            .SelectMany(r => r.Covenants.Where(c => c.IsStacking).Select(c => (c.Id, Name: service!.CovenantName(r, c.Id))))
             .DistinctBy(b => b.Id).OrderBy(b => b.Name).Select(b => new BondChoice(b.Id, b.Name, b.Name)));
         ChartBond.ItemsSource = choices;
         ChartBond.SelectedIndex = 0;

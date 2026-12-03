@@ -6,6 +6,26 @@ namespace HongxueCompanion.Tests.Services;
 
 public sealed class SklandSeasonStatisticsTests
 {
+    [Fact]
+    public void PhaseLabelsAndGuideVersionNames()
+    {
+        Assert.Equal(["全部阶段", "协议开放 11-08~12-02 · 24天", "1.0.1 12-02~05-01 · 150天"],
+            Phases(SequenceOne, []).Select(p => p.Label));
+        Assert.Equal("协议开放", VersionName("V3_1"));
+        Assert.Equal("1.0.1", VersionName("V3_1_1"));
+        Assert.Equal("V4_1", VersionName("V4_1"));
+    }
+
+    [Fact]
+    public void OnlyStackingBondsEnterSeasonStatistics()
+    {
+        var row = Row("test", "SINGLE") with { EndTime = DateTimeOffset.Now,
+            Covenants = [new("sunt", 12), new("suntShip", 5), new("zero", 0), new("ursus", 3)] };
+        Assert.Equal("ursus", Assert.Single(Covenants([row])).Id);
+        Assert.Equal("ursus", Assert.Single(Layers([row], Difficulty(row), "")).Covenant.Id);
+        Assert.Empty(Layers([row], Difficulty(row), "zero"));
+    }
+
     [Theory]
     [InlineData("SINGLE", "FAST", "极速模拟")]
     [InlineData("SINGLE", "FUNNY", "规程等级 1-4")]

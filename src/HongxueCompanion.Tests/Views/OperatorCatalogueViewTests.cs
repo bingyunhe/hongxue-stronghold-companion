@@ -86,7 +86,8 @@ internal static class OperatorCatalogueViewTests
                 filters.CoreChips.Single(c => c.Value == "谢拉格").IsSelected = true;
                 Assert.Contains(filters.FilteredOperators, o => o.Name == "哈洛德");
                 core.IsSelected = true;
-                Assert.Empty(filters.FilteredOperators);
+                if (filters.IndependentCovenantGroups) Assert.Empty(filters.FilteredOperators);
+                else Assert.All(filters.FilteredOperators, op => Assert.True(op.CoreCovenants.Count == 0 || op.AdditionalCovenants.Count == 0));
                 Assert.False(filters.CoreChips.Single(c => c.Value == "谢拉格").IsSelected);
                 filters.OtherChips.Single(c => c.Value == "精准").IsSelected = true;
                 Assert.False(additional.IsSelected);
@@ -312,6 +313,15 @@ internal static class OperatorCatalogueViewTests
                 var view = (OperatorBrowseView)panel.FindName("OperatorView");
                 var filterCard = (Border)view.FindName("FilterContentPanel");
                 var filterScroll = (ScrollViewer)filterCard.Child;
+                Assert.InRange(filterScroll.ActualHeight, 220, 245);
+                var list = view.OperatorListControl;
+                var fullyVisible = Desc<OperatorCard>(list).Count(card =>
+                {
+                    var top = card.TranslatePoint(new Point(), list).Y;
+                    return card.IsVisible && top >= 0 && top + card.ActualHeight <= list.ActualHeight;
+                });
+                Assert.InRange(fullyVisible, 4, 5);
+                Save(view, theme, night, "filter-height");
                 var matchMode = (ToggleButton)view.FindName("CovenantMatchMode");
                 var matchStyle = view.FindResource("MatchModeToggle");
                 Assert.Same(matchMode, Assert.Single(Desc<ToggleButton>(filterCard), toggle => toggle.Style == matchStyle));

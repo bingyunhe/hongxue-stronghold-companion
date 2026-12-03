@@ -202,7 +202,7 @@ public partial class LineupEditorViewModel : ObservableObject
         _initialPhase = source is null ? LineupPhase.前期 : LineupPhase.后期;
         // Lineups saved before target covenants existed get them from their late-game slots.
         TargetCovenants = [.. source is null ? [] : source.TargetCovenants.Count > 0
-            ? source.TargetCovenants.Select(t => t.Clone())
+            ? source.TargetCovenants.Where(t => t.Name != CovenantCalculator.StuntName).Select(t => t.Clone())
             : LineupTargets.Derive(new Lineup { Slots = ExportPhase(LineupPhase.后期) }, calculator)];
         _initialTargets = [.. TargetCovenants.Select(t => t.Clone())];
         UpgradeReminders = [.. source?.UpgradeReminders ?? []];
