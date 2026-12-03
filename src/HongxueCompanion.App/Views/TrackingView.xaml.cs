@@ -123,7 +123,7 @@ public partial class TrackingView : UserControl
                 OperatorName = e.Name, Equipments = e.Equipments, IsElite = e.IsElite
             }).ToList()
         };
-        var tally = (_calculator?.Compute(lineup) ?? []).Where(s => s.Count > 0)
+        var tally = (_calculator?.Compute(lineup) ?? []).Where(s => s.Visible)
             .OrderByDescending(s => s.BondType == "SEASON").ThenByDescending(s => s.Count)
             .Select(s => new TrackedCovenantChip(s.Name, s.Count, s.BondType == "SEASON")).ToList();
         TrackedCovenantChips.ItemsSource = tally;

@@ -213,4 +213,7 @@ public record CovenantStat(
     string BondType,
     int Count,
     int? ActivateCount,
-    bool Activated);
+    bool Activated)
+{
+    public bool Visible => Name == Services.CovenantCalculator.StuntName ? Activated : Count > 0;
+}

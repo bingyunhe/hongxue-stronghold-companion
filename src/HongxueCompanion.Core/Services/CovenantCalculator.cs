@@ -119,8 +119,7 @@ public class CovenantCalculator
             if (def.Name == StuntName)
             {
                 var elites = EliteCount(lineup);
-                if (StuntGrade(elites).Length > 0)
-                    result.Add(new(def.Name, def.BondType, elites, 2, true));
+                result.Add(new(def.Name, def.BondType, elites, 2, StuntGrade(elites).Length > 0));
                 continue;
             }
             counts.TryGetValue(def.Name, out var count);

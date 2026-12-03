@@ -575,7 +575,7 @@ public partial class LineupEditorViewModel : ObservableObject
     public void Recalculate()
     {
         var allStats = _calculator.Compute(new Lineup { Slots = Slots.ToList() });
-        var visible = allStats.Where(s => s.Count > 0)
+        var visible = allStats.Where(s => s.Visible)
                               .OrderByDescending(s => s.Activated)
                               .ThenBy(s => s.BondType == "SEASON" ? 0 : 1)
                               .ThenByDescending(s => s.Count)

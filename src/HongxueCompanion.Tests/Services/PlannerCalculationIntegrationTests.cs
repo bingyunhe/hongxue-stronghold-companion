@@ -22,14 +22,11 @@ public class PlannerCalculationIntegrationTests
         lineup.Slots.Add(new() { OperatorName = "普通干员" });
         var calculator = new CovenantCalculator([], [new() { Name = "绝技" }], new Dictionary<string, string>());
         Assert.Empty(LineupTargets.Derive(lineup, calculator));
-        var stats = calculator.Compute(lineup);
-        if (grade.Length == 0) Assert.Empty(stats);
-        else
-        {
-            var stat = Assert.Single(stats);
-            Assert.True(stat.Activated);
-            Assert.Equal(grade, CovenantCalculator.StuntGrade(stat.Count));
-        }
+        var stat = Assert.Single(calculator.Compute(lineup));
+        Assert.Equal(eliteCount, stat.Count);
+        Assert.Equal(grade.Length > 0, stat.Activated);
+        Assert.Equal(stat.Activated, stat.Visible);
+        Assert.Equal(grade, CovenantCalculator.StuntGrade(stat.Count));
     }
 
     [Fact]
