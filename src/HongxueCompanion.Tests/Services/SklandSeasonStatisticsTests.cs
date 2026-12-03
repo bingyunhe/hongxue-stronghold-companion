@@ -1,0 +1,112 @@
+using HongxueCompanion.Core.Services;
+using static HongxueCompanion.Core.Services.SklandSeasonStatistics;
+using static HongxueCompanion.Tests.Services.SklandHistoryServiceTests;
+
+namespace HongxueCompanion.Tests.Services;
+
+public sealed class SklandSeasonStatisticsTests
+{
+    [Theory]
+    [InlineData("SINGLE", "FAST", "极速模拟")]
+    [InlineData("SINGLE", "FUNNY", "规程等级 1-4")]
+    [InlineData("SINGLE", "NORMAL", "规程等级 5-8")]
+    [InlineData("SINGLE", "HARD", "规程等级 9-14")]
+    [InlineData("SINGLE", "ABYSS", "规程等级 15-20")]
+    [InlineData("MULTI", "FUNNY", "标准模拟")]
+    [InlineData("MULTI", "NORMAL", "险境模拟")]
+    [InlineData("MULTI", "HARD", "绝境模拟")]
+    [InlineData("MULTI", "ABYSS", "终极模拟")]
+    [InlineData("SINGLE", "7", "规程等级 7")]
+    public void MapsModeAndDifficultyTogether(string mode, string code, string label) =>
+        Assert.Equal(label, Difficulty(Row("game", mode) with { Difficulty = code }));
+
+    [Theory]
+    [InlineData("2026-11-07T16:00:00Z", "P0")]
+    [InlineData("2026-12-01T15:59:59Z", "P0")]
+    [InlineData("2026-12-01T16:00:00Z", "P1")]
+    [InlineData("2027-04-30T15:59:59Z", "P1")]
+    [InlineData("2027-04-30T16:00:00Z", "")]
+    public void UsesSeasonCalendarWithoutDoubleCounting(string time, string phase)
+    {
+        var row = Row("game", "SINGLE") with { EndTime = DateTimeOffset.Parse(time) };
+        Assert.True(InPhase(row, SequenceOne, ""));
+        Assert.Equal(phase == "P0", InPhase(row, SequenceOne, "P0"));
+        Assert.Equal(phase == "P1", InPhase(row, SequenceOne, "P1"));
+        Assert.False(InPhase(row, "next", ""));
+        var future = row with { SeasonId = "next", VersionId = "new", EndTime = null };
+        Assert.Equal(["", "version:new"], Phases("next", [row, future]).Select(p => p.Id));
+        Assert.True(InPhase(future, "next", "version:new"));
+        Assert.False(InPhase(row with { EndTime = null }, SequenceOne, "P0"));
+    }
+
+    [Fact]
+    public void TotalsCountOnlyKilledBossesAndPositiveDurations()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var row = Row("a", "SINGLE") with { Success = true, StartTime = start, EndTime = start.AddHours(206).AddMinutes(14),
+            Bosses = [new("boss_8", true), new("boss_9", true), new("boss_10", true), new("boss_14", true),
+                new("boss_15", true), new("boss_16", true), new("boss_1", true), new("boss_17", false), new("boss_8", false)] };
+        var totals = Totals([row, Row("b", "MULTI"), Row("c", "SINGLE") with { StartTime = start, EndTime = start.AddDays(-1) }]);
+        Assert.Equal((3, 33, 6, 1), (totals.Games, totals.Rate, totals.Hidden, totals.Ordinary));
+        Assert.Equal("206 小时 14 分", FormatDuration(totals.Duration));
+        Assert.Equal("27 分", FormatDuration(TimeSpan.FromMinutes(27)));
+        Assert.Equal(0, Totals([]).Rate);
+    }
+
+    [Fact]
+    public void PreferencesDeduplicatePerGameAndLinkTheHighestGame()
+    {
+        var rows = Enumerable.Range(0, 7).Select(i => Row(i.ToString(), "MULTI") with { StrategyId = "s" + i,
+            Success = i % 2 == 0, Covenants = [new("common", i), new("common", 1), new("bond" + i, i)] }).ToList();
+        rows.Add(rows[0] with { Id = "extra", Success = false });
+        var strategies = Strategies(rows);
+        Assert.Equal(5, strategies.Length);
+        Assert.Equal(("s0", 2, 1), (strategies[0].Id, strategies[0].Games, strategies[0].Completed));
+        var bonds = Covenants(rows);
+        Assert.Equal(5, bonds.Length);
+        Assert.Equal(("common", 8, 6, "6"), (bonds[0].Id, bonds[0].Games, bonds[0].Layer, bonds[0].Best.Id));
+    }
+
+    [Fact]
+    public void LayerSelectionFiltersBeforeTakingTenThenSortsChronologically()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var rows = Enumerable.Range(0, 24).Select(i => Row(i.ToString(), i == 23 ? "SINGLE" : "MULTI") with {
+            Difficulty = "HARD", StartTime = start.AddHours(i), Covenants = i % 2 == 0 ? [new("a", i), new("b", i + 5)] : [new("b", i)] }).ToArray();
+        var all = Layers(rows, "绝境模拟", "");
+        Assert.Equal(10, all.Length);
+        Assert.Equal(("13", "22", 27), (all[0].Record.Id, all[^1].Record.Id, all[^1].Covenant.Layer));
+        var selected = Layers(rows.Reverse(), "绝境模拟", "a");
+        Assert.Equal(Enumerable.Range(2, 10).Select(i => i * 2), selected.Select(p => p.Covenant.Layer));
+        Assert.Equal(13, selected.Average(p => p.Covenant.Layer));
+        Assert.Empty(Layers(rows, "极速模拟", ""));
+    }
+
+    [Fact]
+    public void OldArchiveCanBeStarredAndKeepsAccountMetadataAcrossSync()
+    {
+        var dir = Directory.CreateTempSubdirectory("season-cache-");
+        var path = Path.Combine(dir.FullName, "skland-history.json");
+        try
+        {
+            var row = Row("same", "MULTI");
+            var cache = new SklandHistoryCache(path);
+            var oldRow = System.Text.Json.JsonSerializer.SerializeToNode(row)!.AsObject();
+            oldRow.Remove("IsFavorite");
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new { LastAccount = "a", Accounts = new { a = new[] { oldRow } } }));
+            Assert.Null(cache.Snapshot(null).Profile);
+            cache.ToggleFavorite("a", "same");
+            var profile = new SklandHistoryAccount("昵称", "https://example.test/icon.png", DateTimeOffset.UtcNow);
+            cache.MergeAndSave("a", [row with { Success = true }], profile);
+            cache.MergeAndSave("b", [row]);
+            var reopened = new SklandHistoryCache(path);
+            Assert.False(Assert.Single(reopened.Read(null)).IsFavorite);
+            Assert.Equal(profile, reopened.Snapshot("a").Profile);
+            Assert.True(Assert.Single(reopened.Read("a")).IsFavorite);
+            Assert.True(Assert.Single(reopened.Read("a")).Success);
+            reopened.ToggleFavorite("a", "same");
+            Assert.False(Assert.Single(reopened.Read("a")).IsFavorite);
+        }
+        finally { File.Delete(path); dir.Delete(); }
+    }
+}

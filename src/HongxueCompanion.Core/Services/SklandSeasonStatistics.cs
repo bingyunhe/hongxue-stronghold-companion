@@ -1,0 +1,104 @@
+namespace HongxueCompanion.Core.Services;
+
+public sealed record HistoryChoice(string Id, string Label);
+public sealed record HistoryTotals(int Games, int Completed, int Hidden, int Ordinary, TimeSpan Duration)
+{
+    public int Rate => Games == 0 ? 0 : (int)Math.Round(100d * Completed / Games, MidpointRounding.AwayFromZero);
+}
+public sealed record HistoryPreference(string Id, int Games, int Completed, SklandHistoryRecord Best, int Layer);
+public sealed record HistoryLayerPoint(SklandHistoryRecord Record, SklandHistoryCovenant Covenant);
+
+public static class SklandSeasonStatistics
+{
+    public const string SequenceOne = "act3autochess";
+    public static readonly string[] Multi = ["标准模拟", "险境模拟", "绝境模拟", "终极模拟"];
+    public static readonly string[] Solo = ["极速模拟", "规程等级 1-4", "规程等级 5-8", "规程等级 9-14", "规程等级 15-20"];
+
+    public static string Difficulty(SklandHistoryRecord row)
+    {
+        bool solo = row.Mode == SklandHistoryMode.Solo;
+        return row.Difficulty.ToUpperInvariant() switch
+        {
+            "FAST" when solo => Solo[0],
+            "FUNNY" => solo ? Solo[1] : Multi[0],
+            "NORMAL" => solo ? Solo[2] : Multi[1],
+            "HARD" => solo ? Solo[3] : Multi[2],
+            "ABYSS" => solo ? Solo[4] : Multi[3],
+            "" => "难度未记录",
+            _ => int.TryParse(row.Difficulty, out int level) ? $"规程等级 {level}" : row.Difficulty
+        };
+    }
+
+    public static string Season(SklandHistoryRecord row) => string.IsNullOrEmpty(row.SeasonId) ? SequenceOne : row.SeasonId;
+    public static HistoryChoice[] Phases(string season, IEnumerable<SklandHistoryRecord> rows)
+    {
+        List<HistoryChoice> choices = [new("", "全部阶段")];
+        if (season == SequenceOne)
+        {
+            choices.Add(new("P0", "P0版本 11-08 ~ 12-02"));
+            choices.Add(new("P1", "P1版本 12-02 ~ 05-01"));
+        }
+        choices.AddRange(rows.Where(r => Season(r) == season).Select(r => r.VersionId).Distinct().Order()
+            .Where(id => id.Length > 0 && (season != SequenceOne || id is not ("V3_1" or "V3_1_1")))
+            .Select(id => new HistoryChoice("version:" + id, id)));
+        return choices.ToArray();
+    }
+
+    public static bool InPhase(SklandHistoryRecord row, string season, string phase)
+    {
+        if (Season(row) != season) return false;
+        if (phase == "") return true;
+        if (phase.StartsWith("version:", StringComparison.Ordinal)) return row.VersionId == phase[8..];
+        if (row.PlayedAt is not { } time) return false;
+        var date = time.ToOffset(TimeSpan.FromHours(8)).Date;
+        return phase switch
+        {
+            "P0" => date >= new DateTime(2026, 11, 8) && date < new DateTime(2026, 12, 2),
+            "P1" => date >= new DateTime(2026, 12, 2) && date < new DateTime(2027, 5, 1),
+            _ => false
+        };
+    }
+
+    public static TimeSpan Duration(SklandHistoryRecord row) =>
+        row.EndTime - row.StartTime is { Ticks: > 0 } duration ? duration : TimeSpan.Zero;
+
+    public static string FormatDuration(TimeSpan duration) => duration.TotalHours >= 1
+        ? $"{(long)duration.TotalHours} 小时 {duration.Minutes} 分" : $"{duration.Minutes} 分";
+
+    public static HistoryTotals Totals(IEnumerable<SklandHistoryRecord> rows)
+    {
+        int games = 0, completed = 0, hidden = 0, ordinary = 0;
+        var duration = TimeSpan.Zero;
+        foreach (var row in rows)
+        {
+            games++;
+            if (row.Success) completed++;
+            duration += Duration(row);
+            foreach (var boss in row.Bosses.Where(b => b.IsKilled))
+                if (boss.Id is "boss_8" or "boss_9" or "boss_10" or "boss_14" or "boss_15" or "boss_16") hidden++;
+                else ordinary++;
+        }
+        return new(games, completed, hidden, ordinary, duration);
+    }
+
+    public static HistoryPreference[] Strategies(IEnumerable<SklandHistoryRecord> rows) =>
+        rows.Where(r => r.StrategyId.Length > 0).GroupBy(r => r.StrategyId)
+            .Select(g => new HistoryPreference(g.Key, g.Count(), g.Count(r => r.Success), g.First(), 0))
+            .OrderByDescending(p => p.Games).ThenBy(p => p.Id, StringComparer.Ordinal).Take(5).ToArray();
+
+    public static HistoryPreference[] Covenants(IEnumerable<SklandHistoryRecord> rows) =>
+        rows.SelectMany(r => r.Covenants.GroupBy(c => c.Id).Select(g => new HistoryLayerPoint(r, g.MaxBy(c => c.Layer)!)))
+            .GroupBy(p => p.Covenant.Id).Select(g =>
+            {
+                var best = g.OrderByDescending(p => p.Covenant.Layer).ThenByDescending(p => p.Record.PlayedAt)
+                    .ThenBy(p => p.Record.Id, StringComparer.Ordinal).First();
+                return new HistoryPreference(g.Key, g.Count(), g.Count(p => p.Record.Success), best.Record, best.Covenant.Layer);
+            }).OrderByDescending(p => p.Games).ThenBy(p => p.Id, StringComparer.Ordinal).Take(5).ToArray();
+
+    public static HistoryLayerPoint[] Layers(IEnumerable<SklandHistoryRecord> rows, string difficulty, string covenant) =>
+        rows.Where(r => Difficulty(r) == difficulty && r.PlayedAt.HasValue)
+            .OrderByDescending(r => r.PlayedAt).ThenBy(r => r.Id, StringComparer.Ordinal)
+            .SelectMany(r => r.Covenants.Where(c => covenant.Length == 0 || c.Id == covenant)
+                .OrderByDescending(c => c.Layer).ThenBy(c => c.Id, StringComparer.Ordinal).Take(1)
+                .Select(c => new HistoryLayerPoint(r, c))).Take(10).Reverse().ToArray();
+}

@@ -38,6 +38,7 @@ internal sealed class SklandSessionWindow : Window
     private static readonly string Bridge = ReadBridge();
     internal string? AccountId { get; private set; }
     internal event Action? AccountInvalidated;
+    internal string? AvatarUrl { get; private set; }
     internal string? Nickname { get; private set; }
 
     private static string ReadBridge()
@@ -174,6 +175,9 @@ internal sealed class SklandSessionWindow : Window
     {
         var user = await CallAsync("account", new { });
         AccountId = user.ValueKind == JsonValueKind.Null ? null : user.GetProperty("id").GetString();
+        AvatarUrl = AccountId != null && user.TryGetProperty("avatar", out var avatar)
+            && Uri.TryCreate(avatar.GetString(), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
+            ? url.AbsoluteUri : null;
         Nickname = AccountId == null ? null : user.GetProperty("name").GetString();
         return AccountId != null;
     }
@@ -196,7 +200,7 @@ internal sealed class SklandSessionWindow : Window
         try
         {
             await browser.CoreWebView2.Profile.ClearBrowsingDataAsync();
-            AccountId = Nickname = null;
+            AccountId = Nickname = AvatarUrl = null;
             initializing = null;
         }
         finally { pageAccess.Release(); }
@@ -229,7 +233,7 @@ internal sealed class SklandSessionWindow : Window
             {
                 if (expectedAccount != null && expectedAccount == AccountId && root.TryGetProperty("changed", out var changed) && changed.GetBoolean())
                 {
-                    AccountId = Nickname = null;
+                    AccountId = Nickname = AvatarUrl = null;
                     AccountInvalidated?.Invoke();
                 }
                 completion.TrySetException(new IOException(error.GetString()));

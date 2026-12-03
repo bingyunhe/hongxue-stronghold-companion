@@ -312,7 +312,7 @@
                                         </Style>
                                     </ListBox.ItemContainerStyle>
                                     <ListBoxItem Content="本局信息" />
-                                    <ListBoxItem Content="历史对局" />
+                                    <ListBoxItem Content="卫戍战绩" AutomationProperties.Name="卫戍战绩" />
                                 </ListBox>
                             </Border>
                             <Grid>

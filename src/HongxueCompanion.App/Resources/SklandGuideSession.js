@@ -25,7 +25,7 @@ async function runGuideCommand(command, args) {
     if (!navigator.onLine) throw Error("网络未连接。");
     const user = account.isLogin && (await account.userInfo)?.user;
     if (account.isLogin !== false && user?.id == null) throw Error("暂时无法读取森空岛账号。");
-    if (command === "account") return user ? { id: String(user.id), name: user.nickname } : null;
+    if (command === "account") return user ? { id: String(user.id), name: user.nickname, avatar: typeof user.avatar === "string" ? user.avatar : user.avatar?.url } : null;
     if (!user || String(user.id) !== args.accountId)
         throw Object.assign(Error("当前账号已变化，请重新连接森空岛。"), { name: "GuideAccountChanged" });
     if (command === "history-editor") {

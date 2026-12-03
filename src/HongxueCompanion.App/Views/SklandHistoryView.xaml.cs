@@ -27,7 +27,12 @@ public partial class SklandHistoryView : UserControl
     private LoadoutIconIndex loadout = new([], []);
     private SklandHistoryRecord[] records = [];
     private Task? initialization;
-    private bool applyingDates;
+    private bool updatingScope;
+    private string? archiveAccount;
+    private SklandHistoryAccount? profile;
+    private SklandHistoryRecord[] scoped = [];
+    private string chartDifficulty = "";
+    private string chartBond = "";
     private bool working;
     private int accountRevision;
     private bool syncedThisSession;
@@ -43,6 +48,7 @@ public partial class SklandHistoryView : UserControl
             var gap = 8 * VisualTreeHelper.GetDpi(this).DpiScaleX;
             return PanelToolTip.Sides(-size.Width - gap, target.Width + gap);
         };
+        Chart.MatchSelected += OpenMatch;
         Unloaded += (_, _) => CloseDetails();
     }
 
@@ -114,21 +120,27 @@ public partial class SklandHistoryView : UserControl
     {
         try
         {
-            records = account is null ? cache.Read(null) : cache.SelectAccount(account);
+            var snapshot = account == null ? cache.Snapshot(null) : cache.SelectAccountSnapshot(account);
+            archiveAccount = snapshot.Account;
+            profile = snapshot.Profile;
+            records = snapshot.Records;
             Status.Text = account is null && records.Length > 0 ? "正在查看上次账号的本地存档" : "";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
+            archiveAccount = null;
+            profile = null;
             records = [];
             Status.Text = "无法读取本地战绩存档。" + ex.Message;
         }
-        ApplyFilters();
+        CloseDetails();
+        RefreshScope();
     }
 
     private void UpdateAccountButton()
     {
         var session = browse.SignedSession;
-        AccountAction.Content = browse.IsRestoringAccount ? "正在连接…" : session == null ? "登录" : "同步战绩";
+        AccountAction.Content = browse.IsRestoringAccount ? "正在连接…" : "同步战绩";
         AccountAction.ToolTip = session == null ? "使用森空岛官网登录" : $"当前账号：{session.Nickname}";
         AccountAction.IsEnabled = service != null && !working && !browse.IsRestoringAccount;
     }
@@ -162,8 +174,11 @@ public partial class SklandHistoryView : UserControl
             if (interactive) Status.Text = "正在读取森空岛战绩…";
             var fetched = await session.LoadHistoryAsync(owner);
             if (accountRevision != revision || browse.SignedSession?.AccountId != owner) return;
-            records = cache.MergeAndSave(owner, fetched);
-            ApplyFilters();
+            var updated = new SklandHistoryAccount(session.Nickname ?? "", session.AvatarUrl, DateTimeOffset.Now);
+            records = cache.MergeAndSave(owner, fetched, updated);
+            profile = updated;
+            archiveAccount = owner;
+            RefreshScope();
             Status.Text = $"同步完成 · 读取 {fetched.Length} 局";
         }
         catch (TimeoutException) { Status.Text = interactive ? "同步战绩超时，请重试。" : "自动同步超时，可稍后手动同步。"; }
@@ -177,48 +192,105 @@ public partial class SklandHistoryView : UserControl
         await TryAutoSyncAsync();
     }
 
-    private void OnModeChanged(object sender, SelectionChangedEventArgs e) => ApplyFilters();
-
-    private void OnDatePresetChanged(object sender, SelectionChangedEventArgs e)
+    private void RefreshScope()
     {
-        if (StartDate == null || EndDate == null || applyingDates || DatePreset.SelectedIndex is < 0 or > 3) return;
-        var (start, end) = SklandHistoryService.DateRange((SklandHistoryDates)DatePreset.SelectedIndex, DateOnly.FromDateTime(DateTime.Today));
-        applyingDates = true;
-        StartDate.SelectedDate = start?.ToDateTime(TimeOnly.MinValue);
-        EndDate.SelectedDate = end?.ToDateTime(TimeOnly.MinValue);
-        applyingDates = false;
-        ApplyFilters();
+        updatingScope = true;
+        var selected = SeasonFilter.SelectedValue as string;
+        var seasons = records.Select(SklandSeasonStatistics.Season).Distinct().OrderDescending().ToList();
+        if (seasons.Count == 0) seasons.Add(SklandSeasonStatistics.SequenceOne);
+        SeasonFilter.ItemsSource = seasons.Select(id => new HistoryChoice(id, id == SklandSeasonStatistics.SequenceOne ? "规程·序列I" : id)).ToArray();
+        SeasonFilter.SelectedValue = selected != null && seasons.Contains(selected) ? selected : seasons[0];
+        updatingScope = false;
+        RefreshPhases();
+        var nickname = browse.SignedSession?.Nickname ?? profile?.Nickname;
+        Nickname.Text = !string.IsNullOrWhiteSpace(nickname) ? nickname : archiveAccount != null ? "本地战绩账号" : "森空岛账号";
+        AvatarInitial.Text = System.Globalization.StringInfo.GetNextTextElement(Nickname.Text);
+        var avatar = browse.SignedSession?.AvatarUrl ?? profile?.AvatarUrl;
+        Avatar.ImageSource = Uri.TryCreate(avatar, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
+            ? new System.Windows.Media.Imaging.BitmapImage(url) : null;
+        Updated.Text = profile == null ? "" : $"更新于 {profile.UpdatedAt.LocalDateTime:MM-dd HH:mm}";
     }
 
-    private void OnDateChanged(object sender, SelectionChangedEventArgs e)
+    private void OnSeasonChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (applyingDates) return;
-        DatePreset.SelectedIndex = 4;
-        ApplyFilters();
+        if (!updatingScope && service != null) RefreshPhases();
     }
 
-    private void OnDateValidationError(object? sender, DatePickerDateValidationErrorEventArgs e) =>
-        FilterHint.Text = "请输入有效日期，例如 2026/12/3。";
-
-    private void ApplyFilters()
+    private void RefreshPhases()
     {
-        if (service == null) return;
-        DateOnly? start = StartDate.SelectedDate is { } first ? DateOnly.FromDateTime(first) : null;
-        DateOnly? end = EndDate.SelectedDate is { } last ? DateOnly.FromDateTime(last) : null;
-        bool invalid = start > end;
-        var activeId = (DetailsCard.DataContext as HistoryCard)?.Record.Id;
-        var bossData = bosses();
-        var covenantData = covenants();
-        var filtered = invalid ? [] : SklandHistoryService.Filter(records, (SklandHistoryMode)ModeFilter.SelectedIndex, start, end)
-            .Select(record => new HistoryCard(record, service, loadout, bossData, covenantData)).ToArray();
-        if (pinned && filtered.FirstOrDefault(card => card.Record.Id == activeId) is { } active)
-            DetailsCard.DataContext = active;
-        else
-            CloseDetails();
+        updatingScope = true;
+        var phase = PhaseFilter.SelectedValue as string;
+        var phases = SklandSeasonStatistics.Phases((string)SeasonFilter.SelectedValue, records);
+        PhaseFilter.ItemsSource = phases;
+        PhaseFilter.SelectedValue = phases.Any(p => p.Id == phase) ? phase : "";
+        updatingScope = false;
+        RefreshPage();
+    }
+
+    private void OnSectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (RecordPanel == null) return;
+        var season = SectionTabs.SelectedIndex == 0;
+        SeasonScroll.Visibility = season ? Visibility.Visible : Visibility.Collapsed;
+        RecordPanel.Visibility = season ? Visibility.Collapsed : Visibility.Visible;
+        CloseDetails();
+    }
+
+    private void OnFilterChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (updatingScope || service == null) return;
+        if (sender == PhaseFilter) RefreshPage();
+        else ApplyRecordFilters();
+    }
+
+    private void RefreshPage()
+    {
+        scoped = records.Where(row => SklandSeasonStatistics.InPhase(row, (string)SeasonFilter.SelectedValue,
+            (string)PhaseFilter.SelectedValue)).ToArray();
+        CloseDetails();
+        ApplyRecordFilters();
+        RefreshSeason();
+    }
+
+    private HistoryCard Card(SklandHistoryRecord row) => new(row, service!, loadout, bosses(), covenants());
+
+    private void ApplyRecordFilters()
+    {
+        var filtered = scoped.Where(row => ModeFilter.SelectedIndex switch
+        {
+            1 => row.Mode == SklandHistoryMode.Cooperative,
+            2 => row.Mode == SklandHistoryMode.Solo,
+            3 => row.Mode == SklandHistoryMode.Solo && row.Difficulty.Equals("FAST", StringComparison.OrdinalIgnoreCase),
+            _ => true
+        }).Where(row => ResultFilter.SelectedIndex switch
+        {
+            1 => row.Success, 2 => !row.Success, 3 => row.IsFavorite, _ => true
+        }).Select(Card).ToArray();
+        if (RecordPanel.IsVisible && DetailsCard.DataContext is HistoryCard current)
+        {
+            var active = filtered.FirstOrDefault(card => card.Record.Id == current.Record.Id);
+            if (active != null && pinned) DetailsCard.DataContext = active;
+            else CloseDetails();
+        }
         Cards.ItemsSource = filtered;
-        CountText.Text = $"显示 {filtered.Length} / {records.Length} 局";
-        FilterHint.Text = invalid ? "开始日期须早于或等于结束日期。" : filtered.Length > 0 ? "" : records.Length > 0
-            ? "没有符合筛选条件的对局。" : "暂无历史对局。";
+        CountText.Text = $"显示 {filtered.Length} / {scoped.Length} 局";
+        FilterHint.Text = filtered.Length > 0 ? "" : records.Length > 0 ? "没有符合筛选条件的对局。" : "暂无卫戍战绩。";
+    }
+
+    private void OnFavorite(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        var card = (HistoryCard)((Button)sender).DataContext;
+        try
+        {
+            records = cache.ToggleFavorite(archiveAccount!, card.Record.Id);
+            scoped = scoped.Select(row => row.Id == card.Record.Id ? records.First(r => r.Id == row.Id) : row).ToArray();
+            if (DetailsCard.DataContext is HistoryCard active && active.Record.Id == card.Record.Id)
+                DetailsCard.DataContext = Card(scoped.First(r => r.Id == card.Record.Id));
+            ApplyRecordFilters();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        { Status.Text = "收藏保存失败。" + ex.Message; }
     }
 
     private async void OnImport(object sender, RoutedEventArgs e)
@@ -256,7 +328,15 @@ public partial class SklandHistoryView : UserControl
         else CloseDetails();
     }
 
-    private void ShowDetails(Button button)
+    private void OpenMatch(Button button, SklandHistoryRecord record)
+    {
+        pinned = true;
+        ShowDetails(button, Card(scoped.First(row => row.Id == record.Id)));
+    }
+
+    private void ShowDetails(Button button) => ShowDetails(button, (HistoryCard)button.DataContext);
+
+    private void ShowDetails(Button button, HistoryCard card)
     {
         if (popupOwner is null)
         {
@@ -265,10 +345,10 @@ public partial class SklandHistoryView : UserControl
             popupOwner.LocationChanged += OnOwnerMoved;
             popupOwner.StateChanged += OnOwnerStateChanged;
         }
-        if (!ReferenceEquals(button.DataContext, DetailsCard.DataContext))
+        if (!ReferenceEquals(card, DetailsCard.DataContext))
         {
             DetailTip.IsOpen = false;
-            DetailsCard.DataContext = button.DataContext;
+            DetailsCard.DataContext = card;
             DetailsScroll.ScrollToTop();
         }
         PinnedLabel.Text = pinned ? "已固定" : "单击固定";
@@ -296,6 +376,7 @@ public partial class SklandHistoryView : UserControl
 
     internal void CloseDetails()
     {
+        LayerPopup.IsOpen = false;
         DetailTip.IsOpen = DetailsPopup.IsOpen = false;
         DetailsCard.DataContext = null;
         pinned = false;
@@ -371,6 +452,10 @@ public partial class SklandHistoryView : UserControl
                 var name = catalogue.CovenantName(record, bond.Id);
                 return new IconEntry(name, null, covenants.FirstOrDefault(c => c.Name == name), $"{bond.Layer} 层");
             }).ToArray();
+            CompactSlots = Slots.Take(8).ToArray();
+            CompactCovenants = record.Covenants.Select((bond, index) => (bond, icon: Covenants[index]))
+                .OrderByDescending(pair => pair.bond.Layer).Select((pair, index) =>
+                    pair.icon with { Badge = index == 0 ? pair.bond.Layer.ToString() : "" }).ToArray();
             Bosses = record.Bosses.Select(boss =>
             {
                 var model = SklandHistoryService.FindBoss(boss.Id, bosses);
@@ -382,6 +467,8 @@ public partial class SklandHistoryView : UserControl
         public SklandHistoryRecord Record { get; }
         public IconEntry Strategy { get; }
         public Member[] Members { get; }
+        public IconEntry[] CompactCovenants { get; }
+        public Member?[] CompactSlots { get; }
         public Member?[] Slots { get; }
         public IconEntry[] Equipment { get; }
         public IconEntry[] Covenants { get; }
@@ -394,17 +481,16 @@ public partial class SklandHistoryView : UserControl
             _ => "模式未知"
         };
         public string Round => Record.PassRound?.ToString() ?? "—";
-        public string Date => Record.PlayedAt?.LocalDateTime.ToString("yyyy-MM-dd") ?? "日期未知";
-        public string Time => Record.PlayedAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm") ?? "时间未知";
-        public string Difficulty => Record.Difficulty.ToUpperInvariant() switch
+        private string Timestamp(string format)
         {
-            "" => "难度未记录",
-            "FUNNY" => Record.Mode == SklandHistoryMode.Solo ? "极速模拟" : "标准模拟",
-            "NORMAL" => "险境模拟",
-            "HARD" => "绝境模拟",
-            "ABYSS" => "终极模拟",
-            _ => int.TryParse(Record.Difficulty, out int level) ? $"规程等级 {level}" : Record.Difficulty
-        };
+            var date = Record.PlayedAt?.LocalDateTime.ToString(format) ?? "时间未知";
+            return Record.EndTime > Record.StartTime ? date + " · " + SklandSeasonStatistics.FormatDuration(SklandSeasonStatistics.Duration(Record)) : date;
+        }
+        public string ShortTime => Timestamp("MM-dd HH:mm");
+        public string Time => Timestamp("yyyy-MM-dd HH:mm");
+        public string Difficulty => SklandSeasonStatistics.Difficulty(Record);
+        public string Star => Record.IsFavorite ? "★" : "☆";
+        public string FavoriteLabel => Record.IsFavorite ? "已收藏" : "收藏";
         public string Stats => $"花费金币 {Record.CoinSpent?.ToString() ?? "—"}  ·  击杀 {Record.Kills?.ToString() ?? "—"}";
         public string SquadTitle => Record.Success ? "通关干员" : "最终阵容";
 

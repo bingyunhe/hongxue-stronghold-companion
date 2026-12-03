@@ -18,6 +18,7 @@ public sealed record SklandHistoryRecord(string Id, string StrategyId, SklandHis
     SklandHistoryCovenant[] Covenants, SklandHistoryBoss[] Bosses, string ModeType, string Difficulty, int? PassRound,
     string VersionId, string SeasonId = "", SklandHistoryNames? Names = null)
 {
+    public bool IsFavorite { get; init; }
     public DateTimeOffset? PlayedAt => EndTime ?? StartTime;
     public SklandHistoryMode Mode => ModeType.ToUpperInvariant() switch
     {
@@ -161,7 +162,7 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
         {
             byId.TryGetValue(record.Id, out var previous);
             var names = record.Names ?? (previous?.VersionId == record.VersionId && previous.SeasonId == record.SeasonId ? previous.Names : null);
-            byId[record.Id] = record with { Names = names };
+            byId[record.Id] = record with { Names = names, IsFavorite = previous?.IsFavorite ?? record.IsFavorite };
         }
         return byId.Values.OrderByDescending(record => record.PlayedAt).ThenBy(record => record.Id, StringComparer.Ordinal).ToArray();
     }
