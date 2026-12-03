@@ -608,6 +608,7 @@ internal static class SklandImportViewTests
                     try
                     {
                         owner.BringIntoView();
+                        panel.UpdateLayout();
                         panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                         var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
                             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { true }, null)!;

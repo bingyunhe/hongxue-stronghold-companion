@@ -7,11 +7,13 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using HongxueCompanion.App;
 using HongxueCompanion.App.Views;
+using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
@@ -45,6 +47,10 @@ public partial class ThemeAndHighlightTests
         ui.RunAsync(() => SklandHistoryViewTests.VerifySync(useEditor), $"Skland-history-sync-{useEditor}");
 
     [Fact]
+    public Task SklandHistory_LoginImmediatelySyncsWithoutASecondClick() =>
+        ui.RunAsync(SklandHistoryViewTests.VerifyLoginSync, nameof(SklandHistory_LoginImmediatelySyncsWithoutASecondClick));
+
+    [Fact]
     public Task SklandHistory_PublishLogsInBeforeOpeningPreview() =>
         ui.RunAsync(SklandHistoryViewTests.VerifyPublishLogin, nameof(SklandHistory_PublishLogsInBeforeOpeningPreview));
 }
@@ -61,7 +67,7 @@ internal static class SklandHistoryViewTests
         var panel = fixture.Panel;
         var view = panel.HistoryView;
         var root = (FrameworkElement)panel.Content;
-        foreach (var width in new[] { 360, 420 })
+        foreach (var width in new[] { 280, 360, 420 })
         {
             panel.Width = width;
             panel.MainTabs.SelectedItem = panel.RunInfoTab;
@@ -81,18 +87,52 @@ internal static class SklandHistoryViewTests
             Assert.InRange(root.ActualWidth, width - 2, width + 2);
             view.DatePreset.SelectedIndex = 2;
             Pump(panel);
-            Descendants<ToggleButton>(view.Cards).First(control => control.Name == "Details").IsChecked = true;
+            var firstCard = MatchCards(view).First();
+            var secondCard = MatchCards(view).Last();
+            Assert.NotSame(firstCard, secondCard);
+            AssertWithin(root, firstCard);
+            Hover(firstCard, Mouse.MouseEnterEvent);
+            Pump(panel);
+            Assert.True(view.DetailsPopup.IsOpen);
+            Assert.Equal("单击固定", view.PinnedLabel.Text);
+            Hover(firstCard, Mouse.MouseLeaveEvent);
+            Assert.False(view.DetailsPopup.IsOpen);
+            Click(firstCard);
+            Hover(firstCard, Mouse.MouseLeaveEvent);
+            Hover(secondCard, Mouse.MouseEnterEvent);
+            Assert.Same(firstCard.DataContext, view.DetailsCard.DataContext);
+            Click(secondCard);
+            Assert.Same(secondCard.DataContext, view.DetailsCard.DataContext);
+            Assert.Equal("已固定", view.PinnedLabel.Text);
+            Click(secondCard);
+            Assert.False(view.DetailsPopup.IsOpen);
+            Click(firstCard);
             Pump(panel);
             var dateBox = (DatePickerTextBox)view.StartDate.Template.FindName("PART_TextBox", view.StartDate);
-            var status = Descendants<TextBlock>(view.Cards).First(text => text.Text == "通关");
-            var strategy = Descendants<TextBlock>(view.Cards).First(text => text.Text == "众志合一");
-            var equipment = Descendants<TextBlock>(view.Cards).First(text => text.IsVisible && text.Text.Contains("装备  人事部文档"));
-            Assert.Contains(Descendants<Image>(view.Cards), image => image.Source != null);
-            foreach (var button in Descendants<Button>(view.Cards).Where(button => button.Content is "导入到我的阵容" or "发布到森空岛"))
-                AssertWithin(root, button);
+            var status = Descendants<TextBlock>(firstCard).Single(text => text.Text == "模拟完成");
+            var strategy = Descendants<TextBlock>(firstCard).Single(text => text.Text == "众志合一");
+            var resultInterrupted = Descendants<TextBlock>(secondCard).Single(text => text.Text == "模拟中断");
+            var detail = view.DetailsCard;
+            Assert.All(Descendants<Button>(detail), button => AssertWithin(detail, button));
+            var portraits = Descendants<ItemsControl>(firstCard).Single(grid => grid.Items.Count == 10);
+            Assert.Equal(10, Descendants<Border>(portraits).Count(border => border.Name == "Slot"));
+            Assert.Contains(Descendants<TextBlock>(portraits), text => text.Text == "II" && text.IsVisible);
+            Assert.Contains(Descendants<TextBlock>(portraits), text => text.Text == "精" && text.IsVisible);
+            AssertIcon(portraits, "icons/operators/角峰.png");
+            AssertIcon(portraits, "icons/equipment/人事部文档.png");
+            AssertIcon(detail, "icons/skills/skill_icon_skchr_yak_1.png");
+            AssertIcon(detail, "icons/modules/uniequip_002_yak.png");
+            var covenantIcon = Descendants<CovenantIcon>(detail).Single(icon => icon.Covenant == "乌萨斯");
+            Assert.IsType<ImageBrush>(((Border)covenantIcon.Children[0]).OpacityMask);
+            AssertIcon(detail, "icons/bosses/enemy_9013_acstmk.png");
+            AssertIcon(detail, "icons/strategies/band_amiya.png");
+            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "已击杀");
+            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "未击杀");
+            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "未知模组");
             AssertWithin(root, view.StartDate);
             AssertWithin(root, view.EndDate);
-            Assert.True(Math.Abs(view.StartDate.TranslatePoint(new Point(), view).Y - view.EndDate.TranslatePoint(new Point(), view).Y) < 1);
+            var dateRowOffset = view.EndDate.TranslatePoint(new Point(), view).Y - view.StartDate.TranslatePoint(new Point(), view).Y;
+            Assert.True(width == 280 ? dateRowOffset > 1 : Math.Abs(dateRowOffset) < 1);
             var fullDate = new FormattedText("2026/12/30", CultureInfo.GetCultureInfo("zh-CN"), FlowDirection.LeftToRight,
                 new Typeface(dateBox.FontFamily, dateBox.FontStyle, dateBox.FontWeight, dateBox.FontStretch), dateBox.FontSize,
                 dateBox.Foreground, VisualTreeHelper.GetDpi(dateBox).PixelsPerDip);
@@ -101,8 +141,31 @@ internal static class SklandHistoryViewTests
             VerifyContrast(contrasts, $"{width}-date", history, dateBox, root, dateBox.Foreground, new Point(1, 2));
             VerifyContrast(contrasts, $"{width}-result", history, status, root, status.Foreground, new Point(-2, 1));
             VerifyContrast(contrasts, $"{width}-strategy", history, strategy, root, strategy.Foreground, new Point(-2, 1));
-            VerifyContrast(contrasts, $"{width}-equipment", history, equipment, root, equipment.Foreground, new Point(-2, 1));
+            VerifyContrast(contrasts, $"{width}-interrupted", history, resultInterrupted, root, resultInterrupted.Foreground, new Point(-2, 1));
             Save(history, Path.Combine(output, $"{theme}-{night}-{width}-history.png"));
+
+            var detailImage = Render(detail, SystemColors.DesktopBrush);
+            var skillName = Descendants<TextBlock>(detail).Single(text => text.Text == "体能强化");
+            var moduleName = Descendants<TextBlock>(detail).Single(text => text.Text == "父亲的袍子");
+            var squadTitle = Descendants<TextBlock>(detail).Single(text => text.Text == "通关干员");
+            foreach (var text in new[] { skillName, moduleName, squadTitle })
+                VerifyContrast(contrasts, $"{width}-detail-{text.Text}", detailImage, text, detail, text.Foreground, new Point(1, 1));
+            Save(detailImage, Path.Combine(output, $"{theme}-{night}-{width}-details.png"));
+            view.DetailsScroll.ScrollToBottom();
+            Pump(detail);
+            var scrolled = Render(detail, SystemColors.DesktopBrush);
+            var covenant = Descendants<TextBlock>(detail).Single(text => text.Text == "乌萨斯");
+            VerifyContrast(contrasts, $"{width}-covenant", scrolled, covenant, detail, covenant.Foreground, new Point(-1, 1));
+            Save(scrolled, Path.Combine(output, $"{theme}-{night}-{width}-details-scrolled.png"));
+            if (width == 360) VerifySecondaryTips(view, firstCard, output, $"{theme}-{night}");
+            var previousPosition = detail.PointToScreen(new Point());
+            panel.Left += 30;
+            Pump(panel);
+            Assert.NotEqual(previousPosition.X, detail.PointToScreen(new Point()).X);
+            panel.RunInfoSegment.SelectedIndex = 0;
+            Assert.False(view.DetailsPopup.IsOpen);
+            panel.RunInfoSegment.SelectedIndex = 1;
+            Pump(panel);
 
             var pickerButton = (Button)view.StartDate.Template.FindName("PART_Button", view.StartDate);
             pickerButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -172,6 +235,12 @@ internal static class SklandHistoryViewTests
         Assert.Equal(2, view.Cards.Items.Count);
         Pump(panel);
 
+        Click(MatchCards(view).First());
+        panel.WindowState = WindowState.Minimized;
+        Pump(panel);
+        Assert.False(view.DetailsPopup.IsOpen);
+        panel.WindowState = WindowState.Normal;
+        Pump(panel);
         CardAction(view, "导入到我的阵容").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var editor = Assert.Single(panel.OwnedWindows.OfType<LineupEditorWindow>());
         Assert.Empty(panel.LineupVm.Lineups);
@@ -182,7 +251,7 @@ internal static class SklandHistoryViewTests
         var saved = Assert.Single(panel.LineupVm.Lineups);
         var slot = Assert.Single(saved.Slots);
         Assert.True(slot.IsElite);
-        Assert.Equal("sk_example", slot.GuideLoadout?.SkillId);
+        Assert.Equal("skchr_yak_1", slot.GuideLoadout?.SkillId);
         Assert.Equal(["人事部文档"], Assert.Single(saved.EditorStages!).RecommendedEquipments);
     }
 
@@ -192,13 +261,31 @@ internal static class SklandHistoryViewTests
         using var http = new HttpClient(new CatalogueFixture());
         var (session, web) = fixture.StartBrowser(http, useEditor);
         Execute(web, "localStorage.setItem('fixture-account', 'fixture')");
-        fixture.Panel.SklandView.RestoreAccountOnFirstVisit = true;
-        fixture.OpenHistory();
+        var browse = fixture.Panel.SklandView;
         var view = fixture.Panel.HistoryView;
-        WaitFor(() => Equals(view.AccountAction.Content, "同步战绩"));
-        Assert.Same(session, fixture.Panel.SklandView.SignedSession);
-        view.AccountAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        WaitFor(() => view.AccountAction.IsEnabled);
+        if (useEditor)
+        {
+            browse.RestoreAccountOnFirstVisit = true;
+            bool displayedRestore = false;
+            browse.AccountRestoreChanged += () =>
+            {
+                if (!browse.IsRestoringAccount) return;
+                Assert.Equal(2, view.Cards.Items.Count);
+                Assert.Equal("正在连接…", view.AccountAction.Content);
+                Assert.False(view.AccountAction.IsEnabled);
+                displayedRestore = true;
+            };
+            fixture.OpenHistory();
+            Assert.True(displayedRestore);
+        }
+        else
+        {
+            Complete(session.RestoreAccountAsync());
+            Assert.Same(session, browse.SignedSession);
+            fixture.OpenHistory();
+        }
+        WaitFor(() => Equals(view.AccountAction.Content, "同步战绩") && view.AccountAction.IsEnabled);
+        Assert.Same(session, browse.SignedSession);
         Assert.Contains("同步完成", view.Status.Text);
         Assert.Equal(3, view.Cards.Items.Count);
         var fetched = fixture.Cache.Read("fixture").Single(row => row.Id == "synced");
@@ -207,6 +294,12 @@ internal static class SklandHistoryViewTests
         Assert.Equal("测试技能", fetched.Names?.Skills["skill_id"]);
         Assert.Equal(useEditor ? 1 : 0, fixture.EditorNavigations);
         Assert.EndsWith("/stronghold-guide", web.Source);
+        var requests = fixture.HistoryRequests;
+        Assert.Equal(1, requests);
+        fixture.Panel.RunInfoSegment.SelectedIndex = 0;
+        fixture.OpenHistory();
+        Assert.True(view.AccountAction.IsEnabled);
+        Assert.Equal(requests, fixture.HistoryRequests);
 
         fixture.MalformedHistory = true;
         view.AccountAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -221,6 +314,7 @@ internal static class SklandHistoryViewTests
         WaitFor(() => Equals(view.AccountAction.Content, "登录") && view.AccountAction.IsEnabled);
         view.AccountAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         WaitFor(() => Equals(view.AccountAction.Content, "同步战绩") && view.AccountAction.IsEnabled);
+        Assert.Contains("同步失败", view.Status.Text);
         Assert.Single(view.Cards.Items);
         Assert.Equal(3, fixture.Cache.Read("fixture").Length);
         Assert.Equal("other-match", Assert.Single(fixture.Cache.Read(null)).Id);
@@ -230,6 +324,25 @@ internal static class SklandHistoryViewTests
         Assert.Single(view.Cards.Items);
         Assert.Equal(3, fixture.Cache.Read("fixture").Length);
         Assert.Equal("other-match", Assert.Single(fixture.Cache.Read("second")).Id);
+    }
+
+    internal static void VerifyLoginSync()
+    {
+        using var fixture = new SidebarFixture();
+        using var http = new HttpClient(new CatalogueFixture());
+        var (session, web) = fixture.StartBrowser(http, useEditor: false);
+        fixture.OpenHistory();
+        var view = fixture.Panel.HistoryView;
+        Assert.Equal("登录", view.AccountAction.Content);
+        Click(view.AccountAction);
+        WaitFor(() => session.IsVisible);
+        Assert.False(view.AccountAction.IsEnabled);
+        WaitFor(() => Execute(web, "typeof window.completeFixtureLogin") == "\"function\"");
+        Execute(web, "window.completeFixtureLogin()");
+        WaitFor(() => Equals(view.AccountAction.Content, "同步战绩") && view.AccountAction.IsEnabled);
+        Assert.Contains("同步完成", view.Status.Text);
+        Assert.Equal(1, fixture.HistoryRequests);
+        Assert.Contains(fixture.Cache.Read("fixture"), row => row.Id == "synced");
     }
 
     internal static void VerifyPublishLogin()
@@ -268,7 +381,7 @@ internal static class SklandHistoryViewTests
         Assert.True(prepared);
         Assert.StartsWith("卫戍战绩", title);
         Assert.Same(session, panel.SklandView.SignedSession);
-        Assert.Equal("同步战绩", panel.HistoryView.AccountAction.Content);
+        WaitFor(() => Equals(panel.HistoryView.AccountAction.Content, "同步战绩") && panel.HistoryView.AccountAction.IsEnabled);
         Assert.Empty(panel.LineupVm.Lineups);
         Assert.Equal("0", Execute(web, "window.fixtureSubmissions"));
     }
@@ -284,8 +397,54 @@ internal static class SklandHistoryViewTests
         }
     }
 
-    private static Button CardAction(SklandHistoryView view, string name) =>
-        Descendants<Button>(view.Cards).First(button => Equals(button.Content, name));
+    private static IEnumerable<Button> MatchCards(SklandHistoryView view) =>
+        Descendants<Button>(view.Cards).Where(button => button.Name == "MatchCard");
+
+    private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    private static void Hover(FrameworkElement target, RoutedEvent routedEvent) =>
+        target.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = routedEvent });
+
+    private static void AssertIcon(DependencyObject root, string path) =>
+        Assert.Contains(Descendants<Image>(root), image => image.Source is BitmapImage bitmap &&
+            bitmap.UriSource.LocalPath.EndsWith(path.Replace('/', Path.DirectorySeparatorChar), StringComparison.Ordinal));
+
+    private static Button CardAction(SklandHistoryView view, string name)
+    {
+        Click(MatchCards(view).First());
+        Pump(view.DetailsCard);
+        return Descendants<Button>(view.DetailsCard).Single(button => Equals(button.Content, name));
+    }
+
+    private static void VerifySecondaryTips(SklandHistoryView view, Button firstCard, string output, string theme)
+    {
+        var cases = new (FrameworkElement Root, string Name, string Template)[]
+        {
+            (firstCard, "众志合一", "HistoryStrategyDetails"), (firstCard, "角峰", "HistoryOperatorDetails"),
+            (view.DetailsCard, "假想敌：胄", "HistoryBossDetails"), (view.DetailsCard, "乌萨斯", "ScrollableCovenantDetails"),
+            (view.DetailsCard, "人事部文档", "HistoryEquipmentDetails")
+        };
+        foreach (var (root, name, template) in cases)
+        {
+            var target = Descendants<ContentControl>(root).First(control => System.Windows.Automation.AutomationProperties.GetName(control) == name);
+            var tip = Assert.IsType<ToolTip>(target.ToolTip);
+            var args = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs), BindingFlags.Instance | BindingFlags.NonPublic,
+                binder: null, args: [true], culture: null)!;
+            target.RaiseEvent(args);
+            Assert.False(args.Handled);
+            Assert.Same(view.FindResource(template), tip.ContentTemplate);
+            Assert.Equal(System.Windows.Controls.Primitives.PlacementMode.Custom, tip.Placement);
+            tip.PlacementTarget = target;
+            tip.IsOpen = true;
+            Pump(tip);
+            Assert.True(tip.IsVisible);
+            Assert.True(tip.ActualWidth > 0);
+            tip.BeginAnimation(UIElement.OpacityProperty, null);
+            Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-tip-{template}.png"));
+            tip.IsOpen = false;
+            tip.PlacementTarget = null;
+        }
+    }
 
     private sealed class SidebarFixture : IDisposable
     {
@@ -294,6 +453,7 @@ internal static class SklandHistoryViewTests
         public SklandHistoryCache Cache { get; }
         private Task? browserExit;
         public int EditorNavigations { get; private set; }
+        public int HistoryRequests { get; private set; }
         public bool MalformedHistory { get; set; }
 
         public SidebarFixture()
@@ -307,14 +467,19 @@ internal static class SklandHistoryViewTests
             operatorVm.LoadOperators(operators.ToList());
             Panel = new SidePanelWindow(operatorVm, new EquipmentBrowseViewModel(), new TrackingViewModel(), new GameStateViewModel(),
                 new BanViewModel(), new EnemyViewModel(), lineups, new LineupShareService(calculator.EquipmentRules, Path.Combine(folder.FullName, "share")),
-                operators, [new() { Name = "人事部文档" }], [new() { Id = "core", Name = "众志合一" }],
-                new SettingsManager(folder.FullName), GameShopTheme.Terminal, new SidePanelPositionSettings { FreeMovement = true })
-            { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, MaxWidth = 420, Width = 360 };
-            Panel.SetCodexBosses([new() { EnemyId = "enemy_9013_acstmk", Name = "假想敌：胄" }]);
+                operators, [new() { Name = "人事部文档", Tier = 4, IconPath = "icons/equipment/人事部文档.png" }],
+                [new() { Id = "core", Name = "众志合一", IconPath = "icons/strategies/band_amiya.png" }],
+                new SettingsManager(folder.FullName), GameShopTheme.Terminal, new SidePanelPositionSettings { FreeMovement = true },
+                covenants: calculator.AllCovenants)
+            { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = 480, Top = 30, MaxWidth = 420, Width = 360 };
+            Panel.SetCodexBosses([new() { EnemyId = "enemy_9013_acstmk", Name = "假想敌：胄", IconPath = "icons/bosses/enemy_9013_acstmk.png",
+                AttackType = "近战", DamageTypes = ["PHYSICAL"], AbilityList = ["首领能力"],
+                Hp = [new() { Name = "规程等级8", Group = "single", Hp = 20000 }] }]);
             Cache = new SklandHistoryCache(Path.Combine(folder.FullName, "skland-history.json"));
             var solo = SklandHistoryServiceTests.Row("solo", "SINGLE") with
             {
-                EndTime = DateTimeOffset.Now, Operators = [new("角峰", true, "sk_example", "module_example"), new("旧干员", false, "", "")],
+                EndTime = DateTimeOffset.Now, Operators = [new("角峰", true, "skchr_yak_1", "uniequip_002_yak") { EquipmentIds = ["人事部文档"] },
+                    new("旧干员", false, "", "未知模组")],
                 EquipmentIds = ["人事部文档", "old-gear-id"], StrategyId = "core", Difficulty = "8", PassRound = 15, Success = true,
                 Covenants = [new("ursus", 30)], Bosses = [new("enemy_9013_acstmk", true), new("retired-boss", false)],
                 CoinSpent = 108, Kills = 75
@@ -369,6 +534,7 @@ internal static class SklandHistoryViewTests
                     <script type="module" src="https://assets.skland.com/_static_assets/game-tools/dist-fixture.js"></script>
                     """;
                 if (path.EndsWith("/edit", StringComparison.Ordinal)) EditorNavigations++;
+                if (path.EndsWith("/history-log", StringComparison.Ordinal)) HistoryRequests++;
                 var body = path switch
                 {
                     "/arknights/stronghold-guide" => modules,

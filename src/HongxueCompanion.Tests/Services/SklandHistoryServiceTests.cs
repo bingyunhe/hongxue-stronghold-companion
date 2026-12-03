@@ -1,4 +1,5 @@
 using System.Text.Json;
+using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 
@@ -13,7 +14,7 @@ public sealed class SklandHistoryServiceTests
             {"code":0,"data":{"records":[{"id":"game-1","bandId":"strategy","completeState":1,
              "gameStartTs":"1796250000","gameEndTs":"1796253600000","coinSpent":108,"kills":"75",
              "modeType":"MULTI","modeDifficulty":"HARD","passRound":"15","versionId":"v1","activityId":"season",
-             "chessSquad":[{"charId":"char_1","mergeLevel":1,"skillId":"sk1","moduleId":"m1","equips":[{"equipId":"gear"}]},
+             "equips":["loose"],"chessSquad":[{"charId":"char_1","mergeLevel":1,"skillId":"sk1","moduleId":"m1","equips":[{"equipId":"gear"},"another"]},
                            {"charId":"char_2","mergeLevel":0,"equips":null}],
              "bondInfo":[{"bondId":"ursusShip","layer":25}],
              "acBossInfo":[{"bossId":"enemy_9013_acstmk","isKilled":true},{"bossId":"unknown","isKilled":false}]}]}}
@@ -29,9 +30,13 @@ public sealed class SklandHistoryServiceTests
         Assert.Equal(75, row.Kills);
         Assert.Equal("HARD", row.Difficulty);
         Assert.Equal(15, row.PassRound);
-        Assert.Equal(new("char_1", true, "sk1", "m1"), row.Operators[0]);
-        Assert.Equal(new("char_2", false, "", ""), row.Operators[1]);
-        Assert.Equal(["gear"], row.EquipmentIds);
+        Assert.Equal("char_1", row.Operators[0].CharId);
+        Assert.True(row.Operators[0].IsElite);
+        Assert.Equal("sk1", row.Operators[0].SkillId);
+        Assert.Equal("m1", row.Operators[0].ModuleId);
+        Assert.Equal(["gear", "another"], row.Operators[0].EquipmentIds);
+        Assert.Empty(row.Operators[1].EquipmentIds);
+        Assert.Equal(["loose", "gear", "another"], row.EquipmentIds);
         Assert.Equal(new("ursus", 25), Assert.Single(row.Covenants));
         Assert.Equal(new("enemy_9013_acstmk", true), row.Bosses[0]);
         Assert.Equal(new("unknown", false), row.Bosses[1]);
@@ -39,6 +44,44 @@ public sealed class SklandHistoryServiceTests
         Assert.Equal("假想敌：胄", SklandHistoryService.BossName(row.Bosses[0].Id, bosses));
         Assert.Equal("假想敌：胄", SklandHistoryService.BossName("SP08", bosses));
         Assert.Equal("unknown", SklandHistoryService.BossName(row.Bosses[1].Id, bosses));
+    }
+
+    [Fact]
+    public void OldArchiveWithoutMemberEquipmentIsReadable()
+    {
+        var json = JsonSerializer.SerializeToNode(Row("old", "SINGLE") with
+        {
+            Operators = [new("first", true, "skill", "module")], EquipmentIds = ["old-gear"]
+        })!;
+        json["Operators"]![0]!.AsObject().Remove("EquipmentIds");
+        var old = json.Deserialize<SklandHistoryRecord>()!;
+        Assert.Equal(["old-gear"], old.EquipmentIds);
+        Assert.Empty(Assert.Single(old.Operators).EquipmentIds);
+    }
+
+    [Fact]
+    public void SortsByTierAndKeepsSquadOrderAtTheSameTier()
+    {
+        Operator[] operators = [new() { Name = "low", Tier = 1 }, new() { Name = "first", Tier = 6 }, new() { Name = "second", Tier = 6 }];
+        var service = new SklandHistoryService(operators, [], [], new(operators, [], new Dictionary<string, string>()), new Dictionary<string, string>());
+        var row = Row("sorted", "SINGLE") with
+        {
+            Operators = [new("low", false, "", ""), new("second", false, "", ""), new("unknown", true, "", ""), new("first", true, "", "")]
+        };
+        Assert.Equal(["second", "first", "low", "unknown"], service.SortOperators(row).Select(pair => pair.Member.CharId));
+    }
+
+    [Fact]
+    public async Task LoadoutIndexResolvesBundledPathsAndKeepsNamesWhenArtworkIsMissing()
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var index = await LoadoutIconIndex.LoadAsync(data);
+        Assert.StartsWith("icons/skills/", index.Skills["skchr_yak_1"].IconPath);
+        Assert.StartsWith("icons/modules/", index.Modules["uniequip_002_yak"].IconPath);
+        Assert.All(index.Skills.Values.Concat(index.Modules.Values).Where(icon => icon.IconPath != null),
+            icon => Assert.True(File.Exists(Path.Combine(data, icon.IconPath!)), icon.IconPath));
+        Assert.Contains(index.Modules.Values, icon => icon.Name.Length > 0 && icon.IconPath == null);
+        Assert.Null(index.Modules.GetValueOrDefault("unknown"));
     }
 
     [Theory]

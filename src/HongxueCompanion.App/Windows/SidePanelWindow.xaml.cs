@@ -249,7 +249,7 @@ public partial class SidePanelWindow : Window
         RunBanView.DataContext = operatorVm;
         HistoryView.Configure(SklandView, new SklandHistoryCache(Path.Combine(settingsManager.DirectoryPath, "skland-history.json")),
             names => new SklandHistoryService(_allOperators, _allEquipment, _allStrategies, lineupVm.Calculator, names),
-            () => _codexBosses, OpenEditorAsync, PublishLineupToSklandAsync);
+            () => _codexBosses, () => PlannerVm.CovenantDetails, OpenEditorAsync, PublishLineupToSklandAsync);
         LineupView.DataContext = lineupVm;
         LineupView.SetTracking(trackingVm);
         bool CovenantBlocked(string name) => allOperators.Any(op => op.Name == name &&
@@ -942,6 +942,7 @@ public partial class SidePanelWindow : Window
         if (open)
         {
             if (ReferenceHost.Content is ReferenceCatalogueView catalogue) catalogue.CloseDetails();
+            HistoryView.CloseDetails();
             SettingsPanel.Tag = null;
             SettingsPanel.Visibility = Visibility.Visible;
             PageTransition.SlideIn(SettingsPanel, fromX: 18);
@@ -1258,6 +1259,7 @@ public partial class SidePanelWindow : Window
     {
         _positionSettings = _positionSettings with { HoverEnabled = HoverEnabledToggle.IsChecked == true, HoverOnRight = HoverSide.SelectedIndex == 1 };
         if (ReferenceHost.Content is ReferenceCatalogueView catalogue) catalogue.CloseDetails();
+        HistoryView.CloseDetails();
         ApplyHoverPreferences();
         await SavePreferenceAsync(() => _settingsManager.SaveSidePanelPositionAsync(_positionSettings), HoverOptions);
     }

@@ -4,7 +4,10 @@ using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.Core.Services;
 
-public sealed record SklandHistoryOperator(string CharId, bool IsElite, string SkillId, string ModuleId);
+public sealed record SklandHistoryOperator(string CharId, bool IsElite, string SkillId, string ModuleId)
+{
+    public string[] EquipmentIds { get; init; } = [];
+}
 public sealed record SklandHistoryCovenant(string Id, int Layer);
 public sealed record SklandHistoryBoss(string Id, bool IsKilled);
 public sealed record SklandHistoryNames(Dictionary<string, string> Operators, Dictionary<string, string> Equipment,
@@ -65,13 +68,12 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
         var id = Text(row, "id");
         if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException("森空岛历史战绩缺少对局 ID。");
 
-        var squad = Items(row, "chessSquad").ToArray();
-        var gear = Items(row, "equips").Concat(squad.SelectMany(op => Items(op, "equips")));
+        var squad = Items(row, "chessSquad").Select(op => new SklandHistoryOperator(Text(op, "charId"),
+            Flag(Field(op, "mergeLevel", "isElite")), Text(op, "skillId"), Text(op, "moduleId"))
+            { EquipmentIds = ReadEquipmentIds(op).ToArray() }).ToArray();
         return new(id, Text(row, "bandId", "strategyId"),
-            squad.Select(op => new SklandHistoryOperator(Text(op, "charId"), Flag(Field(op, "mergeLevel", "isElite")),
-                Text(op, "skillId"), Text(op, "moduleId"))).Where(op => op.CharId.Length > 0).ToArray(),
-            gear.Select(item => item.ValueKind == JsonValueKind.String ? item.GetString()! : Text(item, "equipId"))
-                .Where(equipId => equipId.Length > 0).ToArray(),
+            squad.Where(op => op.CharId.Length > 0).ToArray(),
+            ReadEquipmentIds(row).Concat(squad.SelectMany(op => op.EquipmentIds)).ToArray(),
             Flag(Field(row, "completeState", "success")), Timestamp(Field(row, "gameStartTs", "startTime")),
             Timestamp(Field(row, "gameEndTs", "endTime")), Number(Field(row, "coinSpent", "costCoin", "costGold")),
             Number(Field(row, "kills", "killCount", "enemyKilled")), Items(row, "bondInfo")
@@ -82,6 +84,10 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
             Text(row, "modeType"), Text(row, "modeDifficulty", "difficulty"), Number(Field(row, "passRound")),
             Text(row, "versionId"), Text(row, "activityId", "seasonId"));
     }
+
+    private static IEnumerable<string> ReadEquipmentIds(JsonElement owner) => Items(owner, "equips")
+        .Select(item => item.ValueKind == JsonValueKind.String ? item.GetString()! : Text(item, "equipId"))
+        .Where(id => id.Length > 0);
 
     private static JsonElement Field(JsonElement row, params string[] keys)
     {
@@ -166,12 +172,19 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
             ? operatorsByName.GetValueOrDefault(localName) : null);
     }
 
+    public IEnumerable<(SklandHistoryOperator Member, Operator? Operator)> SortOperators(SklandHistoryRecord record) =>
+        record.Operators.Select(member => (Member: member, Operator: FindOperator(record, member.CharId)))
+            .OrderByDescending(pair => pair.Operator?.Tier ?? 0);
+
     public string EquipmentName(SklandHistoryRecord record, string id) => record.Names?.Equipment.GetValueOrDefault(id) ?? id;
+
+    public Equipment? FindEquipment(SklandHistoryRecord record, string id) => equipmentByName.GetValueOrDefault(EquipmentName(record, id));
 
     public string CovenantName(SklandHistoryRecord record, string id) =>
         record.Names?.Covenants.GetValueOrDefault(id) ?? CoreCovenants.GetValueOrDefault(id) ?? id;
 
-    public string StrategyName(string id) => strategiesById.TryGetValue(id, out var strategy) ? strategy.Name : id;
+    public Strategy? FindStrategy(string id) => strategiesById.GetValueOrDefault(id);
+    public string StrategyName(string id) => FindStrategy(id)?.Name ?? id;
 
     public static string BossName(string id, IReadOnlyList<BossInfo> bosses) =>
         bosses.FirstOrDefault(boss => id == boss.EnemyId || id == boss.EnemyIndex)?.Name ?? id;

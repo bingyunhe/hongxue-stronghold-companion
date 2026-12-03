@@ -57,6 +57,10 @@ public static class PanelToolTip
     public static string? GetNote(DependencyObject owner) => (string?)owner.GetValue(NoteProperty);
     public static void SetNote(DependencyObject owner, string? value) => owner.SetValue(NoteProperty, value);
 
+    internal static readonly DependencyProperty SideAnchorProperty = DependencyProperty.RegisterAttached(
+        "SideAnchor", typeof(FrameworkElement), typeof(PanelToolTip),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
+
     public static void RegisterForAllElements()
     {
         foreach (var type in new[] { typeof(FrameworkElement), typeof(FrameworkContentElement) })
@@ -107,13 +111,14 @@ public static class PanelToolTip
         tip.VerticalOffset = 0;
         tip.CustomPopupPlacementCallback = (popupSize, _, _) =>
         {
-            if (tip.PlacementTarget is not FrameworkElement { IsVisible: true, ActualWidth: > 0 } target || Window.GetWindow(target) is not { } window)
+            if (tip.PlacementTarget is not FrameworkElement { IsVisible: true, ActualWidth: > 0 } target ||
+                (target.GetValue(SideAnchorProperty) as FrameworkElement ?? Window.GetWindow(target)) is not { } anchor)
                 return [new CustomPopupPlacement(new Point(-popupSize.Width - Gap, 0), PopupPrimaryAxis.Horizontal)];
             // The callback uses device pixels. Anchor to the window even when its content is scaled.
             var originX = target.PointToScreen(new Point()).X;
-            var gap = Gap * VisualTreeHelper.GetDpi(window).DpiScaleX;
-            var left = window.PointToScreen(new Point()).X - originX - gap - popupSize.Width;
-            var right = window.PointToScreen(new Point(window.ActualWidth, 0)).X - originX + gap;
+            var gap = Gap * VisualTreeHelper.GetDpi(anchor).DpiScaleX;
+            var left = anchor.PointToScreen(new Point()).X - originX - gap - popupSize.Width;
+            var right = anchor.PointToScreen(new Point(anchor.ActualWidth, 0)).X - originX + gap;
             return Sides(left, right);
         };
     }

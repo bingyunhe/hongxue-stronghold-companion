@@ -455,7 +455,7 @@ internal static class ClearAndLineupSourceViewTests
                         var popup = (System.Windows.Controls.Primitives.Popup)content.FindName("DetailsPopup");
                         var card = (Border)content.FindName("DetailsCard");
                         var pinned = (TextBlock)content.FindName("PinnedLabel");
-                        var scroll = (ScrollViewer)content.FindName("DetailsScroll");
+                        var bossHost = (ContentPresenter)content.FindName("BossDetailsHost");
                         var row = Descendants<Button>(list).First(b => b.DataContext == list.Items[0]);
                         void Hover(Button button, RoutedEvent ev) => button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = ev });
                         void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -466,13 +466,14 @@ internal static class ClearAndLineupSourceViewTests
                         Pump();
                         times.Add(new { index, scale, hoverMs = hoverTimer.Elapsed.TotalMilliseconds });
                         popup.IsOpen.Should().BeTrue();
-                        var healthHost = (ContentControl)content.FindName("BossHealthHost");
-                        var health = (BossHealthViewModel)healthHost.Content;
+                        var scroll = (ScrollViewer)bossHost.ContentTemplate.FindName("BossDetailsScroll", bossHost);
+                        var healthHost = Descendants<BossHealthView>(card).Single();
+                        var health = (BossHealthViewModel)healthHost.DataContext;
                         var boss = bosses.Lookup("假想敌：胄")!;
-                        var avatar = (Image)content.FindName("BossPortrait");
+                        var avatar = Descendants<Image>(bossHost).Single();
                         avatar.Source.Should().BeSameAs(Descendants<Image>(row).Single().Source);
                         avatar.Source.Should().NotBeNull();
-                        var name = Descendants<TextBlock>(card).Single(t => t.Text == boss.Name);
+                        var name = Descendants<TextBlock>(bossHost).Single(t => t.Text == boss.Name);
                         avatar.TranslatePoint(new Point(avatar.ActualWidth, 0), card).X.Should().BeLessThan(name.TranslatePoint(new Point(), card).X);
                         pinned.Text.Should().Be("单击固定");
                         pinned.IsVisible.Should().BeTrue();
@@ -482,7 +483,7 @@ internal static class ClearAndLineupSourceViewTests
                         health.OtherBossHpExpanded.Should().BeTrue();
                         health.BossHpMulti.Should().Equal(boss.Hp.Where(h => h.Group == "multi").Select(BossHpCell.From));
                         health.OtherBossHpSingle.Should().Equal(boss.Hp.Where(h => h.Group == "single").Select(BossHpCell.From));
-                        ((TextBlock)content.FindName("BossMetadata")).IsVisible.Should().BeTrue();
+                        Descendants<TextBlock>(bossHost).Should().Contain(t => t.IsVisible && t.Text.Contains(boss.EnemyIndex));
                         health.OtherBossHpExpanded = false;
                         Hover(row, Mouse.MouseLeaveEvent);
                         popup.IsOpen.Should().BeFalse();
@@ -502,7 +503,7 @@ internal static class ClearAndLineupSourceViewTests
                         panel.EnemyVm.RegulationLevel = 13;
                         Pump();
                         var expected = BossHpCell.From(boss.Hp.Single(h => h.Name == "规程等级13"));
-                        healthHost.Content.Should().BeSameAs(health);
+                        healthHost.DataContext.Should().BeSameAs(health);
                         health.CurrentBossHp.Should().Be(expected with { IsCurrent = true });
                         var display = Descendants<BossHealthView>(card).Single();
                         var current = (Border)display.FindName("CurrentBossHpCard");
@@ -547,10 +548,10 @@ internal static class ClearAndLineupSourceViewTests
                         Click(other);
                         Pump();
                         card.DataContext.Should().BeSameAs(other.DataContext);
-                        var plainHealth = (BossHealthViewModel)healthHost.Content;
+                        var plainHealth = (BossHealthViewModel)Descendants<BossHealthView>(card).Single().DataContext;
                         plainHealth.CurrentBossHp!.Hp.Should().Be(BossHpCell.From(plain.Hp.Single(h => h.Name == "规程等级13")).Hp);
                         Descendants<TextBlock>(card).Where(t => t.IsVisible).Should().NotContain(t => t.Text.Contains("隐藏首领"));
-                        scroll.VerticalOffset.Should().Be(0);
+                        ((ScrollViewer)bossHost.ContentTemplate.FindName("BossDetailsScroll", bossHost)).VerticalOffset.Should().Be(0);
                         Click(other);
                         pinned.IsVisible.Should().BeTrue();
                         pinned.Text.Should().Be("单击固定");

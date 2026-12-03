@@ -55,7 +55,9 @@ public partial class SklandBrowseView : UserControl
     }
     private bool SignedIn => session?.AccountId != null;
     internal SklandSessionWindow? SignedSession => SignedIn ? session : null;
+    internal bool IsRestoringAccount => restoringAccount;
     internal event Action<string?>? AccountChanged;
+    internal event Action? AccountRestoreChanged;
 
     private static bool AccountError(Exception ex) => ex is IOException or InvalidOperationException or TimeoutException
         or System.Runtime.InteropServices.COMException or UnauthorizedAccessException or System.Text.Json.JsonException
@@ -303,6 +305,7 @@ public partial class SklandBrowseView : UserControl
         if (section == "square" && Status.Text == restoreError) Status.Text = "";
         restoreError = null;
         UpdateAccount();
+        AccountRestoreChanged?.Invoke();
         await Dispatcher.Yield(DispatcherPriority.Background);
         try { await Session.RestoreAccountAsync(); await CheckFavoritesOwnerAsync(); }
         catch (Exception ex) when (AccountError(ex))
@@ -311,7 +314,12 @@ public partial class SklandBrowseView : UserControl
             if (section == "square" && revision == queryRevision)
                 Status.Text = restoreError;
         }
-        finally { restoringAccount = false; UpdateAccount(); }
+        finally
+        {
+            restoringAccount = false;
+            UpdateAccount();
+            AccountRestoreChanged?.Invoke();
+        }
         if (restoreError == null && SignedIn) _ = CompleteSquareRestoreAsync(revision);
     }
 
