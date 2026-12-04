@@ -53,11 +53,8 @@ public partial class UpdateService
     private const string ChecksumsAssetName = "SHA256SUMS.txt";
     private const string AppExecutableName = "ASPAssistant.App.exe";
 
-    private static readonly HttpClient SharedHttp = new()
-    {
-        Timeout = TimeSpan.FromSeconds(30),
-        DefaultRequestHeaders = { { "User-Agent", "HongxueStrongholdCompanion-Updater/1.0" } }
-    };
+    private static readonly HttpClient SharedHttp =
+        SystemProxyHttpClient.Create(TimeSpan.FromSeconds(30), "HongxueStrongholdCompanion-Updater/1.0");
 
     private readonly HttpClient _http;
 

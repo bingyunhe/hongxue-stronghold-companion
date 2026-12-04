@@ -27,6 +27,9 @@ public class LineupShareService
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
+    private static readonly HttpClient SharedHttp =
+        SystemProxyHttpClient.Create(TimeSpan.FromSeconds(15), "HongxueCompanion-LineupShare/1.0");
+
     private readonly HttpClient _http;
     private readonly LineupEquipmentService _equipmentRules;
     private readonly string _cacheDirectory;
@@ -36,13 +39,10 @@ public class LineupShareService
     {
         _equipmentRules = equipmentRules;
         _cacheDirectory = cacheDirectory;
-        _http = httpClient ?? new HttpClient
+        _http = httpClient ?? SharedHttp;
+        if (httpClient is not null && !httpClient.DefaultRequestHeaders.UserAgent.Any())
         {
-            Timeout = TimeSpan.FromSeconds(15),
-        };
-        if (!_http.DefaultRequestHeaders.UserAgent.Any())
-        {
-            _http.DefaultRequestHeaders.UserAgent.ParseAdd("HongxueCompanion-LineupShare/1.0");
+            httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("HongxueCompanion-LineupShare/1.0");
         }
     }
 
