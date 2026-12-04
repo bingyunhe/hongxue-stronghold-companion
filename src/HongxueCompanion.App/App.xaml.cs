@@ -823,9 +823,9 @@ public partial class App : Application
             RefreshOverlayTracking(trackingVm, scanIfEmpty: false);
             await SaveTrackingAsync();
         };
-        trackingVm.SourcesChanged += async () =>
+        trackingVm.SourcesChanged += async scanIfEmpty =>
         {
-            RefreshOverlayTracking(trackingVm, scanIfEmpty: false);
+            RefreshOverlayTracking(trackingVm, scanIfEmpty);
             await SaveTrackingAsync();
         };
         trackingVm.UpgradeReminderStateChanged += async () => await SaveTrackingAsync();

@@ -282,7 +282,7 @@ public partial class SidePanelWindow : Window
         OperatorView.RecognizeCustomRequested += async () => await RecognizeCustomRosterAsync();
         OperatorView.CarryRequested += ToggleCustomCarry;
         OperatorView.CarryAdviceRequested += ShowCarryAdvice;
-        TrackingVm.SourcesChanged += RefreshVisibleCarryAdvice;
+        TrackingVm.SourcesChanged += _ => RefreshVisibleCarryAdvice();
         BanVm.BansChanged += RefreshVisibleCarryAdvice;
         PlannerVm.PropertyChanged += (_, change) =>
         {
@@ -329,22 +329,20 @@ public partial class SidePanelWindow : Window
         };
         UpdateBanSummary();
 
-        trackingVm.StageStateChanged += () =>
+        void RefreshTrackingStates()
         {
             OperatorView.RefreshTrackingStates();
             EquipmentView.RefreshTrackingStates();
-        };
+        }
+        trackingVm.StageStateChanged += RefreshTrackingStates;
+        trackingVm.SourcesChanged += _ => RefreshTrackingStates();
         trackingVm.TrackedOperators.CollectionChanged += (_, _) =>
         {
-            if (trackingVm.StageTargetsUpdating) return;
-            OperatorView.RefreshTrackingStates();
-            EquipmentView.RefreshTrackingStates();
+            if (!trackingVm.StageTargetsUpdating) RefreshTrackingStates();
         };
         trackingVm.TrackedEquipment.CollectionChanged += (_, _) =>
         {
-            if (trackingVm.StageTargetsUpdating) return;
-            OperatorView.RefreshTrackingStates();
-            EquipmentView.RefreshTrackingStates();
+            if (!trackingVm.StageTargetsUpdating) RefreshTrackingStates();
         };
     }
 
@@ -1871,7 +1869,7 @@ public partial class SidePanelWindow : Window
         PlannerView.DataContext = PlannerVm;
         TrackingView.DeployPage.ConnectMapPlanner(PlannerVm, LineupVm);
         TrackingView.DeployPage.GuideRequested += () => ShowTrackingGuide(toggle: false);
-        TrackingVm.SourcesChanged += RefreshTrackingGuide;
+        TrackingVm.SourcesChanged += _ => RefreshTrackingGuide();
         TrackingVm.StageStateChanged += RefreshTrackingGuide;
         Closed += (_, _) => _trackingGuide?.Close();
     }

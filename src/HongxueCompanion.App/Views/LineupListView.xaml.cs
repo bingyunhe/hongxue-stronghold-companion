@@ -51,14 +51,15 @@ public partial class LineupListView : UserControl
 
     private void OnTrackingChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(TrackingViewModel.TrackedLineupIds))
+        if (e.PropertyName == nameof(TrackingViewModel.LinkedLineupIds))
             UpdateTrackingIds(_tracking!);
     }
 
     private void UpdateTrackingIds(TrackingViewModel tracking)
     {
-        SetValue(TrackedLineupIdsProperty, tracking.TrackedLineupIds);
-        SetValue(LinkedLineupIdsProperty, tracking.LinkedLineupIds);
+        var ids = tracking.LinkedLineupIds;
+        SetValue(TrackedLineupIdsProperty, ids);
+        SetValue(LinkedLineupIdsProperty, ids);
     }
 
     private LineupViewModel? _vm;
@@ -286,7 +287,7 @@ public partial class LineupListView : UserControl
         MoveLineupRequested?.Invoke(((LineupCardItem)button.DataContext).Lineup, int.Parse((string)button.CommandParameter));
     }
 
-    private void OnClearHighlights(object sender, RoutedEventArgs e) => _tracking!.ClearLineupHighlights();
+    private void OnClearLineupTracking(object sender, RoutedEventArgs e) => _tracking!.ClearLineupTracking();
 
     private void OnNewLineup(object sender, RoutedEventArgs e) => NewLineupRequested?.Invoke();
     private void OnImportLineup(object sender, RoutedEventArgs e) => ImportLineupRequested?.Invoke();

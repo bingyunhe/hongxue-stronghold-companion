@@ -10,23 +10,52 @@ namespace HongxueCompanion.Tests.ViewModels;
 public class TrackingSourcesTests
 {
     [Fact]
-    public void ClearingHighlightsKeepsTrackingAndSourceLinksAndRetrackingLightsUpAgain()
+    public void ClearingLineupTrackingRemovesBothIdSetsAndPreservesIndependentTargets()
     {
         var vm = new TrackingViewModel { TrackMultipleLineups = true };
-        var lineup = new Lineup { Id = "a", Slots = [new() { OperatorName = "甲" }] };
-        vm.TrackLineup(lineup);
-        vm.ClearLineupHighlights();
+        vm.AddTracking("共用", TrackingType.Operator);
+        vm.AddTracking("独立干员", TrackingType.Operator);
+        vm.AddTracking("手动装备", TrackingType.Equipment);
+        vm.TrackLineup(new Lineup { Id = "a", Slots = [new() { OperatorName = "共用", Equipments = ["仅A装备"] }, new() { OperatorName = "仅A" }] });
+        vm.TrackLineup(new Lineup { Id = "b", Slots = [new() { OperatorName = "共用", Equipments = ["手动装备"] }, new() { OperatorName = "仅B" }] });
+        vm.RecordEquipmentPurchase("仅A装备");
+        vm.ClearLineupTracking();
+
         vm.TrackedLineupIds.Should().BeEmpty();
-        vm.IsLineupTracked("a").Should().BeTrue();
-        vm.TrackedOperators.Should().ContainSingle().Which.Name.Should().Be("甲");
-        var restored = new TrackingViewModel { TrackMultipleLineups = true };
-        restored.LoadState(vm.CaptureState());
-        restored.TrackedLineupIds.Should().BeEmpty();
-        restored.ApplyTrackedLineup(new Lineup { Id = "a", Slots = [new() { OperatorName = "乙" }] });
-        restored.TrackedLineupIds.Should().BeEmpty();
-        restored.TrackedOperators.Should().ContainSingle().Which.Name.Should().Be("乙");
-        restored.TrackLineup(lineup);
-        restored.TrackedLineupIds.Should().BeEquivalentTo("a");
+        vm.LinkedLineupIds.Should().BeEmpty();
+        vm.TrackedOperators.Select(e => e.Name).Should().BeEquivalentTo("共用", "独立干员");
+        vm.TrackedOperators.Single(e => e.Name == "共用").Equipments.Should().BeEmpty();
+        vm.TrackedEquipment.Should().ContainSingle().Which.Name.Should().Be("手动装备");
+        vm.CaptureState().PurchasedEquipment.Should().Contain("仅A装备");
+    }
+
+    [Fact]
+    public void BulkOperationsPublishOnlyOneCompletedRefresh()
+    {
+        var vm = new TrackingViewModel();
+        var first = new Lineup { Id = "a", Slots = [new() { OperatorName = "甲", Equipments = ["装备甲"] }, new() { OperatorName = "乙" }] };
+        var second = new Lineup { Id = "b", Slots = [new() { OperatorName = "丙", Equipments = ["装备乙"] }, new() { OperatorName = "丁" }] };
+        var route = new PlannedRoute { Stages = [new RouteStage(new("成型阵容", 6, 6, 0, 1),
+            [new RouteOperator("戊", 1, "", RouteOperatorRole.Final), new RouteOperator("己", 1, "", RouteOperatorRole.Final)], []) { IsFinal = true }] };
+        int refreshes = 0;
+        vm.TrackedOperators.CollectionChanged += (_, _) => { if (!vm.StageTargetsUpdating) refreshes++; };
+        vm.TrackedEquipment.CollectionChanged += (_, _) => { if (!vm.StageTargetsUpdating) refreshes++; };
+        vm.StageStateChanged += () => refreshes++;
+        vm.UpgradeReminderStateChanged += () => refreshes++;
+        vm.SourcesChanged += _ =>
+        {
+            vm.StageTargetsUpdating.Should().BeFalse();
+            refreshes++;
+        };
+
+        foreach (Action operation in new Action[] { () => vm.TrackLineup(first), () => vm.TrackLineup(second),
+                     () => vm.ApplyTrackedLineup(second), () => vm.UntrackLineup(second.Id), () => vm.TrackLineup(first),
+                     () => vm.TrackRoute(route), vm.ClearAllTracking, () => vm.TrackLineup(first), vm.ClearLineupTracking })
+        {
+            refreshes = 0;
+            operation();
+            refreshes.Should().Be(1);
+        }
     }
 
     [Fact]
@@ -120,12 +149,16 @@ public class TrackingSourcesTests
             restored.TrackedOperators.Single(e => e.Name == "角峰").Origins.Should().ContainSingle().Which.LineupId.Should().Be("a");
             restored.ApplyTrackedLineup(new Lineup { Id = "a", Slots = [new() { OperatorName = "流明" }] });
             restored.TrackedOperators.Select(e => e.Name).Should().BeEquivalentTo("旧记录", "流明");
-            restored.ClearLineupHighlights();
+            var legacyHidden = restored.CaptureState();
+            legacyHidden.Lineups[0] = legacyHidden.Lineups[0] with { Highlighted = false };
+            restored.LoadState(legacyHidden);
             await settings.SaveTrackingStateAsync(restored.CaptureState());
             var hidden = new TrackingViewModel();
             hidden.LoadState(await settings.LoadTrackingStateAsync(EquipmentTestData.Rules));
-            hidden.TrackedLineupIds.Should().BeEmpty();
-            hidden.IsLineupTracked("a").Should().BeTrue();
+            hidden.TrackedLineupIds.Should().BeEquivalentTo("a");
+            hidden.ClearLineupTracking();
+            hidden.LinkedLineupIds.Should().BeEmpty();
+            hidden.TrackedOperators.Should().ContainSingle().Which.Name.Should().Be("旧记录");
             Directory.GetFiles(folder, "*.pre-sources-*.bak").Should().ContainSingle();
             Directory.GetFiles(folder, "*.tmp").Should().BeEmpty();
         }

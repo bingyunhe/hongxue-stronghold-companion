@@ -144,7 +144,7 @@ internal static class SklandHistoryViewTests
 
     internal static void VerifyTheme(GameShopTheme theme, bool night)
     {
-        using var fixture = new SidebarFixture(extraMatches: 10);
+        using var fixture = new SidebarFixture("ABYSS", extraMatches: 10);
         ThemeManager.Apply(theme, night);
         var output = Path.Combine(TestOutput.Directory, "skland-history");
         Directory.CreateDirectory(output);
@@ -191,7 +191,7 @@ internal static class SklandHistoryViewTests
             Pump(panel);
             Assert.True(view.LayerPopup.IsOpen);
             Save(Render(view.LayerPanel, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-layer-filter.png"));
-            view.ChartDifficulty.SelectedValue = "规程等级 1-4";
+            view.ChartDifficulty.SelectedValue = "规程等级 15-20";
             view.ChartBond.SelectedValue = "ursus";
             Click(view.ApplyChart);
             view.Chart.BringIntoView();
@@ -226,6 +226,14 @@ internal static class SklandHistoryViewTests
             Hover(firstCard, Mouse.MouseEnterEvent);
             Assert.False(view.DetailsCard.IsVisible);
             var status = Descendants<TextBlock>(firstCard).Single(text => text.Text == "模拟完成");
+            var difficulty = Descendants<TextBlock>(firstCard).Single(text => text.Text == "规程等级 15-20");
+            var version = Descendants<TextBlock>(firstCard).Single(text => text.Name == "MatchVersion");
+            Assert.Equal("协议开放", version.Text);
+            Assert.Equal("1.0.1", Descendants<TextBlock>(secondCard).Single(text => text.Name == "MatchVersion").Text);
+            var versionPosition = version.TranslatePoint(new Point(0, version.ActualHeight / 2), firstCard);
+            Assert.InRange(Math.Abs(status.TranslatePoint(new Point(0, status.ActualHeight / 2), firstCard).Y - versionPosition.Y), 0, 1);
+            Assert.True(versionPosition.X >= difficulty.TranslatePoint(new Point(difficulty.ActualWidth, 0), firstCard).X);
+            Assert.InRange(firstCard.ActualWidth - versionPosition.X - version.ActualWidth, 1, 14);
             var strategy = Descendants<TextBlock>(firstCard).Single(text => text.Text == "众志合一");
             var resultInterrupted = Descendants<TextBlock>(secondCard).Single(text => text.Text == "模拟中断");
             var detail = view.DetailsCard;
@@ -243,6 +251,7 @@ internal static class SklandHistoryViewTests
             AssertWithin(root, view.PhaseFilter);
             var history = Render(root, panel.Background);
             VerifyContrast(contrasts, $"{width}-result", history, status, root, status.Foreground, new Point(-2, 1));
+            VerifyContrast(contrasts, $"{width}-version", history, version, root, version.Foreground, new Point(-2, 1));
             VerifyContrast(contrasts, $"{width}-strategy", history, strategy, root, strategy.Foreground, new Point(-2, 1));
             VerifyContrast(contrasts, $"{width}-interrupted", history, resultInterrupted, root, resultInterrupted.Foreground, new Point(-2, 1));
             Save(history, Path.Combine(output, $"{theme}-{night}-{width}-history.png"));
@@ -341,10 +350,11 @@ internal static class SklandHistoryViewTests
         view.PhaseFilter.SelectedValue = "P0";
         Assert.Single(view.Cards.Items);
         Assert.Equal("1", view.Games.Text);
+        Assert.Equal("100%", view.Completion.Text);
         view.SectionTabs.SelectedIndex = 0;
         view.PhaseFilter.SelectedValue = "P1";
         Assert.Equal("1", view.Games.Text);
-        Assert.Equal("100%", view.Completion.Text);
+        Assert.Equal("0%", view.Completion.Text);
         view.SectionTabs.SelectedIndex = 1;
         Assert.Single(view.Cards.Items);
         view.PhaseFilter.SelectedValue = "";
@@ -607,7 +617,7 @@ internal static class SklandHistoryViewTests
             Assert.Same(tip.Content, tip.DataContext);
             if (tip.DataContext is BossDetails boss)
             {
-                Assert.Equal(4, boss.Health.HistoryBossHp.Count);
+                Assert.Equal(6, boss.Health.HistoryBossHp.Count);
                 Assert.False(boss.Health.OtherBossHpExpanded);
                 Assert.Equal(0, Descendants<ScrollViewer>(tip).Single(s => s.Name == "BossDetailsScroll").ScrollableHeight);
             }
@@ -674,7 +684,7 @@ internal static class SklandHistoryViewTests
                 Covenants = [new("ursus", 30), new("sunt", 0), new("零层", 0), new("精准", 12)], Bosses = [new("boss_7", true), new("boss_5", false)],
                 CoinSpent = 108, Kills = 75
             };
-            var multi = solo with { Id = "multi", ModeType = "MULTI", Difficulty = "HARD",
+            var multi = solo with { Id = "multi", ModeType = "MULTI", Difficulty = "HARD", VersionId = SklandSeasonStatistics.CurrentVersion,
                 Success = false, StartTime = solo.StartTime!.Value.AddDays(-5), EndTime = solo.EndTime!.Value.AddDays(-5), PassRound = 9 };
             Cache.MergeAndSave("fixture", [solo, multi, .. Enumerable.Range(0, extraMatches)
                 .Select(i => multi with { Id = $"older-{i}", EndTime = multi.EndTime!.Value.AddMinutes(-i - 1), Covenants = [new("ursus", 20 + i % 4 * 14)] })]);

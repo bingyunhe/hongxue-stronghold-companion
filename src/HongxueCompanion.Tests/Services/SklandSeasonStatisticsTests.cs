@@ -41,17 +41,22 @@ public sealed class SklandSeasonStatisticsTests
         Assert.Equal(label, Difficulty(Row("game", mode) with { Difficulty = code }));
 
     [Theory]
-    [InlineData("2026-11-07T16:00:00Z", "P0")]
-    [InlineData("2026-12-01T15:59:59Z", "P0")]
-    [InlineData("2026-12-01T16:00:00Z", "P1")]
-    [InlineData("2027-04-30T15:59:59Z", "P1")]
-    [InlineData("2027-04-30T16:00:00Z", "")]
-    public void UsesSeasonCalendarWithoutDoubleCounting(string time, string phase)
+    [InlineData("2026-11-07T15:59:59Z", "", "", "")]
+    [InlineData("2026-11-07T16:00:00Z", "", "P0", "协议开放")]
+    [InlineData("2026-12-02T04:44:00+08:00", "", "P0", "协议开放")]
+    [InlineData("2026-12-02T01:59:59Z", "V3_1", "P0", "协议开放")]
+    [InlineData("2026-12-02T10:00:00+08:00", "V3_1", "P1", "1.0.1")]
+    [InlineData("2026-12-02T04:44:00+08:00", "V3_1_1", "P1", "1.0.1")]
+    [InlineData(null, "V3_1_1", "P1", "1.0.1")]
+    [InlineData("2027-04-30T15:59:59Z", "", "P1", "1.0.1")]
+    [InlineData("2027-04-30T16:00:00Z", "", "", "")]
+    public void UsesSeasonTimestampAndVersionWithoutDoubleCounting(string? time, string version, string phase, string label)
     {
-        var row = Row("game", "SINGLE") with { EndTime = DateTimeOffset.Parse(time) };
+        var row = Row("game", "SINGLE") with { EndTime = time is null ? null : DateTimeOffset.Parse(time), VersionId = version };
         Assert.True(InPhase(row, SequenceOne, ""));
         Assert.Equal(phase == "P0", InPhase(row, SequenceOne, "P0"));
         Assert.Equal(phase == "P1", InPhase(row, SequenceOne, "P1"));
+        Assert.Equal(label, RecordVersionName(row));
         Assert.False(InPhase(row, "next", ""));
         var future = row with { SeasonId = "next", VersionId = "new", EndTime = null };
         Assert.Equal(["", "version:new"], Phases("next", [row, future]).Select(p => p.Id));

@@ -303,10 +303,10 @@
             <ListBoxItem Content="待确认" Tag="{x:Static viewModels:LineupAvailabilityFilter.Pending}" IsEnabled="{Binding HasRunInfo}" />
             <ListBoxItem Content="不可用" Tag="{x:Static viewModels:LineupAvailabilityFilter.Unavailable}" IsEnabled="{Binding HasRunInfo}" />
         </ListBox>
-            <Button x:Name="ClearHighlightsButton" Content="清除追踪" AutomationProperties.Name="清除追踪" Click="OnClearHighlights" Margin="0,0,0,4"
+            <Button x:Name="ClearHighlightsButton" Content="清除追踪" AutomationProperties.Name="清除追踪" Click="OnClearLineupTracking" Margin="0,0,0,4"
                     ToolTip="清除阵容卡片的追踪标记，保留追踪栏中的目标及来源">
                 <Button.Style><Style TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
-                    <Style.Triggers><DataTrigger Binding="{Binding TrackedLineupIds.Count, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="0"><Setter Property="IsEnabled" Value="False" /></DataTrigger></Style.Triggers>
+                    <Style.Triggers><DataTrigger Binding="{Binding LinkedLineupIds.Count, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="0"><Setter Property="IsEnabled" Value="False" /></DataTrigger></Style.Triggers>
                 </Style></Button.Style>
             </Button>
         </WrapPanel>

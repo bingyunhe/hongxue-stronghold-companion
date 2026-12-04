@@ -39,7 +39,7 @@ public partial class TrackingViewModel
         {
             _upgradeReminderLineupId = sources.FirstOrDefault()?.Id;
         }
-        RefreshUpgradeReminder();
+        RefreshUpgradeReminder(publishState: false);
         if (sourcesChanged) OnPropertyChanged(nameof(UpgradeReminderSources));
         if (selectionChanged) OnPropertyChanged(nameof(UpgradeReminderLineupId));
     }
@@ -52,7 +52,7 @@ public partial class TrackingViewModel
     }
     partial void OnIsTerminalLevelRestoredChanged(bool value) => RefreshUpgradeReminder();
 
-    private void RefreshUpgradeReminder()
+    private void RefreshUpgradeReminder(bool publishState = true)
     {
         var source = UpgradeReminderSources.FirstOrDefault(l => l.Id == _upgradeReminderLineupId);
         UpgradeReminderDisplay? display = null;
@@ -103,7 +103,7 @@ public partial class TrackingViewModel
         }
         if (!notify) return;
         UpgradeReminderRequested?.Invoke(display!);
-        UpgradeReminderStateChanged?.Invoke();
+        if (publishState) UpgradeReminderStateChanged?.Invoke();
     }
 
     public void IgnoreUpgradeReminder()

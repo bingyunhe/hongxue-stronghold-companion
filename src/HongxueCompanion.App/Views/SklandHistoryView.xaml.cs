@@ -451,6 +451,7 @@ public partial class SklandHistoryView : UserControl
         public string ShortTime => Timestamp("MM-dd HH:mm");
         public string Time => Timestamp("yyyy-MM-dd HH:mm");
         public string Difficulty => SklandSeasonStatistics.Difficulty(Record);
+        public string Version => SklandSeasonStatistics.RecordVersionName(Record);
         public string Star => Record.IsFavorite ? "★" : "☆";
         public string FavoriteLabel => Record.IsFavorite ? "已收藏" : "收藏";
         public string Stats => $"花费金币 {Record.CoinSpent?.ToString() ?? "—"}  ·  击杀 {Record.Kills?.ToString() ?? "—"}";

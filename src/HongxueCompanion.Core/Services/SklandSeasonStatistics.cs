@@ -34,20 +34,31 @@ public static class SklandSeasonStatistics
     }
 
     public static string Season(SklandHistoryRecord row) => string.IsNullOrEmpty(row.SeasonId) ? SequenceOne : row.SeasonId;
-    private sealed record Phase(string Id, string Version, string Name, DateTime Start, DateTime End)
+    private sealed record Phase(string Id, string Version, string Name, DateTimeOffset Start, DateTimeOffset End)
     {
-        public string Dates => $"{Start:MM-dd}~{End:MM-dd} · {(End - Start).Days}天";
+        public string Dates => $"{Start:MM-dd}~{End:MM-dd} · {(End.Date - Start.Date).Days}天";
     }
 
+    private static readonly TimeSpan ChinaOffset = TimeSpan.FromHours(8);
+    private static readonly DateTimeOffset PatchStart = new(2026, 12, 2, 10, 0, 0, ChinaOffset);
     private static readonly Phase[] KnownPhases =
     [
-        new("P0", "V3_1", "协议开放", new(2026, 11, 8), new(2026, 12, 2)),
-        new("P1", CurrentVersion, "1.0.1", new(2026, 12, 2), new(2027, 5, 1))
+        new("P0", "V3_1", "协议开放", new(2026, 11, 8, 0, 0, 0, ChinaOffset), PatchStart),
+        new("P1", CurrentVersion, "1.0.1", PatchStart, new(2027, 5, 1, 0, 0, 0, ChinaOffset))
     ];
 
     public const string CurrentVersion = "V3_1_1";
     public static string VersionName(string version) => KnownPhases.FirstOrDefault(p => p.Version == version)?.Name
         ?? (version.StartsWith("V3_1_", StringComparison.Ordinal) && uint.TryParse(version.AsSpan(5), out var patch) ? $"1.0.{patch}" : version);
+
+    public static string RecordVersionName(SklandHistoryRecord row) =>
+        (Season(row) == SequenceOne ? PhaseFor(row)?.Name : null) ?? VersionName(row.VersionId);
+
+    private static Phase? PhaseFor(SklandHistoryRecord row)
+    {
+        if (row.VersionId == CurrentVersion) return KnownPhases[1];
+        return row.PlayedAt is { } time ? KnownPhases.FirstOrDefault(p => time >= p.Start && time < p.End) : null;
+    }
 
     public static HistoryPhaseChoice[] Phases(string season, IEnumerable<SklandHistoryRecord> rows)
     {
@@ -65,9 +76,7 @@ public static class SklandSeasonStatistics
         if (Season(row) != season) return false;
         if (phase == "") return true;
         if (phase.StartsWith("version:", StringComparison.Ordinal)) return row.VersionId == phase[8..];
-        if (row.PlayedAt is not { } time) return false;
-        var date = time.ToOffset(TimeSpan.FromHours(8)).Date;
-        return KnownPhases.Any(p => p.Id == phase && date >= p.Start && date < p.End);
+        return season == SequenceOne && PhaseFor(row)?.Id == phase;
     }
 
     public static TimeSpan Duration(SklandHistoryRecord row) =>

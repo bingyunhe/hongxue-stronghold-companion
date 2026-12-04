@@ -335,10 +335,12 @@
                 <ListBox.ItemTemplate><DataTemplate>
                     <Button x:Name="MatchCard" Style="{StaticResource HistoryCardButton}" Click="OnCardClick" AutomationProperties.Name="{Binding Result}">
                         <StackPanel>
-                            <StackPanel Orientation="Horizontal">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <Border Style="{StaticResource HistoryResult}"><TextBlock Text="{Binding Result}" Style="{StaticResource HistoryText}" FontWeight="Bold"/></Border>
-                                <TextBlock Text="{Binding Difficulty}" Margin="8,0" VerticalAlignment="Center" Style="{StaticResource HistoryText}"/>
-                            </StackPanel>
+                                <TextBlock Grid.Column="1" Text="{Binding Difficulty}" Margin="8,0" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Style="{StaticResource HistoryText}"/>
+                                <TextBlock x:Name="MatchVersion" Grid.Column="2" Text="{Binding Version}" VerticalAlignment="Center" Style="{StaticResource HistorySecondary}"/>
+                            </Grid>
                             <DockPanel Margin="0,3"><ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Bosses}" ItemsPanel="{StaticResource HistoryWrap}">
                                 <ItemsControl.ItemTemplate><DataTemplate>
                                     <Grid Width="26" Height="26" Margin="1,0"><ContentControl Content="{Binding}" ContentTemplate="{StaticResource CompactPortrait}" Style="{StaticResource HistoryHover}"/>
