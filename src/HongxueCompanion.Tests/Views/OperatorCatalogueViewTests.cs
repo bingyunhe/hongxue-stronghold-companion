@@ -86,7 +86,8 @@ internal static class OperatorCatalogueViewTests
                 filters.CoreChips.Single(c => c.Value == "谢拉格").IsSelected = true;
                 Assert.Contains(filters.FilteredOperators, o => o.Name == "哈洛德");
                 core.IsSelected = true;
-                Assert.Empty(filters.FilteredOperators);
+                if (filters.IndependentCovenantGroups) Assert.Empty(filters.FilteredOperators);
+                else Assert.All(filters.FilteredOperators, op => Assert.True(op.CoreCovenants.Count == 0 || op.AdditionalCovenants.Count == 0));
                 Assert.False(filters.CoreChips.Single(c => c.Value == "谢拉格").IsSelected);
                 filters.OtherChips.Single(c => c.Value == "精准").IsSelected = true;
                 Assert.False(additional.IsSelected);
@@ -265,18 +266,22 @@ internal static class OperatorCatalogueViewTests
 
     public static void VerifyFilterSections(GameShopTheme theme, bool night)
     {
-        var operators = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"))
-            .LoadOperatorsAsync().GetAwaiter().GetResult();
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var equipment = data.LoadEquipmentAsync().GetAwaiter().GetResult();
+        var covenants = data.LoadCovenantsAsync().GetAwaiter().GetResult();
         var directory = Directory.CreateTempSubdirectory("operator-filters-");
         var context = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        var calculator = new CovenantCalculator(operators, [], new Dictionary<string, string>());
+        var calculator = new CovenantCalculator(operators, covenants.Covenants, covenants.JobChangeEquipmentToCovenant);
         OperatorFilterSections ReadSections() => Task.Run(() => new SettingsManager(directory.FullName)
             .LoadOperatorFilterSectionsAsync()).GetAwaiter().GetResult();
         SidePanelWindow OpenPanel(OperatorBrowseViewModel vm)
         {
             vm.LoadOperators(operators);
-            var panel = new SidePanelWindow(vm, new(), new(), new(), new(), new(),
+            var equipmentVm = new EquipmentBrowseViewModel();
+            equipmentVm.LoadEquipment(equipment.Equipment, covenants.Covenants.Select(c => c.Name), [], covenants.JobChangeEquipmentToCovenant);
+            var panel = new SidePanelWindow(vm, equipmentVm, new(), new(), new(), new(),
                 new(new LineupStore(Path.Combine(directory.FullName, "lineups"), calculator.EquipmentRules), calculator),
                 new(calculator.EquipmentRules, Path.Combine(directory.FullName, "share")), operators, [], [],
                 new SettingsManager(directory.FullName), theme, new(),
@@ -301,6 +306,31 @@ internal static class OperatorCatalogueViewTests
             panel.UpdateLayout();
         }
 
+        ScrollViewer CheckFooter(FrameworkElement view, SidePanelWindow panel)
+        {
+            var scroll = Assert.Single(Desc<ScrollViewer>(view), s => s.Style == view.FindResource("FilterCardScroll"));
+            var footer = Assert.Single(Desc<Border>(view), b => b.Style == view.FindResource("FilterCardFooter"));
+            var card = (Border)((DockPanel)footer.Parent).Parent;
+            var position = footer.TranslatePoint(new Point(), card);
+            Assert.True(footer.IsVisible);
+            Assert.Equal(new Thickness(0, 1, 0, 0), footer.BorderThickness);
+            Assert.Equal(38, footer.ActualHeight, 0.1);
+            Assert.Equal(scroll.TranslatePoint(new Point(), card).X, position.X, 0.1);
+            Assert.Equal(scroll.ActualWidth, footer.ActualWidth, 0.1);
+            Assert.Equal(card.ActualWidth - position.X, position.X + footer.ActualWidth, 0.1);
+            var buttons = Desc<Button>(footer).ToArray();
+            Assert.Equal(2, buttons.Length);
+            Assert.All(buttons, b => Assert.Equal(30, b.ActualHeight, 0.1));
+            Assert.Equal(6, buttons[0].TranslatePoint(new Point(), footer).X
+                - buttons[1].TranslatePoint(new Point(buttons[1].ActualWidth, 0), footer).X, 0.1);
+            scroll.ScrollToBottom();
+            Layout(panel);
+            var afterScroll = footer.TranslatePoint(new Point(), card);
+            Assert.Equal(position.X, afterScroll.X, 0.1);
+            Assert.Equal(position.Y, afterScroll.Y, 0.1);
+            return scroll;
+        }
+
         try
         {
             var vm = new OperatorBrowseViewModel();
@@ -311,7 +341,19 @@ internal static class OperatorCatalogueViewTests
                 Assert.Equal(310, root.ActualWidth, 0.1);
                 var view = (OperatorBrowseView)panel.FindName("OperatorView");
                 var filterCard = (Border)view.FindName("FilterContentPanel");
-                var filterScroll = (ScrollViewer)filterCard.Child;
+                var filterScroll = CheckFooter(view, panel);
+                Assert.Equal(194, filterScroll.ActualHeight, 0.1);
+                Assert.True(filterScroll.VerticalOffset > 0);
+                filterScroll.ScrollToTop();
+                Layout(panel);
+                var list = view.OperatorListControl;
+                var fullyVisible = Desc<OperatorCard>(list).Count(card =>
+                {
+                    var top = card.TranslatePoint(new Point(), list).Y;
+                    return card.IsVisible && top >= 0 && top + card.ActualHeight <= list.ActualHeight;
+                });
+                Assert.InRange(fullyVisible, 3, 5);
+                Save(view, theme, night, "filter-height");
                 var matchMode = (ToggleButton)view.FindName("CovenantMatchMode");
                 var matchStyle = view.FindResource("MatchModeToggle");
                 Assert.Same(matchMode, Assert.Single(Desc<ToggleButton>(filterCard), toggle => toggle.Style == matchStyle));
@@ -395,6 +437,21 @@ internal static class OperatorCatalogueViewTests
                 Layout(panel);
                 Assert.True(tags.IsVisible);
                 Assert.Equal(2, tags.Items.Count);
+
+                var codex = (ListBox)panel.FindName("CodexSegment");
+                codex.SelectedIndex = 1;
+                var gear = (EquipmentBrowseView)panel.FindName("EquipmentView");
+                gear.FilterToggle.IsChecked = true;
+                Layout(panel);
+                CheckFooter(gear, panel);
+                Save(root, theme, night, "equipment-filter-footer");
+
+                panel.ShowLineupsSegment(false);
+                var lineups = (LineupListView)panel.FindName("LineupView");
+                lineups.FilterToggle.IsChecked = true;
+                Layout(panel);
+                CheckFooter(lineups, panel);
+                Save(root, theme, night, "lineup-filter-footer");
             }
             finally { panel.Close(); }
 

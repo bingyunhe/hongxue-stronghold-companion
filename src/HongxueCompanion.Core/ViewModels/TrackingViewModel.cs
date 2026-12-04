@@ -12,9 +12,10 @@ public partial class TrackingViewModel : ObservableObject
     public IReadOnlySet<string>? OwnedOperatorNames => _deployPool?.Owned.ToHashSet(StringComparer.Ordinal);
     private List<TrackedLineup> _trackedLineups = [];
     public IReadOnlyCollection<Lineup> SavedLineups { private get; set; } = [];
-    public IReadOnlySet<string> TrackedLineupIds => _trackedLineups.Where(l => l.Highlighted).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+    public IReadOnlySet<string> TrackedLineupIds => LinkedLineupIds;
+    public IReadOnlySet<string> LinkedLineupIds => _trackedLineups.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
     public bool IsLineupTracked(string id) => _trackedLineups.Any(l => l.Id == id);
-    public event Action? SourcesChanged;
+    public event Action<bool>? SourcesChanged;
 
     public TrackingState CaptureState() => new()
     {
@@ -23,20 +24,30 @@ public partial class TrackingViewModel : ObservableObject
         UpgradeReminderLineupId = _upgradeReminderLineupId, UpgradeReminderProgress = [.. _upgradeProgress.Values]
     };
 
-    public void ClearLineupHighlights()
+    public void ClearLineupTracking() => UpdateTrackingSources(() =>
     {
-        _trackedLineups = _trackedLineups.Select(l => l with { Highlighted = false }).ToList();
-        NotifySourcesChanged();
+        RemoveLineupOrigins(origin => origin.LineupId.Length > 0);
+        _trackedLineups.Clear();
+        RefreshTargets(keepAcquiredEquipment: false);
+    });
+
+    private void UpdateTrackingSources(Action update, bool scanIfEmpty = false)
+    {
+        StageTargetsUpdating = true;
+        try { update(); }
+        finally { StageTargetsUpdating = false; }
+        NotifySourcesChanged(scanIfEmpty);
     }
 
-    private void NotifySourcesChanged()
+    private void NotifySourcesChanged(bool scanIfEmpty = false)
     {
         var ids = TrackedOperators.SelectMany(e => e.Origins).Select(o => o.LineupId).ToHashSet();
         _trackedLineups.RemoveAll(l => !ids.Contains(l.Id) && l.UpgradeReminders.Count == 0 && !l.Stages.Any(s => s.RecommendedEquipments.Count > 0));
         RefreshStageChoices();
         RefreshUpgradeReminderSources();
+        OnPropertyChanged(nameof(LinkedLineupIds));
         OnPropertyChanged(nameof(TrackedLineupIds));
-        SourcesChanged?.Invoke();
+        SourcesChanged?.Invoke(scanIfEmpty);
     }
 
     private TrackingEntry MergeOrigins(TrackingEntry entry, List<TrackingOrigin> origins, bool allStages = false)
@@ -212,39 +223,58 @@ public partial class TrackingViewModel : ObservableObject
 
     public (int Operators, int Equipment) TrackLineup(Lineup lineup) => TrackLineup(lineup, TrackMultipleLineups);
 
-    public (int Operators, int Equipment) TrackLineup(Lineup lineup, bool keepOthers)
+    public (int Operators, int Equipment) TrackLineup(Lineup lineup, bool keepOthers) =>
+        ApplyLineupTargets(lineup, preserveCompletion: false, keepOthers);
+
+    public void UntrackLineup(string id) => UpdateTrackingSources(() =>
     {
-        if (!keepOthers) ClearAllTracking();
-        return ApplyLineupTargets(lineup, true, false);
+        RemoveLineupOrigins(origin => origin.LineupId == id);
+        _trackedLineups.RemoveAll(l => l.Id == id);
+        RefreshTargets();
+    });
+
+    private void RemoveLineupOrigins(Predicate<TrackingOrigin> remove)
+    {
+        foreach (var existing in TrackedOperators.Where(e => e.Origins.Exists(remove)).ToList())
+        {
+            var remaining = existing.Origins.FindAll(origin => !remove(origin));
+            if (remaining.Count == 0) TrackedOperators.Remove(existing);
+            else TrackedOperators[TrackedOperators.IndexOf(existing)] = MergeOrigins(existing, remaining);
+        }
     }
 
     public void ApplyTrackedLineup(Lineup lineup)
     {
         if (!IsLineupTracked(lineup.Id)) throw new InvalidOperationException("该阵容尚未关联追踪");
-        ApplyLineupTargets(lineup, _trackedLineups.Single(l => l.Id == lineup.Id).Highlighted, true);
+        ApplyLineupTargets(lineup, preserveCompletion: true, keepOthers: true);
     }
 
-    private (int Operators, int Equipment) ApplyLineupTargets(Lineup lineup, bool highlight, bool preserveCompletion)
+    private (int Operators, int Equipment) ApplyLineupTargets(Lineup lineup, bool preserveCompletion, bool keepOthers)
+    {
+        var previousOperators = TrackedOperators.Where(e => keepOthers && !e.IsAcquired).Select(e => e.Name).ToHashSet();
+        var previousEquipment = TrackedEquipment.Where(e => keepOthers && !e.IsAcquired).Select(e => e.Name).ToHashSet();
+        UpdateTrackingSources(() =>
+        {
+            if (!keepOthers) ClearTrackingTargets();
+            SetLineupTargets(lineup, preserveCompletion);
+        }, scanIfEmpty: true);
+        return (TrackedOperators.Count(e => !e.IsAcquired && !previousOperators.Contains(e.Name)),
+            TrackedEquipment.Count(e => !e.IsAcquired && !previousEquipment.Contains(e.Name)));
+    }
+
+    private void SetLineupTargets(Lineup lineup, bool preserveCompletion)
     {
         var oldEntries = TrackedOperators.ToDictionary(e => e.Name);
         var previousSource = _trackedLineups.FirstOrDefault(l => l.Id == lineup.Id);
         var stageSlots = LineupStages(lineup);
-        var previousOperators = TrackedOperators.Where(e => !e.IsAcquired).Select(e => e.Name).ToHashSet();
-        var previousEquipment = TrackedEquipment.Where(e => !e.IsAcquired).Select(e => e.Name).ToHashSet();
-        foreach (var existing in TrackedOperators.Where(e => e.Origins.Any(o => o.LineupId == lineup.Id)).ToList())
-        {
-            var remaining = existing.Origins.Where(o => o.LineupId != lineup.Id).ToList();
-            if (remaining.Count == 0) TrackedOperators.Remove(existing);
-            else TrackedOperators[TrackedOperators.IndexOf(existing)] = MergeOrigins(existing, remaining);
-        }
-        var previousReminders = _trackedLineups.FirstOrDefault(l => l.Id == lineup.Id)?.UpgradeReminders;
+        RemoveLineupOrigins(origin => origin.LineupId == lineup.Id);
         foreach (var key in _upgradeProgress.Keys.Where(k => k.LineupId == lineup.Id
-                     && !lineup.UpgradeReminders.Any(r => r.TargetLevel == k.Level && previousReminders?.Contains(r) == true)).ToList())
+                     && !lineup.UpgradeReminders.Any(r => r.TargetLevel == k.Level && previousSource?.UpgradeReminders.Contains(r) == true)).ToList())
             _upgradeProgress.Remove(key);
         _trackedLineups.RemoveAll(l => l.Id == lineup.Id);
         var stages = stageSlots.Select(s => new TrackedLineupStage(s.Id, s.Name, s.IsFinal, s.StartRound, s.EndRound) { RecommendedEquipments = [.. s.RecommendedEquipments] }).ToList();
         var selected = stages.FirstOrDefault(s => s.Id == previousSource?.SelectedStageId) ?? stages.Single(s => s.IsFinal);
-        _trackedLineups.Add(new TrackedLineup(lineup.Id, lineup.Name, highlight)
+        _trackedLineups.Add(new TrackedLineup(lineup.Id, lineup.Name, true)
         {
             GuideSource = SavedLineups.Any(l => l.Id == lineup.Id) ? null : lineup,
             Stages = stages, SelectedStageId = selected.Id, AutomaticStageSwitch = previousSource?.AutomaticStageSwitch == true,
@@ -268,12 +298,8 @@ public partial class TrackingViewModel : ObservableObject
             if (existing is null) TrackedOperators.Add(merged);
             else TrackedOperators[TrackedOperators.IndexOf(existing)] = merged;
         }
-        RefreshExpiry();
-        RefreshEquipmentRequirements();
-        SyncDeployPool();
-        NotifySourcesChanged();
-        FollowStageRound();
-        return (TrackedOperators.Count(e => !e.IsAcquired && !previousOperators.Contains(e.Name)), TrackedEquipment.Count(e => !e.IsAcquired && !previousEquipment.Contains(e.Name)));
+        if (UpdateFollowedStages()) MergeStageOrigins();
+        RefreshTargets();
     }
 
     /// <summary>
@@ -283,9 +309,24 @@ public partial class TrackingViewModel : ObservableObject
     /// </summary>
     public (int Final, int Transition) TrackRoute(PlannedRoute route, LineupEquipmentService? equipmentRules = null)
     {
-        if (!TrackMultipleLineups) ClearAllTracking();
         var finalStage = route.Stages.LastOrDefault(s => s.IsFinal) ?? route.Stages.LastOrDefault();
-        if (finalStage is null) return (0, 0);
+        if (finalStage is null)
+        {
+            if (!TrackMultipleLineups) ClearAllTracking();
+            return (0, 0);
+        }
+
+        (int Final, int Transition) added = default;
+        UpdateTrackingSources(() =>
+        {
+            if (!TrackMultipleLineups) ClearTrackingTargets();
+            added = TrackRouteTargets(route, finalStage, equipmentRules);
+        }, scanIfEmpty: true);
+        return added;
+    }
+
+    private (int Final, int Transition) TrackRouteTargets(PlannedRoute route, RouteStage finalStage, LineupEquipmentService? equipmentRules)
+    {
         var transforms = finalStage.Operators.ToDictionary(o => o.Name, o => o.TransformedCovenant ?? "", StringComparer.Ordinal);
         int newFinal = 0, newTransition = 0;
         foreach (var op in finalStage.Operators)
@@ -334,7 +375,6 @@ public partial class TrackingViewModel : ObservableObject
         }
         RefreshEquipmentRequirements();
         SyncDeployPool();
-        NotifySourcesChanged();
         return (newFinal, newTransition);
     }
 
@@ -398,7 +438,7 @@ public partial class TrackingViewModel : ObservableObject
         {
             if (!_purchasedEquipment.Remove(name)) _purchasedEquipment.Add(name);
             OnPropertyChanged(nameof(DisplayEquipment));
-            SourcesChanged?.Invoke();
+            SourcesChanged?.Invoke(false);
             return;
         }
         if (entry.IsAcquired)
@@ -409,7 +449,7 @@ public partial class TrackingViewModel : ObservableObject
             if (entry.Type == TrackingType.Equipment) { resumed.IsManual = true; _purchasedEquipment.Remove(name); }
             entries[entries.IndexOf(entry)] = resumed;
             if (entry.Type == TrackingType.Operator) RefreshEquipmentRequirements();
-            else SourcesChanged?.Invoke();
+            else SourcesChanged?.Invoke(false);
             return;
         }
         var acquired = Copy(entry, entry.IsExpired);
@@ -418,7 +458,7 @@ public partial class TrackingViewModel : ObservableObject
         entries[entries.IndexOf(entry)] = acquired;
         if (entry.Type == TrackingType.Equipment) RemoveCandidateRequirement(name);
         if (entry.Type == TrackingType.Operator) RefreshEquipmentRequirements();
-        else SourcesChanged?.Invoke();
+        else SourcesChanged?.Invoke(false);
     }
 
     public void RemoveTracking(string name)
@@ -482,12 +522,14 @@ public partial class TrackingViewModel : ObservableObject
                 : e.CandidateEquipments.Where(c => c.Name == equipment)
                     .Select(c => (e.Name, c.IsPriority ? TrackedEquipmentKind.Priority : TrackedEquipmentKind.Candidate)))];
 
-    public void ClearAllTracking()
+    public void ClearAllTracking() => UpdateTrackingSources(ClearTrackingTargets);
+
+    private void ClearTrackingTargets()
     {
         TrackedOperators.Clear();
         TrackedEquipment.Clear();
         _trackedLineups.Clear();
-        NotifySourcesChanged();
+        _upgradeProgress.Clear();
     }
 
     public void ClearPlannedTransformation(string name, string equipmentName, LineupEquipmentService equipmentRules)
@@ -531,10 +573,17 @@ public partial class TrackingViewModel : ObservableObject
         return required;
     }
 
-    private void RefreshEquipmentRequirements()
+    private void RefreshTargets(bool keepAcquiredEquipment = true)
+    {
+        RefreshExpiry();
+        RefreshEquipmentRequirements(keepAcquiredEquipment);
+        SyncDeployPool();
+    }
+
+    private void RefreshEquipmentRequirements(bool keepAcquired = true)
     {
         var required = EquipmentRequirements(TrackedOperators.Where(e => e.IsStageActive));
-        foreach (var entry in TrackedEquipment.Where(e => !e.IsManual && !e.IsAcquired && !required.ContainsKey(e.Name)).ToList())
+        foreach (var entry in TrackedEquipment.Where(e => !e.IsManual && !(keepAcquired && e.IsAcquired) && !required.ContainsKey(e.Name)).ToList())
             TrackedEquipment.Remove(entry);
         foreach (var entry in TrackedEquipment.ToList())
         {

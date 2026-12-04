@@ -82,8 +82,8 @@
             </StackPanel>
         </Border>
 
-        <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
-            <StackPanel Margin="10,10,5,8">
+        <ScrollViewer x:Name="Scroller" Style="{StaticResource SidePanelScrollViewer}">
+            <StackPanel Margin="10,10,0,8">
                 <!-- ── Main view ─────────────────────────────────────────── -->
                 <StackPanel x:Name="MainPanel">
                     <!-- Map: thumbnail, name, status in one row -->

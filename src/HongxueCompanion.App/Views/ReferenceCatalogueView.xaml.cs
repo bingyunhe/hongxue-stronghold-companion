@@ -34,6 +34,24 @@ public sealed record CodexBounty(string Id, string Title, string Subtitle, strin
     }
 }
 
+internal sealed class BossDetails(BossInfo boss)
+{
+    public BossInfo Boss { get; } = boss;
+    public string Subtitle { get; } = string.Join(" · ", new[] { boss.EnemyIndex,
+        boss.AttackType == "无" ? "攻击方式：无" : boss.AttackType,
+        EnemyViewModel.FormatDamageTypes(boss.DamageTypes) }.Where(text => !string.IsNullOrEmpty(text)));
+    public string Abilities { get; } = string.Join("\n", boss.AbilityList.Select(a => "· " + Regex.Replace(a, @"<[@$][^>]*>|</>", "")));
+    public BitmapImage? Portrait => LocalPathToImageConverter.LoadCached(Boss.IconPath);
+    public BossHealthViewModel Health { get; } = CreateHealth(boss);
+
+    private static BossHealthViewModel CreateHealth(BossInfo boss)
+    {
+        var health = new BossHealthViewModel();
+        health.SetHealthLevels(boss.Hp);
+        return health;
+    }
+}
+
 public partial class ReferenceCatalogueView : UserControl
 {
     private sealed class Entry(string title, string subtitle, string text, string icon, string detailLabel, string details) : INotifyPropertyChanged
@@ -46,10 +64,9 @@ public partial class ReferenceCatalogueView : UserControl
         public string Details { get; } = details;
         public Strategy? Strategy { get; init; }
         public string Category { get; init; } = "";
-        public BossInfo? Boss { get; init; }
+        public BossDetails? BossDetails { get; init; }
         public CodexBounty? Bounty { get; init; }
         public string HealthSearchText { get; init; } = "";
-        public BossHealthViewModel? Health { get; set; }
         public BitmapImage? Portrait { get; private set; }
         public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -64,11 +81,8 @@ public partial class ReferenceCatalogueView : UserControl
     public ReferenceCatalogueView()
     {
         InitializeComponent();
-        DetailsPopup.CustomPopupPlacementCallback = (size, target, offset) =>
-        {
-            var gap = 8 * VisualTreeHelper.GetDpi(this).DpiScaleX;
-            return PanelToolTip.Sides(-size.Width - gap, target.Width + gap);
-        };
+        DetailsPopup.CustomPopupPlacementCallback = (size, _, _) =>
+            PanelToolTip.Sides(_popupOwner!, _popupOwner!.PointToScreen(DetailsPopup.PlacementRectangle.TopLeft), size);
         IsVisibleChanged += (_, _) => { if (!IsVisible) CloseDetails(); };
         Unloaded += (_, _) => CloseDetails();
     }
@@ -141,21 +155,19 @@ public partial class ReferenceCatalogueView : UserControl
                     .OrderByDescending(b => b.Id == bounty.Id)
                     .ThenByDescending(b => b.Condition == "击杀").ToArray();
             }
-            if (portrait.DataContext is Entry { Boss: { } boss } entry)
+            if (portrait.DataContext is Entry { BossDetails: { } boss })
             {
-                if (entry.Health is null)
-                {
-                    entry.Health = new BossHealthViewModel();
-                    entry.Health.SetHealthLevels(boss.Hp);
-                }
-                entry.Health.RegulationLevel = _runEnemy!.RegulationLevel;
-                entry.Health.OtherBossHpExpanded = !entry.Health.HasCurrentBossHp;
-                BossHealthHost.Content = entry.Health;
+                if (VisualTreeHelper.GetChildrenCount(BossDetailsHost) > 0)
+                    ((ScrollViewer)BossDetailsHost.ContentTemplate.FindName("BossDetailsScroll", BossDetailsHost)).ScrollToTop();
+                boss.Health.RegulationLevel = _runEnemy!.RegulationLevel;
+                boss.Health.OtherBossHpExpanded = !boss.Health.HasCurrentBossHp;
+                BossDetailsHost.Content = boss;
             }
         }
         Entries.Tag = DetailsCard.DataContext = portrait.DataContext;
         PinnedLabel.Text = _pinned ? "已固定" : "单击固定";
         PinnedLabel.Visibility = _pinned || _runEnemy is not null || _bountiesByName is not null ? Visibility.Visible : Visibility.Collapsed;
+        PinnedSpace.Visibility = PinnedLabel.Visibility;
         var transform = portrait.TransformToAncestor(_popupOwner);
 
         DetailsPopup.PlacementRectangle = new Rect(0, transform.Transform(new Point()).Y, _popupOwner.ActualWidth, 0);
@@ -179,7 +191,7 @@ public partial class ReferenceCatalogueView : UserControl
         DetailsPopup.IsOpen = false;
         _pinned = false;
         DetailsCard.DataContext = Entries.Tag = null;
-        BossHealthHost.Content = null;
+        BossDetailsHost.Content = null;
         PinnedLabel.Visibility = Visibility.Collapsed;
         if (_popupOwner is null) return;
         _popupOwner.LocationChanged -= OnOwnerMoved;
@@ -204,7 +216,7 @@ public partial class ReferenceCatalogueView : UserControl
         DetailsScroll.MaxHeight = 360;
         DetailsCard.Width = 280;
         StrategyMetadata.Visibility = DetailDescription.Visibility = Visibility.Collapsed;
-        BossPortrait.Visibility = Visibility.Visible;
+        EnemyHeader.Visibility = BossPortrait.Visibility = Visibility.Visible;
         PinnedLabel.VerticalAlignment = VerticalAlignment.Top;
     }
 
@@ -214,21 +226,21 @@ public partial class ReferenceCatalogueView : UserControl
         PropertyChangedEventManager.AddHandler(runEnemy, OnRunModeChanged, nameof(EnemyViewModel.CurrentMode));
         SetEnemyPopupLayout();
         Entries.ItemTemplate = (DataTemplate)FindResource("BossTile");
-        BossMetadata.Visibility = Visibility.Visible;
+        StandardDetails.Visibility = Visibility.Collapsed;
+        BossDetailsHost.Visibility = Visibility.Visible;
         SetEntries("搜索首领、能力或难度", bosses.Select(b =>
         {
-            string abilities = string.Join("\n", b.AbilityList.Select(a => "· " + Regex.Replace(a, @"<[@$][^>]*>|</>", "")));
+            var details = new BossDetails(b);
             string hp = string.Join("\n", b.Hp.Select(h => $"{h.Name}　{h.Hp:N0}" +
                 (h.HiddenHp is long hidden ? $"　隐秘 {hidden:N0}" : "")));
-            return new Entry(b.Name, string.Join(" · ", new[] { b.EnemyIndex, b.AttackType == "无" ? "攻击方式：无" : b.AttackType,
-                EnemyViewModel.FormatDamageTypes(b.DamageTypes) }.Where(s => !string.IsNullOrEmpty(s))),
-                b.Description ?? "", b.IconPath, "能力", abilities) { Boss = b, HealthSearchText = hp };
+            return new Entry(b.Name, details.Subtitle, b.Description ?? "", b.IconPath, "能力", details.Abilities)
+                { BossDetails = details, HealthSearchText = hp };
         }));
     }
 
     private void OnRunModeChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (BossHealthHost.Content is BossHealthViewModel health) health.RegulationLevel = _runEnemy!.RegulationLevel;
+        if (BossDetailsHost.Content is BossDetails details) details.Health.RegulationLevel = _runEnemy!.RegulationLevel;
     }
 
     private void SetEntries(string hint, IEnumerable<Entry> rows)
@@ -271,7 +283,7 @@ public partial class ReferenceCatalogueView : UserControl
             (_conditionFilter == null || row.Bounty?.Condition == _conditionFilter) &&
             row.Text.Contains(_usageFilter) && row.Text.Contains(_limitFilter) &&
             (SearchMatch.Matches(query, row.Title, row.Strategy?.Initiator)
-            || row.Boss?.Aliases.Any(alias => SearchMatch.Matches(query, alias)) == true
+            || row.BossDetails?.Boss.Aliases.Any(alias => SearchMatch.Matches(query, alias)) == true
             || row.Subtitle.Contains(query, StringComparison.OrdinalIgnoreCase)
             || row.Text.Contains(query, StringComparison.OrdinalIgnoreCase)
             || row.Details.Contains(query, StringComparison.OrdinalIgnoreCase)

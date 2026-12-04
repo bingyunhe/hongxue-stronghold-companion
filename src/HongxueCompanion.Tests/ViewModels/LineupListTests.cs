@@ -21,6 +21,58 @@ public sealed class LineupListTests : IDisposable
     }
 
     [Fact]
+    public async Task SavePreservesOriginalCreationAndOnlyUpgradesVersionsOnEdit()
+    {
+        var legacy = JsonSerializer.Deserialize<Lineup>("""{"id":"legacy","name":"旧阵容"}""")!;
+        Assert.Null(legacy.CreatedAt);
+        Assert.Null(legacy.UpdatedAt);
+        Assert.Equal("版本未知", legacy.VersionLabel);
+        var imported = new Lineup { SeasonId = "act3autochess", VersionId = "V3_1" };
+        await _vm.AddOrUpdateAsync(imported);
+        var saved = Assert.Single(await _store.LoadAllAsync());
+        Assert.Equal("旧版 · 协议开放", saved.VersionLabel);
+        Assert.NotNull(saved.CreatedAt);
+        Assert.Equal(saved.CreatedAt, saved.UpdatedAt);
+        var draft = new LineupEditorViewModel(saved, [], [], _vm.Calculator).ToLineup();
+        Assert.Equal(saved.UpdatedAt, draft.UpdatedAt);
+        Assert.Equal(saved.VersionId, draft.VersionId);
+        await _vm.AddOrUpdateAsync(draft);
+        var edited = Assert.Single(await _store.LoadAllAsync());
+        Assert.Equal("1.0.1", edited.VersionLabel);
+        Assert.Equal("act3autochess", edited.SeasonId);
+        Assert.Equal(saved.CreatedAt, edited.CreatedAt);
+        Assert.True(edited.UpdatedAt >= saved.UpdatedAt);
+        edited.Id = "copy";
+        edited.CreatedAt = DateTimeOffset.UnixEpoch;
+        await _vm.AddOrUpdateAsync(edited);
+        Assert.True(edited.CreatedAt > DateTimeOffset.UnixEpoch);
+        Assert.Equal(edited.CreatedAt, edited.UpdatedAt);
+        Assert.Equal("旧版 · 1.0.2", new Lineup { VersionId = "V3_1_2" }.VersionLabel);
+        Assert.True(new Lineup { SeasonId = "other", VersionId = "V3_1_1" }.IsOldVersion);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EditingLegacyLineupBackfillsCreation(bool hasPreviousUpdate)
+    {
+        var legacy = new Lineup
+        {
+            Id = "legacy",
+            UpdatedAt = hasPreviousUpdate ? DateTimeOffset.UnixEpoch : null
+        };
+        _vm.LoadLineups([legacy]);
+        var draft = new LineupEditorViewModel(legacy, [], [], _vm.Calculator).ToLineup();
+
+        await _vm.AddOrUpdateAsync(draft);
+
+        var saved = Assert.Single(await _store.LoadAllAsync());
+        Assert.NotNull(saved.CreatedAt);
+        Assert.Equal(legacy.UpdatedAt ?? saved.UpdatedAt, saved.CreatedAt);
+        Assert.Equal(SklandSeasonStatistics.CurrentVersion, saved.VersionId);
+    }
+
+    [Fact]
     public void AvailabilityOnlyUsesLateOperatorsAndRefreshesAfterBanChanges()
     {
         var bans = new BanViewModel();

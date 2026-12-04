@@ -15,21 +15,41 @@ public partial class SklandBrowseView
     private SklandFavoritesCache FavoritesCache => new(Path.Combine(session?.Profile ?? SklandSessionWindow.UserProfile,
         "assistant-favorites-v1.json"));
 
+    private async Task<SklandFilters> RequestFiltersAsync()
+    {
+        var request = filterRequest ??= catalogue.LoadFiltersAsync();
+        try { return await request; }
+        finally { if (filterRequest == request) filterRequest = null; }
+    }
+
     private async Task EnsureFiltersAsync()
     {
         if (options != null) return;
-        var request = filterRequest ??= catalogue.LoadFiltersAsync();
+        var filters = await RequestFiltersAsync();
+        if (options != null) return;
+        options = filters;
+        BuildFilter(Core, filters.Core);
+        BuildFilter(Extra, filters.Extra);
+        BuildFilter(Strategy, filters.Strategies);
+        FilterStrategies();
+    }
+
+    internal Task PrefetchAsync() => initialRestore != null ? Task.CompletedTask
+        : prefetchedPage ??= PrefetchFirstPageAsync();
+
+    private async Task<SklandBrowsePage?> PrefetchFirstPageAsync()
+    {
         try
         {
-            var filters = await request;
-            if (options != null) return;
-            options = filters;
-            BuildFilter(Core, filters.Core);
-            BuildFilter(Extra, filters.Extra);
-            BuildFilter(Strategy, filters.Strategies);
-            FilterStrategies();
+            await RequestFiltersAsync();
+            return await catalogue.LoadAsync(null, SklandGuideQuery.Empty);
         }
-        finally { if (filterRequest == request) filterRequest = null; }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException
+            or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException)
+        {
+            // The foreground read retries if the speculative request failed.
+            return null;
+        }
     }
 
     private Task<SklandFavoritesSnapshot?> CachedFavorites() => favoritesState ??= Task.Run(FavoritesCache.Read);

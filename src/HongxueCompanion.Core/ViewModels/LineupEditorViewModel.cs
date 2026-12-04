@@ -14,7 +14,8 @@ namespace HongxueCompanion.Core.ViewModels;
 /// </summary>
 public partial class LineupEditorViewModel : ObservableObject
 {
-    public const int MaxSlots = 15;
+    public const int MaxSlots = 20;
+    private const int MinimumVisibleSlots = 8;
     public const int MaxStrategySlots = 9;
     public const int MaxTagsPerSlot = 2;
 
@@ -87,6 +88,7 @@ public partial class LineupEditorViewModel : ObservableObject
         }
     }
 
+    public Lineup? Source { get; }
     public string LineupId { get; }
     public string? SourceUrl { get; }
     public string? SourceContentHash { get; set; }
@@ -126,6 +128,7 @@ public partial class LineupEditorViewModel : ObservableObject
         AllOperators = [.. operators];
         AllEquipment = [.. equipment];
 
+        Source = source;
         LineupId = source?.Id ?? Guid.NewGuid().ToString("N");
         SourceUrl = source?.SourceUrl;
         SourceContentHash = source?.SourceContentHash;
@@ -142,14 +145,8 @@ public partial class LineupEditorViewModel : ObservableObject
                 LineupPhase.挂件 => source.SupportSlots,
                 _ => throw new ArgumentOutOfRangeException(nameof(phase)),
             };
-            // 暴躁铁皮 takes one of the 15 places; it is kept last and shown on its own card.
-            var list = sourceSlots.ToList();
-            var mech = list.FirstOrDefault(IsMech);
-            var slots = new ObservableCollection<LineupSlot>(list.Where(s => !IsMech(s)).Select(CloneSlot));
-            while (slots.Count < MaxSlots - (mech is null ? 0 : 1))
-                slots.Add(new LineupSlot());
-            if (mech is not null) slots.Add(CloneSlot(mech));
-            _phaseSlots.Add(phase, slots);
+            _phaseSlots.Add(phase, new ObservableCollection<LineupSlot>(
+                sourceSlots.Where(s => !IsMech(s)).Concat(sourceSlots.Where(IsMech).Take(1)).Select(CloneSlot)));
         }
         if (source?.SklandGuide is { } guide)
         {
@@ -175,9 +172,7 @@ public partial class LineupEditorViewModel : ObservableObject
             _guidePhases.Add(key, index);
             if (_guide is not null || (int)key >= 10)
             {
-                var slots = stage.Slots.Select(CloneSlot).ToList();
-                while (slots.Count < MaxSlots) slots.Add(new LineupSlot());
-                _phaseSlots[key] = new ObservableCollection<LineupSlot>(slots);
+                _phaseSlots[key] = new ObservableCollection<LineupSlot>(stage.Slots.Select(CloneSlot));
             }
             else if (stage.Slots.Any(s => s.IsReserve))
             {
@@ -185,7 +180,6 @@ public partial class LineupEditorViewModel : ObservableObject
                 var slots = _phaseSlots[key].Where(s => s.OperatorName.Length > 0).ToList();
                 foreach (var reserve in stage.Slots.Where(s => s.IsReserve && !slots.Any(current => current.OperatorName == s.OperatorName)))
                     slots.Add(CloneSlot(reserve));
-                while (slots.Count < MaxSlots) slots.Add(new LineupSlot());
                 _phaseSlots[key] = new ObservableCollection<LineupSlot>(slots);
             }
         }
@@ -202,7 +196,7 @@ public partial class LineupEditorViewModel : ObservableObject
         _initialPhase = source is null ? LineupPhase.前期 : LineupPhase.后期;
         // Lineups saved before target covenants existed get them from their late-game slots.
         TargetCovenants = [.. source is null ? [] : source.TargetCovenants.Count > 0
-            ? source.TargetCovenants.Select(t => t.Clone())
+            ? source.TargetCovenants.Where(t => t.Name != CovenantCalculator.StuntName).Select(t => t.Clone())
             : LineupTargets.Derive(new Lineup { Slots = ExportPhase(LineupPhase.后期) }, calculator)];
         _initialTargets = [.. TargetCovenants.Select(t => t.Clone())];
         UpgradeReminders = [.. source?.UpgradeReminders ?? []];
@@ -279,7 +273,7 @@ public partial class LineupEditorViewModel : ObservableObject
     public int FilledCount(LineupPhase phase) => _phaseSlots[phase].Count(s => s.OperatorName.Length > 0);
 
     /// <summary>
-    /// With the 暴躁铁皮 strategy every phase gets the mech in one of its 15 places (an empty place makes room);
+    /// With the 暴躁铁皮 strategy every phase gets the mech in one of its places;
     /// without the strategy an unused mech gives its place back.
     /// </summary>
     private void SyncMechSlots()
@@ -288,16 +282,24 @@ public partial class LineupEditorViewModel : ObservableObject
         {
             var mech = slots.FirstOrDefault(IsMech);
             if (HasMechStrategy && mech is null)
-            {
-                if (slots.LastOrDefault(s => s.OperatorName.Length == 0) is { } empty) slots.Remove(empty);
                 slots.Add(new LineupSlot { OperatorName = LineupEquipmentService.MechName });
-            }
             else if (!HasMechStrategy && mech is not null && mech.Equipments.Count == 0 && mech.CandidateEquipments.Count == 0)
-            {
                 slots.Remove(mech);
-                while (slots.Count < MaxSlots) slots.Add(new LineupSlot());
-            }
+            ResizeSlots(slots);
         }
+    }
+
+    private static void ResizeSlots(ObservableCollection<LineupSlot> slots)
+    {
+        var filled = slots.Count(s => s.OperatorName.Length > 0);
+        var minimum = MinimumVisibleSlots + (slots.Any(IsMech) ? 1 : 0);
+        var desired = Math.Max(filled, Math.Clamp(filled + 1, minimum, MaxSlots));
+        for (int i = slots.Count - 1; i >= 0 && slots.Count > desired; i--)
+            if (slots[i].OperatorName.Length == 0) slots.RemoveAt(i);
+        while (slots.Count < desired)
+            slots.Add(new LineupSlot());
+        if (filled >= MinimumVisibleSlots && desired > filled && slots[^1].OperatorName.Length > 0)
+            slots.Move(slots.IndexOf(slots.First(s => s.OperatorName.Length == 0)), slots.Count - 1);
     }
 
     public void SelectPhase(LineupPhase phase)
@@ -314,8 +316,7 @@ public partial class LineupEditorViewModel : ObservableObject
 
         if (string.IsNullOrEmpty(operatorName))
         {
-            if (Slots.Count > MaxSlots) Slots.RemoveAt(slotIndex);
-            else Slots[slotIndex] = new LineupSlot();
+            Slots[slotIndex] = new LineupSlot();
         }
         else
         {
@@ -334,9 +335,9 @@ public partial class LineupEditorViewModel : ObservableObject
                 // Only one 暴躁铁皮: the unused automatic one gives its place back.
                 var other = Slots.Where((s, i) => i != slotIndex && IsMech(s) && s.Equipments.Count == 0).ToList();
                 foreach (var o in other) Slots.Remove(o);
-                while (Slots.Count < MaxSlots) Slots.Add(new LineupSlot());
             }
         }
+        ResizeSlots(Slots);
         Recalculate();
     }
 
@@ -389,6 +390,7 @@ public partial class LineupEditorViewModel : ObservableObject
         if (index < 0) index = target.ToList().FindIndex(s => s.OperatorName.Length == 0);
         if (index < 0) return false;
         target[index] = CloneSlot(source);
+        ResizeSlots(target);
         return true;
     }
 
@@ -516,9 +518,8 @@ public partial class LineupEditorViewModel : ObservableObject
     {
         var keepMech = HasMechStrategy;
         Slots.Clear();
-        for (int i = 0; i < MaxSlots - (keepMech ? 1 : 0); i++)
-            Slots.Add(new LineupSlot());
         if (keepMech) Slots.Add(new LineupSlot { OperatorName = LineupEquipmentService.MechName });
+        ResizeSlots(Slots);
         Recalculate();
     }
 
@@ -575,7 +576,7 @@ public partial class LineupEditorViewModel : ObservableObject
     public void Recalculate()
     {
         var allStats = _calculator.Compute(new Lineup { Slots = Slots.ToList() });
-        var visible = allStats.Where(s => s.Count > 0)
+        var visible = allStats.Where(s => s.Visible)
                               .OrderByDescending(s => s.Activated)
                               .ThenBy(s => s.BondType == "SEASON" ? 0 : 1)
                               .ThenByDescending(s => s.Count)
@@ -605,7 +606,10 @@ public partial class LineupEditorViewModel : ObservableObject
         TargetCovenants = [.. TargetCovenants.Select(t => t.Clone())],
         UpgradeReminders = [.. UpgradeReminders.OrderBy(r => r.TargetLevel)],
         UpgradeNotificationsEnabled = UpgradeNotificationsEnabled,
-        UpdatedAt = DateTime.UtcNow,
+        CreatedAt = Source?.CreatedAt,
+        UpdatedAt = Source?.UpdatedAt,
+        SeasonId = Source?.SeasonId,
+        VersionId = Source?.VersionId,
     };
 
     // An untouched 暴躁铁皮 slot (no gear, candidates or tags) is not worth saving.
@@ -637,7 +641,7 @@ public partial class LineupEditorViewModel : ObservableObject
         var stage = new SklandGuideStage { Id = Guid.NewGuid().ToString("N"), Name = name, StartRound = startRound, EndRound = endRound };
         _guidePhases.Add(key, _stages.Count);
         _stages.Add(stage);
-        _phaseSlots[key] = new ObservableCollection<LineupSlot>(Enumerable.Range(0, MaxSlots).Select(_ => new LineupSlot()));
+        _phaseSlots[key] = [];
         _localStageEdits = true;
         SyncMechSlots();
         SelectPhase(key);

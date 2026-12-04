@@ -7,6 +7,32 @@ namespace HongxueCompanion.Tests.ViewModels;
 
 public class BossHpTests
 {
+    [Theory]
+    [InlineData("标准模拟", 1)]
+    [InlineData("险境模拟", 1)]
+    [InlineData("绝境模拟", 1)]
+    [InlineData("终极模拟", 1)]
+    [InlineData("极速模拟", 1)]
+    [InlineData("规程等级 7", 1)]
+    [InlineData("规程等级 1-4", 4)]
+    [InlineData("规程等级 5-8", 4)]
+    [InlineData("规程等级 9-14", 6)]
+    [InlineData("规程等级 15-20", 6)]
+    public void HistoryStartsWithOnlyTheMatchingHealthCells(string difficulty, int count)
+    {
+        var health = new BossHealthViewModel();
+        health.SetHealthLevels([.. Enumerable.Range(1, 20).Select(i => new BossHpLevel { Name = $"规程等级{i}", Group = "single" }),
+            new() { Name = "极速模拟", Group = "single" },
+            .. SklandSeasonStatistics.Multi.Select(name => new BossHpLevel { Name = name, Group = "multi" })]);
+        health.SelectHistoryDifficulty(difficulty);
+        Assert.False(health.OtherBossHpExpanded);
+        Assert.Equal(count, health.HistoryBossHp.Count);
+        var expected = difficulty.Replace(" ", "").Split('-');
+        Assert.Equal(expected[0], health.HistoryBossHp[0].Name);
+        Assert.Equal(expected.Length == 1 ? expected[0] : "规程等级" + expected[1], health.HistoryBossHp[^1].Name);
+        Assert.Equal(25 - count, health.OtherBossHpSingle.Concat(health.OtherBossHpMulti).Count());
+    }
+
     [Fact]
     public void ShopModeAndOpeningDifficultyUseTheSameHpSelection()
     {

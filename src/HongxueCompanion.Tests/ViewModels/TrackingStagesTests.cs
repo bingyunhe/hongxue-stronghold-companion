@@ -191,7 +191,7 @@ public class TrackingStagesTests
     [Fact]
     public async Task UntrackedPurchasesAndOverviewSurviveClearingTargetsAndReloadUntilANewRun()
     {
-        var vm = new TrackingViewModel(); int saves = 0; vm.SourcesChanged += () => saves++;
+        var vm = new TrackingViewModel(); int saves = 0; vm.SourcesChanged += _ => saves++;
         vm.RecordEquipmentPurchase("成型装备"); vm.RecordEquipmentPurchase("成型装备");
         saves.Should().Be(1); vm.AllEntries.Should().BeEmpty();
         vm.TrackLineup(Example());
@@ -300,7 +300,7 @@ public class TrackingStagesTests
         vm.TrackedEquipment.Count(e => e.Name == "独立推荐").Should().Be(1);
         vm.ToggleAcquired("独立推荐"); vm.StartNewRun();
         vm.DisplayEquipment.Single(e => e.Name == "独立推荐").IsAcquired.Should().BeFalse();
-        int notifications = 0; vm.SourcesChanged += () => notifications++;
+        int notifications = 0; vm.SourcesChanged += _ => notifications++;
         vm.RemoveTracking("独立推荐");
         notifications.Should().Be(1); vm.IsLineupTracked(a.Id).Should().BeFalse();
         vm.ShowAllStages = true; vm.DisplayEquipment.Should().NotContain(e => e.Name == "独立推荐");

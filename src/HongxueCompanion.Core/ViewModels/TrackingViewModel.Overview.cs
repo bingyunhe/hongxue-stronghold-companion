@@ -13,7 +13,7 @@ public partial class TrackingViewModel
         set
         {
             if (!SetProperty(ref _showAllStages, value)) return;
-            SourcesChanged?.Invoke();
+            SourcesChanged?.Invoke(false);
         }
     }
 
@@ -54,6 +54,6 @@ public partial class TrackingViewModel
         if (TrackedEquipment.Any(e => e.Name == name && !e.IsAcquired)) { ToggleAcquired(name); return; }
         if (!_purchasedEquipment.Add(name)) return;
         OnPropertyChanged(nameof(DisplayEquipment));
-        SourcesChanged?.Invoke();
+        SourcesChanged?.Invoke(false);
     }
 }

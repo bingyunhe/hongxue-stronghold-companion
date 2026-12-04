@@ -263,11 +263,15 @@
                         <Button Content="取消" Style="{StaticResource EditorSecondaryButton}" Click="OnCancelClick" Margin="0,0,8,0" />
                         <Button x:Name="SaveButton" Content="保存" Style="{StaticResource EditorPrimaryButton}" Click="OnSaveClick" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                        <Path x:Name="WarningIcon" Width="13" Height="12" Margin="0,0,6,0" Stretch="Uniform" Visibility="Collapsed"
-                              Data="M12,4 L21,20 L3,20 Z M12,10 L12,14.5 M12,17.2 L12,17.5" StrokeThickness="2" StrokeLineJoin="Round"
-                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stroke="{DynamicResource TransitionTextBrush}" />
-                        <TextBlock x:Name="EditorHint" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                        <DockPanel>
+                            <Path x:Name="WarningIcon" Width="13" Height="12" Margin="0,0,6,0" Stretch="Uniform" Visibility="Collapsed"
+                                  Data="M12,4 L21,20 L3,20 Z M12,10 L12,14.5 M12,17.2 L12,17.5" StrokeThickness="2" StrokeLineJoin="Round"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stroke="{DynamicResource TransitionTextBrush}" />
+                            <TextBlock x:Name="EditorHint" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </DockPanel>
+                        <TextBlock x:Name="LineupMetadata" FontSize="10" TextWrapping="Wrap"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                     </StackPanel>
                 </DockPanel>

@@ -32,6 +32,7 @@ public partial class TrackingView : UserControl
     private INotifyCollectionChanged? _operators;
     private INotifyCollectionChanged? _equipment;
     private CovenantCalculator? _calculator;
+    private bool _summaryDirty;
     private bool _updatingUpgradeSource;
     private bool _updatingStageControls;
     public static readonly DependencyProperty EquipmentRulesProperty = DependencyProperty.Register(
@@ -42,6 +43,10 @@ public partial class TrackingView : UserControl
     {
         InitializeComponent();
         DataContextChanged += (_, _) => Attach(DataContext as TrackingViewModel);
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible && _summaryDirty) RefreshSummary();
+        };
     }
 
     public void SetOperators(IReadOnlyList<Operator> operators)
@@ -98,6 +103,9 @@ public partial class TrackingView : UserControl
     /// <summary>Updates the empty state and the covenant tally of tracked operators.</summary>
     private void RefreshSummary()
     {
+        _summaryDirty = !IsVisible;
+        if (_summaryDirty) return;
+
         var db = OperatorDatabase;
         bool AvailableThisRun(TrackingEntry entry) => db.GetValueOrDefault(entry.Name) is not { IsCustom: true, CarriedThisRun: false };
         var currentOperators = _vm?.TrackedOperators.Where(e => e.IsStageActive && AvailableThisRun(e)).ToList() ?? [];
@@ -123,7 +131,7 @@ public partial class TrackingView : UserControl
                 OperatorName = e.Name, Equipments = e.Equipments, IsElite = e.IsElite
             }).ToList()
         };
-        var tally = (_calculator?.Compute(lineup) ?? []).Where(s => s.Count > 0)
+        var tally = (_calculator?.Compute(lineup) ?? []).Where(s => s.Visible)
             .OrderByDescending(s => s.BondType == "SEASON").ThenByDescending(s => s.Count)
             .Select(s => new TrackedCovenantChip(s.Name, s.Count, s.BondType == "SEASON")).ToList();
         TrackedCovenantChips.ItemsSource = tally;
@@ -182,6 +190,12 @@ public partial class TrackingView : UserControl
 
     private void RefreshUpgradeReminder()
     {
+        if (!IsVisible)
+        {
+            _summaryDirty = true;
+            return;
+        }
+
         var display = _vm?.UpgradeReminder;
         UpgradeReminderArea.Visibility = display is null ? Visibility.Collapsed : Visibility.Visible;
         if (display is null) return;
@@ -353,7 +367,10 @@ public partial class TrackingView : UserControl
     }
 }
 
-public sealed record TrackedCovenantChip(string Name, int Count, bool IsCore);
+public sealed record TrackedCovenantChip(string Name, int Count, bool IsCore)
+{
+    public string DisplayCount => Name == CovenantCalculator.StuntName ? CovenantCalculator.StuntGrade(Count) : Count.ToString();
+}
 
 public enum TrackedCellKind { Final, Transition, Past }
 

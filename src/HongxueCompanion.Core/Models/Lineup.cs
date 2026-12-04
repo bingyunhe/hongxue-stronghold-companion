@@ -145,11 +145,30 @@ public class Lineup
     [JsonPropertyName("upgradeNotificationsEnabled")]
     public bool UpgradeNotificationsEnabled { get; set; }
 
+    [JsonPropertyName("seasonId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SeasonId { get; set; }
+
+    [JsonPropertyName("versionId")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? VersionId { get; set; }
+
+    [JsonIgnore]
+    public bool IsOldVersion => VersionId is { Length: > 0 } && (VersionId != Services.SklandSeasonStatistics.CurrentVersion
+        || SeasonId is { Length: > 0 } && SeasonId != Services.SklandSeasonStatistics.SequenceOne);
+
+    [JsonIgnore]
+    public string VersionLabel => VersionId is { Length: > 0 }
+        ? (IsOldVersion ? "旧版 · " : "") + Services.SklandSeasonStatistics.VersionName(VersionId)
+        : "版本未知";
+
     [JsonPropertyName("createdAt")]
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? CreatedAt { get; set; }
 
     [JsonPropertyName("updatedAt")]
-    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? UpdatedAt { get; set; }
 }
 
 public enum StrategyTag
@@ -213,4 +232,7 @@ public record CovenantStat(
     string BondType,
     int Count,
     int? ActivateCount,
-    bool Activated);
+    bool Activated)
+{
+    public bool Visible => Name == Services.CovenantCalculator.StuntName ? Activated : Count > 0;
+}

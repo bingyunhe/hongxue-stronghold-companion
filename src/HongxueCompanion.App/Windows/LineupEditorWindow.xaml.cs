@@ -28,6 +28,14 @@ public partial class LineupEditorWindow : Window
         _strategies = strategies;
         _operatorByName = vm.AllOperators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First());
         InitializeComponent();
+        var source = vm.Source;
+        var parts = new List<string>();
+        if (source?.CreatedAt is { } created) parts.Add($"创建 {created.LocalDateTime:yyyy-MM-dd HH:mm}");
+        if (source?.UpdatedAt is { } updated) parts.Add($"修改 {updated.LocalDateTime:yyyy-MM-dd HH:mm}");
+        var versionId = source is null ? SklandSeasonStatistics.CurrentVersion : source.VersionId;
+        parts.Add(versionId is { Length: > 0 } ? "版本 " + SklandSeasonStatistics.VersionName(versionId) : "版本未知");
+        LineupMetadata.Text = string.Join(" · ", parts);
+        LineupMetadata.ToolTip = LineupMetadata.Text;
         WindowUiScale.PrepareCentered(this);
         UpgradeNotificationsToggle.DataContext = vm;
         UpgradeLevelBox.ItemsSource = Enumerable.Range(2, 5).ToList();
@@ -743,8 +751,6 @@ public partial class LineupEditorWindow : Window
         StrategyEmpty.Visibility = StrategyList.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var error = _vm.ValidationError;
-        SaveErrorText.Text = error;
-        SaveErrorText.Visibility = error.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         WarningIcon.Visibility = error.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         WarningIcon.SetResourceReference(Shape.StrokeProperty, "TransitionTextBrush");
         var empty = LineupEditorViewModel.MaxSlots - _vm.FilledSlotCount;
@@ -752,6 +758,7 @@ public partial class LineupEditorWindow : Window
             : _vm.HasGuide ? $"{_vm.PhaseLabels[_vm.CurrentPhase]} · {_vm.FilledSlotCount} / {LineupEditorViewModel.MaxSlots} 人；追踪使用对应阶段的全部干员"
             : empty > 0 && _vm.FilledSlotCount > 0 ? $"{_vm.PhaseLabels[_vm.CurrentPhase]}还有 {empty} 个空位" : $"正在编辑{_vm.PhaseLabels[_vm.CurrentPhase]} · 列表预览与追踪使用成型阵容";
         EditorHint.ToolTip = error.Length > 0 ? error : null;
+        EditorHint.TextWrapping = error.Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
         EditorHint.SetResourceReference(TextBlock.ForegroundProperty, error.Length > 0 ? "TransitionTextBrush" : "TextSecondaryBrush");
     }
 
@@ -819,15 +826,20 @@ public partial class LineupEditorWindow : Window
         DockPanel.SetDock(icon, Dock.Left);
         row.Children.Add(icon);
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var count = Text(stat.Count.ToString(), 13, stat.Activated ? "TextPrimaryBrush" : "TextSecondaryBrush", bold: true);
-        count.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
-        right.Children.Add(count);
-        if (level > 0) right.Children.Add(LevelBadge(Roman[level], isCore));
+        if (stat.Name == CovenantCalculator.StuntName)
+            right.Children.Add(LevelBadge(CovenantCalculator.StuntGrade(stat.Count), false));
         else
         {
-            var missing = Text($"差 {Math.Max(1, activate - stat.Count)}", 10, "TextSecondaryBrush");
-            missing.Margin = new Thickness(6, 0, 0, 0);
-            right.Children.Add(missing);
+            var count = Text(stat.Count.ToString(), 13, stat.Activated ? "TextPrimaryBrush" : "TextSecondaryBrush", bold: true);
+            count.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
+            right.Children.Add(count);
+            if (level > 0) right.Children.Add(LevelBadge(Roman[level], isCore));
+            else
+            {
+                var missing = Text($"差 {Math.Max(1, activate - stat.Count)}", 10, "TextSecondaryBrush");
+                missing.Margin = new Thickness(6, 0, 0, 0);
+                right.Children.Add(missing);
+            }
         }
         DockPanel.SetDock(right, Dock.Right);
         row.Children.Add(right);
@@ -954,7 +966,7 @@ public partial class LineupEditorWindow : Window
             $"{_vm.PhaseLabels[_vm.CurrentPhase]} · 第 {slotIndex + 1} 位", current,
             _vm.Slots.Where((s, i) => i != slotIndex && s.OperatorName.Length > 0).Select(s => s.OperatorName).ToHashSet(),
             _vm.CountsWith(slotIndex, ""), name => _vm.CountsWith(slotIndex, name), _vm.TargetStates, _vm.AllCovenants);
-        // 暴躁铁皮 has its own card (added with the strategy), so it is not offered for the 9 places
+        // 暴躁铁皮 has its own card, added with the strategy.
         var dlg = new OperatorPickerWindow(_vm.AllOperators.Where(o => o.Name != LineupEquipmentService.MechName), current,
             _vm.StrategySlots.Select(s => s.StrategyId).ToHashSet(), context)
         {

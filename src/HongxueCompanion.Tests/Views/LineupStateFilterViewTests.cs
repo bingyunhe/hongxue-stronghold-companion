@@ -83,6 +83,10 @@ internal static class LineupStateFilterViewTests
                 }
             }
 
+            view.FilterToggle.IsChecked = true;
+            Pump();
+            Save(view, theme, night, 400, "covenant-chips");
+            view.FilterToggle.IsChecked = false;
             host.Width = 360;
             Button ActionButton(string name) => (Button)view.FindName(name);
             void Click(string name) { ActionButton(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }

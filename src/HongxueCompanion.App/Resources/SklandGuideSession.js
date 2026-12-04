@@ -1,18 +1,22 @@
 async function runGuideCommand(command, args) {
     if (location.origin !== "https://game.skland.com") throw Error("请先完成官网登录。");
+    const bridge = window.__hongxueSklandBridge ??= {};
     // Use the same guide client already loaded by the official page. Its browser profile owns authentication.
     const assets = () => performance.getEntriesByType("resource")
         .filter(entry => entry.name.startsWith("https://assets.skland.com/_static_assets/game-tools/"))
         .map(entry => new URL(entry.name));
-    let entry;
-    for (let i = 0; i < 60; i++) {
-        entry = assets().find(url => /\/entry_index-[\w-]+\.js$/.test(url.pathname));
-        if (entry) break;
-        await new Promise(resolve => setTimeout(resolve, 250));
-    }
-    if (!entry) throw Error("官网攻略模块未加载，请重新连接。");
-    const account = (await import(entry.href)).n;
-    if (typeof account?.ready !== "function") throw Error("官网登录组件已更新。");
+    const account = await (bridge.account ??= (async () => {
+        for (let i = 0; i < 180; i++) {
+            const entry = assets().find(url => /\/entry_index-[\w-]+\.js$/.test(url.pathname));
+            if (entry) {
+                const account = (await import(entry.href)).n;
+                if (typeof account?.ready !== "function") throw Error("官网登录组件已更新。");
+                return account;
+            }
+            await new Promise(resolve => setTimeout(resolve, 80));
+        }
+        throw Error("官网攻略模块未加载，请重新连接。");
+    })().catch(error => { delete bridge.account; throw error; }));
     await account.ready();
     if (command === "login") {
         if (!account.isLogin) await account.login();
@@ -21,19 +25,67 @@ async function runGuideCommand(command, args) {
     if (!navigator.onLine) throw Error("网络未连接。");
     const user = account.isLogin && (await account.userInfo)?.user;
     if (account.isLogin !== false && user?.id == null) throw Error("暂时无法读取森空岛账号。");
-    if (command === "account") return user ? { id: String(user.id), name: user.nickname } : null;
+    if (command === "account") return user ? { id: String(user.id), name: user.nickname, avatar: typeof user.avatar === "string" ? user.avatar : user.avatar?.url } : null;
     if (!user || String(user.id) !== args.accountId)
         throw Object.assign(Error("当前账号已变化，请重新连接森空岛。"), { name: "GuideAccountChanged" });
-    let client;
-    for (const url of assets().filter(url => /\/dist-[\w-]+\.js$/.test(url.pathname))) {
-        const module = await import(url.href);
-        client = Object.values(module).find(value => typeof value?.getMyCollectedList === "function");
-        if (client) break;
+    if (command === "history-editor") {
+        for (let attempt = 0; attempt < 100; attempt++) {
+            const trigger = Array.from(document.querySelectorAll("button, [role=button], a, [tabindex], div, span")).find(
+                element => element.childElementCount === 0 && element.textContent.trim() === "导入历史战绩"
+                    && element.getClientRects().length && !element.closest("button:disabled, [aria-disabled=true]"));
+            if (trigger) {
+                trigger.click();
+                return true;
+            }
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw Error("官网编辑页未提供「导入历史战绩」，请核对角色绑定与官网权限。");
     }
-    if (!client) throw Error("官网攻略组件已更新或尚未加载。");
+    const client = await (bridge.client ??= (async () => {
+        for (const url of assets().filter(url => /\/dist-[\w-]+\.js$/.test(url.pathname))) {
+            const module = await import(url.href);
+            const client = Object.values(module).find(value => typeof value?.getMyCollectedList === "function");
+            if (client) return client;
+        }
+        throw Error("官网攻略组件已更新或尚未加载。");
+    })().catch(error => { delete bridge.client; throw error; }));
+    if (command === "history") {
+        if (typeof client.fetchGameHistoryRecord !== "function") return false;
+        await client.getStaticInfo();
+        const result = await client.fetchGameHistoryRecord();
+        // Preserve a direct rejection for the host's single editor retry and diagnostic.
+        if (typeof result?.code === "number" && result.code !== 0) return { code: result.code };
+        // A decoded list needs the original network response.
+        return typeof result?.code === "number" ? result : true;
+    }
+    if (command === "history-resources") {
+        const results = await Promise.allSettled(args.versions.map(async version => {
+            const scope = version.seasonId && version.versionId
+                ? { seasonId: version.seasonId, versionId: version.versionId } : undefined;
+            const info = await client.getStaticInfo(scope);
+            const named = (ids, lookup) => Object.fromEntries(ids.map(id => [id, lookup(id)?.name])
+                .filter(([, name]) => typeof name === "string" && name.length));
+            const operators = version.charIds.map(id => info.operatorMap[id]).filter(Boolean);
+            const skills = new Map(operators.flatMap(op => op.skills.map(skill => [skill.id, skill])));
+            const modules = new Map(operators.flatMap(op => op.modules.map(module => [module.id, module])));
+            const bonds = new Map(Object.entries(info.factionMap).map(([id, bond]) => [id.replace(/Ship$/i, ""), bond]));
+            return {
+                key: version.key,
+                names: {
+                    Operators: named(version.charIds, id => info.operatorMap[id]),
+                    Equipment: named(version.equipIds, id => info.equipMap[id]),
+                    Covenants: named(version.bondIds, id => bonds.get(id)),
+                    Skills: named(version.skillIds, id => skills.get(id)),
+                    Modules: named(version.moduleIds, id => modules.get(id))
+                }
+            };
+        }));
+        return Object.fromEntries(results.filter(result => result.status === "fulfilled").map(({ value }) => [value.key, value.names]));
+    }
     if (command === "list") {
-        const info = await client.getStaticInfo();
-        const query = { seasonId: args.season || info.latestSeasonId, pageSize: 10, pageToken: args.cursor || "", sortType: 1 };
+        const seasonId = args.season || await (bridge.latestSeasonId ??= client.getStaticInfo()
+            .then(info => info.latestSeasonId).catch(error => { delete bridge.latestSeasonId; throw error; }));
+        const query = { seasonId, pageSize: 10, pageToken: args.cursor || "", sortType: args.sortType ?? 1 };
         if (args.titleKeyword) query.titleKeyword = args.titleKeyword;
         if (args.seasonBondId) query.seasonBondId = args.seasonBondId;
         if (args.regularBondIds.length) query.regularBondIds = args.regularBondIds;

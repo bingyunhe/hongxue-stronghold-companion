@@ -9,7 +9,7 @@ namespace HongxueCompanion.App.Windows;
 
 public partial class CustomOperatorSelectionWindow : Window
 {
-    private readonly OperatorBrowseViewModel _filters = new() { SelectedOperatorSource = OperatorSourceFilter.CustomCandidates };
+    private readonly OperatorBrowseViewModel _filters = new() { IndependentCovenantGroups = true, SelectedOperatorSource = OperatorSourceFilter.CustomCandidates };
     private readonly List<(Border Card, CheckBox Check, Action Sync)> _rows = [];
     private readonly Dictionary<string, CustomRosterEntry> _opening;
     private readonly Dictionary<string, int?> _pinnedTiers;

@@ -41,6 +41,14 @@ public static class LineupSubstitutionAdvice
         var lines = new List<string>();
         foreach (var (covenant, before, after) in changes)
         {
+            if (covenant.Name == CovenantCalculator.StuntName)
+            {
+                var previous = CovenantCalculator.StuntGrade(before);
+                var current = CovenantCalculator.StuntGrade(after);
+                if (previous != current)
+                    lines.Add($"绝技 {(previous.Length == 0 ? "未激活" : previous)} → {(current.Length == 0 ? "未激活" : current)}");
+                continue;
+            }
             var first = LineupPlanner.CreateGoal(covenant, 1).Count;
             bool solo = covenant.Name == LineupPlanner.SoloCovenant;
             bool manual = LineupPlanner.IsSecondLevelManual(covenant);

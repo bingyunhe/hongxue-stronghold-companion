@@ -247,6 +247,9 @@ public partial class SidePanelWindow : Window
         EnemyView.DataContext = enemyVm;
         TrackingView.DeployPage.RoundEnemyPanel.DataContext = enemyVm;
         RunBanView.DataContext = operatorVm;
+        HistoryView.Configure(SklandView, new SklandHistoryCache(Path.Combine(settingsManager.DirectoryPath, "skland-history.json")),
+            names => new SklandHistoryService(_allOperators, _allEquipment, _allStrategies, lineupVm.Calculator, names),
+            () => _codexBosses, () => PlannerVm.CovenantDetails, OpenEditorAsync, PublishLineupToSklandAsync);
         LineupView.DataContext = lineupVm;
         LineupView.SetTracking(trackingVm);
         bool CovenantBlocked(string name) => allOperators.Any(op => op.Name == name &&
@@ -279,7 +282,7 @@ public partial class SidePanelWindow : Window
         OperatorView.RecognizeCustomRequested += async () => await RecognizeCustomRosterAsync();
         OperatorView.CarryRequested += ToggleCustomCarry;
         OperatorView.CarryAdviceRequested += ShowCarryAdvice;
-        TrackingVm.SourcesChanged += RefreshVisibleCarryAdvice;
+        TrackingVm.SourcesChanged += _ => RefreshVisibleCarryAdvice();
         BanVm.BansChanged += RefreshVisibleCarryAdvice;
         PlannerVm.PropertyChanged += (_, change) =>
         {
@@ -326,22 +329,20 @@ public partial class SidePanelWindow : Window
         };
         UpdateBanSummary();
 
-        trackingVm.StageStateChanged += () =>
+        void RefreshTrackingStates()
         {
             OperatorView.RefreshTrackingStates();
             EquipmentView.RefreshTrackingStates();
-        };
+        }
+        trackingVm.StageStateChanged += RefreshTrackingStates;
+        trackingVm.SourcesChanged += _ => RefreshTrackingStates();
         trackingVm.TrackedOperators.CollectionChanged += (_, _) =>
         {
-            if (trackingVm.StageTargetsUpdating) return;
-            OperatorView.RefreshTrackingStates();
-            EquipmentView.RefreshTrackingStates();
+            if (!trackingVm.StageTargetsUpdating) RefreshTrackingStates();
         };
         trackingVm.TrackedEquipment.CollectionChanged += (_, _) =>
         {
-            if (trackingVm.StageTargetsUpdating) return;
-            OperatorView.RefreshTrackingStates();
-            EquipmentView.RefreshTrackingStates();
+            if (!trackingVm.StageTargetsUpdating) RefreshTrackingStates();
         };
     }
 
@@ -1567,21 +1568,7 @@ public partial class SidePanelWindow : Window
             finally { LineupView.IsEnabled = true; }
         };
 
-        LineupView.PublishLineupRequested += async lineup =>
-        {
-            try
-            {
-                _ = SklandPublishDraft.FromLineup(lineup);
-                if (SklandView.SignedSession == null && !await SklandView.ConnectAsync())
-                {
-                    ShowToast(SklandView.Status.Text);
-                    return;
-                }
-                var preview = new SklandPublishWindow(lineup, _allStrategies, SklandView.SignedSession!) { Owner = this };
-                preview.ShowDialog();
-            }
-            catch (InvalidDataException ex) { ShowToast(ex.Message); }
-        };
+        LineupView.PublishLineupRequested += async lineup => await PublishLineupToSklandAsync(lineup);
         LineupView.ShareLineupRequested += async lineup =>
         {
             string url;
@@ -1633,7 +1620,6 @@ public partial class SidePanelWindow : Window
                 var lineup = await _lineupShareService.ImportAsync(input);
                 // Avoid id collision with existing lineups by re-id-ing on import.
                 lineup.Id = Guid.NewGuid().ToString("N");
-                lineup.UpdatedAt = DateTime.UtcNow;
                 if (string.IsNullOrWhiteSpace(lineup.Name))
                     lineup.Name = "导入的阵容";
                 await LineupVm.AddOrUpdateAsync(lineup);
@@ -1652,6 +1638,12 @@ public partial class SidePanelWindow : Window
         {
             try
             {
+                if (TrackingVm.IsLineupTracked(lineup.Id))
+                {
+                    TrackingVm.UntrackLineup(lineup.Id);
+                    ShowToast($"已取消追踪阵容“{lineup.Name}”");
+                    return;
+                }
                 var added = TrackingVm.TrackLineup(lineup);
                 ShowToast($"已追踪阵容“{lineup.Name}”：新增 {added.Operators} 干员 / {added.Equipment} 装备");
             }
@@ -1700,6 +1692,20 @@ public partial class SidePanelWindow : Window
         }
     }
 
+    internal void EnableSklandStartup()
+    {
+        SklandView.RestoreAccountOnFirstVisit = true;
+        Loaded += PrefetchSklandOnLoaded;
+    }
+
+    private async void PrefetchSklandOnLoaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= PrefetchSklandOnLoaded;
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        if (IsLoaded) await SklandView.PrefetchAsync();
+    }
+
     private async void OnLineupsSegmentChanged(object sender, SelectionChangedEventArgs e)
     {
         e.Handled = true;
@@ -1714,6 +1720,31 @@ public partial class SidePanelWindow : Window
             UpdateLineupRunInfo();
             await SklandView.ShowAsync();
         }
+    }
+
+    private void OnRunInfoSegmentChanged(object sender, SelectionChangedEventArgs e)
+    {
+        e.Handled = true;
+        if (HistoryView is null) return;
+        bool history = RunInfoSegment.SelectedIndex == 1;
+        CurrentRunInfo.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
+        HistoryView.Visibility = history ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task PublishLineupToSklandAsync(Lineup lineup)
+    {
+        try
+        {
+            _ = SklandPublishDraft.FromLineup(lineup);
+            if (SklandView.SignedSession == null && !await SklandView.ConnectAsync())
+            {
+                ShowToast(SklandView.Status.Text);
+                return;
+            }
+            var preview = new SklandPublishWindow(lineup, _allStrategies, SklandView.SignedSession!) { Owner = this };
+            preview.ShowDialog();
+        }
+        catch (InvalidDataException ex) { ShowToast(ex.Message); }
     }
 
     private readonly Dictionary<int, ReferenceCatalogueView> _referencePages = [];
@@ -1838,7 +1869,7 @@ public partial class SidePanelWindow : Window
         PlannerView.DataContext = PlannerVm;
         TrackingView.DeployPage.ConnectMapPlanner(PlannerVm, LineupVm);
         TrackingView.DeployPage.GuideRequested += () => ShowTrackingGuide(toggle: false);
-        TrackingVm.SourcesChanged += RefreshTrackingGuide;
+        TrackingVm.SourcesChanged += _ => RefreshTrackingGuide();
         TrackingVm.StageStateChanged += RefreshTrackingGuide;
         Closed += (_, _) => _trackingGuide?.Close();
     }

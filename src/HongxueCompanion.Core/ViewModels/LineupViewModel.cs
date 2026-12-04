@@ -119,7 +119,7 @@ public partial class LineupViewModel : ObservableObject
         foreach (var l in Lineups)
             foreach (var t in LineupTargets.Of(l, Calculator))
                 if (counts.ContainsKey(t.Name)) counts[t.Name]++;
-        LineupFilterChip Chip(CovenantInfo c) => new(c.Name, FilterCovenants.Contains(c.Name), counts[c.Name] == 0, ToggleFilterCovenant);
+        LineupFilterChip Chip(CovenantInfo c) => new(c.Name, FilterCovenants.Contains(c.Name), counts[c.Name], ToggleFilterCovenant);
         Replace(CoreChips, Calculator.AllCovenants.Where(c => c.BondType == "SEASON").Select(Chip));
         Replace(ExtraChips, Calculator.AllCovenants.Where(c => c.BondType != "SEASON")
             .OrderByDescending(c => counts[c.Name]).ThenBy(c => c.Name, StringComparer.Ordinal).Select(Chip));
@@ -230,15 +230,21 @@ public partial class LineupViewModel : ObservableObject
     {
         if (string.IsNullOrEmpty(lineup.Id))
             lineup.Id = Guid.NewGuid().ToString("N");
-        lineup.UpdatedAt = DateTime.UtcNow;
-
-        await _store.SaveAsync(lineup);
-
         var existing = Lineups.FirstOrDefault(l => l.Id == lineup.Id);
-        if (existing is not null)
+        var now = DateTimeOffset.UtcNow;
+        lineup.CreatedAt = existing?.CreatedAt ?? existing?.UpdatedAt ?? now;
+        if (existing != null || lineup.SeasonId == null && lineup.VersionId == null)
         {
-            int idx = Lineups.IndexOf(existing);
-            Lineups[idx] = lineup;
+            lineup.SeasonId = SklandSeasonStatistics.SequenceOne;
+            lineup.VersionId = SklandSeasonStatistics.CurrentVersion;
+        }
+
+        await _store.SaveAsync(lineup, now);
+
+        var current = Lineups.FirstOrDefault(l => l.Id == lineup.Id);
+        if (current is not null)
+        {
+            Lineups[Lineups.IndexOf(current)] = lineup;
         }
         else
         {
@@ -260,14 +266,15 @@ public partial class LineupViewModel : ObservableObject
 }
 
 /// <summary>One covenant in the 阵容 筛选 panel (same shape as the operator page's chips).</summary>
-public sealed class LineupFilterChip(string name, bool selected, bool blocked, Action<string> toggle) : ObservableObject
+public sealed class LineupFilterChip(string name, bool selected, int count, Action<string> toggle) : ObservableObject
 {
     public string Label { get; } = name;
-    public string CountText => "";
+    public string CovenantName => Label;
+    public string CountText => count.ToString();
     public bool IsHighlighted => false;
     public bool IsReduced => false;
-    /// <summary>No saved lineup has this target: shown dashed and not clickable.</summary>
-    public bool IsBlocked { get; } = blocked;
+    /// <summary>An empty chip stays selectable only while it needs to be cleared.</summary>
+    public bool IsBlocked => count == 0 && !selected;
 
     public bool IsSelected
     {

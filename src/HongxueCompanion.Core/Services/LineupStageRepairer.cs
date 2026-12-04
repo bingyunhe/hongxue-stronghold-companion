@@ -55,7 +55,7 @@ public sealed class LineupStageRepairer(IReadOnlyList<Operator> operators, Coven
             return (values, harmony);
         }
         var finalNames = copy.Slots.Select(s => s.OperatorName).ToHashSet(StringComparer.Ordinal);
-        var finalCounts = Counts(copy.Slots).Where(c => c.Activated).ToList();
+        var finalCounts = Counts(copy.Slots).Where(c => c.Activated && c.Name != CovenantCalculator.StuntName).ToList();
         var reservedCustom = finalNames.Where(n => byName.TryGetValue(n,out var op) && op.IsCustom).ToHashSet(StringComparer.Ordinal);
         bool HasRoom(Operator op) => !op.IsCustom || reservedCustom.Contains(op.Name) ||
             reservedCustom.Count(n => byName[n].Tier == op.Tier) < 2;

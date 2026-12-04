@@ -1,0 +1,453 @@
+<UserControl x:Class="HongxueCompanion.App.Views.SklandHistoryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
+             xmlns:converters="clr-namespace:HongxueCompanion.App.Converters"
+             xmlns:primitives="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework">
+    <UserControl.Resources>
+        <Style x:Key="HistoryText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="HistorySecondary" TargetType="TextBlock" BasedOn="{StaticResource HistoryText}">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+        <Style x:Key="HistoryMessage" TargetType="TextBlock" BasedOn="{StaticResource HistorySecondary}">
+            <Style.Triggers>
+                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="HistoryAction" TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="Padding" Value="7,2"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+        </Style>
+        <ItemsPanelTemplate x:Key="HistoryWrap"><WrapPanel/></ItemsPanelTemplate>
+        <converters:LocalPathToImageConverter x:Key="HistoryIcon"/>
+        <ToolTip x:Key="HistoryDetailTip" Closed="OnDetailTipClosed" Placement="Left" MaxHeight="700" Background="Transparent"
+                 BorderThickness="0" Padding="0" HasDropShadow="False"/>
+        <DataTemplate x:Key="HistoryOperatorDetails">
+            <Border Style="{StaticResource SettingsCard}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource OperatorDetailsTemplate}"/>
+                </ScrollViewer>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="HistoryStrategyDetails">
+            <Border Style="{StaticResource StrategyDetailsFrame}"><StackPanel>
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource StrategyDetailsBody}"/>
+            </StackPanel></Border>
+        </DataTemplate>
+        <DataTemplate x:Key="HistoryEquipmentDetails">
+            <Border Width="310" Style="{StaticResource SettingsCard}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <controls:EquipmentCard ShowTrackingButton="False"/>
+                </ScrollViewer>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="HistoryBossDetails">
+            <Border Width="350" Style="{StaticResource StrategyDetailsFrame}">
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource BossDetailsTemplate}"/>
+            </Border>
+        </DataTemplate>
+        <Style x:Key="HistoryHover" TargetType="ContentControl">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="ToolTip" Value="{StaticResource HistoryDetailTip}"/>
+            <Setter Property="ToolTipService.InitialShowDelay" Value="{x:Static controls:PanelToolTip.CovenantInitialDelay}"/>
+            <Setter Property="ToolTipService.BetweenShowDelay" Value="0"/>
+            <Setter Property="ToolTipService.ShowDuration" Value="60000"/>
+            <Setter Property="AutomationProperties.Name" Value="{Binding Content.Name, RelativeSource={RelativeSource Self}}"/>
+            <EventSetter Event="ToolTipOpening" Handler="OnDetailsOpening"/>
+            <Setter Property="Template"><Setter.Value>
+                <ControlTemplate TargetType="ContentControl"><Border Background="Transparent"><ContentPresenter/></Border></ControlTemplate>
+            </Setter.Value></Setter>
+            <Style.Triggers>
+                <Trigger Property="Content" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="HistoryResult" TargetType="Border">
+            <Setter Property="Padding" Value="7,3"/>
+            <Setter Property="CornerRadius" Value="{DynamicResource RowCornerRadius}"/>
+            <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Style.Triggers><DataTrigger Binding="{Binding Record.Success}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource AccentTintBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}"/>
+            </DataTrigger></Style.Triggers>
+        </Style>
+        <DataTemplate x:Key="HistoryPortrait">
+            <Grid ClipToBounds="True">
+                <Image x:Name="PortraitImage" Source="{Binding IconPath, Converter={StaticResource HistoryIcon}}"/>
+                <TextBlock x:Name="MissingPortrait" Text="{Binding Name}" Style="{StaticResource HistorySecondary}" Visibility="Collapsed"
+                           FontSize="9" Padding="2" VerticalAlignment="Center" TextAlignment="Center" MaxHeight="28"/>
+                <Border x:Name="Tier" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="2,0"
+                        CornerRadius="2" Background="{DynamicResource CardBackgroundBrush}">
+                    <TextBlock Text="{Binding Badge}" Style="{StaticResource HistoryText}" FontWeight="Bold" FontSize="9"/>
+                </Border>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Source, ElementName=PortraitImage}" Value="{x:Null}">
+                    <Setter TargetName="MissingPortrait" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value=""><Setter TargetName="Tier" Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="HistoryIconLabel">
+            <DockPanel LastChildFill="True">
+                <Image x:Name="LabelImage" DockPanel.Dock="Left" Width="22" Height="22" Margin="0,0,4,0"
+                       Source="{Binding IconPath, Converter={StaticResource HistoryIcon}}"/>
+                <TextBlock Text="{Binding Name}" Style="{StaticResource HistoryText}" FontSize="11" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Source, ElementName=LabelImage}" Value="{x:Null}">
+                    <Setter TargetName="LabelImage" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="HistoryLabeledBadge">
+            <Border Margin="0,0,5,5" Padding="4,3" Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="{DynamicResource RowCornerRadius}">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Badge}" Margin="5,0,0,0" VerticalAlignment="Center" Style="{StaticResource HistorySecondary}"/>
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource HistoryIconLabel}"/>
+                </DockPanel>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="HistoryCovenantBadge">
+            <Border Margin="0,0,5,5" Padding="5,4" Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="{DynamicResource RowCornerRadius}">
+                <StackPanel Orientation="Horizontal">
+                    <controls:CovenantIcon Covenant="{Binding Name}" Width="16" Height="16" Margin="0,0,4,0"/>
+                    <TextBlock Text="{Binding Name}" Style="{StaticResource HistoryText}" FontSize="11" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding Badge}" Style="{StaticResource HistorySecondary}" VerticalAlignment="Center" Margin="5,0,0,0"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="HistorySquad">
+            <ItemsControl ItemsSource="{Binding}" AutomationProperties.Name="2×5 干员头像">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="2" Columns="5"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate><DataTemplate>
+                    <Border x:Name="Slot" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}"
+                            BorderThickness="1" CornerRadius="3" Margin="1" Height="40">
+                        <Grid>
+                            <ContentControl Content="{Binding Portrait}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryPortrait}"/>
+                            <Border x:Name="EliteMark" Visibility="Collapsed" Background="{DynamicResource CardBackgroundBrush}"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top" Padding="1,0" CornerRadius="2" IsHitTestVisible="False">
+                                <TextBlock Text="精" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}"/>
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding Equipment}" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Height="12">
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <ContentControl Content="{Binding}" Style="{StaticResource HistoryHover}" MaxWidth="14" MaxHeight="12">
+                                        <ContentControl.ContentTemplate><DataTemplate>
+                                            <Border Background="{DynamicResource CardBackgroundBrush}" CornerRadius="2">
+                                                <Image Source="{Binding IconPath, Converter={StaticResource HistoryIcon}}"/>
+                                            </Border>
+                                        </DataTemplate></ContentControl.ContentTemplate>
+                                    </ContentControl>
+                                </DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Grid>
+                    </Border>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding IsElite}" Value="True">
+                            <Setter TargetName="EliteMark" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="Slot" Property="BorderBrush" Value="{DynamicResource WarningTextBrush}"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding}" Value="{x:Null}"><Setter TargetName="Slot" Property="Opacity" Value="0.5"/></DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </DataTemplate>
+        <Style x:Key="HistoryCardButton" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+                <Border x:Name="Frame" Style="{StaticResource SettingsCard}" Padding="5" Margin="0,0,0,6"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/></Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}"/></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}"/></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <Style x:Key="HistorySection" TargetType="TextBlock" BasedOn="{StaticResource HistoryText}">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,8,0,4"/>
+        </Style>
+        <ItemsPanelTemplate x:Key="OneRow"><UniformGrid Rows="1"/></ItemsPanelTemplate>
+        <Style x:Key="HistorySegments" TargetType="ListBox" BasedOn="{StaticResource SegmentedListBox}">
+            <Setter Property="ItemsPanel" Value="{StaticResource OneRow}"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource SegmentedItem}"/>
+        </Style>
+        <DataTemplate x:Key="CompactPortrait">
+            <Grid>
+                <Image x:Name="Face" Source="{Binding IconPath, Converter={StaticResource HistoryIcon}}"/>
+                <TextBlock x:Name="Fallback" Text="{Binding Name}" Visibility="Collapsed" FontSize="9"
+                           Style="{StaticResource HistorySecondary}" VerticalAlignment="Center" TextAlignment="Center"/>
+            </Grid>
+            <DataTemplate.Triggers><DataTrigger Binding="{Binding Source, ElementName=Face}" Value="{x:Null}">
+                <Setter TargetName="Fallback" Property="Visibility" Value="Visible"/>
+            </DataTrigger></DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="CompactCovenant">
+            <Border x:Name="Pill" Height="22" CornerRadius="11" Padding="4,0" Margin="0,0,3,0" Background="{DynamicResource AccentTintBrush}">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <controls:CovenantIcon Covenant="{Binding Name}" Width="18" Height="18"/>
+                    <TextBlock x:Name="Layer" Text="{Binding Badge}" Margin="3,0,0,0" VerticalAlignment="Center"
+                               Style="{StaticResource HistoryText}" FontWeight="SemiBold" FontSize="11"/>
+                </StackPanel>
+            </Border>
+            <DataTemplate.Triggers><DataTrigger Binding="{Binding Badge}" Value="">
+                <Setter TargetName="Layer" Property="Visibility" Value="Collapsed"/>
+                <Setter TargetName="Pill" Property="Padding" Value="0"/>
+                <Setter TargetName="Pill" Property="Background" Value="Transparent"/>
+            </DataTrigger></DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="PreferenceRow">
+            <DockPanel Margin="2,2">
+                <TextBlock DockPanel.Dock="Right" Text="{Binding Metric}" Style="{StaticResource HistorySecondary}" VerticalAlignment="Center"/>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding Games}" Margin="0,0,10,0" Style="{StaticResource HistorySecondary}" VerticalAlignment="Center"/>
+                <ContentControl x:Name="Entry" Content="{Binding Icon}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}"/>
+            </DockPanel>
+            <DataTemplate.Triggers><DataTrigger Binding="{Binding IsCovenant}" Value="True">
+                <Setter TargetName="Entry" Property="ToolTip" Value="{x:Null}"/>
+                <Setter TargetName="Entry" Property="ContentTemplate"><Setter.Value><DataTemplate>
+                    <StackPanel Orientation="Horizontal"><controls:CovenantIcon Covenant="{Binding Name}" Width="20" Height="20" Margin="0,0,5,0"/>
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource HistoryText}" VerticalAlignment="Center"/></StackPanel>
+                </DataTemplate></Setter.Value></Setter>
+            </DataTrigger></DataTemplate.Triggers>
+        </DataTemplate>
+        <Style x:Key="MetricCard" TargetType="Border" BasedOn="{StaticResource SettingsCard}">
+            <Setter Property="Margin" Value="2"/><Setter Property="Padding" Value="8,5"/>
+        </Style>
+        <Style x:Key="MetricValue" TargetType="TextBlock" BasedOn="{StaticResource HistoryText}">
+            <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="17"/>
+        </Style>
+    </UserControl.Resources>
+    <Grid Margin="10,8,0,0">
+      <Grid x:Name="Overview">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+        <StackPanel Margin="0,0,8,4">
+            <Grid Margin="0,0,0,5">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="0.85*"/><ColumnDefinition Width="1.35*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <ComboBox x:Name="SeasonFilter" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="OnSeasonChanged"
+                          AutomationProperties.Name="赛季" MinWidth="0" FontSize="11" Margin="0,0,3,0"/>
+                <ComboBox Grid.Column="1" x:Name="PhaseFilter" SelectedValuePath="Id" SelectionChanged="OnFilterChanged"
+                          AutomationProperties.Name="阶段/版本" MinWidth="0" FontSize="11" Margin="0,0,3,0">
+                    <ComboBox.ItemTemplate><DataTemplate><Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="54"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Name}"/><TextBlock Grid.Column="1" Text="{Binding Dates}"/>
+                    </Grid></DataTemplate></ComboBox.ItemTemplate>
+                </ComboBox>
+                <Button Grid.Column="2" x:Name="AccountAction" Content="同步战绩" Click="OnAccountAction" Style="{StaticResource HistoryAction}" Margin="0"/>
+            </Grid>
+            <ListBox x:Name="SectionTabs" SelectedIndex="0" Style="{StaticResource HistorySegments}" SelectionChanged="OnSectionChanged" AutomationProperties.Name="卫戍战绩">
+                <ListBoxItem Content="赛季信息"/><ListBoxItem Content="对局记录"/>
+            </ListBox>
+            <TextBlock x:Name="Status" Style="{StaticResource HistoryMessage}" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+        <ScrollViewer Grid.Row="1" x:Name="SeasonScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,7,5">
+                <DockPanel Margin="4,4">
+                    <Grid Width="34" Height="34" Margin="0,0,8,0" DockPanel.Dock="Left">
+                        <Border Background="{DynamicResource AccentTintBrush}" CornerRadius="17"/>
+                        <TextBlock x:Name="AvatarInitial" Style="{StaticResource HistoryText}" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Ellipse Width="32" Height="32"><Ellipse.Fill><ImageBrush x:Name="Avatar" Stretch="UniformToFill"/></Ellipse.Fill></Ellipse>
+                    </Grid>
+                    <StackPanel VerticalAlignment="Center"><TextBlock x:Name="Nickname" Style="{StaticResource HistoryText}" FontWeight="Bold"/>
+                        <TextBlock x:Name="Updated" Style="{StaticResource HistoryMessage}"/></StackPanel>
+                </DockPanel>
+                <UniformGrid Columns="2">
+                    <Border Style="{StaticResource MetricCard}"><Grid>
+                        <StackPanel><TextBlock Text="总场次" Style="{StaticResource HistorySecondary}"/><TextBlock x:Name="Games" Style="{StaticResource MetricValue}"/></StackPanel>
+                        <Button x:Name="DistributionButton" Content="详情" Style="{StaticResource HistoryAction}" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0" Click="OnDistribution"/>
+                    </Grid></Border>
+                    <Border Style="{StaticResource MetricCard}"><StackPanel><TextBlock Text="Boss 击杀" Style="{StaticResource HistorySecondary}"/>
+                        <DockPanel><TextBlock x:Name="HiddenKills" DockPanel.Dock="Right" Style="{StaticResource HistorySecondary}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="BossKills" Style="{StaticResource MetricValue}"/></DockPanel></StackPanel></Border>
+                    <Border Style="{StaticResource MetricCard}"><StackPanel><TextBlock Text="完成率" Style="{StaticResource HistorySecondary}"/>
+                        <TextBlock x:Name="Completion" Style="{StaticResource MetricValue}"/></StackPanel></Border>
+                    <Border Style="{StaticResource MetricCard}"><StackPanel><TextBlock Text="游戏时长" Style="{StaticResource HistorySecondary}"/>
+                        <TextBlock x:Name="GameTime" Style="{StaticResource MetricValue}"/></StackPanel></Border>
+                </UniformGrid>
+                <Border x:Name="DistributionPanel" Visibility="Collapsed" Style="{StaticResource MetricCard}">
+                    <StackPanel><TextBlock Text="模式分布" Style="{StaticResource HistorySection}"/>
+                        <ItemsControl x:Name="Distribution"><ItemsControl.ItemTemplate><DataTemplate>
+                            <StackPanel Margin="0,2"><TextBlock Text="{Binding Group}" Style="{StaticResource HistoryMessage}" FontWeight="Bold"/>
+                                <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" Style="{StaticResource HistorySecondary}"/>
+                                    <TextBlock Text="{Binding Label}" Style="{StaticResource HistoryText}" FontSize="11"/></DockPanel>
+                                <ProgressBar Maximum="100" Value="{Binding Rate, Mode=OneWay}" Height="3" Margin="0,2" Foreground="{DynamicResource SuccessBrush}" Background="{DynamicResource SectionBackgroundBrush}"/>
+                            </StackPanel>
+                        </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource MetricCard}"><StackPanel>
+                    <TextBlock Text="常用策略" Style="{StaticResource HistorySection}"/>
+                    <ItemsControl x:Name="Strategies" ItemTemplate="{StaticResource PreferenceRow}"/>
+                    <TextBlock x:Name="StrategyHint" Style="{StaticResource HistoryMessage}"/>
+                    <TextBlock Text="常用盟约" Style="{StaticResource HistorySection}"/>
+                    <ItemsControl x:Name="Bonds"><ItemsControl.ItemTemplate><DataTemplate>
+                        <Button Style="{StaticResource HistoryCardButton}" Click="OnCardClick" AutomationProperties.Name="{Binding Icon.Name}">
+                            <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource PreferenceRow}"/>
+                        </Button>
+                    </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                    <TextBlock x:Name="BondHint" Style="{StaticResource HistoryMessage}"/>
+                </StackPanel></Border>
+                <Border Style="{StaticResource MetricCard}"><StackPanel>
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="ResetChart" Content="重置" Style="{StaticResource HistoryAction}" IsEnabled="False" Click="OnResetChart"/>
+                            <Button x:Name="ChartFilter" Content="叠层筛选 ▾" Style="{StaticResource HistoryAction}" Click="OnChartFilter" Margin="0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="ChartTitle" Text="近 10 场叠层" Style="{StaticResource HistorySection}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <Popup x:Name="LayerPopup" PlacementTarget="{Binding ElementName=ChartFilter}" Placement="Bottom" AllowsTransparency="True" StaysOpen="False">
+                      <Border x:Name="LayerPanel" Width="275" Style="{StaticResource StrategyDetailsFrame}" Padding="10">
+                        <StackPanel><TextBlock Text="叠层筛选" Style="{StaticResource HistoryText}" FontWeight="Bold"/>
+                            <TextBlock Text="游戏难度" Style="{StaticResource HistorySection}"/>
+                            <ComboBox x:Name="ChartDifficulty" AutomationProperties.Name="游戏难度" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="OnChartDifficulty"/>
+                            <TextBlock Text="盟约" Style="{StaticResource HistorySection}"/>
+                            <ComboBox x:Name="ChartBond" AutomationProperties.Name="盟约" SelectedValuePath="Id" SelectionChanged="OnChartBond"><ComboBox.ItemTemplate><DataTemplate>
+                                <StackPanel Orientation="Horizontal"><controls:CovenantIcon x:Name="BondGlyph" Width="16" Height="16" Covenant="{Binding Glyph}" Margin="0,0,4,0"/><TextBlock Text="{Binding Label}"/></StackPanel>
+                                <DataTemplate.Triggers><DataTrigger Binding="{Binding Glyph}" Value="">
+                                    <Setter TargetName="BondGlyph" Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger></DataTemplate.Triggers>
+                            </DataTemplate></ComboBox.ItemTemplate></ComboBox>
+                            <TextBlock Text="『全部』时每场取层数最高的盟约；选定盟约时只统计含该盟约的对局" Style="{StaticResource HistorySecondary}" Margin="0,5"/>
+                        </StackPanel>
+                    </Border>
+                    </Popup>
+                    <controls:HistoryLayerChart x:Name="Chart" Height="140"/>
+                    <TextBlock x:Name="ChartHint" Style="{StaticResource HistoryMessage}" TextAlignment="Center"/>
+                </StackPanel></Border>
+            </StackPanel>
+        </ScrollViewer>
+        <DockPanel x:Name="RecordPanel" Visibility="Collapsed" Grid.Row="1">
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,8,3">
+                <DockPanel><ComboBox x:Name="ResultFilter" DockPanel.Dock="Right" Margin="4,0,0,0" SelectedIndex="0" SelectionChanged="OnFilterChanged" AutomationProperties.Name="对局结果">
+                        <ComboBoxItem Content="全部结果"/><ComboBoxItem Content="仅看完成"/><ComboBoxItem Content="仅看失败"/><ComboBoxItem Content="仅看收藏"/>
+                    </ComboBox>
+                    <ListBox x:Name="ModeFilter" SelectedIndex="0" Style="{StaticResource HistorySegments}" SelectionChanged="OnFilterChanged" AutomationProperties.Name="对局模式">
+                        <ListBoxItem Content="全部"/><ListBoxItem Content="多人"/><ListBoxItem Content="单人"/><ListBoxItem Content="极速"/>
+                    </ListBox>
+                </DockPanel>
+                <TextBlock x:Name="CountText" Style="{StaticResource HistorySecondary}"/>
+                <TextBlock x:Name="FilterHint" Style="{StaticResource HistoryMessage}"/>
+            </StackPanel>
+            <ListBox x:Name="Cards" Style="{StaticResource SidePanelCardList}" ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="卫戍战绩对局记录">
+                <ListBox.ItemTemplate><DataTemplate>
+                    <Button x:Name="MatchCard" Style="{StaticResource HistoryCardButton}" Click="OnCardClick" AutomationProperties.Name="{Binding Result}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Border Style="{StaticResource HistoryResult}"><TextBlock Text="{Binding Result}" Style="{StaticResource HistoryText}" FontWeight="Bold"/></Border>
+                                <TextBlock Grid.Column="1" Text="{Binding Difficulty}" Margin="8,0" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Style="{StaticResource HistoryText}"/>
+                                <TextBlock x:Name="MatchVersion" Grid.Column="2" Text="{Binding Version}" VerticalAlignment="Center" Style="{StaticResource HistorySecondary}"/>
+                            </Grid>
+                            <DockPanel Margin="0,3"><ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Bosses}" ItemsPanel="{StaticResource HistoryWrap}">
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <Grid Width="26" Height="26" Margin="1,0"><ContentControl Content="{Binding}" ContentTemplate="{StaticResource CompactPortrait}" Style="{StaticResource HistoryHover}"/>
+                                        <Border x:Name="Killed" Visibility="Collapsed" Background="{DynamicResource CardBackgroundBrush}" CornerRadius="3" HorizontalAlignment="Right" VerticalAlignment="Bottom" IsHitTestVisible="False">
+                                            <TextBlock Text="✓" Foreground="{DynamicResource SuccessTextBrush}" FontWeight="Bold" FontSize="10"/>
+                                        </Border></Grid>
+                                    <DataTemplate.Triggers><DataTrigger Binding="{Binding Badge}" Value="已击杀"><Setter TargetName="Killed" Property="Visibility" Value="Visible"/></DataTrigger></DataTemplate.Triggers>
+                                </DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock DockPanel.Dock="Left" Text="{Binding Round, StringFormat={}{0} 回合}" Style="{StaticResource HistoryText}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                            <ContentControl HorizontalAlignment="Left" Content="{Binding Strategy}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}"/></DockPanel>
+                            <ItemsControl ItemsSource="{Binding CompactSlots}" ItemsPanel="{StaticResource OneRow}" AutomationProperties.Name="单行八格干员">
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <Border x:Name="Slot" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="3" Margin="1" Height="37">
+                                        <Grid><ContentControl Content="{Binding Portrait}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource CompactPortrait}"/>
+                                            <Border x:Name="Elite" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Background="{DynamicResource CardBackgroundBrush}" IsHitTestVisible="False">
+                                                <TextBlock Text="精" FontSize="9" Foreground="{DynamicResource WarningTextBrush}"/></Border></Grid>
+                                    </Border>
+                                    <DataTemplate.Triggers><DataTrigger Binding="{Binding IsElite}" Value="True">
+                                        <Setter TargetName="Elite" Property="Visibility" Value="Visible"/><Setter TargetName="Slot" Property="BorderBrush" Value="{DynamicResource WarningTextBrush}"/>
+                                    </DataTrigger></DataTemplate.Triggers>
+                                </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                            <ItemsControl ItemsSource="{Binding CompactCovenants}" ItemsPanel="{StaticResource HistoryWrap}" Margin="1,3">
+                                <ItemsControl.ItemTemplate><DataTemplate><ContentControl Content="{Binding}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource CompactCovenant}"/></DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <DockPanel><Button DockPanel.Dock="Right" Content="{Binding Star}" AutomationProperties.Name="{Binding FavoriteLabel}" ToolTip="{Binding FavoriteLabel}" Style="{StaticResource HistoryAction}" Margin="0" Click="OnFavorite"/>
+                                <TextBlock Text="{Binding ShortTime}" Style="{StaticResource HistorySecondary}" VerticalAlignment="Center"/></DockPanel>
+                        </StackPanel>
+                    </Button>
+                </DataTemplate></ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+      </Grid>
+        <Border x:Name="DetailsCard" Visibility="Collapsed" Padding="2,0,8,4">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
+                        <Button x:Name="BackButton" Content="← 返回" Style="{StaticResource HistoryAction}" Click="OnBack"/>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Difficulty}" VerticalAlignment="Center" Style="{StaticResource HistorySecondary}" Margin="6,0,0,0"/>
+                        <Border DockPanel.Dock="Right" Style="{StaticResource HistoryResult}">
+                            <TextBlock Text="{Binding Result}" Style="{StaticResource HistoryText}" FontWeight="Bold"/>
+                        </Border>
+                    </DockPanel>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                        <Button Content="导入到我的阵容" Style="{StaticResource HistoryAction}" Click="OnImport"/>
+                        <Button Content="发布到森空岛" Style="{StaticResource HistoryAction}" Click="OnPublish"/>
+                        <Button Content="{Binding FavoriteLabel}" Style="{StaticResource HistoryAction}" Click="OnFavorite"/>
+                    </WrapPanel>
+                    <ScrollViewer x:Name="DetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <ContentControl HorizontalAlignment="Left" Content="{Binding Strategy}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}"/>
+                            <TextBlock Style="{StaticResource HistoryText}">
+                                <Run Text="{Binding Round, Mode=OneWay}" FontSize="18" FontWeight="Bold"/><Run Text=" 回合 · "/><Run Text="{Binding Mode, Mode=OneWay}"/>
+                            </TextBlock>
+                            <ItemsControl ItemsSource="{Binding Bosses}" ItemsPanel="{StaticResource HistoryWrap}" Margin="0,4,0,0">
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <ContentControl Content="{Binding}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryLabeledBadge}"/>
+                                </DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding Time}" Style="{StaticResource HistorySecondary}"/>
+                            <TextBlock Text="{Binding Stats}" Style="{StaticResource HistorySecondary}"/>
+
+                            <TextBlock Text="{Binding SquadTitle}" Style="{StaticResource HistorySection}"/>
+                            <ContentPresenter Content="{Binding Slots}" ContentTemplate="{StaticResource HistorySquad}"/>
+                            <ItemsControl ItemsSource="{Binding Members}" Margin="0,4,0,0">
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,3">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                            <ContentControl Content="{Binding Portrait}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}" Margin="0,0,4,0"/>
+                                            <ContentPresenter Grid.Column="1" Content="{Binding Skill}" ContentTemplate="{StaticResource HistoryIconLabel}" Margin="0,0,4,0"/>
+                                            <ContentPresenter Grid.Column="2" Content="{Binding Module}" ContentTemplate="{StaticResource HistoryIconLabel}"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="盟约数据" Style="{StaticResource HistorySection}"/>
+                            <ItemsControl x:Name="CovenantIcons" ItemsSource="{Binding Covenants}" ItemsPanel="{StaticResource HistoryWrap}">
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <ContentControl Content="{Binding}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryCovenantBadge}"/>
+                                </DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="暂无盟约">
+                                <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource HistorySecondary}">
+                                    <Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=CovenantIcons}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                </Style></TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="获得装备" Style="{StaticResource HistorySection}"/>
+                            <ItemsControl x:Name="EquipmentIcons" ItemsSource="{Binding Equipment}" ItemsPanel="{StaticResource HistoryWrap}">
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <Border Width="40" Height="40" Margin="1" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                            CornerRadius="3" Background="{DynamicResource SectionBackgroundBrush}">
+                                        <ContentControl Content="{Binding}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryPortrait}"/>
+                                    </Border>
+                                </DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="暂无装备">
+                                <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource HistorySecondary}">
+                                    <Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=EquipmentIcons}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                </Style></TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+    </Grid>
+</UserControl>

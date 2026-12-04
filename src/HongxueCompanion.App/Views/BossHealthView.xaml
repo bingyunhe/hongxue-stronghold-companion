@@ -112,15 +112,20 @@
                 </TextBlock>
             </StackPanel>
         </Border>
+        <ItemsControl ItemsSource="{Binding HistoryBossHp}" Style="{StaticResource HealthItems}" ItemTemplate="{StaticResource HealthCell}"/>
         <Expander x:Name="OtherBossHpExpander" IsExpanded="{Binding OtherBossHpExpanded, Mode=TwoWay}"
                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,12">
             <Expander.Style>
                 <Style TargetType="Expander">
-                    <Setter Property="Header" Value="全部难度血量" />
+                    <Setter Property="Header" Value="其他难度血量" />
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding HasCurrentBossHp}" Value="True">
-                            <Setter Property="Header" Value="其他难度血量" />
-                        </DataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasCurrentBossHp}" Value="False"/>
+                                <Condition Binding="{Binding HistoryBossHp.Count}" Value="0"/>
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Header" Value="全部难度血量"/>
+                        </MultiDataTrigger>
                         <DataTrigger Binding="{Binding IsMultiplayerMode}" Value="True">
                             <Setter Property="Header" Value="多人难度血量" />
                         </DataTrigger>
@@ -130,7 +135,7 @@
             <Border Style="{StaticResource ItemCardBorder}" Padding="8">
                 <StackPanel>
                     <TextBlock Text="多人" FontSize="11" FontWeight="SemiBold" Margin="2,0,0,2" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <ItemsControl x:Name="MultiBossHpItems" ItemsSource="{Binding BossHpMulti}" Margin="0,0,0,8"
+                    <ItemsControl x:Name="MultiBossHpItems" ItemsSource="{Binding OtherBossHpMulti}" Margin="0,0,0,8"
                                   Style="{StaticResource HealthItems}" ItemTemplate="{StaticResource HealthCell}" />
                     <StackPanel x:Name="SingleBossHpSection">
                         <StackPanel.Style>

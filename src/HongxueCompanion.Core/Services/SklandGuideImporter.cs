@@ -14,7 +14,10 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
         @"^\s*(?:<[^>]+>)*(?:装备时销毁|使用后销毁|装备后下个回合开始时销毁|装备时目标干员和本装备销毁)(?=<|[，,。；;\s]|$)");
 
     internal static bool KeepEquipmentOnImport(JsonElement item) =>
-        item.GetProperty("name").GetString() == "人事部文档" || !DestroysItself.IsMatch(item.GetProperty("effectDesc").GetString()!);
+        KeepEquipmentOnImport(item.GetProperty("name").GetString()!, item.GetProperty("effectDesc").GetString()!);
+
+    internal static bool KeepEquipmentOnImport(string name, string description) =>
+        name == "人事部文档" || !DestroysItself.IsMatch(description);
 
     public static bool IsOfficialGuideUrl(string input) => Uri.TryCreate(input.Trim(), UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps && uri.IdnHost.Equals("game.skland.com", StringComparison.OrdinalIgnoreCase)
@@ -146,6 +149,9 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
             }
             content.Validate();
             lineup.SklandGuide = content;
+            lineup.SeasonId = content.SeasonId;
+            lineup.VersionId = content.VersionId;
+            lineup.CreatedAt = lineup.UpdatedAt = DateTimeOffset.UtcNow;
             lineup.Slots = content.Stages.Single(s => s.IsFinal).Slots.ToList();
             foreach (var entry in guide.GetProperty("strategyIds").EnumerateArray())
             {
@@ -163,7 +169,7 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
                 ? $"包含当期已轮替干员：{string.Join("、", rotatedOut)}，建议导入后修补或替换。" : "";
             var customNotice = unselectedCustom.Count > 0
                 ? $"尚未选入个人自选：{string.Join("、", unselectedCustom)}。本次不会修改自选名单。" : "";
-            return new(lineup, $"已完整保留成型阵容候选 {finalStage.Slots.Count} 人、回合讲解 {content.Stages.Count - 1} 段、成型阵容推荐装备 {finalStage.RecommendedEquipments.Count} 件和策略 {lineup.Strategies.Count} 项，以及各阶段技能、模组与讲解。{rotationNotice}{customNotice}每阶段提供 15 个干员格，填入的干员均计入阶段需求；超过 15 人时请在编辑器移除多余干员后保存。列表显示成型阵容人选；追踪页可选择阶段，或开启按回合自动切换。保存后才加入我的阵容，不自动追踪。");
+            return new(lineup, $"已完整保留成型阵容候选 {finalStage.Slots.Count} 人、回合讲解 {content.Stages.Count - 1} 段、成型阵容推荐装备 {finalStage.RecommendedEquipments.Count} 件和策略 {lineup.Strategies.Count} 项，以及各阶段技能、模组与讲解。{rotationNotice}{customNotice}每阶段最多容纳 {LineupEditorViewModel.MaxSlots} 人，填入的干员均计入阶段需求；超过上限时请在编辑器移除多余干员后保存。列表显示成型阵容人选；追踪页可选择阶段，或开启按回合自动切换。保存后才加入我的阵容，不自动追踪。");
         }
         catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or JsonException)
         {

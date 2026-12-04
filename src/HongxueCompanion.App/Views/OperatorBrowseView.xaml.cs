@@ -30,6 +30,10 @@ public partial class OperatorBrowseView : UserControl
     public event Action<Operator, FrameworkElement>? CarryRequested;
     public event Action? CarryAdviceRequested;
     internal event Action<OperatorFilterSections, Button>? FilterSectionsChanged;
+    private readonly HashSet<OperatorCard> _activeCards = [];
+    private bool _trackingDirty;
+    private bool _bannedDirty;
+    private bool _rowsDirty;
     private OperatorFilterSections _filterSections = new();
     private void OnCarryAdvice(object sender, RoutedEventArgs e) => CarryAdviceRequested?.Invoke();
     private void OnRecognizeCustom(object sender, RoutedEventArgs e) => RecognizeCustomRequested?.Invoke();
@@ -42,6 +46,12 @@ public partial class OperatorBrowseView : UserControl
         InitializeComponent();
         RestoreFilterSections(_filterSections);
         DataContextChanged += OnViewDataContextChanged;
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) return;
+            if (_rowsDirty) RebuildRows();
+            RefreshCardStates();
+        };
         SizeChanged += (_, args) => LayoutLabel.Visibility = args.NewSize.Width < 320 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -93,6 +103,9 @@ public partial class OperatorBrowseView : UserControl
 
     private void RebuildRows()
     {
+        _rowsDirty = !IsVisible;
+        if (_rowsDirty) return;
+
         var rows = new List<object>();
         if (DataContext is OperatorBrowseViewModel vm)
             foreach (var tier in vm.FilteredOperators.GroupBy(op => op.Tier).OrderBy(group => group.Key))
@@ -166,25 +179,33 @@ public partial class OperatorBrowseView : UserControl
         }
     }
 
+    private void OnCardLoaded(object sender, RoutedEventArgs e) => _activeCards.Add((OperatorCard)sender);
+    private void OnCardUnloaded(object sender, RoutedEventArgs e) => _activeCards.Remove((OperatorCard)sender);
+
     public void RefreshTrackingStates()
     {
-        if (IsTrackedCheck == null) return;
-        foreach (var card in FindVisualChildren<OperatorCard>(OperatorListControl))
-        {
-            if (card.DataContext is Operator op)
-            {
-                card.RefreshTrackedState(IsTrackedCheck(op.Name));
-            }
-        }
+        _trackingDirty = true;
+        if (IsVisible) RefreshCardStates();
     }
 
     public void RefreshBannedStates()
     {
-        if (IsBannedCheck == null) return;
-        foreach (var card in FindVisualChildren<OperatorCard>(OperatorListControl))
+        _bannedDirty = true;
+        if (IsVisible) RefreshCardStates();
+    }
+
+    private void RefreshCardStates()
+    {
+        var checkTracked = _trackingDirty ? IsTrackedCheck : null;
+        var checkBanned = _bannedDirty ? IsBannedCheck : null;
+        _trackingDirty = _bannedDirty = false;
+        if (checkTracked is null && checkBanned is null) return;
+
+        foreach (var card in _activeCards)
         {
-            if (card.DataContext is Operator op)
-                card.RefreshBannedState(IsBannedCheck(op.Name));
+            if (card.DataContext is not Operator op) continue;
+            if (checkTracked is not null) card.RefreshTrackedState(checkTracked(op.Name));
+            if (checkBanned is not null) card.RefreshBannedState(checkBanned(op.Name));
         }
     }
 

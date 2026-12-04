@@ -13,6 +13,7 @@ namespace HongxueCompanion.App.Windows;
 internal sealed class SklandSessionWindow : Window
 {
     private const string Home = "https://game.skland.com/arknights/stronghold-guide";
+    private const string HistoryPath = "/web/v1/game/garrison/guide/history-log";
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     private static extern void SHGetKnownFolderPath(in Guid folder, uint flags, IntPtr token,
         [MarshalAs(UnmanagedType.LPWStr)] out string path);
@@ -32,10 +33,12 @@ internal sealed class SklandSessionWindow : Window
     private readonly Button done = new() { Content = "完成登录", Margin = new Thickness(8) };
     private TaskCompletionSource<bool>? login;
     private Task? initializing;
+    private readonly SemaphoreSlim pageAccess = new(1);
     private bool disposed;
     private static readonly string Bridge = ReadBridge();
     internal string? AccountId { get; private set; }
     internal event Action? AccountInvalidated;
+    internal string? AvatarUrl { get; private set; }
     internal string? Nickname { get; private set; }
 
     private static string ReadBridge()
@@ -123,13 +126,19 @@ internal sealed class SklandSessionWindow : Window
         web.Settings.AreHostObjectsAllowed = false;
         web.Settings.IsPasswordAutosaveEnabled = false;
         web.Settings.IsGeneralAutofillEnabled = false;
+        await NavigateAsync(Home);
+    }
+
+    private async Task NavigateAsync(string url)
+    {
+        var web = browser.CoreWebView2!;
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Navigated(object? sender, CoreWebView2NavigationCompletedEventArgs e) =>
             ready.TrySetResult(e.IsSuccess);
         web.NavigationCompleted += Navigated;
         try
         {
-            web.Navigate(Home);
+            web.Navigate(url);
             if (!await ready.Task.WaitAsync(TimeSpan.FromSeconds(35))) throw new IOException("森空岛官网加载失败。");
         }
         finally { web.NavigationCompleted -= Navigated; }
@@ -166,6 +175,9 @@ internal sealed class SklandSessionWindow : Window
     {
         var user = await CallAsync("account", new { });
         AccountId = user.ValueKind == JsonValueKind.Null ? null : user.GetProperty("id").GetString();
+        AvatarUrl = AccountId != null && user.TryGetProperty("avatar", out var avatar)
+            && Uri.TryCreate(avatar.GetString(), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
+            ? url.AbsoluteUri : null;
         Nickname = AccountId == null ? null : user.GetProperty("name").GetString();
         return AccountId != null;
     }
@@ -184,12 +196,26 @@ internal sealed class SklandSessionWindow : Window
 
     internal async Task SignOutAsync()
     {
-        await browser.CoreWebView2.Profile.ClearBrowsingDataAsync();
-        AccountId = Nickname = null;
-        initializing = null;
+        await pageAccess.WaitAsync();
+        try
+        {
+            await browser.CoreWebView2.Profile.ClearBrowsingDataAsync();
+            AccountId = Nickname = AvatarUrl = null;
+            initializing = null;
+        }
+        finally { pageAccess.Release(); }
     }
 
     internal async Task<JsonElement> CallAsync(string command, object args, TimeSpan? timeout = null)
+    {
+        // The login dialog must allow an account read while its interactive command is pending.
+        if (command == "login") return await CallOnPageAsync(command, args, timeout);
+        await pageAccess.WaitAsync();
+        try { return await CallOnPageAsync(command, args, timeout); }
+        finally { pageAccess.Release(); }
+    }
+
+    private async Task<JsonElement> CallOnPageAsync(string command, object args, TimeSpan? timeout = null)
     {
         var web = browser.CoreWebView2;
         if (!Uri.TryCreate(web.Source, UriKind.Absolute, out var location) || location.GetLeftPart(UriPartial.Authority) != "https://game.skland.com")
@@ -207,7 +233,7 @@ internal sealed class SklandSessionWindow : Window
             {
                 if (expectedAccount != null && expectedAccount == AccountId && root.TryGetProperty("changed", out var changed) && changed.GetBoolean())
                 {
-                    AccountId = Nickname = null;
+                    AccountId = Nickname = AvatarUrl = null;
                     AccountInvalidated?.Invoke();
                 }
                 completion.TrySetException(new IOException(error.GetString()));
@@ -226,8 +252,117 @@ internal sealed class SklandSessionWindow : Window
 
     internal async Task<SklandBrowsePage> LoadAsync(string section, string? cursor, SklandGuideQuery query, CancellationToken ct, string? season = null)
     {
-        var data = await CallAsync("list", new { accountId = AccountId, section, cursor, season,
+        var data = await CallAsync("list", new { accountId = AccountId, section, cursor, season, sortType = query.SortType,
             titleKeyword = query.Title, seasonBondId = query.Core, regularBondIds = query.Extra, strategyId = query.Strategy }).WaitAsync(ct);
         return SklandGuideCatalogue.ReadPage(data, cursor);
+    }
+
+    internal async Task<SklandHistoryRecord[]> LoadHistoryAsync(string accountId)
+    {
+        await pageAccess.WaitAsync();
+        try
+        {
+            if (AccountId != accountId) throw new IOException("当前账号已变化，请重新同步。");
+            var raw = await CaptureHistoryAsync("history", accountId);
+            int? firstCode = raw is { ValueKind: JsonValueKind.Object } envelope
+                && envelope.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var number)
+                ? number : null;
+            if (raw == null || firstCode is not (null or 0))
+            {
+                var returnPage = browser.CoreWebView2.Source;
+                try
+                {
+                    await NavigateAsync(Home + "/edit");
+                    raw = await CaptureHistoryAsync("history-editor", accountId) ?? raw;
+                    if (firstCode == 10001 && raw is { ValueKind: JsonValueKind.Object } retry
+                        && retry.TryGetProperty("code", out var retryCode) && retryCode.TryGetInt32(out var rejected) && rejected != 0)
+                        throw new InvalidDataException($"直接同步返回业务码 10001，编辑页重试返回业务码 {rejected}。请确认当前账号已绑定角色后重试。");
+                }
+                catch (Exception ex) when (firstCode is not (null or 0) && AccountId == accountId && ex is IOException or TimeoutException)
+                {
+                    throw new IOException($"编辑页同步未完成（首次业务码 {firstCode}）。" + ex.Message, ex);
+                }
+                finally
+                {
+                    try { await NavigateAsync(returnPage); }
+                    catch (Exception ex) when (ex is IOException or TimeoutException)
+                    {
+                        // Reconnect from the home page if the network drops during restoration.
+                        initializing = null;
+                    }
+                }
+            }
+            if (raw == null) throw new IOException("没有收到森空岛历史战绩响应，请稍后重试。");
+
+            var records = SklandHistoryService.Parse(raw.Value);
+            if (records.Length == 0) return records;
+            var groups = records.GroupBy(record => (record.SeasonId, record.VersionId)).ToArray();
+            var versions = groups.Select((group, index) => new
+            {
+                key = index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                seasonId = group.Key.SeasonId, versionId = group.Key.VersionId,
+                charIds = group.SelectMany(record => record.Operators).Select(op => op.CharId).Distinct(),
+                equipIds = group.SelectMany(record => record.EquipmentIds).Distinct(),
+                bondIds = group.SelectMany(record => record.Covenants).Select(bond => bond.Id).Distinct(),
+                skillIds = group.SelectMany(record => record.Operators).Select(op => op.SkillId).Where(id => id.Length > 0).Distinct(),
+                moduleIds = group.SelectMany(record => record.Operators).Select(op => op.ModuleId).Where(id => id.Length > 0).Distinct()
+            }).ToArray();
+            try
+            {
+                var result = await CallOnPageAsync("history-resources", new { accountId, versions }, TimeSpan.FromSeconds(12));
+                var names = result.Deserialize<Dictionary<string, SklandHistoryNames>>()!;
+                return groups.SelectMany((group, index) =>
+                    group.Select(record => record with { Names = names.GetValueOrDefault(versions[index].key) })).ToArray();
+            }
+            catch (Exception ex) when (AccountId == accountId && (ex is IOException or TimeoutException or JsonException))
+            {
+                // Historical resource tables can be retired even while the match itself is still returned.
+                return records;
+            }
+        }
+        finally { pageAccess.Release(); }
+    }
+
+    private async Task<JsonElement?> CaptureHistoryAsync(string command, string accountId)
+    {
+        var web = browser.CoreWebView2;
+        var response = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool received = false;
+        async void Receive(object? sender, CoreWebView2WebResourceResponseReceivedEventArgs e)
+        {
+            if (received || e.Request.Method != "GET" || !Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri)
+                || uri.Scheme != Uri.UriSchemeHttps || uri.Host is not ("zonai.skland.com" or "game.skland.com")
+                || uri.AbsolutePath != HistoryPath || uri.Query.Contains("recordId=", StringComparison.Ordinal)) return;
+            received = true;
+            try
+            {
+                using var stream = await e.Response.GetContentAsync();
+                if (stream == null) throw new IOException("森空岛返回了空的历史战绩响应。");
+                // The WebView2 COM stream requires synchronous reads at buffer offset zero.
+                using var copy = new MemoryStream();
+                stream.CopyTo(copy);
+                copy.Position = 0;
+                using var json = JsonDocument.Parse(copy);
+                response.TrySetResult(json.RootElement.Clone());
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or COMException or InvalidOperationException)
+            { response.TrySetException(new InvalidDataException("无法读取森空岛历史战绩响应。", ex)); }
+        }
+        web.WebResourceResponseReceived += Receive;
+        try
+        {
+            JsonElement result = default;
+            try { result = await CallOnPageAsync(command, new { accountId }, TimeSpan.FromSeconds(17)); }
+            catch (Exception ex) when (AccountId == accountId && (ex is IOException or TimeoutException) && (received || command == "history"))
+            {
+                // The official decoder can fail after a valid response, or the method may have moved.
+                if (!received) return null;
+            }
+            if (result.ValueKind == JsonValueKind.Object) return result;
+            if (result.ValueKind == JsonValueKind.False) return null;
+            try { return await response.Task.WaitAsync(TimeSpan.FromSeconds(command == "history" ? 5 : 15)); }
+            catch (TimeoutException) when (command == "history" && !received) { return null; }
+        }
+        finally { web.WebResourceResponseReceived -= Receive; }
     }
 }

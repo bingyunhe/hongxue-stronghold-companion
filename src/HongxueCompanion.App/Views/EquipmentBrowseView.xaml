@@ -85,45 +85,48 @@
         <!-- Expanded: the filter card -->
         <Border DockPanel.Dock="Top" Margin="10,8,10,2" Style="{StaticResource FilterCard}"
                 Visibility="{Binding IsChecked, ElementName=FilterToggle, Converter={StaticResource DetailsBoolToVis}}">
-            <StackPanel>
-                <TextBlock Text="等阶" Style="{StaticResource FilterSectionTitle}" Margin="0,0,0,7" />
-                <ItemsControl ItemsSource="{Binding TierChips}" Focusable="False" Margin="0,0,-4,0">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate><ToggleButton Style="{StaticResource TierCellToggle}" /></DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <Border Height="1" Margin="0,12" Background="{DynamicResource LineBrush}" />
-
-                <DockPanel Margin="0,0,0,7">
-                    <ToggleButton DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}" IsChecked="{Binding CategoryMatchAll}" />
-                    <TextBlock Text="功能分类" Style="{StaticResource FilterSectionTitle}" />
-                </DockPanel>
-                <ItemsControl ItemsSource="{Binding CategoryChips}" Focusable="False">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate><ToggleButton Style="{StaticResource FilterChipToggle}" /></DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,7,0,0" Padding="0,10,0,0">
+            <DockPanel>
+                <Border DockPanel.Dock="Bottom" Style="{StaticResource FilterCardFooter}">
                     <DockPanel>
-                        <Button DockPanel.Dock="Right" Content="收起" Height="30" Padding="14,0" Margin="6,0,0,0" Tag="accent"
-                                Style="{StaticResource SmallActionButton}" Click="OnCollapseFiltersClicked" />
-                        <Button DockPanel.Dock="Right" Content="重置" Height="30" Padding="12,0"
-                                Style="{StaticResource SmallActionButton}" ToolTip="把所有筛选恢复为默认" Click="OnResetFiltersClicked" />
+                        <Button DockPanel.Dock="Right" Content="收起" Margin="6,0,0,0" Tag="accent"
+                                Style="{StaticResource FilterCardFooterButton}" Click="OnCollapseFiltersClicked" />
+                        <Button DockPanel.Dock="Right" Content="重置" Style="{StaticResource FilterCardFooterButton}"
+                                ToolTip="把所有筛选恢复为默认" Click="OnResetFiltersClicked" />
                         <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
                             <Run Text="符合条件 " /><Run Text="{Binding MatchedCount, Mode=OneWay}" FontWeight="Bold" FontSize="13"
                                  FontFamily="{DynamicResource NumberFontFamily}" Foreground="{DynamicResource TextPrimaryBrush}" /><Run Text=" 件" />
                         </TextBlock>
                     </DockPanel>
                 </Border>
-            </StackPanel>
+                <ScrollViewer Style="{StaticResource FilterCardScroll}">
+                    <StackPanel>
+                        <TextBlock Text="等阶" Style="{StaticResource FilterSectionTitle}" Margin="0,0,0,7" />
+                        <ItemsControl ItemsSource="{Binding TierChips}" Focusable="False" Margin="0,0,-4,0">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate><ToggleButton Style="{StaticResource TierCellToggle}" /></DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <Border Height="1" Margin="0,12" Background="{DynamicResource LineBrush}" />
+
+                        <DockPanel Margin="0,0,0,7">
+                            <ToggleButton DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}" IsChecked="{Binding CategoryMatchAll}" />
+                            <TextBlock Text="功能分类" Style="{StaticResource FilterSectionTitle}" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding CategoryChips}" Focusable="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate><ToggleButton Style="{StaticResource FilterChipToggle}" /></DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
         </Border>
         <Grid Margin="0,4,0,0">
             <!-- Two columns of compact cells grouped by tier; details on hover -->
@@ -134,8 +137,8 @@
                           VirtualizingPanel.ScrollUnit="Pixel">
                 <ItemsControl.Template>
                     <ControlTemplate TargetType="ItemsControl">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="False" Focusable="False">
-                            <ItemsPresenter Margin="10,0,5,10" />
+                        <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" CanContentScroll="False" Focusable="False">
+                            <ItemsPresenter Margin="10,0,0,10" />
                         </ScrollViewer>
                     </ControlTemplate>
                 </ItemsControl.Template>
@@ -153,7 +156,8 @@
                 </ItemsControl.GroupStyle>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <controls:EquipmentCell TrackingToggled="OnEquipmentTrackingToggled" />
+                        <controls:EquipmentCell Loaded="OnCellLoaded" Unloaded="OnCellUnloaded"
+                                                TrackingToggled="OnEquipmentTrackingToggled" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>

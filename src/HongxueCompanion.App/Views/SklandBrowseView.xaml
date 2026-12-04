@@ -19,7 +19,6 @@
         </DataTemplate>
         <DataTemplate x:Key="GuideStrategyDetails">
             <Border Style="{StaticResource StrategyDetailsFrame}"><StackPanel>
-                <TextBlock Text="{Binding Name}" Style="{StaticResource StrategyDetailsHeading}"/>
                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource StrategyDetailsBody}"/>
             </StackPanel></Border>
         </DataTemplate>
@@ -43,10 +42,12 @@
             </StackPanel>
         </DataTemplate>
         <Style x:Key="GuideChip" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
-            <Setter Property="Margin" Value="0,2,4,2"/><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="Margin" Value="0,0,4,0"/><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton">
-                <Border x:Name="Frame" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="7,3">
-                    <ContentPresenter/>
+                <Border x:Name="Frame" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="7,0">
+                    <ContentPresenter VerticalAlignment="Center"/>
                 </Border>
                 <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True">
                     <Setter TargetName="Frame" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
@@ -66,14 +67,16 @@
             </ControlTemplate></Setter.Value></Setter>
         </Style>
         <DataTemplate x:Key="GuideTitle">
-            <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding SeasonName}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="6,2"/>
+            <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding SeasonVersion}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="6,2"/>
                 <Image DockPanel.Dock="Left" Width="29" Height="29" Margin="0,0,7,0" Tag="Strategy" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000" Source="{Binding Primary.Id, Converter={StaticResource Icon}, ConverterParameter=strategies}"/>
                 <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Center"/>
             </DockPanel>
         </DataTemplate>
         <DataTemplate x:Key="Bond">
             <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="5" Tag="Covenant" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="{x:Static controls:PanelToolTip.CovenantInitialDelay}" ToolTipService.BetweenShowDelay="{x:Static controls:PanelToolTip.CovenantSwitchInterval}" ToolTipService.ShowDuration="60000" Padding="6,2" Margin="0,2,4,2">
-                <TextBlock Text="{Binding}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11"/>
+                <StackPanel Orientation="Horizontal"><controls:CovenantIcon Covenant="{Binding}" Width="16" Height="16" Margin="0,0,4,0"/>
+                    <TextBlock Text="{Binding}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" VerticalAlignment="Center"/>
+                </StackPanel>
             </Border>
         </DataTemplate>
         <DataTemplate x:Key="Gear">
@@ -83,9 +86,9 @@
             </StackPanel>
         </DataTemplate>
     </UserControl.Resources>
-    <Grid Margin="10,7">
+    <Grid Margin="10,7,0,7">
         <DockPanel x:Name="Square">
-            <StackPanel DockPanel.Dock="Top">
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,10,0">
                 <DockPanel>
                     <Button x:Name="Refresh" DockPanel.Dock="Right" Content="刷新" Click="OnRefresh" Style="{StaticResource SmallActionButton}"/>
                     <Button x:Name="Account" DockPanel.Dock="Right" Content="登录" Click="OnAccount" Style="{StaticResource SmallActionButton}" Margin="3,0"/>
@@ -93,10 +96,16 @@
                         <ToggleButton x:Name="PublicTab" Content="攻略广场" Tag="square" IsChecked="True" Style="{StaticResource GuideChip}" Click="OnSection"/>
                         <ToggleButton x:Name="SavedTab" Content="我的收藏" Tag="collected" Style="{StaticResource GuideChip}" Click="OnSection"/>
                         <ToggleButton x:Name="OwnTab" Content="我发布的" Tag="published" Style="{StaticResource GuideChip}" Click="OnSection"/>
+                        <Button x:Name="GuideSite" Content="攻略站 ↗" ToolTip="打开森空岛卫戍协议攻略站" Style="{StaticResource SmallActionButton}"
+                                Foreground="{DynamicResource AccentBrush}" BorderThickness="0" Padding="5,0" VerticalAlignment="Center" Click="OnGuideSite"/>
                     </StackPanel>
                 </DockPanel>
                 <DockPanel Margin="0,7,0,3">
                     <Button x:Name="FilterButton" DockPanel.Dock="Right" Content="筛选" Style="{StaticResource SmallActionButton}" Margin="5,0,0,0" Click="OnFilters"/>
+                    <ListBox x:Name="SortOrder" DockPanel.Dock="Right" SelectedIndex="0" Style="{StaticResource SegmentedListBox}"
+                             Margin="4,0,0,0" SelectionChanged="OnSortChanged" AutomationProperties.Name="攻略排序">
+                        <ListBoxItem Content="热门"/><ListBoxItem Content="最新"/>
+                    </ListBox>
                     <Grid>
                         <TextBox x:Name="Search" Style="{StaticResource CompactSingleLineTextBox}" TextChanged="OnSearch" AutomationProperties.Name="搜索攻略标题"/>
                         <TextBlock x:Name="SearchHint" Text="搜索攻略标题" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{DynamicResource TextSecondaryBrush}">
@@ -133,7 +142,7 @@
                 <TextBlock x:Name="CountText" TextWrapping="Wrap" Margin="2,0,0,4"/>
                 <Button x:Name="ClearEmpty" Content="清除筛选" HorizontalAlignment="Left" Style="{StaticResource SmallActionButton}" Visibility="Collapsed" Click="OnClearEmpty"/>
             </StackPanel>
-            <ScrollViewer x:Name="ListScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="ListScroll" Style="{StaticResource SidePanelScrollViewer}">
                 <StackPanel>
                     <ItemsControl x:Name="Cards"><ItemsControl.ItemTemplate><DataTemplate>
                         <Button Style="{StaticResource GuideCard}" Click="OnOpen" Margin="0,0,0,6" AutomationProperties.Name="{Binding Title}"><StackPanel>
@@ -153,12 +162,21 @@
                                     <Button Content="{Binding CollectLabel}" Tag="collected" Click="OnReaction" Style="{StaticResource SmallActionButton}" ToolTip="收藏或取消收藏"/>
                                     <Button Content="{Binding LikeLabel}" Tag="liked" Click="OnReaction" Style="{StaticResource SmallActionButton}" Margin="4,0,0,0" ToolTip="点赞或取消点赞"/>
                                 </StackPanel>
-                                <WrapPanel VerticalAlignment="Center">
-                                    <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="8" Padding="4,1" Margin="0,0,3,0"><TextBlock Text="{Binding AuthorInitial}" FontSize="10"/></Border>
+                                <WrapPanel VerticalAlignment="Center" Margin="0,0,6,0">
                                     <TextBlock Text="{Binding Author}" FontSize="10" FontWeight="SemiBold" Margin="0,0,4,0"/>
                                     <TextBlock Text="{Binding Published}" FontSize="10" ToolTip="发布时间（北京时间）" Margin="0,0,4,0"/>
                                     <TextBlock Text="{Binding Phase}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <TextBlock Text="{Binding ReviewStatus}" FontSize="10" Margin="3,0,0,0"/>
+                                    <TextBlock Text="{Binding ReviewStatus}" FontSize="10" Margin="3,0,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ReviewStatus}" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </WrapPanel>
                             </DockPanel></Border>
                         </StackPanel></Button>
@@ -169,11 +187,11 @@
         </DockPanel>
         <DockPanel x:Name="Detail" Visibility="Collapsed">
             <Button x:Name="Back" DockPanel.Dock="Top" HorizontalAlignment="Left" Content="‹  攻略广场" Style="{StaticResource SmallActionButton}" Click="OnBack"/>
-            <StackPanel DockPanel.Dock="Bottom" Margin="0,5,0,0">
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,5,10,0">
                 <TextBlock x:Name="ImportMessage" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}"/>
                 <Button x:Name="Import" Content="导入完整攻略" Style="{StaticResource DialogPrimaryButton}" Click="OnImport"/>
             </StackPanel>
-            <ScrollViewer x:Name="StageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="StageScroll" Style="{StaticResource SidePanelScrollViewer}">
                 <StackPanel>
                     <ContentPresenter Margin="0,7" Content="{Binding}" ContentTemplate="{StaticResource GuideTitle}"/>
                     <WrapPanel><TextBlock Text="{Binding Author}" Margin="0,0,7,0"/><TextBlock Text="{Binding Phase}"/></WrapPanel>

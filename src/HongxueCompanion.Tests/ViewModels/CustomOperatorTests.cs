@@ -62,11 +62,11 @@ public class CustomOperatorTests
         vm.SelectedAvailabilityFilter = AvailabilityFilter.Available;
         vm.FilteredOperators.Should().BeEmpty();
         vm.SelectedOperatorSource = OperatorSourceFilter.All;
-        vm.FilteredOperators.Should().Equal(fixedOp, selected);
+        vm.FilteredOperators.Should().Equal(fixedOp);
         unselected.IsSelectedCustom = true;
         vm.LoadOperators([fixedOp, selected, unselected]);
         vm.CustomSelectionCount.Should().Be(2);
-        vm.FilteredOperators.Should().Equal(fixedOp, selected, unselected);
+        vm.FilteredOperators.Should().Equal(fixedOp, unselected);
     }
 
     [Fact]

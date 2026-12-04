@@ -21,6 +21,39 @@ public class OperatorBrowseViewModelTests
     ];
 
     [Fact]
+    public void MatchesEitherSideAndPreservesSelectionsAcrossRosters()
+    {
+        var people = TestOperators;
+        people[0].IsCustom = true;
+        people[0].SetRosterEntry(new(people[0].Name, 6));
+        var vm = new OperatorBrowseViewModel();
+        vm.LoadOperators(people);
+        vm.SetCoreCovenantFilters(["炎"]);
+        vm.SetOtherCovenantFilters(["迅捷"]);
+        Assert.Equal(["隐现", "惊蛰"], vm.FilteredOperators.Select(o => o.Name));
+        vm.CovenantMatchAll = true;
+        Assert.Empty(vm.FilteredOperators);
+        vm.SelectedTierFilters = [6];
+        vm.SelectedAvailabilityFilter = AvailabilityFilter.Available;
+        vm.SelectedTraitTypeFilter = "作战能力";
+        vm.SelectedTriggerTimingFilter = "测试";
+        vm.SearchText = "隐";
+        foreach (var source in new[] { OperatorSourceFilter.Default, OperatorSourceFilter.Custom })
+        {
+            vm.SelectedOperatorSource = source;
+            Assert.Equal("隐", vm.SearchText);
+            Assert.Equal([6], vm.SelectedTierFilters);
+            Assert.True(vm.CovenantMatchAll);
+            Assert.Equal(AvailabilityFilter.Available, vm.SelectedAvailabilityFilter);
+            Assert.Equal(5, vm.ActiveChips.Count);
+            Assert.True(vm.TimingChips.Single(c => c.Value == "测试").IsSelected);
+        }
+        vm.SelectedTriggerTimingFilter = null;
+        vm.CovenantMatchAll = false;
+        Assert.Equal("隐现", Assert.Single(vm.FilteredOperators).Name);
+    }
+
+    [Fact]
     public void FilterByTier_ReturnsMatchingOnly()
     {
         var vm = new OperatorBrowseViewModel();

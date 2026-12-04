@@ -63,6 +63,13 @@ public partial class TrackingViewModel
 
     private bool FollowStageRound()
     {
+        if (!UpdateFollowedStages()) return false;
+        RefreshStageTargets();
+        return true;
+    }
+
+    private bool UpdateFollowedStages()
+    {
         if (Economy?.Round is not { } round) return false;
         bool changed = false;
         for (int i = 0; i < _trackedLineups.Count; i++)
@@ -77,7 +84,6 @@ public partial class TrackingViewModel
             _trackedLineups[i] = source with { SelectedStageId = next.Id };
             changed = true;
         }
-        if (changed) RefreshStageTargets();
         return changed;
     }
 
@@ -86,19 +92,20 @@ public partial class TrackingViewModel
         StageTargetsUpdating = true;
         try
         {
-            for (int i = 0; i < TrackedOperators.Count; i++)
-            {
-                var entry = TrackedOperators[i];
-                if (entry.Origins.Count == 0) continue;
-                var updated = MergeOrigins(entry, entry.Origins);
-                TrackedOperators[i] = updated;
-            }
-            RefreshExpiry();
-            RefreshEquipmentRequirements();
-            SyncDeployPool();
+            MergeStageOrigins();
+            RefreshTargets();
         }
         finally { StageTargetsUpdating = false; }
         RefreshStageChoices();
         StageStateChanged?.Invoke();
+    }
+
+    private void MergeStageOrigins()
+    {
+        for (int i = 0; i < TrackedOperators.Count; i++)
+        {
+            var entry = TrackedOperators[i];
+            if (entry.Origins.Count > 0) TrackedOperators[i] = MergeOrigins(entry, entry.Origins);
+        }
     }
 }

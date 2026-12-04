@@ -42,6 +42,7 @@ The original game artwork belongs to Hypergryph.
 Round-route matching uses enemy groups, gates and templates from the 路标档案馆
 Garrison Protocol spawn preview with permission (https://www.lubiao.wiki/tools/garrison-spawn-preview).
 Stage data comes from the zh_CN ArknightsGameData repository (Kengxxiao/ArknightsGameData).
+Skill and module icons are sourced from fexli/ArknightsResource (https://github.com/fexli/ArknightsResource).
 Board ID mapping and ground path reconstruction reference StrongholdAssistant.
 
 MaaFramework and other third-party dependencies retain their own licenses.

@@ -34,8 +34,10 @@ public class FilterChipTests
 
         vm.OtherChips.Single(c => c.Value == "迅捷").IsSelected = true;
         vm.CoreChips.Single(c => c.Value == "炎").IsSelected = true;
+        vm.FilteredOperators.Select(o => o.Name).Should().BeEquivalentTo(["隐现", "惊蛰"]);
+        vm.MatchedCount.Should().Be(2);
+        vm.CovenantMatchAll = true;
         vm.FilteredOperators.Single().Name.Should().Be("惊蛰");
-        vm.MatchedCount.Should().Be(1);
 
         vm.RemoveChip(vm.ActiveChips.First(c => c.Kind == FilterChipKind.CoreCovenant));
         vm.FilteredOperators.Should().HaveCount(2);

@@ -8,6 +8,27 @@ namespace HongxueCompanion.Tests.Services;
 
 public class PlannerCalculationIntegrationTests
 {
+    [Theory]
+    [InlineData(1, "")]
+    [InlineData(2, "I")]
+    [InlineData(4, "I")]
+    [InlineData(5, "II")]
+    [InlineData(6, "II")]
+    public void EliteOperatorsActivateStuntWithoutCreatingPlanningTargets(int eliteCount, string grade)
+    {
+        var lineup = new Lineup { Slots = Enumerable.Range(0, eliteCount)
+            .Select(i => new LineupSlot { OperatorName = $"干员{i}", IsElite = true }).ToList() };
+        lineup.Slots.Add(new() { IsElite = true });
+        lineup.Slots.Add(new() { OperatorName = "普通干员" });
+        var calculator = new CovenantCalculator([], [new() { Name = "绝技" }], new Dictionary<string, string>());
+        Assert.Empty(LineupTargets.Derive(lineup, calculator));
+        var stat = Assert.Single(calculator.Compute(lineup));
+        Assert.Equal(eliteCount, stat.Count);
+        Assert.Equal(grade.Length > 0, stat.Activated);
+        Assert.Equal(stat.Activated, stat.Visible);
+        Assert.Equal(grade, CovenantCalculator.StuntGrade(stat.Count));
+    }
+
     [Fact]
     public async Task RealOperatorDataCountsHarmonyOnceAndAddsItToPresentCore()
     {

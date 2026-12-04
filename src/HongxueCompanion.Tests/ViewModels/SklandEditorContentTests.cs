@@ -248,7 +248,7 @@ public class SklandEditorContentTests
         source.EditorStages = [new() { Id = "final", Name = "成型阵容", IsFinal = true,
             Slots = [new() { OperatorName = "棘刺", IsReserve = true }] }];
         var editor = Open(source);
-        editor.Slots.Should().HaveCount(15);
+        editor.Slots.Should().HaveCount(8);
         editor.FilledSlotCount.Should().Be(4);
         editor.Slots.Should().OnlyContain(s => !s.IsReserve);
         var saved = editor.ToLineup();
@@ -283,7 +283,7 @@ public class SklandEditorContentTests
     }
 
     [Fact]
-    public async Task EveryPageHasFifteenSlotsAndLegacyGuideMembersAreRestoredWithoutChangingTheOriginal()
+    public async Task EveryStageHasAnAddSlotAndLegacyGuideMembersAreRestoredWithoutChangingTheOriginal()
     {
         var (source, original) = await Create();
         foreach (var stage in source.SklandGuide!.Stages)
@@ -294,7 +294,7 @@ public class SklandEditorContentTests
         foreach (var phase in editor.PhaseLabels.Keys)
         {
             editor.SelectPhase(phase);
-            editor.Slots.Should().HaveCount(15);
+            editor.Slots.Should().HaveCount(Math.Max(8, editor.FilledSlotCount + 1));
             editor.Slots.Should().OnlyContain(s => !s.IsReserve);
             editor.FilledSlotCount.Should().Be(editor.CurrentStage.Slots.Count);
         }

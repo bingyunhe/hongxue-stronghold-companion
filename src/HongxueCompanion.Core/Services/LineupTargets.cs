@@ -50,7 +50,7 @@ public static class LineupTargets
     public static List<TargetCovenant> Derive(Lineup lineup, CovenantCalculator calculator)
     {
         var infos = calculator.AllCovenants.ToDictionary(c => c.Name, StringComparer.Ordinal);
-        return [.. calculator.Compute(lineup).Where(s => s.Activated && infos.ContainsKey(s.Name))
+        return [.. calculator.Compute(lineup).Where(s => s.Activated && s.Name != CovenantCalculator.StuntName && infos.ContainsKey(s.Name))
             .OrderByDescending(s => s.BondType == "SEASON").ThenByDescending(s => s.Count).ThenBy(s => s.Name, StringComparer.Ordinal)
             .Select(s =>
             {
@@ -63,7 +63,7 @@ public static class LineupTargets
 
     /// <summary>The lineup's own targets, or the derived ones for lineups saved before targets existed.</summary>
     public static IReadOnlyList<TargetCovenant> Of(Lineup lineup, CovenantCalculator calculator)
-        => lineup.TargetCovenants.Count > 0 ? lineup.TargetCovenants : Derive(lineup, calculator);
+        => lineup.TargetCovenants.Count > 0 ? lineup.TargetCovenants.Where(t => t.Name != CovenantCalculator.StuntName).ToArray() : Derive(lineup, calculator);
 
     /// <summary>
     /// Each target with the late-game people still available: <paramref name="unavailable"/> operators are taken out

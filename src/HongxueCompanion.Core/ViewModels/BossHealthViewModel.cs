@@ -28,7 +28,29 @@ public partial class BossHealthViewModel : ObservableObject
     private BossHpCell? _currentBossHp;
 
     public bool HasCurrentBossHp => CurrentBossHp is not null;
-    public IEnumerable<BossHpCell> OtherBossHpSingle => BossHpSingle.Where(cell => cell.Name != CurrentBossHp?.Name);
+    public IEnumerable<BossHpCell> OtherBossHpSingle => BossHpSingle.Where(cell => cell.Name != CurrentBossHp?.Name).Except(HistoryBossHp);
+
+    public IReadOnlyList<BossHpCell> HistoryBossHp { get; private set; } = [];
+    public IEnumerable<BossHpCell> OtherBossHpMulti => HistoryBossHp.Count == 0 ? BossHpMulti : BossHpMulti.Except(HistoryBossHp);
+
+    public void SelectHistoryDifficulty(string difficulty)
+    {
+        const string prefix = "规程等级";
+        var mode = difficulty.Replace(" ", "");
+        if (mode.StartsWith(prefix) && mode[prefix.Length..].Split('-') is [var first, var last]
+            && int.TryParse(first, out int low) && int.TryParse(last, out int high))
+        {
+            HistoryBossHp = BossHpSingle.Where(cell => cell.Name.StartsWith(prefix)
+                && int.TryParse(cell.Name.AsSpan(prefix.Length), out int level) && low <= level && level <= high).ToArray();
+        }
+        else
+            HistoryBossHp = BossHpSingle.Concat(BossHpMulti).Where(cell => cell.Name == mode).ToArray();
+
+        OtherBossHpExpanded = HistoryBossHp.Count == 0;
+        OnPropertyChanged(nameof(HistoryBossHp));
+        OnPropertyChanged(nameof(OtherBossHpSingle));
+        OnPropertyChanged(nameof(OtherBossHpMulti));
+    }
 
     [ObservableProperty]
     private bool _otherBossHpExpanded = true;
@@ -69,5 +91,6 @@ public partial class BossHealthViewModel : ObservableObject
         BossHasHiddenForm = levels.Any(h => h.HiddenHp.HasValue);
         MarkCurrentMode();
         RefreshCurrentBossHp();
+        OnPropertyChanged(nameof(OtherBossHpMulti));
     }
 }

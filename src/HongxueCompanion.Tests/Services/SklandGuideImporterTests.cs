@@ -38,6 +38,10 @@ public class SklandGuideImporterTests
         result.Lineup.MidSlots.Should().BeEmpty();
         result.Lineup.SupportSlots.Should().BeEmpty();
         result.Lineup.SourceUrl.Should().Be(Url);
+        result.Lineup.VersionId.Should().Be(result.Lineup.SklandGuide!.VersionId);
+        result.Lineup.SeasonId.Should().Be(result.Lineup.SklandGuide.SeasonId);
+        result.Lineup.CreatedAt.Should().NotBeNull();
+        result.Lineup.UpdatedAt.Should().Be(result.Lineup.CreatedAt);
         result.Notice.Should().Contain("10 件").And.Contain("2 段").And.Contain("不自动追踪");
         result.Lineup.SklandGuide!.Stages.Should().HaveCount(3);
         result.Lineup.SklandGuide.Stages.Select(s => s.Slots.Count).Should().Equal(8, 14, 14);
@@ -226,8 +230,10 @@ public class SklandGuideImporterTests
     [InlineData(11)]
     [InlineData(12)]
     [InlineData(15)]
+    [InlineData(16)]
     [InlineData(20)]
-    public async Task AllFinalMembersReachTrackingWithinFifteenSlotsAndOverflowRequiresRemoval(int count)
+    [InlineData(21)]
+    public async Task AllFinalMembersReachTrackingWithinTwentySlotsAndOverflowRequiresRemoval(int count)
     {
         var (operators, strategies) = await CatalogAsync();
         var candidates = Enumerable.Range(0, 4).SelectMany(index => Enumerable.Range(1, 6)
@@ -240,19 +246,28 @@ public class SklandGuideImporterTests
         final.Slots.Should().OnlyContain(s => !s.IsReserve);
         result.Lineup.EarlySlots.Should().BeEmpty(); result.Lineup.MidSlots.Should().BeEmpty();
         var vm = new LineupEditorViewModel(result.Lineup, operators, [], new CovenantCalculator(operators, [], new Dictionary<string, string>()));
-        vm.Slots.Should().HaveCount(Math.Max(15, count));
-        if (count > 15)
+        vm.Slots.Should().HaveCount(count < 20 ? count + 1 : count);
+        result.Notice.Should().Contain("每阶段最多容纳 20 人");
+        if (count > 20)
         {
-            vm.ValidationError.Should().Contain("15");
+            vm.ValidationError.Should().Contain("20");
             vm.ToLineup().Slots.Should().HaveCount(count, "overflow must never be silently truncated");
-            for (int i = count - 1; i >= 15; i--) vm.SetSlotOperator(i, "");
+            vm.SetSlotOperator(20, "");
         }
         vm.ValidationError.Should().BeEmpty();
         var saved = vm.ToLineup();
-        saved.SklandGuide!.Stages.Single(s => s.IsFinal).Slots.Should().HaveCount(Math.Min(count, 15));
-        saved.SklandGuide.Stages.Skip(1).Select(s => s.Slots.Count).Should().Equal(14, 14);
+        saved.SklandGuide!.Stages.Single(s => s.IsFinal).Slots.Should().HaveCount(Math.Min(count, 20));
+        saved.SklandGuide.Stages.Skip(1).Select(s => s.Slots.Count).Should().Equal(14, count == 16 ? 16 : 14);
+        if (count == 16)
+        {
+            vm.SelectPhase(vm.PhaseLabels.Keys.ElementAt(2));
+            vm.CurrentStage.StartRound.Should().Be(5);
+            vm.CurrentStage.EndRound.Should().Be(13);
+            vm.FilledSlotCount.Should().Be(16);
+            vm.Slots.Should().HaveCount(17);
+        }
         var tracking = new TrackingViewModel(); tracking.TrackLineup(saved);
-        tracking.ActiveEntries.Where(e => e.Type == TrackingType.Operator).Select(e => e.Name).Should().BeEquivalentTo(candidates.Take(15).Select(o => o.Name));
+        tracking.ActiveEntries.Where(e => e.Type == TrackingType.Operator).Select(e => e.Name).Should().BeEquivalentTo(candidates.Take(20).Select(o => o.Name));
         vm.Reset();
         vm.Slots.Count(s => s.OperatorName.Length > 0).Should().Be(count);
     }
@@ -385,6 +400,15 @@ public class SklandGuideImporterTests
             var id = "candidate-" + i;
             chars.Add(new JsonObject { ["charId"] = id, ["mergeLevel"] = i % 2 });
             resource[id] = new JsonObject { ["name"] = candidates[i].Name, ["shopLevel"] = candidates[i].Tier };
+        }
+        if (candidates.Count == 16)
+        {
+            var tabs = json["data"]!["guide"]!["guide"]!["tabs"]!;
+            tabs[1]!["endRound"] = 4;
+            var transition = tabs[2]!;
+            transition["startRound"] = 5;
+            transition["endRound"] = 13;
+            transition["recChars"] = chars.DeepClone();
         }
         return json.ToJsonString();
     }
