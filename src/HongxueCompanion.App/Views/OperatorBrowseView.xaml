@@ -18,6 +18,7 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <controls:OperatorCard CatalogColumns="{Binding DataContext.Columns, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                               Loaded="OnCardLoaded" Unloaded="OnCardUnloaded"
                                                TrackingToggled="OnOperatorTrackingToggled" BanToggled="OnOperatorBanToggled" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

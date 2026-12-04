@@ -2,7 +2,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using HongxueCompanion.App.Controls;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.ViewModels;
@@ -14,10 +13,16 @@ public partial class EquipmentBrowseView : UserControl
     public event Action<string, TrackingType>? TrackingRequested;
     public event Action<string>? UntrackingRequested;
     public Func<string, bool>? IsTrackedCheck { get; set; }
+    private readonly HashSet<EquipmentCell> _activeCells = [];
+    private bool _trackingDirty;
 
     public EquipmentBrowseView()
     {
         InitializeComponent();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible && _trackingDirty) RefreshTrackingStates();
+        };
     }
 
     private void OnViewDataContextChanged(object sender, DependencyPropertyChangedEventArgs e) { }
@@ -40,24 +45,16 @@ public partial class EquipmentBrowseView : UserControl
         }
     }
 
+    private void OnCellLoaded(object sender, RoutedEventArgs e) => _activeCells.Add((EquipmentCell)sender);
+    private void OnCellUnloaded(object sender, RoutedEventArgs e) => _activeCells.Remove((EquipmentCell)sender);
+
     public void RefreshTrackingStates()
     {
-        if (IsTrackedCheck == null) return;
-        foreach (var card in FindVisualChildren<EquipmentCell>(EquipmentListControl))
-        {
-            if (card.DataContext is Equipment eq)
-                card.RefreshTrackedState(IsTrackedCheck(eq.Name));
-        }
-    }
+        _trackingDirty = !IsVisible;
+        if (_trackingDirty || IsTrackedCheck is null) return;
 
-    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, i);
-            if (child is T t) yield return t;
-            foreach (var descendant in FindVisualChildren<T>(child))
-                yield return descendant;
-        }
+        foreach (var cell in _activeCells)
+            if (cell.DataContext is Equipment eq)
+                cell.RefreshTrackedState(IsTrackedCheck(eq.Name));
     }
 }

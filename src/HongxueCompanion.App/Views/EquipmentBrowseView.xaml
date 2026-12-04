@@ -153,7 +153,8 @@
                 </ItemsControl.GroupStyle>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <controls:EquipmentCell TrackingToggled="OnEquipmentTrackingToggled" />
+                        <controls:EquipmentCell Loaded="OnCellLoaded" Unloaded="OnCellUnloaded"
+                                                TrackingToggled="OnEquipmentTrackingToggled" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>

@@ -234,6 +234,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     {
         var vm = new TrackingViewModel();
         var view = new TrackingView { DataContext = vm };
+        var host = ShowRefreshTestWindow(view, 280, 900);
         var row = (Border)view.FindName("EconomyRow");
         var round = (TextBlock)view.FindName("EconomyRound");
         var money = (TextBlock)view.FindName("EconomyMoney");
@@ -245,6 +246,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
         {
             void Layout()
             {
+                host.Width = width;
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                 view.Measure(new Size(width, 900));
                 view.Arrange(new Rect(0, 0, width, 900));
