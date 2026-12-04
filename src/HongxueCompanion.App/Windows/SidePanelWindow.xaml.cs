@@ -942,7 +942,6 @@ public partial class SidePanelWindow : Window
         if (open)
         {
             if (ReferenceHost.Content is ReferenceCatalogueView catalogue) catalogue.CloseDetails();
-            HistoryView.CloseDetails();
             SettingsPanel.Tag = null;
             SettingsPanel.Visibility = Visibility.Visible;
             PageTransition.SlideIn(SettingsPanel, fromX: 18);
@@ -1259,7 +1258,6 @@ public partial class SidePanelWindow : Window
     {
         _positionSettings = _positionSettings with { HoverEnabled = HoverEnabledToggle.IsChecked == true, HoverOnRight = HoverSide.SelectedIndex == 1 };
         if (ReferenceHost.Content is ReferenceCatalogueView catalogue) catalogue.CloseDetails();
-        HistoryView.CloseDetails();
         ApplyHoverPreferences();
         await SavePreferenceAsync(() => _settingsManager.SaveSidePanelPositionAsync(_positionSettings), HoverOptions);
     }
@@ -1624,7 +1622,6 @@ public partial class SidePanelWindow : Window
                 var lineup = await _lineupShareService.ImportAsync(input);
                 // Avoid id collision with existing lineups by re-id-ing on import.
                 lineup.Id = Guid.NewGuid().ToString("N");
-                lineup.UpdatedAt = DateTime.UtcNow;
                 if (string.IsNullOrWhiteSpace(lineup.Name))
                     lineup.Name = "导入的阵容";
                 await LineupVm.AddOrUpdateAsync(lineup);
@@ -1643,6 +1640,12 @@ public partial class SidePanelWindow : Window
         {
             try
             {
+                if (TrackingVm.IsLineupTracked(lineup.Id))
+                {
+                    TrackingVm.UntrackLineup(lineup.Id);
+                    ShowToast($"已取消追踪阵容“{lineup.Name}”");
+                    return;
+                }
                 var added = TrackingVm.TrackLineup(lineup);
                 ShowToast($"已追踪阵容“{lineup.Name}”：新增 {added.Operators} 干员 / {added.Equipment} 装备");
             }

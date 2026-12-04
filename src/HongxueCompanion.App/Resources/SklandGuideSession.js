@@ -85,7 +85,7 @@ async function runGuideCommand(command, args) {
     if (command === "list") {
         const seasonId = args.season || await (bridge.latestSeasonId ??= client.getStaticInfo()
             .then(info => info.latestSeasonId).catch(error => { delete bridge.latestSeasonId; throw error; }));
-        const query = { seasonId, pageSize: 10, pageToken: args.cursor || "", sortType: 1 };
+        const query = { seasonId, pageSize: 10, pageToken: args.cursor || "", sortType: args.sortType ?? 1 };
         if (args.titleKeyword) query.titleKeyword = args.titleKeyword;
         if (args.seasonBondId) query.seasonBondId = args.seasonBondId;
         if (args.regularBondIds.length) query.regularBondIds = args.regularBondIds;

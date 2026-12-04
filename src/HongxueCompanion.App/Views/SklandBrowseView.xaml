@@ -19,7 +19,6 @@
         </DataTemplate>
         <DataTemplate x:Key="GuideStrategyDetails">
             <Border Style="{StaticResource StrategyDetailsFrame}"><StackPanel>
-                <TextBlock Text="{Binding Name}" Style="{StaticResource StrategyDetailsHeading}"/>
                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource StrategyDetailsBody}"/>
             </StackPanel></Border>
         </DataTemplate>
@@ -99,6 +98,10 @@
                 </DockPanel>
                 <DockPanel Margin="0,7,0,3">
                     <Button x:Name="FilterButton" DockPanel.Dock="Right" Content="筛选" Style="{StaticResource SmallActionButton}" Margin="5,0,0,0" Click="OnFilters"/>
+                    <ListBox x:Name="SortOrder" DockPanel.Dock="Right" SelectedIndex="0" Style="{StaticResource SegmentedListBox}"
+                             Margin="4,0,0,0" SelectionChanged="OnSortChanged" AutomationProperties.Name="攻略排序">
+                        <ListBoxItem Content="热门"/><ListBoxItem Content="最新"/>
+                    </ListBox>
                     <Grid>
                         <TextBox x:Name="Search" Style="{StaticResource CompactSingleLineTextBox}" TextChanged="OnSearch" AutomationProperties.Name="搜索攻略标题"/>
                         <TextBlock x:Name="SearchHint" Text="搜索攻略标题" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{DynamicResource TextSecondaryBrush}">
@@ -156,7 +159,6 @@
                                     <Button Content="{Binding LikeLabel}" Tag="liked" Click="OnReaction" Style="{StaticResource SmallActionButton}" Margin="4,0,0,0" ToolTip="点赞或取消点赞"/>
                                 </StackPanel>
                                 <WrapPanel VerticalAlignment="Center">
-                                    <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="8" Padding="4,1" Margin="0,0,3,0"><TextBlock Text="{Binding AuthorInitial}" FontSize="10"/></Border>
                                     <TextBlock Text="{Binding Author}" FontSize="10" FontWeight="SemiBold" Margin="0,0,4,0"/>
                                     <TextBlock Text="{Binding Published}" FontSize="10" ToolTip="发布时间（北京时间）" Margin="0,0,4,0"/>
                                     <TextBlock Text="{Binding Phase}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"/>

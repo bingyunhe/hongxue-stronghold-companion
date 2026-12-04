@@ -252,7 +252,7 @@ internal sealed class SklandSessionWindow : Window
 
     internal async Task<SklandBrowsePage> LoadAsync(string section, string? cursor, SklandGuideQuery query, CancellationToken ct, string? season = null)
     {
-        var data = await CallAsync("list", new { accountId = AccountId, section, cursor, season,
+        var data = await CallAsync("list", new { accountId = AccountId, section, cursor, season, sortType = query.SortType,
             titleKeyword = query.Title, seasonBondId = query.Core, regularBondIds = query.Extra, strategyId = query.Strategy }).WaitAsync(ct);
         return SklandGuideCatalogue.ReadPage(data, cursor);
     }
@@ -274,6 +274,9 @@ internal sealed class SklandSessionWindow : Window
                 {
                     await NavigateAsync(Home + "/edit");
                     raw = await CaptureHistoryAsync("history-editor", accountId) ?? raw;
+                    if (firstCode == 10001 && raw is { ValueKind: JsonValueKind.Object } retry
+                        && retry.TryGetProperty("code", out var retryCode) && retryCode.TryGetInt32(out var rejected) && rejected != 0)
+                        throw new InvalidDataException($"直接同步返回业务码 10001，编辑页重试返回业务码 {rejected}。请确认当前账号已绑定角色后重试。");
                 }
                 catch (Exception ex) when (firstCode is not (null or 0) && AccountId == accountId && ex is IOException or TimeoutException)
                 {

@@ -85,51 +85,6 @@
             </Setter>
         </Style>
 
-        <!-- Covenant chip in the 筛选 panel: fills its grid cell, name centred; IsBlocked = no lineup has it (dashed, disabled) -->
-        <Style x:Key="GridChip" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
-            <Setter Property="IsChecked" Value="{Binding IsSelected, Mode=TwoWay}" />
-            <Setter Property="IsEnabled" Value="{Binding IsBlocked, Converter={StaticResource FilterNotConverter}}" />
-            <Setter Property="controls:PanelToolTip.Covenant" Value="{Binding Label}" />
-            <Setter Property="ToolTipService.ShowOnDisabled" Value="True" />
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="Margin" Value="0,0,5,5" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Grid Height="28">
-                            <Rectangle x:Name="frame" RadiusX="5" RadiusY="5" StrokeThickness="1"
-                                       Stroke="{DynamicResource LineBrush}" Fill="{DynamicResource CardBackgroundBrush}" />
-                            <TextBlock x:Name="label" Text="{Binding Label}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" Margin="4,0" Foreground="{TemplateBinding Foreground}" />
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="frame" Property="Stroke" Value="{DynamicResource AccentBorderBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="frame" Property="Fill" Value="{DynamicResource AccentSolidBrush}" />
-                                <Setter TargetName="frame" Property="Stroke" Value="{DynamicResource AccentSolidBrush}" />
-                                <Setter TargetName="label" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
-                                <Setter TargetName="label" Property="FontWeight" Value="Bold" />
-                            </Trigger>
-                            <DataTrigger Binding="{Binding IsBlocked}" Value="True">
-                                <Setter TargetName="frame" Property="Fill" Value="Transparent" />
-                                <Setter TargetName="frame" Property="StrokeDashArray" Value="3 2" />
-                                <Setter TargetName="frame" Property="Stroke" Value="{DynamicResource BorderBrush}" />
-                                <Setter TargetName="label" Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
-                                <Setter TargetName="label" Property="Opacity" Value="0.6" />
-                            </DataTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <DataTemplate x:Key="GridChipTemplate">
-            <ToggleButton Style="{StaticResource GridChip}" />
-        </DataTemplate>
-
         <!-- Tone pill (target covenant / status): Tag = ok / warn / bad / accent / neutral -->
         <Style x:Key="TonePill" TargetType="Border">
             <Setter Property="CornerRadius" Value="{DynamicResource PillCornerRadius}" />
@@ -255,17 +210,21 @@
                                         Visibility="{Binding HasAutoRoute, Converter={StaticResource BoolToVis}}" />
                                 <Button Content="分享" Style="{StaticResource CardAction}" Click="OnShareLineup"
                                         Visibility="{Binding ShowManage, Converter={StaticResource BoolToVis}}" />
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4" Visibility="{Binding ShowManage, Converter={StaticResource BoolToVis}}">
-                                            <Button Tag="{StaticResource LineupMoveUpIcon}" Style="{StaticResource LineupOrderButton}"
-                                                    CommandParameter="-1" Click="OnMoveLineup" Loaded="OnMoveButtonLoaded" ToolTip="上移阵容" />
-                                            <Button Tag="{StaticResource LineupMoveDownIcon}" Style="{StaticResource LineupOrderButton}"
-                                                    CommandParameter="1" Click="OnMoveLineup" Loaded="OnMoveButtonLoaded" ToolTip="下移阵容" />
-                                            <Button Tag="{StaticResource LineupMoveTopIcon}" Style="{StaticResource LineupOrderButton}"
-                                                    CommandParameter="0" Click="OnMoveLineup" Loaded="OnMoveButtonLoaded" ToolTip="置顶阵容" />
-                                            <Button Width="28" Height="28" Tag="{StaticResource IconDelete}"
-                                                    Style="{StaticResource RowIconButton}" Click="OnDeleteLineup" ToolTip="删除阵容" />
-                                        </StackPanel>
                         </WrapPanel>
+                        <DockPanel LastChildFill="False" Visibility="{Binding ShowManage, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Tag="{StaticResource LineupMoveUpIcon}" Style="{StaticResource LineupOrderButton}"
+                                        CommandParameter="-1" Click="OnMoveLineup" Loaded="OnMoveButtonLoaded" ToolTip="上移阵容" />
+                                <Button Tag="{StaticResource LineupMoveDownIcon}" Style="{StaticResource LineupOrderButton}"
+                                        CommandParameter="1" Click="OnMoveLineup" Loaded="OnMoveButtonLoaded" ToolTip="下移阵容" />
+                                <Button Tag="{StaticResource LineupMoveTopIcon}" Style="{StaticResource LineupOrderButton}"
+                                        CommandParameter="0" Click="OnMoveLineup" Loaded="OnMoveButtonLoaded" ToolTip="置顶阵容" />
+                                <Button Width="28" Height="28" Tag="{StaticResource IconDelete}"
+                                        Style="{StaticResource RowIconButton}" Click="OnDeleteLineup" ToolTip="删除阵容" />
+                            </StackPanel>
+                            <TextBlock x:Name="VersionLabel" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding Lineup.VersionLabel}"/>
+                        </DockPanel>
                     </StackPanel>
                     </DockPanel>
                 </Grid>
@@ -283,6 +242,15 @@
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Tone}" Value="bad">
                     <Setter TargetName="note" Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Lineup.IsOldVersion}" Value="True">
+                    <Setter TargetName="VersionLabel" Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                    <Setter TargetName="VersionLabel" Property="ToolTip" Value="此阵容来自其他阶段或赛季，干员、装备和盟约可能已有调整。"/>
+                </DataTrigger>
+                <DataTrigger Value="True">
+                    <DataTrigger.Binding><MultiBinding Converter="{StaticResource LineupTracked}"><Binding Path="Lineup.Id"/><Binding Path="LinkedLineupIds" RelativeSource="{RelativeSource AncestorType=UserControl}"/></MultiBinding></DataTrigger.Binding>
+                    <Setter TargetName="track" Property="Content" Value="取消追踪"/>
+                    <Setter TargetName="track" Property="ToolTip" Value="取消这套阵容的追踪，保留其他来源的目标"/>
                 </DataTrigger>
                 <!-- 修补 leads when the lineup needs it -->
                 <DataTrigger Binding="{Binding CanRepair}" Value="True">
@@ -335,8 +303,8 @@
             <ListBoxItem Content="待确认" Tag="{x:Static viewModels:LineupAvailabilityFilter.Pending}" IsEnabled="{Binding HasRunInfo}" />
             <ListBoxItem Content="不可用" Tag="{x:Static viewModels:LineupAvailabilityFilter.Unavailable}" IsEnabled="{Binding HasRunInfo}" />
         </ListBox>
-            <Button x:Name="ClearHighlightsButton" Content="清除高亮" Click="OnClearHighlights" Margin="0,0,0,4"
-                    ToolTip="取消阵容卡片高亮，保留追踪目标和来源关联">
+            <Button x:Name="ClearHighlightsButton" Content="清除追踪" AutomationProperties.Name="清除追踪" Click="OnClearHighlights" Margin="0,0,0,4"
+                    ToolTip="清除阵容卡片的追踪标记，保留追踪栏中的目标及来源">
                 <Button.Style><Style TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
                     <Style.Triggers><DataTrigger Binding="{Binding TrackedLineupIds.Count, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="0"><Setter Property="IsEnabled" Value="False" /></DataTrigger></Style.Triggers>
                 </Style></Button.Style>
@@ -349,14 +317,12 @@
                 <Border Style="{StaticResource FilterCard}" Margin="0,0,0,8"
                         Visibility="{Binding IsChecked, ElementName=FilterToggle, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
+                        <ScrollViewer MaxHeight="158" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
                         <TextBlock Text="核心盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,0,0,7" />
-                        <ItemsControl ItemsSource="{Binding CoreChips}" ItemTemplate="{StaticResource GridChipTemplate}" Focusable="False" Margin="0,0,-5,0">
-                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                        </ItemsControl>
+                        <ItemsControl ItemsSource="{Binding CoreChips}" Style="{StaticResource MissingCovenantChips}"/>
                         <TextBlock Text="附加盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,8,0,7" />
-                        <ItemsControl ItemsSource="{Binding ExtraChips}" ItemTemplate="{StaticResource GridChipTemplate}" Focusable="False" Margin="0,0,-5,0">
-                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                        </ItemsControl>
+                        <ItemsControl ItemsSource="{Binding ExtraChips}" Style="{StaticResource MissingCovenantChips}"/>
+                        </StackPanel></ScrollViewer>
                         <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,10,0,0">
                             <DockPanel>
                                 <ListBox x:Name="MatchModeList" DockPanel.Dock="Right" Style="{StaticResource SegmentedListBox}" SelectionChanged="OnMatchModeChanged">

@@ -30,7 +30,6 @@ public sealed record SklandBrowseGuide(string Title, string Author, string Seaso
     public SklandBrowseStage? Formation => Stages.FirstOrDefault(s => s.Type == 1);
     public SklandBrowseStrategy? Primary => Strategies.FirstOrDefault();
     public IEnumerable<SklandBrowseStrategy> Alternatives => Strategies.Skip(1);
-    public string AuthorInitial => System.Globalization.StringInfo.GetNextTextElement(Author);
     public SklandBrowseStage? StageForRound(int round, string? core, IReadOnlyCollection<string> extra)
     {
         var matching = Stages.Where(s => s.MatchesBonds(core, extra));
@@ -51,6 +50,7 @@ public sealed record SklandFilterOption(string Id, string Name, string Initiator
 public sealed record SklandFilters(string Season, SklandFilterOption[] Core, SklandFilterOption[] Extra, SklandFilterOption[] Strategies);
 public sealed record SklandGuideQuery(string Title, string? Core, string[] Extra, string? Strategy)
 {
+    public int SortType { get; init; } = 1;
     public static SklandGuideQuery Empty { get; } = new("", null, [], null);
 
     public IEnumerable<KeyValuePair<string, string>> Parameters()
@@ -102,7 +102,7 @@ public sealed class SklandGuideCatalogue(HttpClient http)
             var options = await LoadFiltersAsync(ct).ConfigureAwait(false);
             using var parameters = new FormUrlEncodedContent(query.Parameters());
             var search = await parameters.ReadAsStringAsync(ct).ConfigureAwait(false);
-            var data = await GetDataAsync($"index?source=COMMUNITY&sortType=1&seasonId={Uri.EscapeDataString(options.Season)}&pageSize=10&pageToken={Uri.EscapeDataString(cursor ?? "")}" +
+            var data = await GetDataAsync($"index?source=COMMUNITY&sortType={query.SortType}&seasonId={Uri.EscapeDataString(options.Season)}&pageSize=10&pageToken={Uri.EscapeDataString(cursor ?? "")}" +
                 (search.Length == 0 ? "" : "&" + search), ct).ConfigureAwait(false);
             return ReadPage(data, cursor);
         }

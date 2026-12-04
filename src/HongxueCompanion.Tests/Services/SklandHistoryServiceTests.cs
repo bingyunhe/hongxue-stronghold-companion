@@ -245,6 +245,10 @@ public sealed class SklandHistoryServiceTests
             Names = new([], new() { ["known"] = "常驻装备" }, [], new() { ["skill"] = "技能名" }, new() { ["module"] = "模组名" })
         };
         var result = service.ToLineupDraft(record);
+        Assert.Equal(record.VersionId, result.Lineup.VersionId);
+        Assert.Equal(record.SeasonId, result.Lineup.SeasonId);
+        Assert.NotNull(result.Lineup.CreatedAt);
+        Assert.Equal(result.Lineup.CreatedAt, result.Lineup.UpdatedAt);
         var slot = Assert.Single(result.Lineup.Slots);
         Assert.True(slot.IsElite);
         Assert.Equal("角峰", slot.OperatorName);

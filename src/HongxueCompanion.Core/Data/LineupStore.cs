@@ -60,7 +60,7 @@ public class LineupStore
                 File.Copy(file, file + $".pre-equipment-{Guid.NewGuid():N}.bak");
                 await WriteAsync(file, lineup);
             }
-            if (!result.TryGetValue(lineup.Id, out var previous) || lineup.UpdatedAt > previous.UpdatedAt)
+            if (!result.TryGetValue(lineup.Id, out var previous) || Nullable.Compare(lineup.UpdatedAt, previous.UpdatedAt) > 0)
                 result[lineup.Id] = lineup;
         }
         List<string> order;
@@ -103,17 +103,19 @@ public class LineupStore
         finally { _orderLock.Release(); }
     }
 
-    public async Task SaveAsync(Lineup lineup)
+    public Task SaveAsync(Lineup lineup) => SaveAsync(lineup, DateTimeOffset.UtcNow);
+
+    internal async Task SaveAsync(Lineup lineup, DateTimeOffset savedAt)
     {
         Directory.CreateDirectory(_dir);
         if (string.IsNullOrEmpty(lineup.Id))
             lineup.Id = Guid.NewGuid().ToString("N");
-        lineup.UpdatedAt = DateTime.UtcNow;
 
         var path = PathForId(_dir, lineup.Id);
         await _orderLock.WaitAsync();
         try
         {
+            lineup.UpdatedAt = savedAt;
             if (lineup.AutoRoute is not null)
             {
                 try { File.Copy(path, path + $".pre-auto-route-{Guid.NewGuid():N}.bak"); }

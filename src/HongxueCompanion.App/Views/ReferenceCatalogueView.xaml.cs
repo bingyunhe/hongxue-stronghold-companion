@@ -81,11 +81,8 @@ public partial class ReferenceCatalogueView : UserControl
     public ReferenceCatalogueView()
     {
         InitializeComponent();
-        DetailsPopup.CustomPopupPlacementCallback = (size, target, offset) =>
-        {
-            var gap = 8 * VisualTreeHelper.GetDpi(this).DpiScaleX;
-            return PanelToolTip.Sides(-size.Width - gap, target.Width + gap);
-        };
+        DetailsPopup.CustomPopupPlacementCallback = (size, _, _) =>
+            PanelToolTip.Sides(_popupOwner!, _popupOwner!.PointToScreen(DetailsPopup.PlacementRectangle.TopLeft), size);
         IsVisibleChanged += (_, _) => { if (!IsVisible) CloseDetails(); };
         Unloaded += (_, _) => CloseDetails();
     }
@@ -219,7 +216,7 @@ public partial class ReferenceCatalogueView : UserControl
         DetailsScroll.MaxHeight = 360;
         DetailsCard.Width = 280;
         StrategyMetadata.Visibility = DetailDescription.Visibility = Visibility.Collapsed;
-        BossPortrait.Visibility = Visibility.Visible;
+        EnemyHeader.Visibility = BossPortrait.Visibility = Visibility.Visible;
         PinnedLabel.VerticalAlignment = VerticalAlignment.Top;
     }
 

@@ -1534,9 +1534,16 @@
     </DataTemplate>
     <DataTemplate x:Key="StrategyDetailsBody">
         <StackPanel>
-            <DockPanel Margin="0,6,0,8">
+            <DockPanel Margin="0,2,0,8">
+                <Image DockPanel.Dock="Left" Width="34" Height="34" Margin="0,0,8,0"
+                       Source="{Binding IconPath, Converter={StaticResource DetailsLocalImage}}"/>
+                <StackPanel>
+                    <TextBlock Text="{Binding Name}" Margin="0,0,48,2" Style="{StaticResource StrategyDetailsHeading}"/>
+                    <DockPanel>
                 <TextBlock DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">初始生命 <Run Text="{Binding InitialHp, Mode=OneWay}" FontWeight="Bold"/></TextBlock>
                 <TextBlock Text="{Binding Initiator, StringFormat=发起人 · {0}}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                    </DockPanel>
+                </StackPanel>
             </DockPanel>
             <Border Height="1" Background="{DynamicResource LineBrush}"/>
             <ScrollViewer x:Name="StrategyScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="285">

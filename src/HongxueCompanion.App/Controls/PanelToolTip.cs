@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
 using HongxueCompanion.App.Windows;
+using HongxueCompanion.Core.Interop;
 
 namespace HongxueCompanion.App.Controls;
 
@@ -57,10 +58,6 @@ public static class PanelToolTip
     public static string? GetNote(DependencyObject owner) => (string?)owner.GetValue(NoteProperty);
     public static void SetNote(DependencyObject owner, string? value) => owner.SetValue(NoteProperty, value);
 
-    internal static readonly DependencyProperty SideAnchorProperty = DependencyProperty.RegisterAttached(
-        "SideAnchor", typeof(FrameworkElement), typeof(PanelToolTip),
-        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
-
     public static void RegisterForAllElements()
     {
         foreach (var type in new[] { typeof(FrameworkElement), typeof(FrameworkContentElement) })
@@ -99,9 +96,26 @@ public static class PanelToolTip
         Configure(tip);
     }
 
-    internal static CustomPopupPlacement[] Sides(double left, double right) =>
-        [new(new Point(PreferRight ? right : left, 0), PopupPrimaryAxis.Vertical),
-         new(new Point(PreferRight ? left : right, 0), PopupPrimaryAxis.Vertical)];
+    internal static CustomPopupPlacement[] Sides(Window window, Point origin, Size popup)
+    {
+        // WPF passes the measured popup and expects placements in device pixels.
+        var corner = window.PointToScreen(new Point());
+        var opposite = window.PointToScreen(new Point(window.ActualWidth, window.ActualHeight));
+        var work = User32.GetMonitorGeometry((int)origin.X, (int)origin.Y).WorkArea;
+        var y = ClampTop(origin.Y, popup.Height, corner.Y, opposite.Y, work.Top, work.Bottom) - origin.Y;
+        var gap = Gap * VisualTreeHelper.GetDpi(window).DpiScaleX;
+        var left = corner.X - origin.X - gap - popup.Width;
+        var right = opposite.X - origin.X + gap;
+        return [new(new Point(PreferRight ? right : left, y), PopupPrimaryAxis.Vertical),
+                new(new Point(PreferRight ? left : right, y), PopupPrimaryAxis.Vertical)];
+    }
+
+    internal static double ClampTop(double trigger, double height, double windowTop, double windowBottom, double workTop, double workBottom)
+    {
+        var lastTop = Math.Max(workTop, Math.Min(windowBottom, workBottom) - height);
+        var firstTop = Math.Min(lastTop, Math.Max(workTop, windowTop));
+        return Math.Clamp(trigger, firstTop, lastTop);
+    }
 
     private static void Configure(ToolTip tip)
     {
@@ -112,14 +126,9 @@ public static class PanelToolTip
         tip.CustomPopupPlacementCallback = (popupSize, _, _) =>
         {
             if (tip.PlacementTarget is not FrameworkElement { IsVisible: true, ActualWidth: > 0 } target ||
-                (target.GetValue(SideAnchorProperty) as FrameworkElement ?? Window.GetWindow(target)) is not { } anchor)
+                Window.GetWindow(target) is not { } anchor)
                 return [new CustomPopupPlacement(new Point(-popupSize.Width - Gap, 0), PopupPrimaryAxis.Horizontal)];
-            // The callback uses device pixels. Anchor to the window even when its content is scaled.
-            var originX = target.PointToScreen(new Point()).X;
-            var gap = Gap * VisualTreeHelper.GetDpi(anchor).DpiScaleX;
-            var left = anchor.PointToScreen(new Point()).X - originX - gap - popupSize.Width;
-            var right = anchor.PointToScreen(new Point(anchor.ActualWidth, 0)).X - originX + gap;
-            return Sides(left, right);
+            return Sides(anchor, target.PointToScreen(new Point()), popupSize);
         };
     }
 }

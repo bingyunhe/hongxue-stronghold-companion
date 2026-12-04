@@ -36,7 +36,6 @@
         </DataTemplate>
         <DataTemplate x:Key="HistoryStrategyDetails">
             <Border Style="{StaticResource StrategyDetailsFrame}"><StackPanel>
-                <TextBlock Text="{Binding Name}" Style="{StaticResource StrategyDetailsHeading}"/>
                 <ContentControl Content="{Binding}" ContentTemplate="{StaticResource StrategyDetailsBody}"/>
             </StackPanel></Border>
         </DataTemplate>
@@ -226,14 +225,20 @@
         </Style>
     </UserControl.Resources>
     <Grid Margin="10,8,0,0">
+      <Grid x:Name="Overview">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
         <StackPanel Margin="0,0,8,4">
             <Grid Margin="0,0,0,5">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="0.85*"/><ColumnDefinition Width="1.35*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <ComboBox x:Name="SeasonFilter" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="OnSeasonChanged"
                           AutomationProperties.Name="赛季" MinWidth="0" FontSize="11" Margin="0,0,3,0"/>
-                <ComboBox Grid.Column="1" x:Name="PhaseFilter" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="OnFilterChanged"
-                          AutomationProperties.Name="阶段/版本" MinWidth="0" FontSize="11" Margin="0,0,3,0"/>
+                <ComboBox Grid.Column="1" x:Name="PhaseFilter" SelectedValuePath="Id" SelectionChanged="OnFilterChanged"
+                          AutomationProperties.Name="阶段/版本" MinWidth="0" FontSize="11" Margin="0,0,3,0">
+                    <ComboBox.ItemTemplate><DataTemplate><Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="54"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Name}"/><TextBlock Grid.Column="1" Text="{Binding Dates}"/>
+                    </Grid></DataTemplate></ComboBox.ItemTemplate>
+                </ComboBox>
                 <Button Grid.Column="2" x:Name="AccountAction" Content="同步战绩" Click="OnAccountAction" Style="{StaticResource HistoryAction}" Margin="0"/>
             </Grid>
             <ListBox x:Name="SectionTabs" SelectedIndex="0" Style="{StaticResource HistorySegments}" SelectionChanged="OnSectionChanged" AutomationProperties.Name="卫戍战绩">
@@ -282,7 +287,7 @@
                     <TextBlock x:Name="StrategyHint" Style="{StaticResource HistoryMessage}"/>
                     <TextBlock Text="常用盟约" Style="{StaticResource HistorySection}"/>
                     <ItemsControl x:Name="Bonds"><ItemsControl.ItemTemplate><DataTemplate>
-                        <Button Style="{StaticResource HistoryCardButton}" MouseEnter="OnCardEnter" MouseLeave="OnCardLeave" Click="OnCardClick" AutomationProperties.Name="{Binding Icon.Name}">
+                        <Button Style="{StaticResource HistoryCardButton}" Click="OnCardClick" AutomationProperties.Name="{Binding Icon.Name}">
                             <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource PreferenceRow}"/>
                         </Button>
                     </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
@@ -328,7 +333,7 @@
             <ListBox x:Name="Cards" Style="{StaticResource SidePanelCardList}" ScrollViewer.CanContentScroll="True"
                      VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="卫戍战绩对局记录">
                 <ListBox.ItemTemplate><DataTemplate>
-                    <Button x:Name="MatchCard" Style="{StaticResource HistoryCardButton}" MouseEnter="OnCardEnter" MouseLeave="OnCardLeave" Click="OnCardClick" AutomationProperties.Name="{Binding Result}">
+                    <Button x:Name="MatchCard" Style="{StaticResource HistoryCardButton}" Click="OnCardClick" AutomationProperties.Name="{Binding Result}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
                                 <Border Style="{StaticResource HistoryResult}"><TextBlock Text="{Binding Result}" Style="{StaticResource HistoryText}" FontWeight="Bold"/></Border>
@@ -344,7 +349,7 @@
                                 </DataTemplate></ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <TextBlock DockPanel.Dock="Left" Text="{Binding Round, StringFormat={}{0} 回合}" Style="{StaticResource HistoryText}" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                            <ContentControl Content="{Binding Strategy}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}"/></DockPanel>
+                            <ContentControl HorizontalAlignment="Left" Content="{Binding Strategy}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}"/></DockPanel>
                             <ItemsControl ItemsSource="{Binding CompactSlots}" ItemsPanel="{StaticResource OneRow}" AutomationProperties.Name="单行八格干员">
                                 <ItemsControl.ItemTemplate><DataTemplate>
                                     <Border x:Name="Slot" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="3" Margin="1" Height="37">
@@ -366,13 +371,13 @@
                 </DataTemplate></ListBox.ItemTemplate>
             </ListBox>
         </DockPanel>
-        <Popup x:Name="DetailsPopup" Placement="Custom" AllowsTransparency="True" StaysOpen="True" Focusable="False">
-            <Border x:Name="DetailsCard" Style="{StaticResource StrategyDetailsFrame}" Width="350" Padding="10">
+      </Grid>
+        <Border x:Name="DetailsCard" Visibility="Collapsed" Padding="2,0,8,4">
                 <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                        <TextBlock x:Name="PinnedLabel" Width="56" TextAlignment="Right" DockPanel.Dock="Right" Text="单击固定" VerticalAlignment="Center" Margin="6,0,0,0"
-                                   Style="{StaticResource HistorySecondary}"/>
-                        <Border Style="{StaticResource HistoryResult}">
+                    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
+                        <Button x:Name="BackButton" Content="← 返回" Style="{StaticResource HistoryAction}" Click="OnBack"/>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Difficulty}" VerticalAlignment="Center" Style="{StaticResource HistorySecondary}" Margin="6,0,0,0"/>
+                        <Border DockPanel.Dock="Right" Style="{StaticResource HistoryResult}">
                             <TextBlock Text="{Binding Result}" Style="{StaticResource HistoryText}" FontWeight="Bold"/>
                         </Border>
                     </DockPanel>
@@ -383,12 +388,7 @@
                     </WrapPanel>
                     <ScrollViewer x:Name="DetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
-                            <DockPanel Margin="0,0,0,3">
-                                <Border DockPanel.Dock="Right" Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="3" Padding="4,1">
-                                    <TextBlock Text="{Binding Difficulty}" Style="{StaticResource HistorySecondary}"/>
-                                </Border>
-                                <ContentControl Content="{Binding Strategy}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}"/>
-                            </DockPanel>
+                            <ContentControl HorizontalAlignment="Left" Content="{Binding Strategy}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}"/>
                             <TextBlock Style="{StaticResource HistoryText}">
                                 <Run Text="{Binding Round, Mode=OneWay}" FontSize="18" FontWeight="Bold"/><Run Text=" 回合 · "/><Run Text="{Binding Mode, Mode=OneWay}"/>
                             </TextBlock>
@@ -443,6 +443,5 @@
                     </ScrollViewer>
                 </DockPanel>
             </Border>
-        </Popup>
     </Grid>
 </UserControl>

@@ -1,6 +1,10 @@
 namespace HongxueCompanion.Core.Services;
 
 public sealed record HistoryChoice(string Id, string Label);
+public sealed record HistoryPhaseChoice(string Id, string Name, string Dates = "")
+{
+    public string Label => (Name + " " + Dates).TrimEnd();
+}
 public sealed record HistoryTotals(int Games, int Completed, int Hidden, int Ordinary, TimeSpan Duration)
 {
     public int Rate => Games == 0 ? 0 : (int)Math.Round(100d * Completed / Games, MidpointRounding.AwayFromZero);
@@ -32,25 +36,27 @@ public static class SklandSeasonStatistics
     public static string Season(SklandHistoryRecord row) => string.IsNullOrEmpty(row.SeasonId) ? SequenceOne : row.SeasonId;
     private sealed record Phase(string Id, string Version, string Name, DateTime Start, DateTime End)
     {
-        public string Label => $"{Name} {Start:MM-dd}~{End:MM-dd} · {(End - Start).Days}天";
+        public string Dates => $"{Start:MM-dd}~{End:MM-dd} · {(End - Start).Days}天";
     }
 
     private static readonly Phase[] KnownPhases =
     [
         new("P0", "V3_1", "协议开放", new(2026, 11, 8), new(2026, 12, 2)),
-        new("P1", "V3_1_1", "1.0.1", new(2026, 12, 2), new(2027, 5, 1))
+        new("P1", CurrentVersion, "1.0.1", new(2026, 12, 2), new(2027, 5, 1))
     ];
 
-    public static string VersionName(string version) => KnownPhases.FirstOrDefault(p => p.Version == version)?.Name ?? version;
+    public const string CurrentVersion = "V3_1_1";
+    public static string VersionName(string version) => KnownPhases.FirstOrDefault(p => p.Version == version)?.Name
+        ?? (version.StartsWith("V3_1_", StringComparison.Ordinal) && uint.TryParse(version.AsSpan(5), out var patch) ? $"1.0.{patch}" : version);
 
-    public static HistoryChoice[] Phases(string season, IEnumerable<SklandHistoryRecord> rows)
+    public static HistoryPhaseChoice[] Phases(string season, IEnumerable<SklandHistoryRecord> rows)
     {
-        List<HistoryChoice> choices = [new("", "全部阶段")];
+        List<HistoryPhaseChoice> choices = [new("", "全部阶段")];
         if (season == SequenceOne)
-            choices.AddRange(KnownPhases.Select(p => new HistoryChoice(p.Id, p.Label)));
+            choices.AddRange(KnownPhases.Select(p => new HistoryPhaseChoice(p.Id, p.Name, p.Dates)));
         choices.AddRange(rows.Where(r => Season(r) == season).Select(r => r.VersionId).Distinct().Order()
             .Where(id => id.Length > 0 && (season != SequenceOne || !KnownPhases.Any(p => p.Version == id)))
-            .Select(id => new HistoryChoice("version:" + id, id)));
+            .Select(id => new HistoryPhaseChoice("version:" + id, VersionName(id))));
         return choices.ToArray();
     }
 

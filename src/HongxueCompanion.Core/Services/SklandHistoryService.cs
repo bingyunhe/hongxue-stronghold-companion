@@ -220,6 +220,7 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
     {
         var lineup = new Lineup
         {
+            SeasonId = record.SeasonId, VersionId = record.VersionId,
             Name = record.PlayedAt is { } time ? $"卫戍战绩 {time.LocalDateTime:MM-dd HH:mm}" : "卫戍战绩",
         };
         var unknown = new HashSet<string>(StringComparer.Ordinal);
@@ -267,6 +268,7 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
             else unknown.Add(name);
         }
         lineup.TargetCovenants = LineupTargets.Derive(lineup, calculator).Where(target => active.Contains(target.Name)).ToList();
+        lineup.CreatedAt = lineup.UpdatedAt = DateTimeOffset.UtcNow;
         lineup.EditorStages = [new() { Id = "final", Name = "成型阵容", IsFinal = true, Slots = lineup.Slots,
             RecommendedEquipments = [.. gear], ActiveCovenants = [.. active] }];
 

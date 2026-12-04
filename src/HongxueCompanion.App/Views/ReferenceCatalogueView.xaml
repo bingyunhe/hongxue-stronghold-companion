@@ -199,7 +199,7 @@
                     <Grid>
                     <ContentPresenter x:Name="BossDetailsHost" Visibility="Collapsed" ContentTemplate="{StaticResource BossDetailsTemplate}"/>
                     <StackPanel x:Name="StandardDetails">
-                        <DockPanel>
+                        <DockPanel x:Name="EnemyHeader" Visibility="Collapsed">
                             <TextBlock x:Name="PinnedSpace" DockPanel.Dock="Right" Width="49" Visibility="Collapsed"/>
                             <Image x:Name="BossPortrait" DockPanel.Dock="Left" Visibility="Collapsed" Width="32" Height="32"
                                    Margin="0,0,7,0" Source="{Binding Icon, Converter={StaticResource DetailsLocalImage}}" />

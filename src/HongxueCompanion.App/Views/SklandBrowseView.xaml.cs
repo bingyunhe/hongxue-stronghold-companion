@@ -71,6 +71,7 @@ public partial class SklandBrowseView : UserControl
         PublicTab.IsChecked = section == "square";
         SavedTab.IsChecked = section == "collected";
         OwnTab.IsChecked = section == "published";
+        SortOrder.Visibility = section == "square" ? Visibility.Visible : Visibility.Collapsed;
         Refresh.Content = section == "collected" ? favoritesSync != null ? "停止" : "同步收藏" : "刷新";
         Refresh.IsEnabled = section == "collected" ? favoritesCancellation?.IsCancellationRequested != true : !loading;
         Cards.Tag = section != "collected" || SignedIn && !accountBusy && !restoringAccount;
@@ -350,7 +351,7 @@ public partial class SklandBrowseView : UserControl
         else RefreshRunFit();
     }
 
-    private async Task LoadAsync(bool append, bool silent = false)
+    private async Task LoadAsync(bool append, bool silent = false, bool refresh = false)
     {
         if (section == "collected") { await OpenFavoritesAsync(); return; }
         if (loading || (restoringAccount && section != "square")) return;
@@ -365,7 +366,7 @@ public partial class SklandBrowseView : UserControl
         activeRead = read;
         int revision = queryRevision;
         var query = section == "square" ? new SklandGuideQuery(Search.Text.Trim(), CheckedOptions(Core).FirstOrDefault()?.Id,
-            CheckedOptions(Extra).Select(o => o.Id).ToArray(), CheckedOptions(Strategy).FirstOrDefault()?.Id) : SklandGuideQuery.Empty;
+            CheckedOptions(Extra).Select(o => o.Id).ToArray(), CheckedOptions(Strategy).FirstOrDefault()?.Id) { SortType = SortOrder.SelectedIndex + 1 } : SklandGuideQuery.Empty;
         bool useSession = SignedIn && !restoringAccount;
         loading = true;
         More.IsEnabled = false;
@@ -377,7 +378,7 @@ public partial class SklandBrowseView : UserControl
             if (section == "square" && prefetchedPage is { } prefetch)
             {
                 prefetchedPage = null;
-                if (!useSession && !append && !query.Parameters().Any())
+                if (!useSession && !append && !refresh && query.SortType == 1 && !query.Parameters().Any())
                     page = await prefetch.WaitAsync(read.Token);
             }
             await EnsureFiltersAsync();
@@ -392,6 +393,7 @@ public partial class SklandBrowseView : UserControl
             loaded = true;
             Status.Text = restoreError ?? (!useSession ? "已加载匿名可见结果，登录可查看更多。" : next != null ? "可继续加载下一页。" : section != "square"
                 ? guides.Count == 0 ? "此账号在本赛季暂无攻略。" : "已加载全部攻略。" : "已加载本次查询的全部结果。");
+            if (refresh) Status.Text = $"已刷新 {DateTime.Now:HH:mm} · {Status.Text}";
             More.Visibility = next == null || !useSession ? Visibility.Collapsed : Visibility.Visible;
             Filter();
             if (!append && !silent) ListScroll.ScrollToTop();
@@ -539,11 +541,18 @@ public partial class SklandBrowseView : UserControl
             : $"已加载 {guides.Count} 篇，符合筛选 {visible.Count} 篇";
     }
 
+    private void OnSortChanged(object sender, SelectionChangedEventArgs e) => QueryChanged();
+
     private async void OnRefresh(object sender, RoutedEventArgs e)
     {
         if (section == "collected" && favoritesCancellation != null) { favoritesCancellation.Cancel(); UpdateAccount(); return; }
         if (section == "square") squareInteracted = true;
-        if (!accountBusy) await LoadAsync(false);
+        if (accountBusy || restoringAccount && section != "square")
+        {
+            Status.Text = "正在处理账号请求，请稍后刷新。";
+            return;
+        }
+        await LoadAsync(false, refresh: true);
     }
     private async void OnMore(object sender, RoutedEventArgs e)
     {

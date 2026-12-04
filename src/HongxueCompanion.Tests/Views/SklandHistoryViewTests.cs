@@ -29,6 +29,16 @@ namespace HongxueCompanion.Tests.Views;
 public partial class ThemeAndHighlightTests
 {
     [Theory]
+    [InlineData(710, 400, 80, 800, 0, 1080, 400)]
+    [InlineData(-120, 300, -400, 0, -900, 0, -300)]
+    [InlineData(500, 900, 100, 700, 0, 800, 0)]
+    [InlineData(800, 600, 700, 900, 0, 1080, 300)]
+    [InlineData(970, 400, 50, 1200, 0, 1000, 600)]
+    [InlineData(150, 160, 100, 700, 0, 800, 150)]
+    public void LongTooltipFitsSidebarAndMonitor(double trigger, double height, double top, double bottom, double workTop, double workBottom, double expected) =>
+        Assert.Equal(expected, PanelToolTip.ClampTop(trigger, height, top, bottom, workTop, workBottom));
+
+    [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     [InlineData(GameShopTheme.Closure, false)]
@@ -190,24 +200,23 @@ internal static class SklandHistoryViewTests
             var point = Assert.Single(view.Chart.Children.OfType<Button>());
             Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-chart.png"));
             Click(point);
-            Assert.True(view.DetailsPopup.IsOpen);
+            Assert.True(view.DetailsCard.IsVisible);
             view.CloseDetails();
             Click(view.ChartFilter);
             view.ChartDifficulty.SelectedValue = "绝境模拟";
             Click(view.ApplyChart);
             var preference = Descendants<Button>(view.Bonds).First();
+            var seasonOffset = view.SeasonScroll.VerticalOffset;
             Hover(preference, Mouse.MouseEnterEvent);
-            Assert.True(view.DetailsPopup.IsOpen);
-            Assert.Equal("单击固定", view.PinnedLabel.Text);
-            Pump(view.DetailsCard);
-            Assert.Contains(Descendants<TextBlock>(view.DetailsCard), t => t.Text == "62 层");
-            Hover(preference, Mouse.MouseLeaveEvent);
-            Assert.False(view.DetailsPopup.IsOpen);
-            Hover(preference, Mouse.MouseEnterEvent);
+            Assert.False(view.DetailsCard.IsVisible);
             Click(preference);
-            Hover(preference, Mouse.MouseLeaveEvent);
-            Assert.Equal("已固定", view.PinnedLabel.Text);
-            Assert.True(view.DetailsPopup.IsOpen);
+            Pump(panel);
+            Assert.True(view.DetailsCard.IsVisible);
+            Assert.Contains(Descendants<TextBlock>(view.DetailsCard), t => t.Text == "62 层");
+            Click(view.BackButton);
+            Pump(panel);
+            Assert.Equal(0, view.SectionTabs.SelectedIndex);
+            Assert.Equal(seasonOffset, view.SeasonScroll.VerticalOffset);
             view.SectionTabs.SelectedIndex = 1;
             Pump(panel);
             var firstCard = MatchCards(view).First();
@@ -215,55 +224,21 @@ internal static class SklandHistoryViewTests
             Assert.NotSame(firstCard, secondCard);
             AssertWithin(root, firstCard);
             Hover(firstCard, Mouse.MouseEnterEvent);
-            Pump(panel);
-            Assert.True(view.DetailsPopup.IsOpen);
-            Assert.Equal("单击固定", view.PinnedLabel.Text);
-            var resultBar = ((DockPanel)view.PinnedLabel.Parent).Children.OfType<Border>().Single();
-            var hoverWidth = resultBar.ActualWidth;
-            Hover(firstCard, Mouse.MouseLeaveEvent);
-            Assert.False(view.DetailsPopup.IsOpen);
-            Click(firstCard);
-            Hover(firstCard, Mouse.MouseLeaveEvent);
-            Hover(secondCard, Mouse.MouseEnterEvent);
-            Assert.Same(firstCard.DataContext, view.DetailsCard.DataContext);
-            Click(secondCard);
-            Assert.Same(secondCard.DataContext, view.DetailsCard.DataContext);
-            Assert.Equal("已固定", view.PinnedLabel.Text);
-            Pump(view.DetailsCard);
-            Assert.Equal(hoverWidth, resultBar.ActualWidth);
-            Click(secondCard);
-            Assert.False(view.DetailsPopup.IsOpen);
-            Click(firstCard);
-            Pump(panel);
-
+            Assert.False(view.DetailsCard.IsVisible);
             var status = Descendants<TextBlock>(firstCard).Single(text => text.Text == "模拟完成");
             var strategy = Descendants<TextBlock>(firstCard).Single(text => text.Text == "众志合一");
             var resultInterrupted = Descendants<TextBlock>(secondCard).Single(text => text.Text == "模拟中断");
             var detail = view.DetailsCard;
-            Assert.All(Descendants<Button>(detail), button => AssertWithin(detail, button));
             var portraits = Descendants<ItemsControl>(firstCard).Single(grid => grid.Items.Count == 8);
             Assert.Equal(8, Descendants<Border>(portraits).Count(border => border.Name == "Slot"));
             Assert.DoesNotContain(Descendants<TextBlock>(portraits), text => text.Text == "II" && text.IsVisible);
             Assert.Contains(Descendants<TextBlock>(portraits), text => text.Text == "精" && text.IsVisible);
             AssertIcon(portraits, "icons/operators/角峰.png");
-            AssertIcon(detail, "icons/equipment/人事部文档.png");
-            AssertIcon(detail, "icons/skills/skill_icon_skchr_yak_1.png");
-            AssertIcon(detail, "icons/modules/uniequip_002_yak.png");
-            var covenantIcon = Descendants<CovenantIcon>(detail).Single(icon => icon.Covenant == "乌萨斯");
-            Assert.IsType<ImageBrush>(((Border)covenantIcon.Children[0]).OpacityMask);
-            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "I");
-            Assert.DoesNotContain(Descendants<TextBlock>(detail), text => text.Text == "0 层");
             Assert.DoesNotContain(Descendants<CovenantIcon>(firstCard), icon => icon.Covenant is "绝技" or "零层");
-            Assert.Contains(Descendants<CovenantIcon>(detail), icon => icon.Covenant == "绝技");
             var icons = Descendants<CovenantIcon>(firstCard).ToArray();
             Assert.Equal(["乌萨斯", "精准"], icons.Select(i => i.Covenant));
             var centers = icons.Select(i => i.TranslatePoint(new Point(0, i.ActualHeight / 2), firstCard).Y).ToArray();
             Assert.Equal(centers[0], centers[1], 1);
-            AssertIcon(detail, "icons/bosses/enemy_9033_acdeer.png");
-            AssertIcon(detail, "icons/strategies/band_amiya.png");
-            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "已击杀");
-            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "未击杀");
-            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "未知模组");
             AssertWithin(root, view.SeasonFilter);
             AssertWithin(root, view.PhaseFilter);
             var history = Render(root, panel.Background);
@@ -272,7 +247,26 @@ internal static class SklandHistoryViewTests
             VerifyContrast(contrasts, $"{width}-interrupted", history, resultInterrupted, root, resultInterrupted.Foreground, new Point(-2, 1));
             Save(history, Path.Combine(output, $"{theme}-{night}-{width}-history.png"));
 
-            var detailImage = Render(detail, SystemColors.DesktopBrush);
+            Click(firstCard);
+            Pump(panel);
+            Assert.Same(firstCard.DataContext, detail.DataContext);
+            AssertWithin(root, detail);
+            Assert.Contains(Descendants<CovenantIcon>(detail), icon => icon.Covenant == "绝技");
+            AssertIcon(detail, "icons/bosses/enemy_9033_acdeer.png");
+
+            Assert.All(Descendants<Button>(detail), button => AssertWithin(detail, button));
+            AssertIcon(detail, "icons/equipment/人事部文档.png");
+            AssertIcon(detail, "icons/skills/skill_icon_skchr_yak_1.png");
+            AssertIcon(detail, "icons/modules/uniequip_002_yak.png");
+            var covenantIcon = Descendants<CovenantIcon>(detail).Single(icon => icon.Covenant == "乌萨斯");
+            Assert.IsType<ImageBrush>(((Border)covenantIcon.Children[0]).OpacityMask);
+            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "I");
+            Assert.DoesNotContain(Descendants<TextBlock>(detail), text => text.Text == "0 层");
+            AssertIcon(detail, "icons/strategies/band_amiya.png");
+            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "已击杀");
+            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "未击杀");
+            Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "未知模组");
+            var detailImage = Render(detail, panel.Background);
             var skillName = Descendants<TextBlock>(detail).Single(text => text.Text == "体能强化");
             var moduleName = Descendants<TextBlock>(detail).Single(text => text.Text == "父亲的袍子");
             var squadTitle = Descendants<TextBlock>(detail).Single(text => text.Text == "通关干员");
@@ -284,11 +278,13 @@ internal static class SklandHistoryViewTests
             var footer = Descendants<Button>(detail).Where(b => b.Content is "导入到我的阵容" or "发布到森空岛" or "收藏").ToArray();
             Assert.Equal(3, footer.Length);
             Assert.All(footer, b => Assert.False(view.DetailsScroll.IsAncestorOf(b)));
-            var scrolled = Render(detail, SystemColors.DesktopBrush);
+            var scrolled = Render(detail, panel.Background);
             var covenant = Descendants<TextBlock>(detail).Single(text => text.Text == "乌萨斯");
             VerifyContrast(contrasts, $"{width}-covenant", scrolled, covenant, detail, covenant.Foreground, new Point(-1, 1));
             Save(scrolled, Path.Combine(output, $"{theme}-{night}-{width}-details-scrolled.png"));
             if (width == 380) VerifySecondaryTips(view, firstCard, output, $"{theme}-{night}");
+            Click(view.BackButton);
+            Pump(panel);
             var bar = Descendants<ScrollBar>(view.Cards).Single(b => b.IsVisible && b.Orientation == Orientation.Vertical);
             Assert.Equal(12, bar.ActualWidth);
             var track = (Track)bar.Template.FindName("PART_Track", bar);
@@ -312,14 +308,20 @@ internal static class SklandHistoryViewTests
             ScrollBar.PageDownCommand.Execute(null, track.IncreaseRepeatButton);
             Pump(panel);
             Assert.True(scroller.VerticalOffset > 0);
+            var recordOffset = scroller.VerticalOffset;
+            var visibleCard = MatchCards(view).First(b => b.TranslatePoint(new Point(), view.Cards).Y >= 0);
+            Click(visibleCard);
+            Pump(panel);
+            view.BackButton.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(panel), 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Pump(panel);
+            Assert.False(detail.IsVisible);
+            Assert.Equal(1, view.SectionTabs.SelectedIndex);
+            Assert.Equal(recordOffset, scroller.VerticalOffset);
             scroller.ScrollToTop();
             Pump(panel);
-            var previousPosition = detail.PointToScreen(new Point());
-            panel.Left += 30;
-            Pump(panel);
-            Assert.NotEqual(previousPosition.X, detail.PointToScreen(new Point()).X);
             panel.RunInfoSegment.SelectedIndex = 0;
-            Assert.False(view.DetailsPopup.IsOpen);
+            Assert.False(view.DetailsCard.IsVisible);
             panel.RunInfoSegment.SelectedIndex = 1;
             Pump(panel);
 
@@ -362,21 +364,19 @@ internal static class SklandHistoryViewTests
         view.ResultFilter.SelectedIndex = 0;
         Pump(panel);
         Click(Descendants<Button>(MatchCards(view).First()).Single(b => Equals(b.Content, "☆")));
-        Assert.False(view.DetailsPopup.IsOpen);
+        Assert.False(view.DetailsCard.IsVisible);
         view.ResultFilter.SelectedIndex = 3;
         Assert.Single(view.Cards.Items);
         Pump(panel);
         Click(CardAction(view, "已收藏"));
         Assert.Empty(view.Cards.Items);
-        Assert.False(view.DetailsPopup.IsOpen);
+        Assert.False(view.DetailsCard.IsVisible);
         view.ResultFilter.SelectedIndex = 0;
         Pump(panel);
 
         Click(MatchCards(view).First());
-        panel.WindowState = WindowState.Minimized;
-        Pump(panel);
-        Assert.False(view.DetailsPopup.IsOpen);
-        panel.WindowState = WindowState.Normal;
+        Click(view.BackButton);
+        Assert.False(view.DetailsCard.IsVisible);
         Pump(panel);
         CardAction(view, "导入到我的阵容").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var editor = Assert.Single(panel.OwnedWindows.OfType<LineupEditorWindow>());
@@ -476,12 +476,14 @@ internal static class SklandHistoryViewTests
         fixture.OpenHistory();
         var view = fixture.Panel.HistoryView;
         WaitFor(() => view.AccountAction.IsEnabled);
-        Assert.Contains("自动同步暂未完成", view.Status.Text);
-        Assert.Contains("业务码 403", view.Status.Text);
+        Assert.Equal("已显示本地战绩", view.Status.Text);
         Assert.Equal(1, fixture.EditorNavigations);
         Assert.Equal(1, fixture.HistoryRequests);
         Assert.Equal(2, view.Cards.Items.Count);
         Assert.Equal(2, fixture.Cache.Read("fixture").Length);
+        Click(view.AccountAction);
+        WaitFor(() => view.AccountAction.IsEnabled);
+        Assert.Contains("业务码 403", view.Status.Text);
         Assert.EndsWith("/stronghold-guide", web.Source);
     }
 
@@ -585,6 +587,9 @@ internal static class SklandHistoryViewTests
         };
         foreach (var (root, name, template) in cases)
         {
+            if (root == firstCard && view.DetailsCard.IsVisible) Click(view.BackButton);
+            if (root == view.DetailsCard && !view.DetailsCard.IsVisible) Click(firstCard);
+            Pump(view);
             var target = Descendants<ContentControl>(root).First(control => System.Windows.Automation.AutomationProperties.GetName(control) == name);
             var tip = Assert.IsType<ToolTip>(target.ToolTip);
             var args = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs), BindingFlags.Instance | BindingFlags.NonPublic,
@@ -753,7 +758,7 @@ internal static class SklandHistoryViewTests
                             calculateActiveFactions: () => [{ id: 'ursusShip' }],
                             createGuide() { window.fixtureSubmissions++; return { guideId: 'never-publish' }; }
                         };
-                        """ + (RejectDirect ? "client.fetchGameHistoryRecord = async () => ({ code: 401 });" : useEditor ? "" : "client.fetchGameHistoryRecord = window.requestFixtureHistory;"),
+                        """ + (RejectDirect ? "client.fetchGameHistoryRecord = async () => ({ code: 10001 });" : useEditor ? "" : "client.fetchGameHistoryRecord = window.requestFixtureHistory;"),
                     "/web/v1/game/garrison/guide/history-log" when RejectEditor => """{"code":403}""",
                     "/web/v1/game/garrison/guide/history-log" => MalformedHistory
                         ? """{"code":0,"data":{"records":[{"id":"malformed","bondInfo":{}}]}}"""

@@ -578,7 +578,7 @@ public partial class LineupPlannerViewModel : ObservableObject
         {
             copy.Id = Guid.NewGuid().ToString("N");
             copy.Name = item.LineupName;
-            copy.CreatedAt = DateTime.UtcNow;
+            copy.CreatedAt = copy.UpdatedAt = DateTimeOffset.UtcNow;
         }
         return copy;
     }

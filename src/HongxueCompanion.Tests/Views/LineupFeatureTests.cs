@@ -28,9 +28,10 @@ internal static class LineupFeatureTests
         foreach (var night in new[] { false, true })
         {
             ThemeManager.Apply(theme, night);
-            var source = new Lineup { Name = "后期可用阵容", Slots = [new() { OperatorName = "荒芜拉普兰德" }],
+            var source = new Lineup { Name = "后期可用阵容", VersionId = "V3_1_1", SeasonId = "act3autochess",
+                CreatedAt = new DateTimeOffset(2026, 12, 2, 12, 39, 0, TimeSpan.Zero), UpdatedAt = new DateTimeOffset(2026, 12, 4, 1, 23, 0, TimeSpan.Zero), Slots = [new() { OperatorName = "荒芜拉普兰德" }],
                 EarlySlots = [new() { OperatorName = "角峰" }] };
-            var banned = new Lineup { Name = "后期不可用阵容", Slots = [new() { OperatorName = "角峰" }] };
+            var banned = new Lineup { Name = "后期不可用阵容", VersionId = "V3_1", SeasonId = "act3autochess", Slots = [new() { OperatorName = "角峰" }] };
             var vm = new LineupViewModel(store, calculator);
             vm.LoadLineups([source, banned]);
             vm.SetRunInfo(name => name == "角峰", new HashSet<string>());
@@ -68,6 +69,8 @@ internal static class LineupFeatureTests
                         var bounds = button.TransformToAncestor(view).TransformBounds(new Rect(button.RenderSize));
                         bounds.Right.Should().BeLessThanOrEqualTo(view.ActualWidth + 1, "card actions must fit the sidebar");
                     }
+                    Descendants<TextBlock>(items).Where(t => t.Name == "VersionLabel").Select(t => t.Text)
+                        .Should().Equal("1.0.1", "旧版 · 协议开放");
                     Save(view, $"{theme}-{night}-lineups-{width}");
                 }
                 (Lineup? Lineup, int Direction) requested = (null, 9);
@@ -97,6 +100,7 @@ internal static class LineupFeatureTests
                 source.Slots[0].IsElite.Should().BeFalse("the editor modifies a draft");
                 editorVm.ToLineup().Slots[0].IsElite.Should().BeTrue();
                 content.UpdateLayout();
+                editor.LineupMetadata.Text.Should().Contain("创建 ").And.Contain(" · 修改 ").And.EndWith("版本 1.0.1");
                 Save(content, $"{theme}-{night}-editor");
                 Descendants<CheckBox>(content).Single(check => Equals(check.Content, "精锐")).IsChecked = false;
                 editorVm.Slots[0].IsElite.Should().BeFalse();

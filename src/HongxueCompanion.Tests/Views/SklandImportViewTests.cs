@@ -211,7 +211,7 @@ internal static class SklandImportViewTests
             if (!uri.AbsolutePath.EndsWith("/resource"))
             {
                 uri.AbsolutePath.Should().EndWith("/index");
-                uri.Query.Should().Contain("source=COMMUNITY").And.Contain("sortType=1").And.Contain("seasonId=act3autochess");
+                uri.Query.Should().Contain("source=COMMUNITY").And.Contain("seasonId=act3autochess");
                 LastIndex = uri;
                 if (HoldIndex != null) await HoldIndex.Task.WaitAsync(token);
                 var title = System.Web.HttpUtility.ParseQueryString(uri.Query)["titleKeyword"];
@@ -314,7 +314,7 @@ internal static class SklandImportViewTests
                             hasMore: true, pageToken: 'signed-next' };
                         export const client = {
                             getStaticInfo() { fixture.staticCalls++; return Promise.resolve({ latestSeasonId: 'fallback' }); },
-                            getGuideList(query) { fixture.reads.push(['square', query.seasonId]); return { ...page, hasMore: !query.pageToken }; },
+                            getGuideList(query) { fixture.lastSort = query.sortType; fixture.reads.push(['square', query.seasonId]); return { ...page, hasMore: !query.pageToken }; },
                             getMyGuideList(query) { fixture.reads.push(['published', query.seasonId]); return page; },
                             getMyCollectedList(query) { fixture.reads.push(['collected', query.seasonId]); return page; }
                         };
@@ -396,6 +396,7 @@ internal static class SklandImportViewTests
                 guide.IsLiked.Should().BeTrue();
                 guide.IsCollected.Should().BeTrue();
                 Script("fixture.reads").Should().Be("""[["square","act3autochess"]]""");
+                Script("fixture.lastSort").Should().Be("1");
                 int scans = int.Parse(Script("fixture.scans"));
                 view.More.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 WaitFor(() => view.More.Visibility == Visibility.Collapsed);
@@ -407,10 +408,13 @@ internal static class SklandImportViewTests
                 Script("fixture.staticCalls").Should().Be("1");
                 Script("fixture.scans").Should().Be(scans.ToString());
                 Script("fixture.reads").Should().Be("""[["square","act3autochess"],["square","act3autochess"],["collected","fallback"],["published","fallback"]]""");
+                view.SortOrder.SelectedIndex = 1;
+                WaitFor(() => Script("fixture.lastSort") == "2" && view.More.IsVisible);
             }
             else if (action == "tab")
             {
                 WaitFor(() => view.More.Visibility == Visibility.Visible);
+                view.SortOrder.Visibility.Should().Be(Visibility.Collapsed);
                 view.OwnTab.IsChecked.Should().BeTrue();
                 Script("fixture.reads").Should().Be("""[["published","act3autochess"]]""");
                 Script("fixture.staticCalls").Should().Be("0");
@@ -591,7 +595,10 @@ internal static class SklandImportViewTests
             watch.Restart();
             while (!view.Refresh.IsEnabled && watch.Elapsed < TimeSpan.FromSeconds(5))
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
-            view.Status.Text.Should().Contain("已加载");
+            view.Status.Text.Should().MatchRegex(@"已刷新 \d{2}:\d{2} · .+");
+            handler.LastIndex!.Query.Should().Contain("sortType=1");
+            view.SortOrder.SelectedIndex = 1;
+            WaitFor(() => handler.LastIndex.Query.Contains("sortType=2") && view.Refresh.IsEnabled);
             guide = (SklandBrowseGuide)cards.Items[0];
             panel.Height = Math.Min(690, SystemParameters.WorkArea.Height);
             panel.IsHitTestVisible = false;

@@ -13,6 +13,7 @@ public partial class TrackingViewModel : ObservableObject
     private List<TrackedLineup> _trackedLineups = [];
     public IReadOnlyCollection<Lineup> SavedLineups { private get; set; } = [];
     public IReadOnlySet<string> TrackedLineupIds => _trackedLineups.Where(l => l.Highlighted).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
+    public IReadOnlySet<string> LinkedLineupIds => _trackedLineups.Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
     public bool IsLineupTracked(string id) => _trackedLineups.Any(l => l.Id == id);
     public event Action? SourcesChanged;
 
@@ -218,6 +219,28 @@ public partial class TrackingViewModel : ObservableObject
         return ApplyLineupTargets(lineup, true, false);
     }
 
+    public void UntrackLineup(string id)
+    {
+        RemoveLineupOrigins(id);
+        _trackedLineups.RemoveAll(l => l.Id == id);
+        foreach (var key in _upgradeProgress.Keys.Where(k => k.LineupId == id).ToList())
+            _upgradeProgress.Remove(key);
+        RefreshExpiry();
+        RefreshEquipmentRequirements();
+        SyncDeployPool();
+        NotifySourcesChanged();
+    }
+
+    private void RemoveLineupOrigins(string id)
+    {
+        foreach (var existing in TrackedOperators.Where(e => e.Origins.Any(o => o.LineupId == id)).ToList())
+        {
+            var remaining = existing.Origins.Where(o => o.LineupId != id).ToList();
+            if (remaining.Count == 0) TrackedOperators.Remove(existing);
+            else TrackedOperators[TrackedOperators.IndexOf(existing)] = MergeOrigins(existing, remaining);
+        }
+    }
+
     public void ApplyTrackedLineup(Lineup lineup)
     {
         if (!IsLineupTracked(lineup.Id)) throw new InvalidOperationException("该阵容尚未关联追踪");
@@ -231,12 +254,7 @@ public partial class TrackingViewModel : ObservableObject
         var stageSlots = LineupStages(lineup);
         var previousOperators = TrackedOperators.Where(e => !e.IsAcquired).Select(e => e.Name).ToHashSet();
         var previousEquipment = TrackedEquipment.Where(e => !e.IsAcquired).Select(e => e.Name).ToHashSet();
-        foreach (var existing in TrackedOperators.Where(e => e.Origins.Any(o => o.LineupId == lineup.Id)).ToList())
-        {
-            var remaining = existing.Origins.Where(o => o.LineupId != lineup.Id).ToList();
-            if (remaining.Count == 0) TrackedOperators.Remove(existing);
-            else TrackedOperators[TrackedOperators.IndexOf(existing)] = MergeOrigins(existing, remaining);
-        }
+        RemoveLineupOrigins(lineup.Id);
         var previousReminders = _trackedLineups.FirstOrDefault(l => l.Id == lineup.Id)?.UpgradeReminders;
         foreach (var key in _upgradeProgress.Keys.Where(k => k.LineupId == lineup.Id
                      && !lineup.UpgradeReminders.Any(r => r.TargetLevel == k.Level && previousReminders?.Contains(r) == true)).ToList())

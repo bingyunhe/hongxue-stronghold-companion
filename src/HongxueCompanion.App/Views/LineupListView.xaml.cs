@@ -36,6 +36,9 @@ public partial class LineupListView : UserControl
     public static readonly DependencyProperty TrackedLineupIdsProperty = DependencyProperty.Register(
         nameof(TrackedLineupIds), typeof(IReadOnlySet<string>), typeof(LineupListView), new PropertyMetadata(new HashSet<string>()));
     public IReadOnlySet<string> TrackedLineupIds => (IReadOnlySet<string>)GetValue(TrackedLineupIdsProperty);
+    public static readonly DependencyProperty LinkedLineupIdsProperty = DependencyProperty.Register(
+        nameof(LinkedLineupIds), typeof(IReadOnlySet<string>), typeof(LineupListView), new PropertyMetadata(new HashSet<string>()));
+    public IReadOnlySet<string> LinkedLineupIds => (IReadOnlySet<string>)GetValue(LinkedLineupIdsProperty);
     private TrackingViewModel? _tracking;
 
     public void SetTracking(TrackingViewModel tracking)
@@ -43,13 +46,19 @@ public partial class LineupListView : UserControl
         if (_tracking is not null) _tracking.PropertyChanged -= OnTrackingChanged;
         _tracking = tracking;
         _tracking.PropertyChanged += OnTrackingChanged;
-        SetValue(TrackedLineupIdsProperty, tracking.TrackedLineupIds);
+        UpdateTrackingIds(tracking);
     }
 
     private void OnTrackingChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(TrackingViewModel.TrackedLineupIds))
-            SetValue(TrackedLineupIdsProperty, _tracking!.TrackedLineupIds);
+            UpdateTrackingIds(_tracking!);
+    }
+
+    private void UpdateTrackingIds(TrackingViewModel tracking)
+    {
+        SetValue(TrackedLineupIdsProperty, tracking.TrackedLineupIds);
+        SetValue(LinkedLineupIdsProperty, tracking.LinkedLineupIds);
     }
 
     private LineupViewModel? _vm;

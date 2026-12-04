@@ -36,18 +36,18 @@ public partial class SklandHistoryView : UserControl
     private bool working;
     private int accountRevision;
     private bool syncedThisSession;
-    private Window? popupOwner;
     private Button? detailAnchor;
-    private bool pinned;
+    private ScrollViewer? originScroll;
+    private double originOffset;
 
     public SklandHistoryView()
     {
         InitializeComponent();
-        DetailsCard.SetValue(PanelToolTip.SideAnchorProperty, DetailsCard);
-        DetailsPopup.CustomPopupPlacementCallback = (size, target, _) =>
+        PreviewKeyDown += (_, e) =>
         {
-            var gap = 8 * VisualTreeHelper.GetDpi(this).DpiScaleX;
-            return PanelToolTip.Sides(-size.Width - gap, target.Width + gap);
+            if (e.Key != Key.Escape || !DetailsCard.IsVisible) return;
+            CloseDetails();
+            e.Handled = true;
         };
         Chart.MatchSelected += OpenMatch;
         Unloaded += (_, _) => CloseDetails();
@@ -182,9 +182,9 @@ public partial class SklandHistoryView : UserControl
             RefreshScope();
             Status.Text = $"同步完成 · 读取 {fetched.Length} 局";
         }
-        catch (TimeoutException) { Status.Text = interactive ? "同步战绩超时，请重试。" : "自动同步超时，可稍后手动同步。"; }
+        catch (TimeoutException) { Status.Text = interactive || records.Length == 0 ? "同步战绩超时，请重试。" : "已显示本地战绩"; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or COMException)
-        { Status.Text = (interactive ? "同步失败。" : "自动同步暂未完成，可稍后手动同步。") + ex.Message; }
+        { Status.Text = interactive || records.Length == 0 ? "同步失败。" + ex.Message : "已显示本地战绩"; }
         finally
         {
             working = false;
@@ -267,12 +267,8 @@ public partial class SklandHistoryView : UserControl
         {
             1 => row.Success, 2 => !row.Success, 3 => row.IsFavorite, _ => true
         }).Select(Card).ToArray();
-        if (RecordPanel.IsVisible && DetailsCard.DataContext is HistoryCard current)
-        {
-            var active = filtered.FirstOrDefault(card => card.Record.Id == current.Record.Id);
-            if (active != null && pinned) DetailsCard.DataContext = active;
-            else CloseDetails();
-        }
+        if (SectionTabs.SelectedIndex == 1 && DetailsCard.DataContext is HistoryCard current
+            && !filtered.Any(card => card.Record.Id == current.Record.Id)) CloseDetails();
         Cards.ItemsSource = filtered;
         CountText.Text = $"显示 {filtered.Length} / {scoped.Length} 局";
         FilterHint.Text = filtered.Length > 0 ? "" : records.Length > 0 ? "没有符合筛选条件的对局。" : "暂无卫戍战绩。";
@@ -310,88 +306,43 @@ public partial class SklandHistoryView : UserControl
         await publish(draft.Lineup);
     }
 
-    private void OnCardEnter(object sender, MouseEventArgs e)
-    {
-        if (!pinned && PanelToolTip.Enabled) ShowDetails((Button)sender);
-    }
-
-    private void OnCardLeave(object sender, MouseEventArgs e)
-    {
-        if (!pinned && ReferenceEquals(sender, detailAnchor)) CloseDetails();
-    }
-
     private void OnCardClick(object sender, RoutedEventArgs e)
     {
-        if (!PanelToolTip.Enabled) return;
         var button = (Button)sender;
-        pinned = !pinned || !ReferenceEquals(button, detailAnchor);
-        if (pinned || button.IsMouseOver) ShowDetails(button);
-        else CloseDetails();
+        if (button.DataContext is Preference preference) OpenMatch(button, preference.Best);
+        else ShowDetails(button, (HistoryCard)button.DataContext);
     }
 
-    private void OpenMatch(Button button, SklandHistoryRecord record)
-    {
-        pinned = true;
-        ShowDetails(button, Card(scoped.First(row => row.Id == record.Id)));
-    }
-
-    private void ShowDetails(Button button)
-    {
-        var card = button.DataContext is Preference preference
-            ? Card(scoped.First(row => row.Id == preference.Best.Id)) : (HistoryCard)button.DataContext;
-        ShowDetails(button, card);
-    }
+    private void OpenMatch(Button button, SklandHistoryRecord record) => ShowDetails(button, Card(record));
 
     private void ShowDetails(Button button, HistoryCard card)
     {
         detailAnchor = button;
-        if (popupOwner is null)
-        {
-            popupOwner = Window.GetWindow(this);
-            DetailsPopup.PlacementTarget = popupOwner;
-            popupOwner.LocationChanged += OnOwnerMoved;
-            popupOwner.StateChanged += OnOwnerStateChanged;
-        }
-        if (!ReferenceEquals(card, DetailsCard.DataContext))
-        {
-            DetailTip.IsOpen = false;
-            DetailsCard.DataContext = card;
-            DetailsScroll.ScrollToTop();
-        }
-        PinnedLabel.Text = pinned ? "已固定" : "单击固定";
-        var y = button.TransformToAncestor(popupOwner).Transform(new Point()).Y;
-        DetailsPopup.PlacementRectangle = new Rect(0, y, popupOwner.ActualWidth, 0);
-        // Use the owner's monitor work area, including per-monitor DPI, to leave space for the shell.
-        var center = popupOwner.PointToScreen(new Point(popupOwner.ActualWidth / 2, popupOwner.ActualHeight / 2));
-        var work = User32.GetMonitorGeometry((int)center.X, (int)center.Y).WorkArea;
-        DetailsCard.MaxHeight = Math.Min(640, work.Height / VisualTreeHelper.GetDpi(popupOwner).DpiScaleY - 16);
-        DetailsPopup.IsOpen = true;
-    }
-
-    private void OnOwnerMoved(object? sender, EventArgs e)
-    {
+        originScroll = SectionTabs.SelectedIndex == 0 ? SeasonScroll
+            : (ScrollViewer)Cards.Template.FindName("PART_ScrollViewer", Cards);
+        originOffset = originScroll.VerticalOffset;
         DetailTip.IsOpen = false;
-        // WPF only recalculates placement after a popup placement property changes.
-        DetailsPopup.HorizontalOffset += 1;
-        DetailsPopup.HorizontalOffset -= 1;
+        LayerPopup.IsOpen = false;
+        DetailsCard.DataContext = card;
+        Overview.Visibility = Visibility.Hidden;
+        DetailsCard.Visibility = Visibility.Visible;
+        DetailsScroll.ScrollToTop();
+        BackButton.Focus();
     }
 
-    private void OnOwnerStateChanged(object? sender, EventArgs e)
-    {
-        if (popupOwner?.WindowState == WindowState.Minimized) CloseDetails();
-    }
+    private void OnBack(object sender, RoutedEventArgs e) => CloseDetails();
 
     internal void CloseDetails()
     {
         LayerPopup.IsOpen = false;
-        DetailTip.IsOpen = DetailsPopup.IsOpen = false;
+        DetailTip.IsOpen = false;
+        DetailsCard.Visibility = Visibility.Collapsed;
+        Overview.Visibility = Visibility.Visible;
         DetailsCard.DataContext = null;
+        if (detailAnchor?.IsVisible == true) detailAnchor.Focus();
+        originScroll?.ScrollToVerticalOffset(originOffset);
         detailAnchor = null;
-        pinned = false;
-        if (popupOwner == null) return;
-        popupOwner.LocationChanged -= OnOwnerMoved;
-        popupOwner.StateChanged -= OnOwnerStateChanged;
-        DetailsPopup.PlacementTarget = popupOwner = null;
+        originScroll = null;
     }
 
     private ToolTip DetailTip => (ToolTip)FindResource("HistoryDetailTip");

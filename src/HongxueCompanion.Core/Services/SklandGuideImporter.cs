@@ -149,6 +149,9 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
             }
             content.Validate();
             lineup.SklandGuide = content;
+            lineup.SeasonId = content.SeasonId;
+            lineup.VersionId = content.VersionId;
+            lineup.CreatedAt = lineup.UpdatedAt = DateTimeOffset.UtcNow;
             lineup.Slots = content.Stages.Single(s => s.IsFinal).Slots.ToList();
             foreach (var entry in guide.GetProperty("strategyIds").EnumerateArray())
             {

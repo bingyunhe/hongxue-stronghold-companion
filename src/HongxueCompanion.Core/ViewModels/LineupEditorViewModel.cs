@@ -87,6 +87,7 @@ public partial class LineupEditorViewModel : ObservableObject
         }
     }
 
+    public Lineup? Source { get; }
     public string LineupId { get; }
     public string? SourceUrl { get; }
     public string? SourceContentHash { get; set; }
@@ -126,6 +127,7 @@ public partial class LineupEditorViewModel : ObservableObject
         AllOperators = [.. operators];
         AllEquipment = [.. equipment];
 
+        Source = source;
         LineupId = source?.Id ?? Guid.NewGuid().ToString("N");
         SourceUrl = source?.SourceUrl;
         SourceContentHash = source?.SourceContentHash;
@@ -605,7 +607,10 @@ public partial class LineupEditorViewModel : ObservableObject
         TargetCovenants = [.. TargetCovenants.Select(t => t.Clone())],
         UpgradeReminders = [.. UpgradeReminders.OrderBy(r => r.TargetLevel)],
         UpgradeNotificationsEnabled = UpgradeNotificationsEnabled,
-        UpdatedAt = DateTime.UtcNow,
+        CreatedAt = Source?.CreatedAt,
+        UpdatedAt = Source?.UpdatedAt,
+        SeasonId = Source?.SeasonId,
+        VersionId = Source?.VersionId,
     };
 
     // An untouched 暴躁铁皮 slot (no gear, candidates or tags) is not worth saving.

@@ -38,6 +38,10 @@ public class SklandGuideImporterTests
         result.Lineup.MidSlots.Should().BeEmpty();
         result.Lineup.SupportSlots.Should().BeEmpty();
         result.Lineup.SourceUrl.Should().Be(Url);
+        result.Lineup.VersionId.Should().Be(result.Lineup.SklandGuide!.VersionId);
+        result.Lineup.SeasonId.Should().Be(result.Lineup.SklandGuide.SeasonId);
+        result.Lineup.CreatedAt.Should().NotBeNull();
+        result.Lineup.UpdatedAt.Should().Be(result.Lineup.CreatedAt);
         result.Notice.Should().Contain("10 件").And.Contain("2 段").And.Contain("不自动追踪");
         result.Lineup.SklandGuide!.Stages.Should().HaveCount(3);
         result.Lineup.SklandGuide.Stages.Select(s => s.Slots.Count).Should().Equal(8, 14, 14);
