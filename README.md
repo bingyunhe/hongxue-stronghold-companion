@@ -301,8 +301,10 @@ python fetch_spdatabase.py --skip-bosses --skip-enemies
 - [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet)：MVVM 基础设施。
 - [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC)：内置界面字体（子集），SIL Open Font License 1.1，许可文本随字体文件分发。
 - [PRTS Wiki](https://prts.wiki/) 与 [SPDatabase](https://github.com/Yanstory/SPDatabase)：游戏数据和图片来源，具体接口保留在数据脚本中。
-- 感谢路标档案馆授权引用卫戍协议的怪组、出怪口和模板数据。 [卫戍协议出怪预览](https://www.lubiao.wiki/tools/garrison-spawn-preview)
-- 关卡路线编号、检查点和通行数据取自国服游戏数据。地图编号对照与地面寻路规则参考 StrongholdAssistant。 [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData) · [StrongholdAssistant](https://github.com/LBEILC/StrongholdAssistant)
+- [路标档案馆（卫戍协议出怪预览）](https://www.lubiao.wiki/tools/garrison-spawn-preview)：感谢授权引用卫戍协议的怪组、出怪口和模板数据。
+- [ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)：关卡路线编号、检查点和通行数据取自国服游戏数据。
+- [StrongholdAssistant](https://github.com/LBEILC/StrongholdAssistant)：地图编号对照与地面寻路规则参考。
+- [ArknightsResource](https://github.com/fexli/ArknightsResource)：干员技能与模组图标来源。
 - xUnit、Moq、FluentAssertions 等测试依赖遵循各自许可证。
 
 ## 许可证
