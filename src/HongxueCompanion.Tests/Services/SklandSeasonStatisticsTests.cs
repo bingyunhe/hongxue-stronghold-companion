@@ -9,7 +9,7 @@ public sealed class SklandSeasonStatisticsTests
     [Fact]
     public void PhaseLabelsAndGuideVersionNames()
     {
-        Assert.Equal(["全部阶段", "协议开放 11-08~12-02 · 24天", "1.0.1 12-02~05-01 · 150天"],
+        Assert.Equal(["全部阶段", "协议开放 11-08~12-02 · 24天", "1.0.1 12-02~？"],
             Phases(SequenceOne, []).Select(p => p.Label));
         Assert.Equal("协议开放", VersionName("V3_1"));
         Assert.Equal("1.0.1", VersionName("V3_1_1"));
@@ -49,7 +49,7 @@ public sealed class SklandSeasonStatisticsTests
     [InlineData("2026-12-02T04:44:00+08:00", "V3_1_1", "P1", "1.0.1")]
     [InlineData(null, "V3_1_1", "P1", "1.0.1")]
     [InlineData("2027-04-30T15:59:59Z", "", "P1", "1.0.1")]
-    [InlineData("2027-04-30T16:00:00Z", "", "", "")]
+    [InlineData("2027-04-30T16:00:00Z", "", "P1", "1.0.1")]
     public void UsesSeasonTimestampAndVersionWithoutDoubleCounting(string? time, string version, string phase, string label)
     {
         var row = Row("game", "SINGLE") with { EndTime = time is null ? null : DateTimeOffset.Parse(time), VersionId = version };

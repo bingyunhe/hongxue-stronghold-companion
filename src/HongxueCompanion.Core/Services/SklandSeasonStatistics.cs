@@ -34,9 +34,11 @@ public static class SklandSeasonStatistics
     }
 
     public static string Season(SklandHistoryRecord row) => string.IsNullOrEmpty(row.SeasonId) ? SequenceOne : row.SeasonId;
-    private sealed record Phase(string Id, string Version, string Name, DateTimeOffset Start, DateTimeOffset End)
+    private sealed record Phase(string Id, string Version, string Name, DateTimeOffset Start, DateTimeOffset? End)
     {
-        public string Dates => $"{Start:MM-dd}~{End:MM-dd} · {(End.Date - Start.Date).Days}天";
+        public string Dates => End is null
+            ? $"{Start:MM-dd}~？"
+            : $"{Start:MM-dd}~{End:MM-dd} · {(End.Value.Date - Start.Date).Days}天";
     }
 
     private static readonly TimeSpan ChinaOffset = TimeSpan.FromHours(8);
@@ -44,7 +46,7 @@ public static class SklandSeasonStatistics
     private static readonly Phase[] KnownPhases =
     [
         new("P0", "V3_1", "协议开放", new(2026, 11, 8, 0, 0, 0, ChinaOffset), PatchStart),
-        new("P1", CurrentVersion, "1.0.1", PatchStart, new(2027, 5, 1, 0, 0, 0, ChinaOffset))
+        new("P1", CurrentVersion, "1.0.1", PatchStart, null)
     ];
 
     public const string CurrentVersion = "V3_1_1";
@@ -57,7 +59,7 @@ public static class SklandSeasonStatistics
     private static Phase? PhaseFor(SklandHistoryRecord row)
     {
         if (row.VersionId == CurrentVersion) return KnownPhases[1];
-        return row.PlayedAt is { } time ? KnownPhases.FirstOrDefault(p => time >= p.Start && time < p.End) : null;
+        return row.PlayedAt is { } time ? KnownPhases.FirstOrDefault(p => time >= p.Start && (p.End is null || time < p.End.Value)) : null;
     }
 
     public static HistoryPhaseChoice[] Phases(string season, IEnumerable<SklandHistoryRecord> rows)
