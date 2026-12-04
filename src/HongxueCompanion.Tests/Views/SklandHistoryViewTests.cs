@@ -625,6 +625,16 @@ internal static class SklandHistoryViewTests
 
     private static void VerifySecondaryTips(SklandHistoryView view, Button firstCard, string output, string theme)
     {
+        var disconnected = new ContentControl
+        {
+            Style = (Style)view.FindResource("HistoryHover"),
+            Content = System.Windows.Data.BindingOperations.DisconnectedSource
+        };
+        var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs), BindingFlags.Instance | BindingFlags.NonPublic,
+            binder: null, args: [true], culture: null)!;
+        disconnected.RaiseEvent(opening);
+        Assert.True(opening.Handled);
+
         var cases = new (FrameworkElement Root, string Name, string Template)[]
         {
             (firstCard, "众志合一", "HistoryStrategyDetails"), (firstCard, "角峰", "HistoryOperatorDetails"),

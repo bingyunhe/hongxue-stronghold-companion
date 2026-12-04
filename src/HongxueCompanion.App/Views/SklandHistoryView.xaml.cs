@@ -349,9 +349,8 @@ public partial class SklandHistoryView : UserControl
 
     private void OnDetailsOpening(object sender, ToolTipEventArgs e)
     {
-        var element = (FrameworkElement)sender;
-        var entry = (IconEntry)((ContentControl)element).Content;
-        if (entry.Name.Length == 0) { e.Handled = true; return; }
+        var element = (ContentControl)sender;
+        if (element.Content is not IconEntry entry || entry.Name.Length == 0) { e.Handled = true; return; }
         var tip = DetailTip;
         var origin = element.PointToScreen(new Point());
         var area = User32.GetMonitorGeometry((int)origin.X, (int)origin.Y).WorkArea;

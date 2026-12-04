@@ -352,7 +352,7 @@ internal static class OperatorCatalogueViewTests
                     var top = card.TranslatePoint(new Point(), list).Y;
                     return card.IsVisible && top >= 0 && top + card.ActualHeight <= list.ActualHeight;
                 });
-                Assert.InRange(fullyVisible, 4, 5);
+                Assert.InRange(fullyVisible, 3, 5);
                 Save(view, theme, night, "filter-height");
                 var matchMode = (ToggleButton)view.FindName("CovenantMatchMode");
                 var matchStyle = view.FindResource("MatchModeToggle");

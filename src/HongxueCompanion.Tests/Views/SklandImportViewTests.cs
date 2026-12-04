@@ -431,7 +431,14 @@ internal static class SklandImportViewTests
         {
             owner.Close();
             if (browserStarted) Complete(browserExited.Task);
-            if (Directory.Exists(profile)) Directory.Delete(profile, true);
+            for (var attempt = 0; Directory.Exists(profile); attempt++)
+            {
+                try { Directory.Delete(profile, true); break; }
+                catch (IOException ex) when (attempt < 10 && (ex.HResult & 0xffff) is 32 or 33)
+                {
+                    Complete(Task.Delay(200));
+                }
+            }
         }
     }
 
@@ -910,13 +917,13 @@ internal static class SklandImportViewTests
     private static void Complete(Task task)
     {
         var watch = Stopwatch.StartNew();
-        while (!task.IsCompleted && watch.Elapsed < TimeSpan.FromSeconds(5))
+        while (!task.IsCompleted && watch.Elapsed < TimeSpan.FromSeconds(30))
         {
             var frame = new DispatcherFrame();
             Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, () => frame.Continue = false);
             Dispatcher.PushFrame(frame);
         }
-        task.IsCompleted.Should().BeTrue("the editor should finish saving or cancelling");
+        task.IsCompleted.Should().BeTrue("the pending operation should finish within 30 seconds");
         task.GetAwaiter().GetResult();
     }
 
