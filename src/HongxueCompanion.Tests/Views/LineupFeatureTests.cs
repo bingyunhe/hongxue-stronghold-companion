@@ -322,7 +322,8 @@ internal static class LineupFeatureTests
         try
         {
             panel.Show();
-            ((TabControl)panel.FindName("MainTabs")).SelectedItem = panel.FindName("CodexTab");
+            var tabs = (TabControl)panel.FindName("MainTabs");
+            tabs.SelectedItem = panel.FindName("CodexTab");
             panel.InitCustomRun(state);
             panel.StartCustomRun();
             var browse = (OperatorBrowseView)panel.FindName("OperatorView");
@@ -357,8 +358,12 @@ internal static class LineupFeatureTests
             choices.Single(item => Equals(item.Tag, names[0])).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             menu.IsOpen = false;
             state.CarriedCustom!.Select(e => e.Name).Should().BeEquivalentTo(names[2], names[1], names[4]);
+            tabs.SelectedIndex = 1;
+            Pump();
             var shopping = ((ItemsControl)panel.TrackingView.FindName("FinalCells")).Items.Cast<TrackedCell>();
             shopping.Select(c => c.Name).Should().Contain(names[4]).And.NotContain(names[0]);
+            tabs.SelectedItem = panel.FindName("CodexTab");
+            Pump();
             panel.TrackingVm.TrackedOperators.Select(entry => entry.Name).Should().Contain(names[0], "the saved target survives a run correction");
             ops[0].IsAvailableForPlanning.Should().BeFalse();
             ops[2].IsAvailableForPlanning.Should().BeTrue();
@@ -425,7 +430,6 @@ internal static class LineupFeatureTests
                 Descendants<TextBlock>(contents).Should().Contain(t => t.Text == op.Normal.Skill!.Description);
                 Save(contents, $"roster-{theme}-{night}-skill");
                 tooltip.IsOpen = false;
-                var tabs = (TabControl)panel.FindName("MainTabs");
                 tabs.SelectedIndex = 1;
                 Pump();
                 var transition = System.Diagnostics.Stopwatch.StartNew();
