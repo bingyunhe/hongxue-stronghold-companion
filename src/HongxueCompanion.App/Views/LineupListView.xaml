@@ -247,6 +247,9 @@
                     <Setter TargetName="VersionLabel" Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
                     <Setter TargetName="VersionLabel" Property="ToolTip" Value="此阵容来自其他阶段或赛季，干员、装备和盟约可能已有调整。"/>
                 </DataTrigger>
+                <DataTrigger Binding="{Binding Lineup.VersionId, TargetNullValue=''}" Value="">
+                    <Setter TargetName="VersionLabel" Property="ToolTip" Value="此阵容保存于版本记录上线前，打开编辑并保存可更新为当前版本"/>
+                </DataTrigger>
                 <DataTrigger Value="True">
                     <DataTrigger.Binding><MultiBinding Converter="{StaticResource LineupTracked}"><Binding Path="Lineup.Id"/><Binding Path="LinkedLineupIds" RelativeSource="{RelativeSource AncestorType=UserControl}"/></MultiBinding></DataTrigger.Binding>
                     <Setter TargetName="track" Property="Content" Value="取消追踪"/>

@@ -159,7 +159,8 @@ public class Lineup
 
     [JsonIgnore]
     public string VersionLabel => VersionId is { Length: > 0 }
-        ? (IsOldVersion ? "旧版 · " : "") + Services.SklandSeasonStatistics.VersionName(VersionId) : "";
+        ? (IsOldVersion ? "旧版 · " : "") + Services.SklandSeasonStatistics.VersionName(VersionId)
+        : "版本未知";
 
     [JsonPropertyName("createdAt")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

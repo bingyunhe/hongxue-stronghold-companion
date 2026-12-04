@@ -232,7 +232,7 @@ public partial class LineupViewModel : ObservableObject
             lineup.Id = Guid.NewGuid().ToString("N");
         var existing = Lineups.FirstOrDefault(l => l.Id == lineup.Id);
         var now = DateTimeOffset.UtcNow;
-        lineup.CreatedAt = existing is null ? now : existing.CreatedAt;
+        lineup.CreatedAt = existing?.CreatedAt ?? existing?.UpdatedAt ?? now;
         if (existing != null || lineup.SeasonId == null && lineup.VersionId == null)
         {
             lineup.SeasonId = SklandSeasonStatistics.SequenceOne;

@@ -28,15 +28,14 @@ public partial class LineupEditorWindow : Window
         _strategies = strategies;
         _operatorByName = vm.AllOperators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First());
         InitializeComponent();
-        if (vm.Source is { } source)
-        {
-            var parts = new List<string>();
-            if (source.CreatedAt is { } created) parts.Add($"创建 {created.LocalDateTime:yyyy-MM-dd HH:mm}");
-            if (source.UpdatedAt is { } updated) parts.Add($"修改 {updated.LocalDateTime:yyyy-MM-dd HH:mm}");
-            if (source.VersionId is { Length: > 0 } version) parts.Add("版本 " + SklandSeasonStatistics.VersionName(version));
-            LineupMetadata.Text = string.Join(" · ", parts);
-            LineupMetadata.ToolTip = LineupMetadata.Text;
-        }
+        var source = vm.Source;
+        var parts = new List<string>();
+        if (source?.CreatedAt is { } created) parts.Add($"创建 {created.LocalDateTime:yyyy-MM-dd HH:mm}");
+        if (source?.UpdatedAt is { } updated) parts.Add($"修改 {updated.LocalDateTime:yyyy-MM-dd HH:mm}");
+        var versionId = source is null ? SklandSeasonStatistics.CurrentVersion : source.VersionId;
+        parts.Add(versionId is { Length: > 0 } ? "版本 " + SklandSeasonStatistics.VersionName(versionId) : "版本未知");
+        LineupMetadata.Text = string.Join(" · ", parts);
+        LineupMetadata.ToolTip = LineupMetadata.Text;
         WindowUiScale.PrepareCentered(this);
         UpgradeNotificationsToggle.DataContext = vm;
         UpgradeLevelBox.ItemsSource = Enumerable.Range(2, 5).ToList();

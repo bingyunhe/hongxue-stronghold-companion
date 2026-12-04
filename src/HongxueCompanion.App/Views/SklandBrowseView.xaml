@@ -158,11 +158,21 @@
                                     <Button Content="{Binding CollectLabel}" Tag="collected" Click="OnReaction" Style="{StaticResource SmallActionButton}" ToolTip="收藏或取消收藏"/>
                                     <Button Content="{Binding LikeLabel}" Tag="liked" Click="OnReaction" Style="{StaticResource SmallActionButton}" Margin="4,0,0,0" ToolTip="点赞或取消点赞"/>
                                 </StackPanel>
-                                <WrapPanel VerticalAlignment="Center">
+                                <WrapPanel VerticalAlignment="Center" Margin="0,0,6,0">
                                     <TextBlock Text="{Binding Author}" FontSize="10" FontWeight="SemiBold" Margin="0,0,4,0"/>
                                     <TextBlock Text="{Binding Published}" FontSize="10" ToolTip="发布时间（北京时间）" Margin="0,0,4,0"/>
                                     <TextBlock Text="{Binding Phase}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <TextBlock Text="{Binding ReviewStatus}" FontSize="10" Margin="3,0,0,0"/>
+                                    <TextBlock Text="{Binding ReviewStatus}" FontSize="10" Margin="3,0,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ReviewStatus}" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                 </WrapPanel>
                             </DockPanel></Border>
                         </StackPanel></Button>

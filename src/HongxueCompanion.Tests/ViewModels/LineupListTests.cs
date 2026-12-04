@@ -26,7 +26,7 @@ public sealed class LineupListTests : IDisposable
         var legacy = JsonSerializer.Deserialize<Lineup>("""{"id":"legacy","name":"旧阵容"}""")!;
         Assert.Null(legacy.CreatedAt);
         Assert.Null(legacy.UpdatedAt);
-        Assert.Empty(legacy.VersionLabel);
+        Assert.Equal("版本未知", legacy.VersionLabel);
         var imported = new Lineup { SeasonId = "act3autochess", VersionId = "V3_1" };
         await _vm.AddOrUpdateAsync(imported);
         var saved = Assert.Single(await _store.LoadAllAsync());
@@ -49,6 +49,27 @@ public sealed class LineupListTests : IDisposable
         Assert.Equal(edited.CreatedAt, edited.UpdatedAt);
         Assert.Equal("旧版 · 1.0.2", new Lineup { VersionId = "V3_1_2" }.VersionLabel);
         Assert.True(new Lineup { SeasonId = "other", VersionId = "V3_1_1" }.IsOldVersion);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EditingLegacyLineupBackfillsCreation(bool hasPreviousUpdate)
+    {
+        var legacy = new Lineup
+        {
+            Id = "legacy",
+            UpdatedAt = hasPreviousUpdate ? DateTimeOffset.UnixEpoch : null
+        };
+        _vm.LoadLineups([legacy]);
+        var draft = new LineupEditorViewModel(legacy, [], [], _vm.Calculator).ToLineup();
+
+        await _vm.AddOrUpdateAsync(draft);
+
+        var saved = Assert.Single(await _store.LoadAllAsync());
+        Assert.NotNull(saved.CreatedAt);
+        Assert.Equal(legacy.UpdatedAt ?? saved.UpdatedAt, saved.CreatedAt);
+        Assert.Equal(SklandSeasonStatistics.CurrentVersion, saved.VersionId);
     }
 
     [Fact]
