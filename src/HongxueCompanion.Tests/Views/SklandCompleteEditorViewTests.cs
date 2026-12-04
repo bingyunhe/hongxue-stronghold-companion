@@ -150,7 +150,7 @@ internal static class SklandCompleteEditorViewTests
             vm.PhaseLabels.Keys.ElementAt(2).Should().Be(vm.CurrentPhase);
             vm.CurrentStage.Name.Should().Be(saved.SklandGuide.Stages[1].Name + " 副本");
             vm.CurrentStage.Id.Should().NotBe(originalId);
-            vm.Slots.Should().HaveCount(15);
+            vm.Slots.Should().HaveCount(Math.Max(8, vm.FilledSlotCount + 1));
             vm.CurrentStage.OperationIdea.Should().EndWith("手动编辑的阶段讲解");
             window.Width = 760; Pump();
             var stagePanel = (WrapPanel)window.FindName("PhaseTabs");
@@ -196,11 +196,13 @@ internal static class SklandCompleteEditorViewTests
             CaptureBoth(window, "reordered");
             Click("SaveButton"); Pump();
             window.Result.Should().BeNull();
-            ((TextBlock)window.FindName("EditorHint")).Text.Should().Contain("冲突");
+            var warning = (TextBlock)window.FindName("EditorHint");
+            warning.Text.Should().Contain("冲突");
+            warning.TextWrapping.Should().Be(TextWrapping.Wrap);
+            ((FrameworkElement)window.FindName("WarningIcon")).Visibility.Should().Be(Visibility.Visible);
             var saveError = (TextBlock)window.FindName("SaveErrorText");
-            saveError.Visibility.Should().Be(Visibility.Visible);
-            saveError.Text.Should().Contain("冲突");
-            saveError.TextWrapping.Should().Be(TextWrapping.Wrap);
+            saveError.Visibility.Should().Be(Visibility.Collapsed);
+            saveError.Text.Should().BeEmpty();
             CaptureBoth(window, "save-conflict");
             var deleteButton = stagePanel.Children.OfType<Button>().Single(b => Equals(b.DataContext, draggedPhase));
             var deleteItem = deleteButton.ContextMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "删除此阶段"));

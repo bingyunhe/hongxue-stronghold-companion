@@ -47,7 +47,7 @@ public class LineupEditorViewModelTests
         vm.Reset();
         vm.Slots[0].CoreEquipments.Should().Equal("维式重锤");
         source.Slots[0].Equipments.Should().Equal("维式重锤", "坚守盾牌");
-        vm.Slots.Should().HaveCount(15);
+        vm.Slots.Should().HaveCount(8);
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public class LineupEditorViewModelTests
         vm.Clear();
         vm.Name.Should().Be(source.Name);
         vm.LineupId.Should().Be(source.Id);
-        vm.Slots.Should().HaveCount(15).And.OnlyContain(s => s.OperatorName == "" && s.Equipments.Count == 0
+        vm.Slots.Should().HaveCount(8).And.OnlyContain(s => s.OperatorName == "" && s.Equipments.Count == 0
             && s.CoreEquipments.Count == 0 && s.Tags.Count == 0);
         vm.FilledSlotCount.Should().Be(0);
         vm.ActivatedCount.Should().Be(0);
@@ -76,7 +76,34 @@ public class LineupEditorViewModelTests
         vm.Reset();
         vm.Name.Should().Be("新阵容");
         vm.FilledSlotCount.Should().Be(0);
-        vm.Slots.Should().HaveCount(15);
+        vm.Slots.Should().HaveCount(8);
+    }
+
+    [Fact]
+    public void SlotsGrowAndShrinkAndTheMechConsumesTheLastPlace()
+    {
+        var vm = Create(null);
+        for (int i = 0; i < 19; i++)
+        {
+            vm.SetSlotOperator(i, $"干员{i}");
+            vm.Slots.Should().HaveCount(Math.Max(8, i + 2));
+        }
+        vm.SetStrategy(0, LineupEquipmentService.MechStrategy);
+        vm.Slots.Should().HaveCount(20).And.OnlyContain(s => s.OperatorName.Length > 0);
+        vm.RegularSlotIndices.Should().HaveCount(19);
+        vm.ValidationError.Should().BeEmpty();
+        vm.ClearStrategies();
+        vm.Slots[^1].OperatorName.Should().BeEmpty();
+        vm.SetSlotOperator(19, "最后一名");
+        vm.Slots.Should().OnlyContain(s => s.OperatorName.Length > 0);
+        vm.SetStrategy(0, LineupEquipmentService.MechStrategy);
+        vm.Slots.Should().HaveCount(21);
+        vm.ValidationError.Should().Contain("超过 20 人");
+        vm.SetSlotOperator(0, "");
+        vm.Slots.Should().HaveCount(20).And.OnlyContain(s => s.OperatorName.Length > 0);
+        vm.ValidationError.Should().BeEmpty();
+        vm.SetSlotOperator(0, "");
+        vm.Slots[^1].OperatorName.Should().BeEmpty();
     }
 
     [Theory]

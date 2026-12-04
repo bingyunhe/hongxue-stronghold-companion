@@ -294,22 +294,26 @@
                     <TextBlock x:Name="BondHint" Style="{StaticResource HistoryMessage}"/>
                 </StackPanel></Border>
                 <Border Style="{StaticResource MetricCard}"><StackPanel>
-                    <DockPanel><Button x:Name="ChartFilter" DockPanel.Dock="Right" Style="{StaticResource HistoryAction}" Click="OnChartFilter" Margin="0"/>
-                        <TextBlock Text="近 10 场叠层" Style="{StaticResource HistorySection}"/></DockPanel>
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="ResetChart" Content="重置" Style="{StaticResource HistoryAction}" IsEnabled="False" Click="OnResetChart"/>
+                            <Button x:Name="ChartFilter" Content="叠层筛选 ▾" Style="{StaticResource HistoryAction}" Click="OnChartFilter" Margin="0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="ChartTitle" Text="近 10 场叠层" Style="{StaticResource HistorySection}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                    </DockPanel>
                     <Popup x:Name="LayerPopup" PlacementTarget="{Binding ElementName=ChartFilter}" Placement="Bottom" AllowsTransparency="True" StaysOpen="False">
                       <Border x:Name="LayerPanel" Width="275" Style="{StaticResource StrategyDetailsFrame}" Padding="10">
                         <StackPanel><TextBlock Text="叠层筛选" Style="{StaticResource HistoryText}" FontWeight="Bold"/>
                             <TextBlock Text="游戏难度" Style="{StaticResource HistorySection}"/>
                             <ComboBox x:Name="ChartDifficulty" AutomationProperties.Name="游戏难度" DisplayMemberPath="Label" SelectedValuePath="Id" SelectionChanged="OnChartDifficulty"/>
                             <TextBlock Text="盟约" Style="{StaticResource HistorySection}"/>
-                            <ComboBox x:Name="ChartBond" AutomationProperties.Name="盟约" SelectedValuePath="Id"><ComboBox.ItemTemplate><DataTemplate>
+                            <ComboBox x:Name="ChartBond" AutomationProperties.Name="盟约" SelectedValuePath="Id" SelectionChanged="OnChartBond"><ComboBox.ItemTemplate><DataTemplate>
                                 <StackPanel Orientation="Horizontal"><controls:CovenantIcon x:Name="BondGlyph" Width="16" Height="16" Covenant="{Binding Glyph}" Margin="0,0,4,0"/><TextBlock Text="{Binding Label}"/></StackPanel>
                                 <DataTemplate.Triggers><DataTrigger Binding="{Binding Glyph}" Value="">
                                     <Setter TargetName="BondGlyph" Property="Visibility" Value="Collapsed"/>
                                 </DataTrigger></DataTemplate.Triggers>
                             </DataTemplate></ComboBox.ItemTemplate></ComboBox>
                             <TextBlock Text="『全部』时每场取层数最高的盟约；选定盟约时只统计含该盟约的对局" Style="{StaticResource HistorySecondary}" Margin="0,5"/>
-                            <Button x:Name="ApplyChart" Content="确定" HorizontalAlignment="Right" Style="{StaticResource HistoryAction}" Click="OnApplyChart"/>
                         </StackPanel>
                     </Border>
                     </Popup>

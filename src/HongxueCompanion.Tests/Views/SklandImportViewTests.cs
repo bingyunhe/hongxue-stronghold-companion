@@ -120,29 +120,29 @@ internal static class SklandImportViewTests
                 .Count(path => !Path.GetFileName(path).StartsWith('.')).Should().Be(1);
             var candidates = new Lineup
             {
-                Name = "20 人候选", SourceUrl = Services.SklandGuideImporterTests.Url,
-                Slots = operators.Skip(2).Select(op => new LineupSlot { OperatorName = op.Name }).ToList()
+                Name = "21 人候选", SourceUrl = Services.SklandGuideImporterTests.Url,
+                Slots = operators.Skip(1).Select(op => new LineupSlot { OperatorName = op.Name }).ToList()
             };
-            var select = panel.OpenEditorAsync(candidates, "官方列出20名候选，已全部保留；请移除至15人以内再保存。");
+            var select = panel.OpenEditorAsync(candidates, null);
             var chooser = panel.OwnedWindows.OfType<LineupEditorWindow>().Single();
             var host = (ItemsControl)chooser.FindName("SlotsHost");
-            host.Items.Count.Should().Be(20);
+            host.Items.Count.Should().Be(21);
             ((Button)chooser.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             select.IsCompleted.Should().BeFalse();
             lineups.Lineups.Should().HaveCount(1, "too many candidates must not be saved");
-            ((TextBlock)chooser.FindName("EditorHint")).Text.Should().Contain("15");
-            for (var i = 0; i < 5; i++)
-            {
-                var card = (FrameworkElement)host.Items[0];
-                card.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "移出阵容"))
-                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            }
-            host.Items.Count.Should().Be(15);
+            ((TextBlock)chooser.FindName("EditorHint")).Text.Should().Contain("超过 20 人");
+            ((FrameworkElement)chooser.FindName("WarningIcon")).Visibility.Should().Be(Visibility.Visible);
+            ((TextBlock)chooser.FindName("SaveErrorText")).Visibility.Should().Be(Visibility.Collapsed);
+            Save(chooser, "lineup-21-warning");
+            var card = (FrameworkElement)host.Items[0];
+            card.ContextMenu!.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "移出阵容"))
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            host.Items.Count.Should().Be(20);
             ((Button)chooser.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Complete(select);
             lineups.Lineups.Should().HaveCount(2);
-            lineups.Lineups.Single(x => x.Id == candidates.Id).Slots.Should().HaveCount(15);
-            candidates.Slots.Should().HaveCount(20);
+            lineups.Lineups.Single(x => x.Id == candidates.Id).Slots.Should().HaveCount(20);
+            candidates.Slots.Should().HaveCount(21);
             tracking.TrackedOperators.Should().BeEmpty();
 
             var grouped = new Lineup
@@ -488,6 +488,29 @@ internal static class SklandImportViewTests
             while (cards.Items.Count == 0 && watch.Elapsed < TimeSpan.FromSeconds(5))
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
             cards.Items.Count.Should().Be(1, ((TextBlock)view.FindName("Status")).Text);
+            var accountText = view.Account.Content;
+            view.Account.Content = "退出";
+            foreach (var (theme, night) in new[] { (GameShopTheme.Terminal, false), (GameShopTheme.Closure, false), (GameShopTheme.Closure, true) })
+            foreach (var width in new[] { 380, 420 })
+            {
+                ThemeManager.Apply(theme, night);
+                panel.Width = width;
+                panel.UpdateLayout();
+                var toolbar = (DockPanel)view.Account.Parent;
+                Control[] actions = [view.PublicTab, view.SavedTab, view.OwnTab, view.GuideSite, view.Account, view.Refresh];
+                var bounds = actions.Select(a => a.TransformToAncestor(toolbar).TransformBounds(new Rect(a.RenderSize))).ToArray();
+                for (int i = 0; i < actions.Length; i++)
+                {
+                    bounds[i].Height.Should().BeApproximately(24, 0.1);
+                    bounds[i].Top.Should().BeApproximately(bounds[0].Top, 0.1);
+                    bounds[i].Right.Should().BeLessThanOrEqualTo(toolbar.ActualWidth + 0.1);
+                    actions[i].DesiredSize.Width.Should().BeLessThanOrEqualTo(bounds[i].Width + actions[i].Margin.Left + actions[i].Margin.Right + 0.1);
+                    if (i > 0) bounds[i].Left.Should().BeGreaterThanOrEqualTo(bounds[i - 1].Right - 0.1);
+                }
+                SaveVisual(toolbar, $"guide-toolbar-{theme}-{night}-{width}");
+            }
+            view.Account.Content = accountText;
+            panel.Width = 450;
             var publicCalls = handler.Calls;
             view.SavedTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             view.Status.Text.Should().Contain("请点击「登录」查看我的收藏");

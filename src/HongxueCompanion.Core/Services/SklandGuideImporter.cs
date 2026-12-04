@@ -169,7 +169,7 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
                 ? $"包含当期已轮替干员：{string.Join("、", rotatedOut)}，建议导入后修补或替换。" : "";
             var customNotice = unselectedCustom.Count > 0
                 ? $"尚未选入个人自选：{string.Join("、", unselectedCustom)}。本次不会修改自选名单。" : "";
-            return new(lineup, $"已完整保留成型阵容候选 {finalStage.Slots.Count} 人、回合讲解 {content.Stages.Count - 1} 段、成型阵容推荐装备 {finalStage.RecommendedEquipments.Count} 件和策略 {lineup.Strategies.Count} 项，以及各阶段技能、模组与讲解。{rotationNotice}{customNotice}每阶段提供 15 个干员格，填入的干员均计入阶段需求；超过 15 人时请在编辑器移除多余干员后保存。列表显示成型阵容人选；追踪页可选择阶段，或开启按回合自动切换。保存后才加入我的阵容，不自动追踪。");
+            return new(lineup, $"已完整保留成型阵容候选 {finalStage.Slots.Count} 人、回合讲解 {content.Stages.Count - 1} 段、成型阵容推荐装备 {finalStage.RecommendedEquipments.Count} 件和策略 {lineup.Strategies.Count} 项，以及各阶段技能、模组与讲解。{rotationNotice}{customNotice}每阶段最多容纳 {LineupEditorViewModel.MaxSlots} 人，填入的干员均计入阶段需求；超过上限时请在编辑器移除多余干员后保存。列表显示成型阵容人选；追踪页可选择阶段，或开启按回合自动切换。保存后才加入我的阵容，不自动追踪。");
         }
         catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or JsonException)
         {

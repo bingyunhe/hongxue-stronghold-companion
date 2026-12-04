@@ -125,14 +125,13 @@ internal static class SklandHistoryViewTests
         Assert.NotEmpty(view.Chart.Children.OfType<Button>());
         Click(view.ChartFilter);
         view.ChartDifficulty.SelectedValue = "规程等级 15-20";
-        Click(view.ApplyChart);
         Assert.Empty(view.Chart.Children.OfType<Button>());
         Assert.Contains("暂无", view.ChartHint.Text);
         view.SeasonFilter.SelectedValue = "act2autochess";
         view.PhaseFilter.SelectedValue = "version:V4_2";
         Assert.Equal("1", view.Games.Text);
         Assert.Single(view.Cards.Items);
-        Assert.Equal("绝境模拟", view.ChartFilter.Content);
+        Assert.Equal("绝境模拟 ▾", view.ChartFilter.Content);
     }
 
     internal static void VerifySoloDifficulty(string code, string label)
@@ -185,26 +184,63 @@ internal static class SklandHistoryViewTests
             Pump(panel);
             Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-distribution.png"));
             Click(view.DistributionButton);
-            Assert.Equal("绝境模拟", view.ChartFilter.Content);
+            Assert.Equal("绝境模拟 ▾", view.ChartFilter.Content);
+            Assert.False(view.ResetChart.IsEnabled);
             view.ChartFilter.BringIntoView();
             Click(view.ChartFilter);
             Pump(panel);
             Assert.True(view.LayerPopup.IsOpen);
             Save(Render(view.LayerPanel, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-layer-filter.png"));
             view.ChartDifficulty.SelectedValue = "规程等级 15-20";
+            Assert.Equal("规程等级 15-20 ▾", view.ChartFilter.Content);
+            Assert.True(view.ResetChart.IsEnabled);
+            Assert.Contains("30 层", Assert.Single(view.Chart.Children.OfType<Button>()).ToolTip.ToString());
+            view.ChartBond.SelectedValue = "精准";
+            Assert.Contains("12 层", Assert.Single(view.Chart.Children.OfType<Button>()).ToolTip.ToString());
             view.ChartBond.SelectedValue = "ursus";
-            Click(view.ApplyChart);
+            Assert.True(view.LayerPopup.IsOpen);
+            Assert.DoesNotContain(Descendants<Button>(view.LayerPanel), b => Equals(b.Content, "确定"));
+            view.LayerPopup.IsOpen = false;
             view.Chart.BringIntoView();
             Pump(panel);
             Assert.Contains("乌萨斯", view.ChartFilter.Content.ToString());
             var point = Assert.Single(view.Chart.Children.OfType<Button>());
-            Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-chart.png"));
+            var header = (DockPanel)view.ChartTitle.Parent;
+            var titleCenter = view.ChartTitle.TranslatePoint(new Point(0, view.ChartTitle.ActualHeight / 2), header).Y;
+            foreach (var button in new[] { view.ResetChart, view.ChartFilter })
+            {
+                Assert.Equal(titleCenter, button.TranslatePoint(new Point(0, button.ActualHeight / 2), header).Y, 0.1);
+                Assert.Equal(view.ChartFilter.ActualHeight, button.ActualHeight, 0.1);
+            }
+            Assert.Equal(6, view.ChartFilter.TranslatePoint(new Point(), header).X
+                - view.ResetChart.TranslatePoint(new Point(view.ResetChart.ActualWidth, 0), header).X, 0.1);
+            var chartImage = Render(root, panel.Background);
+            Save(chartImage, Path.Combine(output, $"{theme}-{night}-{width}-chart.png"));
+            var mouseOver = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+            point.SetValue(mouseOver, true);
+            Pump(panel);
+            var highlight = Assert.IsType<Border>(point.Template.FindName("Highlight", point));
+            Assert.Equal(point.FindResource("AccentSoftBrush"), highlight.Background);
+            Assert.True(highlight.CornerRadius.TopLeft > 0);
+            Assert.InRange(highlight.ActualWidth, 14, 24);
+            var hoverImage = Render(root, panel.Background);
+            var sample = highlight.TranslatePoint(new Point(3, highlight.ActualHeight / 2), root);
+            var pixel = new Int32Rect((int)sample.X, (int)sample.Y, 1, 1);
+            var normalColor = new byte[4];
+            var hoverColor = new byte[4];
+            chartImage.CopyPixels(pixel, normalColor, 4, 0);
+            hoverImage.CopyPixels(pixel, hoverColor, 4, 0);
+            Assert.False(normalColor.SequenceEqual(hoverColor));
+            Save(hoverImage, Path.Combine(output, $"{theme}-{night}-{width}-chart-hover.png"));
+            point.ClearValue(mouseOver);
             Click(point);
             Assert.True(view.DetailsCard.IsVisible);
             view.CloseDetails();
-            Click(view.ChartFilter);
-            view.ChartDifficulty.SelectedValue = "绝境模拟";
-            Click(view.ApplyChart);
+            Click(view.ResetChart);
+            Assert.Equal("绝境模拟", view.ChartDifficulty.SelectedValue);
+            Assert.Equal("", view.ChartBond.SelectedValue);
+            Assert.False(view.ResetChart.IsEnabled);
             var preference = Descendants<Button>(view.Bonds).First();
             var seasonOffset = view.SeasonScroll.VerticalOffset;
             Hover(preference, Mouse.MouseEnterEvent);

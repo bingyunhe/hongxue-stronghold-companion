@@ -751,8 +751,6 @@ public partial class LineupEditorWindow : Window
         StrategyEmpty.Visibility = StrategyList.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var error = _vm.ValidationError;
-        SaveErrorText.Text = error;
-        SaveErrorText.Visibility = error.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         WarningIcon.Visibility = error.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         WarningIcon.SetResourceReference(Shape.StrokeProperty, "TransitionTextBrush");
         var empty = LineupEditorViewModel.MaxSlots - _vm.FilledSlotCount;
@@ -760,6 +758,7 @@ public partial class LineupEditorWindow : Window
             : _vm.HasGuide ? $"{_vm.PhaseLabels[_vm.CurrentPhase]} · {_vm.FilledSlotCount} / {LineupEditorViewModel.MaxSlots} 人；追踪使用对应阶段的全部干员"
             : empty > 0 && _vm.FilledSlotCount > 0 ? $"{_vm.PhaseLabels[_vm.CurrentPhase]}还有 {empty} 个空位" : $"正在编辑{_vm.PhaseLabels[_vm.CurrentPhase]} · 列表预览与追踪使用成型阵容";
         EditorHint.ToolTip = error.Length > 0 ? error : null;
+        EditorHint.TextWrapping = error.Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
         EditorHint.SetResourceReference(TextBlock.ForegroundProperty, error.Length > 0 ? "TransitionTextBrush" : "TextSecondaryBrush");
     }
 
@@ -967,7 +966,7 @@ public partial class LineupEditorWindow : Window
             $"{_vm.PhaseLabels[_vm.CurrentPhase]} · 第 {slotIndex + 1} 位", current,
             _vm.Slots.Where((s, i) => i != slotIndex && s.OperatorName.Length > 0).Select(s => s.OperatorName).ToHashSet(),
             _vm.CountsWith(slotIndex, ""), name => _vm.CountsWith(slotIndex, name), _vm.TargetStates, _vm.AllCovenants);
-        // 暴躁铁皮 has its own card (added with the strategy), so it is not offered for the 9 places
+        // 暴躁铁皮 has its own card, added with the strategy.
         var dlg = new OperatorPickerWindow(_vm.AllOperators.Where(o => o.Name != LineupEquipmentService.MechName), current,
             _vm.StrategySlots.Select(s => s.StrategyId).ToHashSet(), context)
         {

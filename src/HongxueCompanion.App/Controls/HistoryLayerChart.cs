@@ -68,10 +68,8 @@ public sealed class HistoryLayerChart : Canvas
             stack.Children.Add(number);
             stack.Children.Add(dot);
             var summary = $"{point.Record.PlayedAt?.LocalDateTime:MM-dd HH:mm} · {SklandSeasonStatistics.Difficulty(point.Record)} · {name(point)} {point.Covenant.Layer} 层 · {(point.Record.Success ? "模拟完成" : "模拟中断")}";
-            var button = new Button { Content = stack, Width = spacing, Padding = new Thickness(0), BorderThickness = new Thickness(0),
-                Background = Brushes.Transparent, ToolTip = summary, Cursor = System.Windows.Input.Cursors.Hand };
-            button.SetResourceReference(StyleProperty, "ClickableButtonBase");
-            button.SetResourceReference(Control.ForegroundProperty, "TextPrimaryBrush");
+            var button = new Button { Content = stack, Width = spacing, ToolTip = summary };
+            button.SetResourceReference(StyleProperty, "HistoryLayerNodeButton");
             AutomationProperties.SetName(button, summary);
             button.Click += (_, _) => MatchSelected?.Invoke(button, point.Record);
             Children.Add(button);

@@ -31,8 +31,8 @@ public partial class SklandHistoryView : UserControl
     private string? archiveAccount;
     private SklandHistoryAccount? profile;
     private SklandHistoryRecord[] scoped = [];
-    private string chartDifficulty = "";
-    private string chartBond = "";
+    private string defaultChartDifficulty = "";
+    private bool updatingChartFilters;
     private bool working;
     private int accountRevision;
     private bool syncedThisSession;

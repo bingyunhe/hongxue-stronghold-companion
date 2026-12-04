@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Windows;
@@ -542,6 +544,18 @@ public partial class SklandBrowseView : UserControl
     }
 
     private void OnSortChanged(object sender, SelectionChangedEventArgs e) => QueryChanged();
+
+    private void OnGuideSite(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo("https://game.skland.com/arknights/garrison") { UseShellExecute = true });
+        }
+        catch (Win32Exception)
+        {
+            Status.Text = "无法打开森空岛攻略站，请检查系统默认浏览器。";
+        }
+    }
 
     private async void OnRefresh(object sender, RoutedEventArgs e)
     {

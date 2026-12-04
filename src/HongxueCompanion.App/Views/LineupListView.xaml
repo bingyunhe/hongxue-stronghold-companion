@@ -314,18 +314,27 @@
             </Button>
         </WrapPanel>
 
-        <ScrollViewer Style="{StaticResource SidePanelScrollViewer}">
-            <StackPanel Margin="10,0,0,10">
-                <!-- 筛选 panel -->
-                <Border Style="{StaticResource FilterCard}" Margin="0,0,0,8"
-                        Visibility="{Binding IsChecked, ElementName=FilterToggle, Converter={StaticResource BoolToVis}}">
+        <Border DockPanel.Dock="Top" Style="{StaticResource FilterCard}" Margin="10,0,10,8"
+                Visibility="{Binding IsChecked, ElementName=FilterToggle, Converter={StaticResource BoolToVis}}">
+            <DockPanel>
+                <Border DockPanel.Dock="Bottom" Style="{StaticResource FilterCardFooter}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="收起" Margin="6,0,0,0" Tag="accent"
+                                Style="{StaticResource FilterCardFooterButton}" Click="OnCloseFilter" />
+                        <Button DockPanel.Dock="Right" Content="重置" Style="{StaticResource FilterCardFooterButton}"
+                                ToolTip="把所有筛选恢复为默认" Click="OnResetFilter" />
+                        <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
+                            <Run Text="符合条件 " /><Run Text="{Binding FilteredLineups.Count, Mode=OneWay}" FontWeight="Bold" FontSize="13"
+                                 FontFamily="{DynamicResource NumberFontFamily}" Foreground="{DynamicResource TextPrimaryBrush}" /><Run Text=" 套" />
+                        </TextBlock>
+                    </DockPanel>
+                </Border>
+                <ScrollViewer Style="{StaticResource FilterCardScroll}">
                     <StackPanel>
-                        <ScrollViewer MaxHeight="158" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
                         <TextBlock Text="核心盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,0,0,7" />
                         <ItemsControl ItemsSource="{Binding CoreChips}" Style="{StaticResource MissingCovenantChips}"/>
                         <TextBlock Text="附加盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,8,0,7" />
                         <ItemsControl ItemsSource="{Binding ExtraChips}" Style="{StaticResource MissingCovenantChips}"/>
-                        </StackPanel></ScrollViewer>
                         <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,10,0,0">
                             <DockPanel>
                                 <ListBox x:Name="MatchModeList" DockPanel.Dock="Right" Style="{StaticResource SegmentedListBox}" SelectionChanged="OnMatchModeChanged">
@@ -341,19 +350,13 @@
                                 </ListBox>
                             </DockPanel>
                         </Border>
-                        <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,10,0,0" Padding="0,10,0,0">
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="收起" Style="{StaticResource LineupPrimaryButton}" Margin="6,0,0,0" Click="OnCloseFilter" />
-                                <Button DockPanel.Dock="Right" Content="重置" Style="{StaticResource LineupTopButton}" Click="OnResetFilter" />
-                                <TextBlock VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
-                                    <Run Text="符合条件 " /><Run Text="{Binding FilteredLineups.Count, Mode=OneWay}" FontWeight="Bold"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}" /><Run Text=" 套" />
-                                </TextBlock>
-                            </DockPanel>
-                        </Border>
                     </StackPanel>
-                </Border>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
 
+        <ScrollViewer Style="{StaticResource SidePanelScrollViewer}">
+            <StackPanel Margin="10,0,0,10">
                 <!-- Collapsed: chosen conditions as removable tags -->
                 <WrapPanel x:Name="TagsRow" Margin="0,0,0,4" Visibility="Collapsed">
                     <ItemsControl ItemsSource="{Binding ActiveTags}" Focusable="False">

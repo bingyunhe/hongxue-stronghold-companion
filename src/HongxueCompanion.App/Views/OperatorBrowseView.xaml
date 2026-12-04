@@ -171,52 +171,53 @@
         </ItemsControl>
 
         <!-- Expanded: the filter card -->
-        <Border x:Name="FilterContentPanel" DockPanel.Dock="Top" Margin="10,6,10,2" Padding="9,6" Style="{StaticResource FilterCard}"
+        <Border x:Name="FilterContentPanel" DockPanel.Dock="Top" Margin="10,6,10,2" Style="{StaticResource FilterCard}"
                 Visibility="{Binding IsChecked, ElementName=FilterToggle, Converter={StaticResource DetailsBoolToVis}}">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="232">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,7">
-                        <ToggleButton x:Name="CovenantMatchMode" DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}"
-                                      IsChecked="{Binding CovenantMatchAll}" ToolTip="任一：命中任一已选盟约；全部：同时命中所有已选盟约"
-                                      AutomationProperties.Name="核心盟约与附加盟约匹配方式" />
-                        <TextBlock Text="核心盟约" Style="{StaticResource FilterSectionTitle}" />
+            <DockPanel>
+                <Border DockPanel.Dock="Bottom" Style="{StaticResource FilterCardFooter}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="收起" Margin="6,0,0,0" Tag="accent"
+                                Style="{StaticResource FilterCardFooterButton}" Click="OnCollapseFiltersClicked" />
+                        <Button x:Name="ResetFiltersButton" DockPanel.Dock="Right" Content="重置"
+                                Style="{StaticResource FilterCardFooterButton}" ToolTip="把所有筛选恢复为默认" Click="OnResetFiltersClicked" />
+                        <TextBlock x:Name="FilterMatchCount" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
+                            <Run Text="符合条件 " /><Run Text="{Binding MatchedCount, Mode=OneWay}" FontWeight="Bold" FontSize="13"
+                                 FontFamily="{DynamicResource NumberFontFamily}" Foreground="{DynamicResource TextPrimaryBrush}" /><Run Text=" 名" />
+                        </TextBlock>
                     </DockPanel>
-                    <ItemsControl ItemsSource="{Binding CoreChips}" Focusable="False" ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
-
-                    <TextBlock Text="附加盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,7,0,7" />
-                    <ItemsControl ItemsSource="{Binding OtherChips}" Focusable="False" ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
-
-                    <Border Height="1" Margin="0,7,0,12" Background="{DynamicResource LineBrush}" />
-
-                    <DockPanel Margin="0,0,0,7">
-                        <Button x:Name="TraitFilterToggle" DockPanel.Dock="Right" Style="{StaticResource FilterSectionToggle}"
-                                Click="OnFilterSectionToggle" />
-                        <TextBlock Text="词条" Style="{StaticResource FilterSectionTitle}" />
-                    </DockPanel>
-                    <ItemsControl x:Name="TraitFilterChips" ItemsSource="{Binding TraitChips}" Focusable="False"
-                                  ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
-                    <DockPanel Margin="0,7,0,7">
-                        <Button x:Name="TimingFilterToggle" DockPanel.Dock="Right" Style="{StaticResource FilterSectionToggle}"
-                                Click="OnFilterSectionToggle" />
-                        <TextBlock Text="触发时机" Style="{StaticResource FilterSectionTitle}" />
-                    </DockPanel>
-                    <ItemsControl x:Name="TimingFilterChips" ItemsSource="{Binding TimingChips}" Focusable="False"
-                                  ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
-
-                    <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,7,0,0" Padding="0,10,0,0">
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="收起" Height="30" Padding="14,0" Margin="6,0,0,0" Tag="accent"
-                                    Style="{StaticResource SmallActionButton}" Click="OnCollapseFiltersClicked" />
-                            <Button x:Name="ResetFiltersButton" DockPanel.Dock="Right" Content="重置" Height="30" Padding="12,0"
-                                    Style="{StaticResource SmallActionButton}" ToolTip="把所有筛选恢复为默认" Click="OnResetFiltersClicked" />
-                            <TextBlock x:Name="FilterMatchCount" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
-                                <Run Text="符合条件 " /><Run Text="{Binding MatchedCount, Mode=OneWay}" FontWeight="Bold" FontSize="13"
-                                     FontFamily="{DynamicResource NumberFontFamily}" Foreground="{DynamicResource TextPrimaryBrush}" /><Run Text=" 名" />
-                            </TextBlock>
+                </Border>
+                <ScrollViewer Style="{StaticResource FilterCardScroll}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,7">
+                            <ToggleButton x:Name="CovenantMatchMode" DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}"
+                                          IsChecked="{Binding CovenantMatchAll}" ToolTip="任一：命中任一已选盟约；全部：同时命中所有已选盟约"
+                                          AutomationProperties.Name="核心盟约与附加盟约匹配方式" />
+                            <TextBlock Text="核心盟约" Style="{StaticResource FilterSectionTitle}" />
                         </DockPanel>
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
+                        <ItemsControl ItemsSource="{Binding CoreChips}" Focusable="False" ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
+
+                        <TextBlock Text="附加盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,7,0,7" />
+                        <ItemsControl ItemsSource="{Binding OtherChips}" Focusable="False" ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
+
+                        <Border Height="1" Margin="0,7,0,12" Background="{DynamicResource LineBrush}" />
+
+                        <DockPanel Margin="0,0,0,7">
+                            <Button x:Name="TraitFilterToggle" DockPanel.Dock="Right" Style="{StaticResource FilterSectionToggle}"
+                                    Click="OnFilterSectionToggle" />
+                            <TextBlock Text="词条" Style="{StaticResource FilterSectionTitle}" />
+                        </DockPanel>
+                        <ItemsControl x:Name="TraitFilterChips" ItemsSource="{Binding TraitChips}" Focusable="False"
+                                      ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
+                        <DockPanel Margin="0,7,0,7">
+                            <Button x:Name="TimingFilterToggle" DockPanel.Dock="Right" Style="{StaticResource FilterSectionToggle}"
+                                    Click="OnFilterSectionToggle" />
+                            <TextBlock Text="触发时机" Style="{StaticResource FilterSectionTitle}" />
+                        </DockPanel>
+                        <ItemsControl x:Name="TimingFilterChips" ItemsSource="{Binding TimingChips}" Focusable="False"
+                                      ItemsPanel="{StaticResource ChipWrap}" ItemTemplate="{StaticResource ChipTemplate}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
         </Border>
 
         <!-- Operator list: virtualized rows grouped by tier -->

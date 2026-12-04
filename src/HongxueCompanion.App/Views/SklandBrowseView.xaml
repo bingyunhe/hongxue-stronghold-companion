@@ -42,10 +42,12 @@
             </StackPanel>
         </DataTemplate>
         <Style x:Key="GuideChip" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
-            <Setter Property="Margin" Value="0,2,4,2"/><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="Margin" Value="0,0,4,0"/><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton">
-                <Border x:Name="Frame" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="7,3">
-                    <ContentPresenter/>
+                <Border x:Name="Frame" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="7,0">
+                    <ContentPresenter VerticalAlignment="Center"/>
                 </Border>
                 <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True">
                     <Setter TargetName="Frame" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
@@ -94,6 +96,8 @@
                         <ToggleButton x:Name="PublicTab" Content="攻略广场" Tag="square" IsChecked="True" Style="{StaticResource GuideChip}" Click="OnSection"/>
                         <ToggleButton x:Name="SavedTab" Content="我的收藏" Tag="collected" Style="{StaticResource GuideChip}" Click="OnSection"/>
                         <ToggleButton x:Name="OwnTab" Content="我发布的" Tag="published" Style="{StaticResource GuideChip}" Click="OnSection"/>
+                        <Button x:Name="GuideSite" Content="攻略站 ↗" ToolTip="打开森空岛卫戍协议攻略站" Style="{StaticResource SmallActionButton}"
+                                Foreground="{DynamicResource AccentBrush}" BorderThickness="0" Padding="5,0" VerticalAlignment="Center" Click="OnGuideSite"/>
                     </StackPanel>
                 </DockPanel>
                 <DockPanel Margin="0,7,0,3">
