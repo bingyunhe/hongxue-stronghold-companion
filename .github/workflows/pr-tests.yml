@@ -6,16 +6,29 @@ on:
       - main
       - dev
 
+  push:
+    branches: [main]
+    paths:
+      - '**/*.csproj'
+      - '**/Directory.*.props'
+      - '**/Directory.*.targets'
+      - '**/packages.lock.json'
+      - '**/[Nn]u[Gg]et.[Cc]onfig'
+      - 'global.json'
+      - '.github/scripts/Invoke-TestGroup.ps1'
+      - '.github/workflows/pr-tests.yml'
+
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   mirror_checksum:
+    if: github.event_name == 'pull_request'
     name: Mirror package checksum
     runs-on: ubuntu-latest
     steps:
@@ -25,13 +38,14 @@ jobs:
       - run: python3 .github/scripts/test_mirror_checksum.py -v
 
   groups:
+    if: github.event_name == 'pull_request'
     name: Public tests (${{ matrix.group }})
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        group: [core, ui-a, ui-b, ui-c, update]
+        group: [core, ui-a, ui-b, ui-c, ui-d, update]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -66,6 +80,12 @@ jobs:
         uses: actions/setup-dotnet@v6.1.0
         with:
           dotnet-version: "8.0.x"
+      - name: Restore NuGet packages
+        id: nuget
+        uses: actions/cache/restore@v6.1.0
+        with: &nuget-cache
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.csproj', '**/Directory.*.props', '**/Directory.*.targets', '**/packages.lock.json', '**/[Nn]u[Gg]et.[Cc]onfig', 'global.json', '.github/scripts/Invoke-TestGroup.ps1') }}
       - name: Verify portable entry points
         if: matrix.group == 'update'
         shell: pwsh
@@ -77,6 +97,12 @@ jobs:
       - name: Run test group
         shell: pwsh
         run: ./.github/scripts/Invoke-TestGroup.ps1 -Group '${{ matrix.group }}' -ResultsDirectory "${{ runner.temp }}/test-results"
+      - name: Save NuGet packages for PR reruns
+        if: matrix.group == 'update' && steps.nuget.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget.outputs.cache-primary-key }}
       - name: Capture Windows application errors
         if: failure()
         shell: pwsh
@@ -104,10 +130,27 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  prime_nuget:
+    name: Cache NuGet packages on main
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/cache@v6.1.0
+        id: nuget
+        with: *nuget-cache
+      - if: steps.nuget.outputs.cache-hit != 'true'
+        run: dotnet restore src/HongxueCompanion.Tests/HongxueCompanion.Tests.csproj -p:Configuration=Release
+
   test:
     name: Windows .NET tests
     needs: [groups, mirror_checksum]
-    if: always()
+    if: always() && github.event_name == 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -141,10 +184,12 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'test-results'
           $sha = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve tested commit' }
+          $prefix = "test-results-$env:GITHUB_RUN_ATTEMPT-"
+          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --pattern "$prefix*" --dir $root
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot download group results' }
           foreach ($group in (& ./.github/scripts/Get-TestGroups.ps1).Keys) {
+            Rename-Item -LiteralPath (Join-Path $root "$prefix$group") -NewName $group
             $folder = Join-Path $root $group
-            gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name "test-results-$env:GITHUB_RUN_ATTEMPT-$group" --dir $folder
-            if ($LASTEXITCODE -ne 0) { throw "Cannot download results for $group" }
             $result = Get-Content -LiteralPath (Join-Path $folder 'execution-times.json') -Raw | ConvertFrom-Json
             if ($result.Group -ne $group -or $result.Sha -ne $sha -or $result.ExitCode -ne 0) { throw "Invalid test execution for $group" }
             [string[]]$names = Get-Content -LiteralPath (Join-Path $folder 'expected-tests.txt')
