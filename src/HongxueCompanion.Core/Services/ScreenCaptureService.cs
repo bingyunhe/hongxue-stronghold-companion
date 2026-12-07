@@ -1,15 +1,16 @@
-﻿// Modified for ASP Assistant Regulation on 2026-11-11; see NOTICE.
+// Modified for ASP Assistant Regulation on 2026-11-11; see NOTICE.
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using HongxueCompanion.Core.Interop;
-using MaaFramework.Binding;
-using MaaFramework.Binding.Buffers;
+using System.Runtime.InteropServices;
 
 namespace HongxueCompanion.Core.Services;
 
-public class ScreenCaptureService
+public class ScreenCaptureService : IDisposable
 {
+    public void Dispose() => Connection.Dispose();
+
     private GameConnectionService _connection;
     private int _reportedForegroundMismatch;
 
@@ -38,13 +39,22 @@ public class ScreenCaptureService
     /// Requires the window to be visible and not fully occluded.
     /// Returns PNG bytes, or null if the window is not found.
     /// </summary>
-    public byte[]? CaptureScreen()
+    public byte[]? CaptureScreen() => CaptureScreen(false, out _);
+
+    public (byte[]? Image, bool Uncovered) CaptureScanFrame()
     {
+        var image = CaptureScreen(true, out var uncovered);
+        return (image, uncovered);
+    }
+
+    private byte[]? CaptureScreen(bool checkCover, out bool uncovered)
+    {
+        uncovered = false;
         var connection = Connection;
         connection.RefreshAutoSource();
         if (connection.IsAdb) return connection.CaptureAdbScreen(MaxCaptureWidth);
         if (connection.ActiveSource is null) return null;
-        return CaptureDesktopScreen(connection);
+        return CaptureDesktopScreen(connection, checkCover, out uncovered);
     }
 
     public byte[]? CaptureRosterWindow(IntPtr hwnd)
@@ -52,39 +62,42 @@ public class ScreenCaptureService
         if (hwnd == IntPtr.Zero || !User32.IsWindowVisible(hwnd) || User32.IsIconic(hwnd) ||
             User32.GetClientRectScreen(hwnd) is not { Width: > 0, Height: > 0 } before) return null;
 
-        try
+        using var raw = new Bitmap(before.Width, before.Height, PixelFormat.Format24bppRgb);
+        using (var graphics = Graphics.FromImage(raw))
         {
-            // A new frame pool per read cannot return a frame buffered by the previous request.
-            using var controller = new MaaWin32Controller(hwnd, Win32ScreencapMethod.FramePool,
-                Win32InputMethod.PostMessage, Win32InputMethod.PostMessage, LinkOption.None, CheckStatusOption.None);
-            if (controller.LinkStart().Wait() != MaaJobStatus.Succeeded ||
-                !controller.SetOption_ScreenshotUseRawSize(true) || User32.IsIconic(hwnd) ||
-                controller.Screencap().Wait() != MaaJobStatus.Succeeded) return null;
-
-            using var image = new MaaImageBuffer();
-            if (!controller.GetCachedImage(image) || image.Width != before.Width || image.Height != before.Height ||
-                User32.IsIconic(hwnd) || User32.GetClientRectScreen(hwnd) is not { } after ||
-                after.Width != before.Width || after.Height != before.Height) return null;
-
-            if (image.Width > MaxCaptureWidth && !image.TryResize(MaxCaptureWidth,
-                (int)((long)image.Height * MaxCaptureWidth / image.Width))) return null;
-            if (!image.TryGetRawData(out var data, out var width, out var height, out var type) ||
-                data == IntPtr.Zero || type != 16) return null; // FramePool returns CV_8UC3.
-            var bmp = ImageBytes.EncodeBgr24Bmp(data, width, height);
-            return bmp.AsSpan(54).ContainsAnyExcept((byte)0) ? bmp : null;
+            var dc = graphics.GetHdc();
+            try
+            {
+                const uint clientOnly = 1;
+                if (!User32.PrintWindow(hwnd, dc, clientOnly | User32.PW_RENDERFULLCONTENT)) return null;
+            }
+            finally { graphics.ReleaseHdc(dc); }
         }
-        catch (MaaException ex)
+        if (User32.IsIconic(hwnd) || !User32.IsWindowVisible(hwnd) ||
+            User32.GetClientRectScreen(hwnd) is not { } after ||
+            after.Width != before.Width || after.Height != before.Height) return null;
+
+        byte[] bmp;
+        if (raw.Width <= MaxCaptureWidth) bmp = ImageBytes.Encode(raw);
+        else
         {
-            AppLogger.Warn("LiveField", $"游戏窗口截图失败：{ex.Message}");
-            return null;
+            using var scaled = new Bitmap(raw, MaxCaptureWidth, (int)((long)raw.Height * MaxCaptureWidth / raw.Width));
+            bmp = ImageBytes.Encode(scaled);
         }
+        return bmp.AsSpan(54).ContainsAnyExcept((byte)0) ? bmp : null;
     }
 
-    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out int value, uint size);
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(User32.POINT point, uint flags);
+
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    private static extern int GetFrameBounds(IntPtr window, uint attribute, out RECT bounds, uint size);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLayeredWindowAttributes(IntPtr window, out uint color, out byte alpha, out uint flags);
 
     internal static bool IsUncoveredGameClient(IntPtr game, RECT bounds)
     {
@@ -100,9 +113,13 @@ public class ScreenCaptureService
         {
             if (!seen.Add(window)) return false; // Z order changed during enumeration.
             if (!User32.IsWindowVisible(window) || User32.IsIconic(window)) continue;
-            if (!User32.GetWindowRect(window, out var rect)) return false;
-            if (client.IntersectsWith(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom)) &&
-                (DwmGetWindowAttribute(window, cloakedAttribute, out var cloaked, sizeof(int)) != 0 || cloaked == 0)) return false;
+            if (GetFrameBounds(window, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out var rect, 16) != 0 &&
+                !User32.GetWindowRect(window, out rect)) return false;
+            if (!client.IntersectsWith(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom))) continue;
+            if (DwmGetWindowAttribute(window, cloakedAttribute, out var cloaked, sizeof(int)) == 0 && cloaked != 0) continue;
+            if (GetLayeredWindowAttributes(window, out _, out var alpha, out var flags) &&
+                (flags & 2 /* LWA_ALPHA */) != 0 && alpha == 0) continue;
+            return false; // Click-through windows can still draw marks over the client.
         }
         return true;
     }
@@ -124,7 +141,7 @@ public class ScreenCaptureService
         return ImageBytes.Encode(scaled);
     }
 
-    public byte[]? CaptureCleanGameClient(IntPtr game) => CaptureRosterWindow(game) ?? CaptureUncoveredGameClient(game);
+    public byte[]? CaptureCleanGameClient(IntPtr game) => CaptureUncoveredGameClient(game) ?? CaptureRosterWindow(game);
 
     public byte[]? CaptureBoardWindow(GameConnectionService connection)
     {
@@ -162,11 +179,12 @@ public class ScreenCaptureService
             // The window can disappear between the foreground check and CopyFromScreen.
             return null;
         }
-        return CaptureDesktopScreen(connection);
+        return CaptureDesktopScreen(connection, false, out _);
     }
 
-    private byte[]? CaptureDesktopScreen(GameConnectionService connection)
+    private byte[]? CaptureDesktopScreen(GameConnectionService connection, bool checkCover, out bool uncovered)
     {
+        uncovered = false;
         var hwnd = connection.FindGameWindow();
         if (connection.IsAdb) return null;
         if (hwnd == IntPtr.Zero)
@@ -213,6 +231,7 @@ public class ScreenCaptureService
         {
             // Capture at native resolution.
             using var raw = new Bitmap(captureWidth, captureHeight, PixelFormat.Format24bppRgb);
+            bool clearBefore = checkCover && IsUncoveredGameClient(hwnd, rect);
             using (var g = Graphics.FromImage(raw))
                 g.CopyFromScreen(rect.Left, rect.Top, 0, 0,
                     new System.Drawing.Size(captureWidth, captureHeight));
@@ -227,6 +246,7 @@ public class ScreenCaptureService
                 return null;
             }
 
+            uncovered = clearBefore && IsUncoveredGameClient(hwnd, rect);
             // Downscale wide windows to reduce the frame size and recognition work.
             Bitmap output = raw;
             bool scaled = captureWidth > MaxCaptureWidth;

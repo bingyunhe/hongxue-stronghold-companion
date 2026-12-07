@@ -35,9 +35,11 @@ public class AppLoggerTests : IDisposable
         AppLogger.Info("App", "Startup complete");
         AppLogger.SetGamePresenceCheck(static () => false);
         AppLogger.Info("ScreenCapture", "Arknights window not found");
+        AppLogger.LogMemory();
 
         var text = File.ReadAllText(LogPath);
         text.Should().Contain("===== HongxueCompanion").And.Contain("Startup complete");
+        Assert.Matches(@"\[INFO \] \[App\] Memory: private=[1-9]\d*MB workingSet=[1-9]\d*MB gc=\d+MB handles=[1-9]\d*", text);
         text.Should().NotContain("Arknights window not found");
     }
 

@@ -20,13 +20,14 @@ internal static class UpdateHistoryViewTests
         var appearance = new SidebarAppearance(); WindowUiScale.Initialize(appearance);
         ThemeManager.Apply(theme, night);
         var entries = UpdateHistory.Load(Path.Combine(AppContext.BaseDirectory, "data", "update-history.json"));
-        entries.Should().HaveCount(27); entries[0].Version.Should().Be("v1.10.4"); entries[^1].Version.Should().Be("v1.0.0");
+        entries.Should().HaveCount(28); entries[0].Version.Should().Be("v1.10.5"); entries[^1].Version.Should().Be("v1.0.0");
         entries.Single(entry => entry.Version == "v1.9.4").Content.Should().Contain("HongxueCompanion.exe").And.Contain("反馈与诊断").And.Contain("新增").And.Contain("修复").And.Contain("修改");
         entries.Single(entry => entry.Version == "v1.9.3").Content.Should().Contain("单阶段支持最大15人");
-        entries[0].Content.Should().Contain("## 下载与使用").And.Contain("v1.10.3 用户可在助手内检查更新，支持增量更新");
-        entries[1].Content.Should().Contain("## 下载与使用").And.Contain("v1.10.2 用户可在助手内检查更新（支持增量更新）");
-        entries[2].Content.Should().Contain("v1.10.1 用户可在助手内检查更新（支持增量更新）");
-        entries.Skip(3).Should().OnlyContain(entry => !entry.Content.Contains("## 下载"));
+        entries[0].Content.Should().Contain("## 下载与使用").And.Contain("v1.10.4 用户可在助手内检查更新，支持增量更新");
+        entries[1].Content.Should().Contain("## 下载与使用").And.Contain("v1.10.3 用户可在助手内检查更新，支持增量更新");
+        entries[2].Content.Should().Contain("## 下载与使用").And.Contain("v1.10.2 用户可在助手内检查更新（支持增量更新）");
+        entries[3].Content.Should().Contain("v1.10.1 用户可在助手内检查更新（支持增量更新）");
+        entries.Skip(4).Should().OnlyContain(entry => !entry.Content.Contains("## 下载"));
         var directory = Path.Combine(TestOutput.Directory, "update-history"); Directory.CreateDirectory(directory);
         var window = new UpdateHistoryWindow(entries) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
         try
@@ -34,7 +35,7 @@ internal static class UpdateHistoryViewTests
             window.Show(); Pump();
             var list = (ItemsControl)window.FindName("HistoryItems");
             var expanders = Descendants<Expander>(list).ToArray();
-            expanders.Should().HaveCount(27); expanders[0].IsExpanded.Should().BeTrue();
+            expanders.Should().HaveCount(28); expanders[0].IsExpanded.Should().BeTrue();
             expanders.Skip(1).Should().OnlyContain(item => !item.IsExpanded);
             Save(window, Path.Combine(directory, $"{theme}-{night}-latest.png"));
             var toggle = Descendants<ToggleButton>(expanders[0]).First();

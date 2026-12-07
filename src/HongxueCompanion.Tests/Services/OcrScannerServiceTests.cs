@@ -14,6 +14,57 @@ namespace HongxueCompanion.Tests.Services;
 
 public class OcrScannerServiceTests
 {
+    [Theory, Trait("Category", "LocalScreenshot")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DesktopAutomaticFieldRecapturesOnlyCoveredFrames(bool uncovered)
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var image = ImageBytes.ToBmp(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "Board", "manual-roster-round6.png")));
+        using var ocr = new MaaOcrEngine(data);
+        using var connection = new GameConnectionService(new() { Source = GameCaptureSource.Pc }, 0, _ => [], findPcWindow: () => 0);
+        int recaptures = 0;
+        using var scanner = new OcrScannerService(() => image, new GarrisonOcrStrategy(), new ShopReader(ocr, []),
+            ocr, new(), [], getConnection: () => connection)
+        {
+            CaptureScanFrame = () => (image, uncovered),
+            CaptureRosterWindow = _ => { recaptures++; return image; },
+            BoardRecognizer = new(maps), EconomyReader = new(ocr), LiveReader = new(data, maps), AutomaticLiveField = true
+        };
+        var (width, height) = ImageBytes.GetDimensions(image);
+        var hud = await scanner.EconomyReader.ReadPreparationAsync(image, width, height);
+        var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(scanner)!;
+        tracker.Observe(hud, confirmRound: true);
+        await scanner.ScanNowAsync();
+        Assert.Equal(6, scanner.LiveRoster.Observations.Last().Round);
+        Assert.Equal(uncovered ? 0 : 1, recaptures);
+    }
+
+    [Fact]
+    public async Task DesktopWindowBoardBackoffResetsForANewRun()
+    {
+        using var connection = new GameConnectionService(new() { Source = GameCaptureSource.Pc }, 0, _ => [], findPcWindow: () => 0);
+        var maps = (await GarrisonBoardStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        long tick = 0;
+        var reads = new List<long>();
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(_ocr.Object, []),
+            _ocr.Object, new(), [], getConnection: () => connection)
+        {
+            BoardRecognizer = new(maps), EconomyReader = new(_ocr.Object), CaptureTick = () => tick,
+            CaptureBoardWindow = _ => { reads.Add(tick); return null; }
+        };
+        foreach (var stamp in new long[] { 0, 1499, 1500, 4499, 4500, 10499, 10500, 16499, 16500 })
+        {
+            tick = stamp;
+            await scanner.ScanNowAsync();
+        }
+        scanner.ResetEconomy();
+        await scanner.ScanNowAsync();
+        Assert.Equal(new long[] { 0, 1500, 4500, 10500, 16500, 16500 }, reads);
+    }
+
     [Fact, Trait("Category", "LocalScreenshot")]
     public async Task BackgroundScansPublishBoardWithOverlayDisabled()
     {

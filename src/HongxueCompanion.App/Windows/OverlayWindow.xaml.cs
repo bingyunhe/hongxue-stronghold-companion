@@ -55,6 +55,7 @@ public partial class OverlayWindow : Window
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        LayoutUpdated += (_, _) => UpdateCaptureVisibility();
         SizeChanged += (_, _) =>
         {
             UpdateShopItems(_shopItems);
@@ -66,6 +67,23 @@ public partial class OverlayWindow : Window
                 layer.Height = ActualHeight;
             }
         };
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, uint attribute, ref int value, uint size);
+
+    private bool _cloaked;
+    private void UpdateCaptureVisibility()
+    {
+        // Keep the empty, full-client HWND out of the composed desktop. The native
+        // capture check can then use the same DWM cloaking flag as for other windows.
+        var children = OverlayCanvas.Children;
+        bool empty = children.Count == 0 || children.Count == 1 &&
+            ReferenceEquals(children[0], _boardLayer) && _boardLayer.Children.Count == 0;
+        if (empty == _cloaked || PresentationSource.FromVisual(this) is not HwndSource source) return;
+        int value = empty ? 1 : 0;
+        if (DwmSetWindowAttribute(source.Handle, 13 /* DWMWA_CLOAK */, ref value, sizeof(int)) == 0)
+            _cloaked = empty;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

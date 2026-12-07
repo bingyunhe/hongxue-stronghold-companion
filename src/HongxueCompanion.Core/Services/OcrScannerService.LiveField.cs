@@ -9,16 +9,19 @@ public partial class OcrScannerService
 {
     public Func<IntPtr, byte[]?>? CaptureRosterWindow { private get; init; }
     public Func<GameConnectionService, byte[]?>? CaptureBoardWindow { private get; init; }
+    public Func<(byte[]? Image, bool Uncovered)>? CaptureScanFrame { private get; init; }
     private long _nextWindowBoardRead;
+    private int _windowBoardRetryMs;
     private string? _windowBoardStatus;
 
     private async Task<BoardMatch?> ReadWindowBoardAsync(GameConnectionService? connection, long revision, int run)
     {
         if (connection is null || connection.IsAdb || BoardRecognizer == null || EconomyReader == null ||
-            CaptureBoardWindow == null || CurrentBoard != null || CaptureTick() < _nextWindowBoardRead) return null;
+            CaptureBoardWindow == null || CurrentBoard != null) return null;
         bool Current() => !_disposed && !_runEnded && !_pauseBanScreenDetection &&
             RunRevision == run && IsCurrentCapture(connection, revision);
-        if (!Current()) return null;
+        lock (_runLock)
+            if (!Current() || CaptureTick() < _nextWindowBoardRead) return null;
         var image = CaptureBoardWindow(connection);
         if (!Current()) return null;
         BoardMatch? match = null;
@@ -36,12 +39,17 @@ public partial class OcrScannerService
                 else { match = null; status = "窗口帧未确认休整阶段"; }
             }
         }
-        if (_windowBoardStatus != status)
+        lock (_runLock)
         {
-            _windowBoardStatus = status;
-            AppLogger.Info("Board", status);
+            if (!Current()) return null;
+            _windowBoardRetryMs = match == null ? Math.Clamp(_windowBoardRetryMs * 2, 1500, 6000) : 0;
+            _nextWindowBoardRead = CaptureTick() + _windowBoardRetryMs;
+            if (_windowBoardStatus != status)
+            {
+                _windowBoardStatus = status;
+                AppLogger.Info("Board", status);
+            }
         }
-        _nextWindowBoardRead = match == null ? CaptureTick() + 1500 : 0;
         return match;
     }
     public LiveFieldReader? LiveReader { get; init; }
@@ -537,9 +545,15 @@ public partial class OcrScannerService
 
     private async Task<bool> ObserveAutomaticFieldAsync(byte[] image, BmpPixels pixels, BoardMatch board, int round,
         IReadOnlyList<ShopItem> cards, ShopEconomy? wallet, bool shopOpen, long tick, int run,
-        GameConnectionService? connection, long revision, string? mode, bool freshMode)
+        GameConnectionService? connection, long revision, string? mode, bool freshMode, bool uncovered, bool observedPhase)
     {
-        if (connection is { IsAdb: false } && CaptureRosterWindow is { } capture)
+        if (uncovered && !observedPhase)
+        {
+            // Funds-only and throttled HUD reads may carry the previous round.
+            var hud = await EconomyReader!.ReadPreparationAsync(image, pixels.Width, pixels.Height);
+            if (!hud.IsPreparation || hud.Round != round) return false;
+        }
+        if (!uncovered && connection is { IsAdb: false } && CaptureRosterWindow is { } capture)
         {
             var hwnd = connection.FindGameWindow();
             tick = CaptureTick();
