@@ -60,6 +60,13 @@ public static class AppLogger
     public static void Info(string component, string message) =>
         WriteLine("INFO ", component, message);
 
+    public static void LogMemory()
+    {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        const long mb = 1024 * 1024;
+        Info("App", $"Memory: private={process.PrivateMemorySize64 / mb}MB workingSet={process.WorkingSet64 / mb}MB gc={GC.GetTotalMemory(false) / mb}MB handles={process.HandleCount}");
+    }
+
     public static void Warn(string component, string message) =>
         WriteLine("WARN ", component, message);
 
@@ -134,7 +141,7 @@ public static class AppLogger
 
     private static void WriteLine(string level, string component, string message)
     {
-        if ((level == "INFO " || (level == "WARN " && component is "ScreenCapture" or "AdbCapture"))
+        if ((level == "INFO " && component != "App" || (level == "WARN " && component is "ScreenCapture" or "AdbCapture"))
             && !Volatile.Read(ref _isGamePresent)()) return;
         var line = $"[{DateTime.Now:HH:mm:ss.fff}] [{level}] [{component}] {message}";
         System.Diagnostics.Debug.WriteLine(line);

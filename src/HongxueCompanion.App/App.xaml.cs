@@ -42,6 +42,7 @@ public partial class App : Application
     private UpdateStartupNotification? _updateStartup;
     private ScreenCaptureService? _captureService;
     private System.Windows.Threading.DispatcherTimer? _connectionStatusTimer;
+    private System.Windows.Threading.DispatcherTimer? _memoryTimer;
     private readonly SemaphoreSlim _informationScanGate = new(1, 1);
     private List<HongxueCompanion.Core.Models.ShopItem> _lastShopItems = [];
     private List<TrackingEntry> _shopTrackingEntries = [];
@@ -55,6 +56,7 @@ public partial class App : Application
         // from MaaFramework native libs if VC++ Runtime is missing, or single-file extraction failures).
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
+            AppLogger.Error("App", args.ExceptionObject.GetType().FullName!);
             var ex = args.ExceptionObject as Exception;
             AppLogger.Error("App", "Fatal unhandled exception",
                 ex ?? new Exception(args.ExceptionObject?.ToString()));
@@ -165,6 +167,9 @@ public partial class App : Application
         // Initialize file logger as early as possible.
         AppLogger.Initialize(Path.Combine(appDir, "logs"));
         AppLogger.Info("App", $"appDir={appDir}");
+        _memoryTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(5) };
+        _memoryTimer.Tick += (_, _) => AppLogger.LogMemory();
+        _memoryTimer.Start();
 
         var settingsDir = UserSettingsDirectory.Prepare(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -328,7 +333,8 @@ public partial class App : Application
             RoundEnemyReader = new RoundEnemyReader(ocrEngine, roundRoutes,
                 Views.CodexBounty.Load().Select(b => b.Title).ToHashSet(StringComparer.Ordinal)),
             CaptureEnemyPanelFrame = captureService.CaptureEnemyPanelFrame,
-            CaptureRosterWindow = captureService.CaptureRosterWindow,
+            CaptureScanFrame = captureService.CaptureScanFrame,
+            CaptureRosterWindow = captureService.CaptureCleanGameClient,
             CaptureBoardWindow = captureService.CaptureBoardWindow,
             StartupInformationEnabled = await _settingsManager.LoadStartupInformationAsync(),
             AutomaticRoundEnemies = await _settingsManager.LoadAutomaticRoundEnemiesAsync(),
@@ -936,7 +942,8 @@ public partial class App : Application
         _ocrScanner?.Dispose();
         _windowTracker?.Dispose();
         _connectionStatusTimer?.Stop();
-        _captureService?.Connection.Dispose();
+        _memoryTimer?.Stop();
+        _captureService?.Dispose();
         _sidePanel?.InstallPreparedUpdateOnExit();
         base.OnExit(e);
         // BanScreenAnalyzer and BanIndicatorDetector hold no unmanaged resources

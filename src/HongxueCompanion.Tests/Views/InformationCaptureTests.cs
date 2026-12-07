@@ -6,6 +6,29 @@ namespace HongxueCompanion.Tests.Views;
 
 public partial class ThemeAndHighlightTests
 {
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out int value, uint size);
+
+    [Fact]
+    public Task EmptyOverlayBecomesAnOccluderWhileDrawing() => ui.RunAsync(() =>
+    {
+        var overlay = new OverlayWindow { Left = -10000, Top = -10000, Width = 120, Height = 80 };
+        overlay.ShowForGame();
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(overlay).Handle;
+        bool IsCloaked()
+        {
+            overlay.UpdateLayout();
+            overlay.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.Equal(0, DwmGetWindowAttribute(hwnd, 14, out var cloaked, sizeof(int)));
+            return (cloaked & 1) != 0; // DWM_CLOAKED_APP
+        }
+        Assert.True(IsCloaked());
+        overlay.ShowBanTimedMessageOverlay("capture fixture");
+        Assert.False(IsCloaked());
+        overlay.HideBanTimedMessageOverlay();
+        Assert.True(IsCloaked());
+    }, nameof(EmptyOverlayBecomesAnOccluderWhileDrawing));
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
