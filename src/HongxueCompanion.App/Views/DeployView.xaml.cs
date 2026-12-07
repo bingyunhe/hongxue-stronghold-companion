@@ -161,6 +161,7 @@ public partial class DeployView : UserControl
     public void SetRecognizedBoard(BoardMatch? match)
     {
         string? before = CurrentMap?.Id;
+        string? previousMatch = _recognized?.Map.Id;
         var sideBefore = RecognizedBossSideFor(DisplayMap);
         _recognized = match;
         if (match?.Side is { } side)
@@ -170,6 +171,8 @@ public partial class DeployView : UserControl
         }
         UpdateInGameHint();
         if (match is not null) _lastSeen = match.Map;
+        if (match != null && previousMatch != match.Map.Id)
+            HongxueCompanion.Core.AppLogger.Info("Board", $"地图模拟收到 {match.Map.Id}，显示 {DisplayMap?.Id}，手选 {_state.ManualMap ?? "无"}");
         if (CurrentMap?.Id != before) OnMapChanged();
         else
         {
@@ -607,11 +610,8 @@ public partial class DeployView : UserControl
                 rect.Cursor = Cursors.Hand;
                 rect.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenSlot(slot); };
             }
-            // The regular Boss route ends below the deployment rows at the teleport.
-            double y = type == BoardCellType.Defense && bossGrid is { Length: 6 }
-                ? BoardCanvas.Height - S + 1 : CellY(cell.Row) + 1;
-            double x = type == BoardCellType.Defense && bossGrid is { Length: 6 }
-                ? StageX(MirrorBossColumn(1)) + 1 : CellX(cell.Col) + 1;
+            double x = CellX(cell.Col) + 1;
+            double y = CellY(cell.Row) + 1;
             Place(rect, x, y);
             if (_bossColumns > 0 && type == BoardCellType.Defense && bossView == BossView.Full)
             {
@@ -684,6 +684,16 @@ public partial class DeployView : UserControl
             bool stage = match is not null && _routeMatch?.Grid is not null;
             var canvas = stage && _bossColumns == 0 ? StageRoutesCanvas : BoardCanvas;
             bool stationary = route.All(c => c == route[0]);
+            // The six-row stage data uses the lower exits. Only the last segment
+            // enters the defense gate; earlier segments can end at a teleport.
+            if (bossGrid is { Length: 6 } && !stationary && ReferenceEquals(route, match?.Path.Segments[^1]) &&
+                route[^1] is { Row: 5 } exit && (exit.Col == 1 || exit.Col == _bossColumns - 2))
+            {
+                var gate = map.AllCells().Single(tile => tile.Type == BoardCellType.Defense).Cell;
+                int col = _bossPlanOrigin.Col + gate.Col;
+                if (exit.Col != 1) col = _bossColumns - 1 - col;
+                route = [.. route.Take(route.Count - 1), new BoardCell(col, _bossPlanOrigin.Row + gate.Row)];
+            }
             IEnumerable<Point[]> segments = _bossColumns > 0 ? BossRouteSegments(route) :
                 [route.Select(c => new Point((stage ? c.Col * S : CellX(c.Col)) + S / 2,
                     (stage ? c.Row * S : CellY(c.Row)) + S / 2)).ToArray()];
@@ -1777,6 +1787,14 @@ public partial class DeployView : UserControl
         SaveState();
         RefreshPool();
         ScheduleReplan();
+    }
+
+    private async void OnClearOwned(object sender, RoutedEventArgs e)
+    {
+        _ownership.Clear(DateTimeOffset.UtcNow);
+        _frozenCandidates = null;
+        RefreshOwnership(null);
+        await _settings!.SaveDeployPoolAsync(_state);
     }
 
     private void OnAddOther(object sender, RoutedEventArgs e)

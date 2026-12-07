@@ -478,7 +478,7 @@ internal static class SklandHistoryViewTests
         Assert.Equal(73, fetched.Kills);
         Assert.Equal("人事部文档", fetched.Names?.Equipment["gear_id"]);
         Assert.Equal("测试技能", fetched.Names?.Skills["skill_id"]);
-        Assert.Equal(useEditor || rejectDirect ? 1 : 0, fixture.EditorNavigations);
+        Assert.Equal(useEditor ? 1 : 0, fixture.EditorNavigations);
         Assert.EndsWith("/stronghold-guide", web.Source);
         var requests = fixture.HistoryRequests;
         Assert.Equal(1, requests);
@@ -486,6 +486,12 @@ internal static class SklandHistoryViewTests
         fixture.OpenHistory();
         Assert.True(view.AccountAction.IsEnabled);
         Assert.Equal(requests, fixture.HistoryRequests);
+
+        Click(view.AccountAction);
+        WaitFor(() => view.AccountAction.IsEnabled);
+        Assert.Contains("同步完成", view.Status.Text);
+        Assert.Equal(requests + 1, fixture.HistoryRequests);
+        Assert.Equal(3, fixture.Cache.Read("fixture").Length);
 
         fixture.MalformedHistory = true;
         view.AccountAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -522,14 +528,26 @@ internal static class SklandHistoryViewTests
         fixture.OpenHistory();
         var view = fixture.Panel.HistoryView;
         WaitFor(() => view.AccountAction.IsEnabled);
-        Assert.Equal("已显示本地战绩", view.Status.Text);
-        Assert.Equal(1, fixture.EditorNavigations);
+        Assert.Contains("已保留本地战绩", view.Status.Text);
+        Assert.Equal(0, fixture.EditorNavigations);
         Assert.Equal(1, fixture.HistoryRequests);
         Assert.Equal(2, view.Cards.Items.Count);
         Assert.Equal(2, fixture.Cache.Read("fixture").Length);
         Click(view.AccountAction);
         WaitFor(() => view.AccountAction.IsEnabled);
         Assert.Contains("业务码 403", view.Status.Text);
+        Assert.DoesNotContain("绑定", view.Status.Text);
+        Execute(web, "window.fixtureNoReply = true");
+        Click(view.AccountAction);
+        WaitFor(() => view.AccountAction.IsEnabled);
+        Assert.Contains("未收到新的战绩响应", view.Status.Text);
+        Execute(web, "window.fixtureUnbound = true");
+        var requests = fixture.HistoryRequests;
+        Click(view.AccountAction);
+        WaitFor(() => view.AccountAction.IsEnabled);
+        Assert.Contains("未返回已绑定", view.Status.Text);
+        Assert.Equal(requests, fixture.HistoryRequests);
+        Assert.Equal(2, fixture.Cache.Read("fixture").Length);
         Assert.EndsWith("/stronghold-guide", web.Source);
     }
 
@@ -770,8 +788,10 @@ internal static class SklandHistoryViewTests
             Complete(web.AddScriptToExecuteOnDocumentCreatedAsync("""
                 Object.defineProperty(navigator, 'onLine', { value: true });
                 window.fixtureSubmissions = 0;
-                window.requestFixtureHistory = () => fetch('/web/v1/game/garrison/guide/history-log?seasonId=season')
-                    .then(response => response.json()).then(data => data.data.records.map(row => ({ id: row.id })));
+                window.requestFixtureHistory = () => {
+                    if (window.fixtureRole !== 'fixture-role') throw Error('missing fixture role');
+                    return fetch('/web/v1/game/garrison/guide/history-log?seasonId=season')
+                    .then(response => response.json()).then(data => data.data.records.map(row => ({ id: row.id }))); };
                 """));
             web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
             web.WebResourceRequested += (_, e) =>
@@ -791,6 +811,14 @@ internal static class SklandHistoryViewTests
                         <button onclick="window.requestFixtureHistory()">导入历史战绩</button>
                         """,
                     "/_static_assets/game-tools/entry_index-fixture.js" => """
+                        export function a() {}
+                        export class i {
+                            ready(done) { setTimeout(done, 25); }
+                            async getGameRole() {
+                                window.roleReads = (window.roleReads || 0) + 1;
+                                return {code: 0, data: window.fixtureUnbound ? null : {uid: 'fixture-role'}};
+                            }
+                        }
                         export const n = {
                             ready() {},
                             get isLogin() { return !!localStorage.getItem('fixture-account'); },
@@ -808,13 +836,14 @@ internal static class SklandHistoryViewTests
                                     skills: [{ id: 'skill_id', name: '测试技能' }], modules: [{ id: 'module_id', name: '测试模组' }] } },
                                 equipMap: { gear_id: { id: 'gear_id', name: '人事部文档' } },
                                 factionMap: { ursusShip: { name: '乌萨斯' } }, strategyMap: { core: { name: '众志合一' } } }; },
+                            setGameRole(uid) { window.fixtureRole = uid; },
                             getGuideList: () => page,
                             getMyCollectedList: () => page,
                             canCreateGuide: () => ({ canCreate: true }),
                             calculateActiveFactions: () => [{ id: 'ursusShip' }],
                             createGuide() { window.fixtureSubmissions++; return { guideId: 'never-publish' }; }
                         };
-                        """ + (RejectDirect ? "client.fetchGameHistoryRecord = async () => ({ code: 10001 });" : useEditor ? "" : "client.fetchGameHistoryRecord = window.requestFixtureHistory;"),
+                        """ + (RejectDirect ? "client.fetchGameHistoryRecord = async () => window.roleReads % 2 === 1 ? { code: 10001 } : window.fixtureNoReply ? undefined : window.requestFixtureHistory();" : useEditor ? "" : "client.fetchGameHistoryRecord = window.requestFixtureHistory;"),
                     "/web/v1/game/garrison/guide/history-log" when RejectEditor => """{"code":403}""",
                     "/web/v1/game/garrison/guide/history-log" => MalformedHistory
                         ? """{"code":0,"data":{"records":[{"id":"malformed","bondInfo":{}}]}}"""

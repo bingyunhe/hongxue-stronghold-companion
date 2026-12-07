@@ -3,12 +3,15 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using HongxueCompanion.Core.Interop;
+using MaaFramework.Binding;
+using MaaFramework.Binding.Buffers;
 
 namespace HongxueCompanion.Core.Services;
 
 public class ScreenCaptureService
 {
     private GameConnectionService _connection;
+    private int _reportedForegroundMismatch;
 
     public ScreenCaptureService(GameConnectionService? connection = null)
         => _connection = connection ?? new GameConnectionService();
@@ -42,6 +45,100 @@ public class ScreenCaptureService
         if (connection.IsAdb) return connection.CaptureAdbScreen(MaxCaptureWidth);
         if (connection.ActiveSource is null) return null;
         return CaptureDesktopScreen(connection);
+    }
+
+    public byte[]? CaptureRosterWindow(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !User32.IsWindowVisible(hwnd) || User32.IsIconic(hwnd) ||
+            User32.GetClientRectScreen(hwnd) is not { Width: > 0, Height: > 0 } before) return null;
+
+        try
+        {
+            // A new frame pool per read cannot return a frame buffered by the previous request.
+            using var controller = new MaaWin32Controller(hwnd, Win32ScreencapMethod.FramePool,
+                Win32InputMethod.PostMessage, Win32InputMethod.PostMessage, LinkOption.None, CheckStatusOption.None);
+            if (controller.LinkStart().Wait() != MaaJobStatus.Succeeded ||
+                !controller.SetOption_ScreenshotUseRawSize(true) || User32.IsIconic(hwnd) ||
+                controller.Screencap().Wait() != MaaJobStatus.Succeeded) return null;
+
+            using var image = new MaaImageBuffer();
+            if (!controller.GetCachedImage(image) || image.Width != before.Width || image.Height != before.Height ||
+                User32.IsIconic(hwnd) || User32.GetClientRectScreen(hwnd) is not { } after ||
+                after.Width != before.Width || after.Height != before.Height) return null;
+
+            if (image.Width > MaxCaptureWidth && !image.TryResize(MaxCaptureWidth,
+                (int)((long)image.Height * MaxCaptureWidth / image.Width))) return null;
+            if (!image.TryGetRawData(out var data, out var width, out var height, out var type) ||
+                data == IntPtr.Zero || type != 16) return null; // FramePool returns CV_8UC3.
+            var bmp = ImageBytes.EncodeBgr24Bmp(data, width, height);
+            return bmp.AsSpan(54).ContainsAnyExcept((byte)0) ? bmp : null;
+        }
+        catch (MaaException ex)
+        {
+            AppLogger.Warn("LiveField", $"游戏窗口截图失败：{ex.Message}");
+            return null;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out int value, uint size);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(User32.POINT point, uint flags);
+
+    internal static bool IsUncoveredGameClient(IntPtr game, RECT bounds)
+    {
+        if (!User32.IsWindowVisible(game) || User32.IsIconic(game) || bounds.Width <= 0 || bounds.Height <= 0)
+            return false;
+        var monitor = MonitorFromPoint(new() { X = bounds.Left, Y = bounds.Top }, 0);
+        if (monitor == IntPtr.Zero || monitor != MonitorFromPoint(new() { X = bounds.Right - 1, Y = bounds.Bottom - 1 }, 0))
+            return false;
+        var client = Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom);
+        const uint previousWindow = 3, cloakedAttribute = 14;
+        var seen = new HashSet<IntPtr>();
+        for (var window = User32.GetWindow(game, previousWindow); window != IntPtr.Zero; window = User32.GetWindow(window, previousWindow))
+        {
+            if (!seen.Add(window)) return false; // Z order changed during enumeration.
+            if (!User32.IsWindowVisible(window) || User32.IsIconic(window)) continue;
+            if (!User32.GetWindowRect(window, out var rect)) return false;
+            if (client.IntersectsWith(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom)) &&
+                (DwmGetWindowAttribute(window, cloakedAttribute, out var cloaked, sizeof(int)) != 0 || cloaked == 0)) return false;
+        }
+        return true;
+    }
+
+    internal byte[]? CaptureUncoveredGameClient(IntPtr game)
+    {
+        if (User32.GetClientRectScreen(game) is not { } bounds || !IsUncoveredGameClient(game, bounds)) return null;
+        using var raw = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
+        try
+        {
+            using var graphics = Graphics.FromImage(raw);
+            graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, raw.Size);
+        }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+        if (User32.GetClientRectScreen(game) is not { } after || !bounds.Equals(after) ||
+            !IsUncoveredGameClient(game, after)) return null;
+        if (raw.Width <= MaxCaptureWidth) return ImageBytes.Encode(raw);
+        using var scaled = new Bitmap(raw, MaxCaptureWidth, (int)((long)raw.Height * MaxCaptureWidth / raw.Width));
+        return ImageBytes.Encode(scaled);
+    }
+
+    public byte[]? CaptureCleanGameClient(IntPtr game) => CaptureRosterWindow(game) ?? CaptureUncoveredGameClient(game);
+
+    public byte[]? CaptureBoardWindow(GameConnectionService connection)
+    {
+        var game = connection.FindGameWindow();
+        bool Eligible()
+        {
+            var foreground = User32.GetForegroundWindow();
+            User32.GetWindowThreadProcessId(foreground, out var pid);
+            return ReferenceEquals(Connection, connection) && game != IntPtr.Zero && !connection.IsAdb &&
+                (foreground == game || pid == Environment.ProcessId);
+        }
+        if (!Eligible()) return null;
+        var frame = CaptureCleanGameClient(game);
+        return frame != null && Eligible() && connection.FindGameWindow() == game ? frame : null;
     }
 
     public byte[]? CaptureEnemyPanelFrame()
@@ -90,9 +187,11 @@ public class ScreenCaptureService
         var foreground = User32.GetForegroundWindow();
         if (foreground != hwnd)
         {
-            AppLogger.Warn("ScreenCapture", $"Foreground mismatch: game=0x{hwnd.ToInt64():X}, foreground=0x{foreground.ToInt64():X}");
+            if (Interlocked.Exchange(ref _reportedForegroundMismatch, 1) == 0)
+                AppLogger.Warn("ScreenCapture", $"Foreground mismatch: game=0x{hwnd.ToInt64():X}, foreground=0x{foreground.ToInt64():X}");
             return null;
         }
+        Interlocked.Exchange(ref _reportedForegroundMismatch, 0);
 
         var screenRect = User32.GetClientRectScreen(hwnd);
         if (screenRect == null)

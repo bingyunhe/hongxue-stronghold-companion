@@ -172,6 +172,14 @@ public class BoardRecognizerTests
     [InlineData("snow", BoardSide.Left)]
     [InlineData("desert_camo", BoardSide.Left)]
     [InlineData("desert_camo", BoardSide.Right)]
+    [InlineData("snow_ice", BoardSide.Left)]
+    [InlineData("snow_ice", BoardSide.Right)]
+    [InlineData("palace", BoardSide.Left)]
+    [InlineData("palace", BoardSide.Right)]
+    [InlineData("palace_arrows", BoardSide.Left)]
+    [InlineData("palace_arrows", BoardSide.Right)]
+    [InlineData("city", BoardSide.Left)]
+    [InlineData("city", BoardSide.Right)]
     public async Task BossCameraRequiresBothVisibleTerrainAndTheHealthBar(string id, BoardSide side)
     {
         var data = await LoadAsync();
@@ -218,6 +226,24 @@ public class BoardRecognizerTests
         graphics.Clear(Color.FromArgb(2, 3, 5));
         graphics.FillRectangle(Brushes.Red, left + 8, id == "snow" ? 338 : 252, 186, 7);
         Assert.Null(reader.Recognize(ImageBytes.Encode(frame)));
+    }
+
+    [Theory]
+    [InlineData(BoardSide.Left)]
+    [InlineData(BoardSide.Right)]
+    public async Task BossCameraRejectsIndistinguishablePalaceVariants(BoardSide side)
+    {
+        var data = await LoadAsync();
+        const BoardCamera camera = BoardCamera.Expanded;
+        var palace = data.Fingerprints["palace"][camera];
+        var arrows = data.Fingerprints["palace_arrows"][camera];
+        var ambiguous = palace.Zip(arrows, (first, second) =>
+            first.Zip(second, (a, b) => (byte)((a + b) / 2)).ToArray()).ToArray();
+        using var frame = new Bitmap(1280, 720);
+        DrawTerrain(frame, Pan(data.Cameras[camera], .029, 0, side), ambiguous, (1, 1, 1), (0, 0, 0));
+        using var graphics = Graphics.FromImage(frame);
+        graphics.FillRectangle(Brushes.Red, side == BoardSide.Left ? 890 : 191, 252, 186, 7);
+        Assert.Null(new BoardRecognizer(data).Recognize(ImageBytes.Encode(frame)));
     }
 
     [Fact]

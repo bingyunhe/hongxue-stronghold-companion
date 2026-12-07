@@ -39,9 +39,11 @@ public sealed class BoardRecognizer
         return pixels is null ? null : Recognize(pixels);
     }
 
-    public BoardMatch? Recognize(BmpPixels pixels)
+    public BoardMatch? Recognize(BmpPixels pixels) => Recognize(pixels, out _);
+
+    internal BoardMatch? Recognize(BmpPixels pixels, out BoardSide? side)
     {
-        var side = FindBossSide(pixels);
+        side = FindBossSide(pixels);
         return side is { } bossSide
             ? RecognizeBoss(pixels, bossSide) ?? (RecognizeStandard(pixels) is { } standard ? standard with { Side = side } : null)
             : RecognizeStandard(pixels);
@@ -170,18 +172,79 @@ public sealed class BoardRecognizer
             var best = scored[0];
             double margin = scored[1].Rank - best.Rank;
             bool desert = best.Id.StartsWith("desert_", StringComparison.Ordinal);
-            if (!desert && best.Id is not ("snow" or "snow_ice")) return default;
-            if (best.Trimmed > MaxScore + (desert ? 4 : 0) || margin < MinMargin) return default;
-            if (!desert)
+            bool snow = best.Id is "snow" or "snow_ice";
+            if (!desert && !snow && best.Id is not ("palace" or "palace_arrows" or "city")) return default;
+            if (margin < MinMargin) return default;
+            double score = best.Trimmed;
+            if (desert)
+            {
+                if (score > MaxScore + 4) return default;
+            }
+            else
             {
                 var reference = references.First(r => r.Id == best.Id);
                 var observed = compensate
                     ? Compensate(sample, ChannelRatios(own, reference.Own)!.Value, ColorBuffer(sample.Length))
                     : sample;
-                if (Distance(observed, reference.Full, .55).Trimmed > MaxScore) return default;
+                if (score > MaxScore || Distance(observed, reference.Full, .55).Trimmed > MaxScore)
+                {
+                    if (!snow || !compensate || !HasSnowGate(pixels, panned)) return default;
+                    // Operators can cover either the central terrain or the gate-side lanes.
+                    // Compare both snow variants on exactly the same visible terrain region.
+                    double TerrainScore(int firstColumn, int lastColumn)
+                    {
+                        var terrain = SnowLandmarks(sample, firstColumn, lastColumn);
+                        double Error(byte[][] full)
+                        {
+                            var expected = SnowLandmarks(full, firstColumn, lastColumn);
+                            return ChannelRatios(terrain, expected) is { } ratio
+                                ? Distance(Compensate(terrain, ratio, ColorBuffer(terrain.Length)), expected).Trimmed
+                                : double.MaxValue;
+                        }
+                        double candidate = Error(reference.Full);
+                        return candidate <= MaxScore && !references.Any(r => r.Id != best.Id &&
+                            (r.Id is "snow" or "snow_ice") && Error(r.Full) - candidate < MinMargin)
+                            ? candidate : double.MaxValue;
+                    }
+                    score = TerrainScore(3, 5);
+                    if (score > MaxScore) score = TerrainScore(0, 2);
+                    if (score > MaxScore) return default;
+                }
             }
-            return (new(_data.Find(best.Id)!, camera, best.Trimmed, margin)
+            return (new(_data.Find(best.Id)!, camera, score, margin)
                 { FieldProjection = panned, OverlayProjection = panned, Side = side }, best.Rank);
+        }
+    }
+
+    private static byte[][] SnowLandmarks(byte[][] samples, int firstColumn, int lastColumn) => samples.Where((_, i) =>
+    {
+        int cell = i / SamplePoints.Length;
+        int col = FirstColumn + cell % (LastColumn - FirstColumn + 1);
+        return cell / (LastColumn - FirstColumn + 1) < 4 && (col == -1 || col >= firstColumn && col <= lastColumn);
+    }).ToArray();
+
+    private static bool HasSnowGate(BmpPixels pixels, BoardProjection projection)
+    {
+        var center = projection.Project(-.5, 3.5);
+        double tile = Math.Abs(projection.Project(.5, 3.5).X - center.X) * pixels.Width;
+        int cx = (int)(center.X * pixels.Width), cy = (int)(center.Y * pixels.Height);
+        int step = Math.Max(1, (int)(tile / 48));
+        // The blue gate has a wide cyan outline both above and near the tile centre.
+        return HasOutline(-.95, -.45) && HasOutline(-.4, .15);
+
+        bool HasOutline(double top, double bottom)
+        {
+            int lo = int.MaxValue, hi = int.MinValue;
+            for (int y = cy + (int)(top * tile); y < cy + bottom * tile; y += step)
+            for (int x = cx - (int)(.8 * tile); x < cx + .8 * tile; x += step)
+            {
+                int rgb = pixels.Color(x, y);
+                int r = rgb >> 16, g = rgb >> 8 & 255, b = rgb & 255;
+                if (g < 175 || b < 210 || b - r < 45 || g - r < 25) continue;
+                lo = Math.Min(lo, x);
+                hi = Math.Max(hi, x);
+            }
+            return hi >= lo && hi - lo >= tile * .55;
         }
     }
 

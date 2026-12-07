@@ -7,6 +7,43 @@ namespace HongxueCompanion.Core.Services;
 
 public partial class OcrScannerService
 {
+    public Func<IntPtr, byte[]?>? CaptureRosterWindow { private get; init; }
+    public Func<GameConnectionService, byte[]?>? CaptureBoardWindow { private get; init; }
+    private long _nextWindowBoardRead;
+    private string? _windowBoardStatus;
+
+    private async Task<BoardMatch?> ReadWindowBoardAsync(GameConnectionService? connection, long revision, int run)
+    {
+        if (connection is null || connection.IsAdb || BoardRecognizer == null || EconomyReader == null ||
+            CaptureBoardWindow == null || CurrentBoard != null || CaptureTick() < _nextWindowBoardRead) return null;
+        bool Current() => !_disposed && !_runEnded && !_pauseBanScreenDetection &&
+            RunRevision == run && IsCurrentCapture(connection, revision);
+        if (!Current()) return null;
+        var image = CaptureBoardWindow(connection);
+        if (!Current()) return null;
+        BoardMatch? match = null;
+        var status = "未取得游戏窗口帧";
+        if (image != null)
+        {
+            var pixels = BmpPixels.TryRead(image)!; // CaptureBoardWindow returns a client-area BMP.
+            match = BoardRecognizer.Recognize(pixels);
+            status = "窗口帧未匹配棋盘";
+            if (match != null)
+            {
+                var hud = await EconomyReader.ReadPreparationAsync(image, pixels.Width, pixels.Height);
+                if (!Current()) return null;
+                if (hud.IsPreparation) status = $"休整棋盘候选 {match.Map.Id}";
+                else { match = null; status = "窗口帧未确认休整阶段"; }
+            }
+        }
+        if (_windowBoardStatus != status)
+        {
+            _windowBoardStatus = status;
+            AppLogger.Info("Board", status);
+        }
+        _nextWindowBoardRead = match == null ? CaptureTick() + 1500 : 0;
+        return match;
+    }
     public LiveFieldReader? LiveReader { get; init; }
     public IReadOnlyDictionary<string, int> FieldTiers { get; init; } = new Dictionary<string,int>();
     private LiveFieldState? _liveState;
@@ -498,6 +535,29 @@ public partial class OcrScannerService
         return true;
     }
 
+    private async Task<bool> ObserveAutomaticFieldAsync(byte[] image, BmpPixels pixels, BoardMatch board, int round,
+        IReadOnlyList<ShopItem> cards, ShopEconomy? wallet, bool shopOpen, long tick, int run,
+        GameConnectionService? connection, long revision, string? mode, bool freshMode)
+    {
+        if (connection is { IsAdb: false } && CaptureRosterWindow is { } capture)
+        {
+            var hwnd = connection.FindGameWindow();
+            tick = CaptureTick();
+            if (capture(hwnd) is not { } clean || !IsCurrentCapture(connection, revision)) return false;
+            var fresh = BmpPixels.TryRead(clean)!;
+            if (BoardRecognizer!.Recognize(fresh) is not { } match || match.Map.Id != board.Map.Id ||
+                match.Camera != board.Camera || LiveFieldReader.IsDragging(fresh)) return false;
+            var hud = await EconomyReader!.ReadPreparationAsync(clean, fresh.Width, fresh.Height);
+            if (!hud.IsPreparation || hud.Round != round || connection.FindGameWindow() != hwnd) return false;
+            (image, pixels, board) = (clean, fresh, match);
+        }
+        var previous = LiveRoster;
+        if (ObserveField(image, pixels, board, round, cards, wallet, shopOpen, tick, run, connection,
+            revision, false, mode, freshMode, false))
+            RecordFieldPurchases(previous, LiveRoster, image, wallet?.Money);
+        return true;
+    }
+
     public async Task<string> ReadLiveFieldAsync(LiveUnit? target = null, bool ownBoard = false)
     {
         if (_runEnded) return RunEndedMessage;
@@ -505,20 +565,43 @@ public partial class OcrScannerService
         using var deadline = new CancellationTokenSource();
         if (target is null) deadline.CancelAfter(ManualRecognitionLimit);
         var token = deadline.Token;
+        Guid game;
+        int run;
+        lock (_runLock) (game, run) = (_fieldGame, _runRevision);
+        var attempt = target == null ? new ManualFieldAttempt() : null;
         try
         {
-            return await Task.Run(() => ReadLiveFieldCoreAsync(target, ownBoard, token), token).WaitAsync(token);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            return "识别阵容已超时（8 秒），可重新识别。";
+            string result;
+            try
+            {
+                result = await Task.Run(() => ReadLiveFieldCoreAsync(target, ownBoard, run, attempt, token), token).WaitAsync(token);
+                if (attempt == null || attempt.Completed) return result;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                result = "识别阵容已超时（8 秒），可重新识别。";
+            }
+
+            var frame = attempt!.Frame;
+            int round = attempt.Round;
+            var retained = frame is { Image.Length: <= RecognitionDiagnostics.MaximumFrameBytes };
+            var sample = new RecognitionSample(round > 0 ? round : null, "手动阵容识别失败", result, attempt.Started,
+                retained ? [frame!] : [])
+            {
+                Game = game, InputFrame = retained ? 1 : null,
+                Actions = [frame == null ? "本次未取得有效输入帧" : retained ? "保存本次识别的输入原帧" : "输入原帧超过留样上限"]
+            };
+            try { await Task.Run(() => SaveFieldReview(game, sample)).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            { AppLogger.Warn("Feedback", "阵容失败留样未写入：" + ex.GetType().Name); }
+            return result;
         }
         finally { Interlocked.Exchange(ref _manualField, 0); }
     }
 
     internal static readonly TimeSpan ManualRecognitionLimit = TimeSpan.FromSeconds(8);
 
-    internal static async Task<bool> WaitForGameForegroundAsync(IntPtr game, Func<IntPtr> foreground, CancellationToken token)
+    public static async Task<bool> WaitForGameForegroundAsync(IntPtr game, Func<IntPtr> foreground, CancellationToken token)
     {
         // SetForegroundWindow may succeed before the desktop has finished handing off focus.
         var timer = Stopwatch.StartNew();
@@ -530,7 +613,15 @@ public partial class OcrScannerService
         return true;
     }
 
-    private async Task<string> ReadLiveFieldCoreAsync(LiveUnit? target, bool ownBoard, CancellationToken token)
+    private sealed class ManualFieldAttempt
+    {
+        public readonly DateTimeOffset Started = DateTimeOffset.Now;
+        public volatile SampleFrame? Frame;
+        public volatile int Round;
+        public bool Completed;
+    }
+
+    private async Task<string> ReadLiveFieldCoreAsync(LiveUnit? target, bool ownBoard, int run, ManualFieldAttempt? manual, CancellationToken token)
     {
         bool acquired = false;
         try
@@ -538,17 +629,36 @@ public partial class OcrScannerService
             var connection = _getConnection?.Invoke();
             if (connection is null || LiveReader is null || EconomyReader is null || BoardRecognizer is null) return "请先连接游戏";
             var revision = connection.CaptureRevision;
-            int run = RunRevision;
-            bool Current() => !token.IsCancellationRequested && !_disposed && !_pauseBanScreenDetection && !_banScreenActive &&
+            var dialogEpoch = DesktopDialogEpoch;
+            bool Current() => (connection.IsAdb || (dialogEpoch & 1) == 0 && dialogEpoch == DesktopDialogEpoch) && !token.IsCancellationRequested && !_disposed && !_pauseBanScreenDetection && !_banScreenActive &&
                 run == RunRevision && IsCurrentCapture(connection, revision);
+            ClickResult SendFieldClick(Point point, Size frame, string action)
+            {
+                var result = SendCapturedClick(connection, point, frame, revision);
+                if (result == ClickResult.Covered && !connection.IsAdb)
+                {
+                    var owner = CoverAt(connection, point, frame, revision) ?? "窗口";
+                    FieldObstructed?.Invoke($"{action}的位置被{owner}遮挡，请移开窗口后重试。");
+                }
+                return result;
+            }
             var activatedGame = IntPtr.Zero;
+            var rosterWindow = IntPtr.Zero;
+            byte[]? CaptureField()
+            {
+                if (!Current()) return null;
+                if (rosterWindow == IntPtr.Zero || CaptureRosterWindow is not { } capture) return _captureScreen();
+                return connection.FindGameWindow() == rosterWindow ? capture(rosterWindow) : null;
+            }
             if (!connection.IsAdb)
             {
                 var game = connection.FindGameWindow();
+                rosterWindow = game;
+                if (game == IntPtr.Zero || User32.IsIconic(game)) return "未取得当前游戏画面，本次未更新阵容";
                 var foreground = User32.GetForegroundWindow();
                 User32.GetWindowThreadProcessId(foreground, out var pid);
-                if (game == IntPtr.Zero || foreground != game && (pid != Environment.ProcessId || !User32.SetForegroundWindow(game)))
-                    return "请回到游戏的休整画面";
+                if (foreground != game && (pid != Environment.ProcessId || !User32.SetForegroundWindow(game)))
+                    return "未能切到游戏前台，请激活游戏后重新识别阵容。";
                 if (foreground != game) activatedGame = game;
             }
             var timer = Stopwatch.StartNew();
@@ -562,7 +672,8 @@ public partial class OcrScannerService
                 return "游戏窗口未切到前台，请回到游戏的休整画面";
             long captureTick = Environment.TickCount64;
             var queueMs = timer.Elapsed.TotalMilliseconds;
-            if (!Current() || _captureScreen() is not { } image) return "未取得当前游戏画面";
+            if (CaptureField() is not { } image || !Current()) return "未取得当前游戏画面，本次未更新阵容";
+            if (manual != null) manual.Frame = new(DateTimeOffset.Now, "手动阵容识别输入", image);
             var capturedMs = timer.Elapsed.TotalMilliseconds;
             token.ThrowIfCancellationRequested();
             var size = ImageBytes.GetDimensions(image);
@@ -586,12 +697,17 @@ public partial class OcrScannerService
             bool hudReused = hud != null;
             hud ??= await EconomyReader.ReadPreparationAsync(image, size.Width, size.Height);
             token.ThrowIfCancellationRequested();
-            if (!hud.IsPreparation || hud.Round is not int round || !Current()) return "请在休整阶段识别阵容";
+            if (manual != null && hud.Round is int observedRound) manual.Round = observedRound;
+            if (target != null && (!hud.IsPreparation || hud.Round == null || !Current())) return "请在休整阶段识别阵容";
+            if (!Current()) return "对局或画面来源已切换，请重新识别";
+            if (!hud.IsPreparation) return "未识别到休整阶段，请在休整阶段识别阵容";
+            if (hud.Round is not int round) return "已识别到休整阶段，但未读出回合数";
             if (target == null)
             {
                 if (detailOpen) return "请先收起干员详情，再识别全场";
-                var board = BoardRecognizer.Recognize(pixels);
-                if (board == null || LiveFieldReader.IsDragging(pixels)) return "请回到可见完整棋盘的休整画面";
+                var board = BoardRecognizer.Recognize(pixels, out var bossSide);
+                if (board == null) return bossSide.HasValue ? "已检测到 Boss 血条，但未能确定棋盘地图" : "未能确定棋盘地图，请回到可见完整棋盘的休整画面";
+                if (LiveFieldReader.IsDragging(pixels)) return "棋盘正在拖动干员，请松开后识别阵容";
                 var preparedMs = timer.Elapsed.TotalMilliseconds;
                 if (!ObserveField(image, pixels, board, round, [], hud, false, captureTick, run, connection, revision, true, hud.Mode, true, ownBoard, token))
                     return "棋盘或本局名单已变化，请重新识别";
@@ -605,6 +721,7 @@ public partial class OcrScannerService
                 if (pending.Length > 0) summary += $" · {pending.Length} 人待复核（{string.Join("、",pending)}）";
                 AppLogger.Info("LiveField",$"round={round} 阵容识别：{summary}");
                 AppLogger.Info("LiveField",$"manual timing queue={queueMs:F1}ms capture={capturedMs-queueMs:F1}ms prepare={preparedMs-capturedMs:F1}ms field={timer.Elapsed.TotalMilliseconds-preparedMs:F1}ms hudReused={hudReused}");
+                manual!.Completed = true;
                 return summary;
             }
             (BmpPixels Frame, BoardMatch Board, LiveRoster Roster, IReadOnlyList<FieldMark> Marks)? reference;
@@ -616,7 +733,7 @@ public partial class OcrScannerService
             FieldDetailFocus focus;
             FieldMark? beforeClick=normal.Marks.FirstOrDefault(m=>m.Slot==unit.Mark.Slot);
             // Pick a click point only from a fresh frame in the camera that is actually visible.
-            if (_captureScreen() is not { } before || ImageBytes.GetDimensions(before) != size || !Current())
+            if (CaptureField() is not { } before || ImageBytes.GetDimensions(before) != size || !Current())
                 return "游戏画面已切换，请重新选择";
             var samples = RecognitionDiagnostics.Samples;
             var review = samples.Begin($"干员复核 · {unit.Mark.Slot}", round);
@@ -667,7 +784,7 @@ public partial class OcrScannerService
                 if (!current.Slot.Bench && marks.Any(m => !m.Slot.Bench && m.Slot.Col == current.Slot.Col && m.Slot.Row == current.Slot.Row - 1))
                     click = LiveReader.CellCenter(current.Slot, same, freshPixels);
             }
-            if (click is Point point && (!Current() || SendCapturedClick(connection, point, new Size(size.Width,size.Height), revision) != ClickResult.Sent))
+            if (click is Point point && (!Current() || SendFieldClick(point, new Size(size.Width,size.Height), "复核干员") != ClickResult.Sent))
             {
                 samples.Step(review, $"游戏未接收点击 {click}");
                 return "游戏未接收复核点击";
@@ -680,7 +797,7 @@ public partial class OcrScannerService
             for (int attempt = 0; attempt < 4 && Current(); attempt++)
             {
                 await Task.Delay(120);
-                if (_captureScreen() is not { } fresh || ImageBytes.GetDimensions(fresh) != size) break;
+                if (CaptureField() is not { } fresh || ImageBytes.GetDimensions(fresh) != size) break;
                 var freshFrame=BmpPixels.TryRead(ImageBytes.ToBmp(fresh))!;
                 bool visible = FieldDetailFocus.Visible(freshFrame);
                 if (visible) mayRetry = false;
@@ -695,7 +812,7 @@ public partial class OcrScannerService
                         mayRetry = false;
                         var retryHud = await EconomyReader.ReadPreparationAsync(fresh,size.Width,size.Height);
                         if (!Current() || !retryHud.IsPreparation || retryHud.Round != round ||
-                            _captureScreen() is not { } retryFrame || ImageBytes.GetDimensions(retryFrame) != size) break;
+                            CaptureField() is not { } retryFrame || ImageBytes.GetDimensions(retryFrame) != size) break;
                         freshFrame = BmpPixels.TryRead(ImageBytes.ToBmp(retryFrame))!;
                         if (FieldDetailFocus.Visible(freshFrame))
                         {
@@ -712,7 +829,7 @@ public partial class OcrScannerService
                         if (alternate == click)
                             alternate = new(current.Foot.X,current.Foot.Y-(int)Math.Round(current.Tile*.16));
                         if (!Current()) break;
-                        var sent = SendCapturedClick(connection,alternate,new Size(size.Width,size.Height),revision);
+                        var sent = SendFieldClick(alternate, new Size(size.Width,size.Height), "复核干员");
                         samples.Step(review,$"目标 {current.Slot} · 补点 {alternate} · {sent}",retryFrame);
                         AppLogger.Info("LiveField",$"review slot={current.Slot} retry={sent} point={alternate}");
                         if (sent != ClickResult.Sent) break;
@@ -756,19 +873,19 @@ public partial class OcrScannerService
 
             async Task<string> ReturnToBoard()
             {
-                if (!Current() || _captureScreen() is not { } latest || ImageBytes.GetDimensions(latest) != size) return "";
+                if (!Current() || CaptureField() is not { } latest || ImageBytes.GetDimensions(latest) != size) return "";
                 var panel = BmpPixels.TryRead(ImageBytes.ToBmp(latest))!;
                 if (!FieldDetailFocus.Visible(panel) || focus.Locate(panel)?.Mark.Slot != unit.Mark.Slot) return "";
                 var closingHud = await EconomyReader.ReadPreparationAsync(latest,size.Width,size.Height);
                 if (!closingHud.IsPreparation || closingHud.Round != round || !Current()) return "";
                 // Unoccupied background between the round HUD and the ready button, above the detail actions.
                 var background = new Point((int)(size.Width*.76),(int)(size.Height*.12));
-                if (SendCapturedClick(connection,background,new Size(size.Width,size.Height),revision) != ClickResult.Sent)
+                if (SendFieldClick(background, new Size(size.Width,size.Height), "收起干员详情") != ClickResult.Sent)
                     return " · 请手动收起详情";
                 for (int i=0; i<2; i++)
                 {
                     await Task.Delay(150);
-                    if (!Current() || _captureScreen() is not { } after || ImageBytes.GetDimensions(after) != size) return "";
+                    if (!Current() || CaptureField() is not { } after || ImageBytes.GetDimensions(after) != size) return "";
                     var screen = BmpPixels.TryRead(ImageBytes.ToBmp(after))!;
                     samples.Step(review, "收起详情后", after);
                     if (!FieldDetailFocus.Visible(screen))

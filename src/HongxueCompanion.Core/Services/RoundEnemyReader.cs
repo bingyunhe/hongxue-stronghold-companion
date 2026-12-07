@@ -12,6 +12,9 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         bool HasBountyHeading, bool Scrolled, bool MoreBelow)
     {
         internal bool BottomUnknown { get; init; }
+        internal bool FullHeightWithoutThumb { get; init; }
+        internal bool StartsAtTop => !Scrolled && !BottomUnknown && !FullHeightWithoutThumb;
+        internal bool WideScrollablePanel { get; init; }
         internal int ThumbTop { get; init; }
         internal int ThumbBottom { get; init; }
     }
@@ -21,6 +24,49 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         double scale = Math.Min(size.Width / 1920d, size.Height / 1080d);
         int origin = (size.Width - (int)(1920 * scale)) / 2;
         return new(origin + (int)(x * scale), (int)(y * scale), (int)(w * scale), (int)(h * scale));
+    }
+
+    private static List<(int Top, int Bottom, int Origin, bool Clipped)> FindPortraits(
+        Bitmap frame, Layout layout, double scale)
+    {
+        // The two narrow raised sides of a portrait persist for its full height.
+        var left = Area(frame.Size, layout.WideScrollablePanel ? 1140 : 1120, 0, 27, 1);
+        var right = Area(frame.Size, layout.WideScrollablePanel ? 1261 : 1228, 0, 27, 1);
+        int shoulder = Math.Max(2, (int)Math.Round(6 * scale));
+        bool HasRim(Rectangle strip, int y)
+        {
+            for (int x = strip.Left; x < strip.Right; x++)
+            {
+                int peak = frame.GetPixel(x, y).G;
+                if (peak - frame.GetPixel(x - shoulder, y).G >= 26 &&
+                    peak - frame.GetPixel(x + shoulder, y).G >= 26) return true;
+            }
+            return false;
+        }
+
+        int start = layout.Title.Top, end = layout.Names.Bottom;
+        int width = right.Left - left.Left;
+        int top = -1, last = -1;
+        var rows = new List<(int, int, int, bool)>();
+        for (int y = start; y <= end; y++)
+        {
+            if (y < end && HasRim(left, y) && HasRim(right, y))
+            {
+                if (top < 0) top = y;
+                last = y;
+                continue;
+            }
+            if (top < 0 || y < end && y - last <= 5 * scale) continue;
+            int height = last - top + 1;
+            bool nearTop = layout.Scrolled && top - start <= 20 * scale;
+            bool nearBottom = top + width >= end - 8 * scale && end - last < width / 2;
+            bool clipped = height < width * .88;
+            if (height <= width * 1.25 && (height >= width * .88 ||
+                height >= 7 * scale && (nearTop || nearBottom)))
+                rows.Add((top, last, clipped && nearTop ? last - width + 1 : top, clipped));
+            top = -1;
+        }
+        return rows;
     }
 
     internal static Rectangle ProbeArea(Size size) => Area(size, 1110, 100, 260, 155);
@@ -42,13 +88,14 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         edge.Offset(-offset.X, -offset.Y);
         header.Offset(-offset.X, -offset.Y);
         gutter.Offset(-offset.X, -offset.Y);
-        int white = 0, gold = 0, darkTitle = 0;
+        int white = 0, gold = 0, red = 0, darkTitle = 0;
         for (int y = title.Top; y < title.Bottom; y += 2)
         for (int x = title.Left; x < title.Right; x += 2)
         {
             var color = frame.GetPixel(x, y);
             if (color.R >= 172 && color.G >= 172 && color.B >= 172) white++;
             if (Gold(color)) gold++;
+            if (color.R > 115 && color.R > color.G * 1.8 && color.R > color.B * 1.8) red++;
             if (color.R + color.G + color.B < 180) darkTitle++;
         }
         bool HasDarkBackground(Rectangle strip, int ceiling, double share)
@@ -75,10 +122,15 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         }
         // Covenant icons can supply bright pixels over a dark edge on the board.
         // The panel also has a dark header and a gutter between portraits and names.
+        var narrowGutter = Area(size, 1246, 164, 11, 84);
+        narrowGutter.Offset(-offset.X, -offset.Y);
         bool panelBackground = darkEdge && darkTitle >= titleSamples * .24 &&
-            HasDarkBackground(header, 180, .60) && HasDarkBackground(gutter, 165, .65);
-        return (headingVisible || bounty, bounty, panelBackground, edge);
+            HasDarkBackground(header, 180, .55) && (HasDarkBackground(gutter, 165, .65) ||
+                HasDarkBackground(gutter, 165, .20) && HasDarkBackground(narrowGutter, 165, .85));
+        return (headingVisible || bounty || red >= titleThreshold, bounty, panelBackground, edge);
     }
+
+    internal static Rectangle EnemyButtonArea(Size size) => Area(size, 1300, 24, 185, 42);
 
     internal static Layout Inspect(Bitmap frame, bool locateButton)
     {
@@ -88,6 +140,8 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         var names = Area(frame.Size, 1250, 163, 416, 690);
         int searchBottom = names.Bottom;
         var (thumbTop, thumbBottom) = (0, 0);
+        int topInset = 14;
+        bool wideScrollablePanel = false;
         bool compactPanel = false;
         if (darkEdge)
         {
@@ -97,19 +151,21 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             {
                 var p = frame.GetPixel(edgeColumn, y);
                 outside = p.R + p.G + p.B > 195 ? outside + 1 : 0;
-                if (outside < 4) continue;
-                names.Height = y - 6 - names.Top;
+                if (outside != 4) continue;
+                int bottom = y - 6;
                 // A full-height list can also fit without a thumb. Verify a continuous
                 // bottom edge across the name column before treating it as a single page.
                 int border = 0;
                 for (int n = 0; n < 9; n++)
                 {
                     int x = names.Left + n * names.Width / 9;
-                    int above = frame.GetPixel(x, names.Bottom - 5).G;
-                    int below = frame.GetPixel(x, names.Bottom + 3).G;
+                    int above = frame.GetPixel(x, bottom - 5).G;
+                    int below = frame.GetPixel(x, bottom + 3).G;
                     if (below - above >= 28) border++;
                 }
-                compactPanel = names.Bottom < 570 * scale || border >= 8;
+                if (bottom < 570 * scale && border < 8) continue;
+                names.Height = bottom - names.Top;
+                compactPanel = border >= 8;
                 break;
             }
             var scrollbar = Area(frame.Size, 1668, 96, 22, 755);
@@ -117,9 +173,24 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             (thumbTop, thumbBottom) = FindScrollThumb(frame, scrollbar, scale);
             if (thumbBottom == 0)
             {
+                topInset = 25;
                 scrollbar = Area(frame.Size, 1748, 96, 13, 755);
                 scrollbar.Height = searchBottom - scrollbar.Top;
                 (thumbTop, thumbBottom) = FindScrollThumb(frame, scrollbar, scale);
+                wideScrollablePanel = thumbBottom > 0;
+            }
+            if (thumbBottom == 0 && !compactPanel)
+            {
+                // A short panel has a thin raised border extending across both outer gutters.
+                // A section header stops inside those gutters.
+                var span = Area(frame.Size, 1110, 0, 555, 1);
+                for (int y = edge.Bottom; y < names.Bottom; y++)
+                {
+                    if (!HasBottomRim(span, y)) continue;
+                    names.Height = y - names.Top;
+                    compactPanel = true;
+                    break;
+                }
             }
             if (thumbBottom > 0)
             {
@@ -138,6 +209,29 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
                     bool brightBorder = min >= 67 && max - min <= 24;
                     // At the foot of the track the border can be dim over palace tiles.
                     // Check that it extends to the panel gutter and stands above the row behind it.
+                    // On the wider panel a dark bottom rim extends through both the
+                    // portrait and name columns, with the battlefield directly below it.
+                    if (!brightBorder && wideScrollablePanel && min >= 32 && max - min <= 3)
+                    {
+                        int differentBelow = 0;
+                        int belowMin = 255, belowMax = 0;
+                        for (int n = 0; n <= 12; n++)
+                        {
+                            int x = title.Left + n * (scrollbar.Left - title.Left) / 12;
+                            int rim = frame.GetPixel(x, y).G;
+                            if (Math.Abs(rim - min) > 3) break;
+                            int below = frame.GetPixel(x, y + 2).G;
+                            belowMin = Math.Min(belowMin, below);
+                            belowMax = Math.Max(belowMax, below);
+                            if (Math.Abs(below - rim) >= 8) differentBelow++;
+                            if (n == 12 && differentBelow >= 6 && belowMax - belowMin > 30)
+                            {
+                                names.Height = y - names.Top;
+                                borderFound = true;
+                            }
+                        }
+                        if (borderFound) break;
+                    }
                     if (!brightBorder)
                     {
                         if (y - thumbBottom > 20 * scale || min < 32 || max - min > 12 ||
@@ -161,11 +255,45 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             }
         }
 
-        var button = locateButton ? FindEnemyButton(frame, Area(frame.Size, 1300, 24, 185, 42), scale) : null;
+        bool HasBottomRim(Rectangle span, int y)
+        {
+            int min = 255, max = 0, raised = 0;
+            for (int n = 0; n <= 10; n++)
+            {
+                int x = span.Left + n * span.Width / 10;
+                int value = frame.GetPixel(x, y).G;
+                min = Math.Min(min, value);
+                max = Math.Max(max, value);
+                if (value - frame.GetPixel(x, y - Math.Max(2, (int)(3 * scale))).G >= 20) raised++;
+            }
+            return raised == 11 && max - min <= 24 && min >= 48;
+        }
+
+        bool fullHeightWithoutThumb = thumbBottom == 0 && names.Bottom >= 570 * scale;
+        // In the standard layout the scrollable viewport ends at y=642 (1080p).
+        // For taller lists, require the actual rim across both outer gutters and
+        // clearance above that limit. A missing thumb on a full page proves nothing.
+        if (fullHeightWithoutThumb && compactPanel && names.Bottom < (642 - 8) * scale)
+        {
+            var outerGutters = Area(frame.Size, 1108, 0, 572, 1);
+            int tolerance = Math.Max(1, (int)Math.Ceiling(2 * scale));
+            for (int y = names.Bottom - tolerance; y <= names.Bottom + tolerance; y++)
+            {
+                if (!HasBottomRim(outerGutters, y)) continue;
+                fullHeightWithoutThumb = false;
+                break;
+            }
+        }
+
+        var button = locateButton ? FindEnemyButton(frame, EnemyButtonArea(frame.Size), scale) : null;
         bool panel = darkEdge && (headingVisible || thumbBottom > 0);
         return new(panel ? title : Rectangle.Empty, names, button, bounty,
-            thumbTop > title.Top + 25 * scale, thumbBottom > 0 && thumbBottom < names.Bottom - 20 * scale)
-        { BottomUnknown = thumbBottom == 0 && !compactPanel, ThumbTop = thumbTop, ThumbBottom = thumbBottom };
+            thumbTop > title.Top + topInset * scale, thumbBottom > 0 && thumbBottom < names.Bottom - 20 * scale)
+        {
+            BottomUnknown = thumbBottom == 0 && !compactPanel,
+            FullHeightWithoutThumb = fullHeightWithoutThumb,
+            WideScrollablePanel = wideScrollablePanel, ThumbTop = thumbTop, ThumbBottom = thumbBottom
+        };
     }
 
     private static Point? FindEnemyButton(Bitmap frame, Rectangle strip, double scale)
@@ -254,7 +382,10 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             for (int y = strip.Top; y < strip.Bottom; y++)
             {
                 var p = frame.GetPixel(x, y);
-                if (p.R is >= 106 and <= 142 && Math.Abs(p.R - p.G) <= 4 && Math.Abs(p.R - p.B) <= 4)
+                if (p.R is >= 106 and <= 142 && (Math.Abs(p.R - p.G) <= 4 && Math.Abs(p.R - p.B) <= 4 ||
+                    Math.Abs(p.R - p.B) <= 20 && Math.Abs(p.R - p.G) <= 15 &&
+                    p.G - frame.GetPixel(x - Math.Max(2, (int)(7 * scale)), y).G > 50 &&
+                    p.G - frame.GetPixel(x + Math.Max(2, (int)(7 * scale)), y).G > 50))
                 {
                     if (y - start > longest.Bottom - longest.Top) longest = (start, y);
                 }
@@ -280,17 +411,13 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         double scrollTop = layout.ThumbTop / (double)frame.Height, scrollBottom = layout.ThumbBottom / (double)frame.Height;
         bool leaderContinuation = layout.Scrolled && inherited == "领袖" &&
             RoundEnemyReadResult.OverlapsLeader(previousPage, scrollTop, scrollBottom);
-        if (sections.Length == 0 && leaderContinuation)
+        double scale = Math.Min(frame.Width / 1920d, frame.Height / 1080d);
+        var portraits = FindPortraits(frame, layout, scale);
+        if (sections.Length == 0 && portraits.Count == 0 && leaderContinuation)
             return new([], [], false, false, false, "领袖", 0)
                 { ScrollTop = scrollTop, ScrollBottom = scrollBottom, LeaderContinuation = true };
-        if (sections.Length == 0 && !continuation) return null;
-        // Bounties precede the enemy section. Only its heading at the top of a fresh panel
-        // identifies an ordinary roster; a scrolled bounty continuation can also say “敌人”.
-        bool singlePage = routes?.IsKnownNonBossRound(mode, round) == true && !layout.HasBountyHeading &&
-            !layout.Scrolled && previousPage?.Bounties.Length is not > 0 && sections.Length == 1 &&
-            sections[0].Name == "敌人" && sections[0].Box.Y < layout.Title.Bottom;
+        if (sections.Length == 0 && portraits.Count == 0 && !continuation) return null;
 
-        double scale = Math.Min(frame.Width / 1920d, frame.Height / 1080d);
         var area = layout.Names;
         // A heading box can include the count or portrait to its left. It may move
         // the name column right for a larger UI, but must not pull it into portraits.
@@ -328,9 +455,10 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             }
         }
         finally { names.UnlockBits(data); }
+        bool clippedTail = bands.Count > 0 && bands[^1].Bottom >= names.Height - 2 && bands[^1].Bottom - bands[^1].Top < 12 * scale;
         bands.RemoveAll(b => b.Bottom - b.Top < 12 * scale);
-        if (bands.Count == 0) return new([], [], singlePage || !layout.Scrolled && !layout.BottomUnknown,
-            singlePage || !layout.MoreBelow && !layout.BottomUnknown, true, null, 0);
+        if (bands.Count == 0 && portraits.Count == 0) return new([], [], layout.StartsAtTop,
+            !layout.MoreBelow && !layout.BottomUnknown, true, null, 0);
 
         if (stillRequested?.Invoke() == false) return null;
         var candidates = routes?.PossibleEnemies(mode, round);
@@ -353,20 +481,43 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             }
             bands.Sort();
         }
+        // Associate one name band with each portrait before interpreting OCR text.
+        // A missing band still occupies a roster slot.
+        var slots = new List<(int Top, int Bottom, int Origin, bool Clipped)>();
+        if (portraits.Count > 0)
+        {
+            foreach (var portrait in portraits)
+            {
+                int origin = portrait.Origin - area.Top;
+                var band = bands.FirstOrDefault(b => b.Top >= origin - 10 * scale &&
+                    b.Top <= origin + 32 * scale, (Top: -1, Bottom: -1));
+                slots.Add((band.Top, band.Bottom, portrait.Origin, portrait.Clipped));
+            }
+        }
+        else
+        {
+            foreach (var b in bands) slots.Add((b.Top, b.Bottom, area.Top + b.Top, false));
+        }
+        var rows = new List<RoundEnemyRow>();
         var enemies = new List<string>();
         var leaders = new List<string>();
         var bounties = new List<string>();
         bool unread = false, validAfterUnread = false, readEnemySection = false;
         int retries = 0, section = -1;
-        foreach (var (top, bottom) in bands)
+        foreach (var (top, bottom, origin, clipped) in slots)
         {
             if (stillRequested?.Invoke() == false) return null;
-            while (section + 1 < sections.Length && sections[section + 1].Box.Y + sections[section + 1].Box.H / 2 < area.Top + top)
+            while (section + 1 < sections.Length && sections[section + 1].Box.Y + sections[section + 1].Box.H / 2 < (top < 0 ? origin : area.Top + top))
                 section++;
             // The leading portion of an overlapping scrolled page can be
             // the preceding leader's description, with no name or heading.
-            if (section < 0 && leaderContinuation) continue;
-            if (section < 0 && !continuation) { unread = true; continue; }
+            if (section < 0 && leaderContinuation && portraits.Count == 0) continue;
+            if (section < 0 && !continuation)
+            {
+                unread = true;
+                rows.Add(new(null, null, origin / (double)frame.Height, clipped));
+                continue;
+            }
             var band = words.Where(t => t.Box.Y + t.Box.H / 2 >= top && t.Box.Y + t.Box.H / 2 <= bottom)
                 .OrderBy(t => t.Box.X).ToArray();
             var name = band.Length > 0 && band.All(t => t.Box.H >= 14 * scale && t.Box.H <= 42 * scale)
@@ -399,27 +550,30 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
                 return candidates.Contains(quoted) ? quoted : value;
             }
             name = PanelName(name);
-            if (name.Length == 0 || !Known(name))
+            if (top >= 0 && (name.Length == 0 || !Known(name)))
             {
                 retries++;
                 name = PanelName(Normalize(await ReadNameLineAsync(frame, area, names, top, bottom, scale)));
                 if (!Known(name) && kind is "敌人" or "悬赏")
                     name = CorrectSingleCharacter(name, candidates, bountyNames, kind == "悬赏") ?? name;
             }
-            if (name.Length == 0 || !Known(name)) { unread = true; continue; }
+            bool recognized = name.Length > 0 && Known(name);
+            rows.Add(new(CarryoverBounty(name) ? "悬赏" : kind, recognized ? name : null,
+                origin / (double)frame.Height, clipped));
+            if (!recognized) { unread = true; continue; }
             validAfterUnread |= unread;
             readEnemySection |= kind == "敌人";
             (kind == "悬赏" || CarryoverBounty(name) ? bounties : kind == "领袖" ? leaders : enemies).Add(name);
         }
-        return new(enemies.Distinct(StringComparer.Ordinal).ToArray(), bounties.Distinct(StringComparer.Ordinal).ToArray(),
-            singlePage || (!layout.Scrolled || clippedBounty && bounties.Count > 0 &&
-                layout.ThumbTop - title.Top < 64 * scale && layout.ThumbBottom - layout.ThumbTop > .8 * title.Height) && !layout.BottomUnknown,
-            singlePage || !layout.MoreBelow && !layout.BottomUnknown,
-            unread || sections.Any(s => s.Name == "敌人") && !readEnemySection,
+        return new(enemies.ToArray(), bounties.ToArray(),
+            layout.StartsAtTop,
+            !layout.MoreBelow && !layout.BottomUnknown,
+            unread || clippedTail || sections.Any(s => s.Name == "敌人") && !readEnemySection,
             sections.Length > 0 ? sections[^1].Name : inherited, retries)
-        { BountyLanes = LocateBountyLanes(frame, bounties), Leaders = leaders.Distinct().ToArray(),
+        { BountyLanes = LocateBountyLanes(frame, bounties), Leaders = leaders.ToArray(),
+            Rows = rows.ToArray(), HasPortraits = portraits.Count > 0, ViewHeight = (area.Bottom - title.Top) / (double)frame.Height,
             ScrollTop = scrollTop, ScrollBottom = scrollBottom, LeaderContinuation = leaderContinuation,
-            UnreadTailAnchor = unread && !validAfterUnread && enemies.Count > 0
+            UnreadTailAnchor = (unread && !validAfterUnread || clippedTail && !unread) && enemies.Count > 0
                 ? enemies[^1] : null };
     }
 
@@ -477,7 +631,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
 
     private static string Normalize(string text)
     {
-        text = text.Trim().Replace(" ", "");
+        text = text.Trim().Replace(" ", "").Replace('•', '·');
         if (text.StartsWith("假想敌:", StringComparison.Ordinal)) text = text.Replace(":", "：");
         // The white mask can turn 裔 into 商 and the OCR model can return 茲.
         if (text.Length > 5 && text[4] is '裔' or '商' &&
@@ -487,9 +641,10 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         {
             "磨茗" => "磨砻",
             "残党乐团圓号手" => "残党乐团圆号手",
+            "Dor-a号失败品" => "Dor-α号失败品",
             "异质裂兽·a" => "异质裂兽·α",
             "余音" or "“余音" or "余音”" => "“余音”",
-            "假想敌：胃" or "假想敌：岗" => "假想敌：胄",
+            "假想敌：胃" or "假想敌：岗" or "假想敌：冑" => "假想敌：胄",
             _ => text
         };
     }
@@ -591,17 +746,59 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
     private static bool Gold(Color p) => p.R >= 175 && p.G >= 124 && p.B < .6 * p.G;
 }
 
+internal sealed record RoundEnemyRow(string? Kind, string? Name, double Position, bool Clipped);
+
 internal sealed record RoundEnemyReadResult(string[] Names, string[] Bounties,
     bool StartsAtTop, bool EndsAtBottom, bool HasUnreadRows, string? LastSection, int Retries)
 {
     internal IReadOnlyDictionary<string, string> BountyLanes { get; init; } = new Dictionary<string, string>();
     public string[] Leaders { get; init; } = [];
     public string? UnreadTailAnchor { get; init; }
+    internal RoundEnemyRow[] Rows { get; init; } = [];
+    internal bool HasPortraits { get; init; }
+    internal double ViewHeight { get; init; }
     internal bool HasNames => Names.Length > 0 || Bounties.Length > 0 || Leaders.Length > 0;
-    internal bool HasProgress => HasNames || LeaderContinuation;
+    internal bool HasProgress => Rows.Length > 0 || HasNames || LeaderContinuation;
     internal bool LeaderContinuation { get; init; }
     internal double ScrollTop { get; init; }
     internal double ScrollBottom { get; init; }
+
+    internal int OverlapStart(RoundEnemyReadResult last)
+    {
+        bool thumb = last.ScrollBottom > last.ScrollTop && ScrollBottom > ScrollTop;
+        if (thumb && (ScrollTop < last.ScrollTop - .002 || ScrollTop >= last.ScrollBottom)) return -1;
+        double travel = thumb ? (ScrollTop - last.ScrollTop) * last.ViewHeight / (last.ScrollBottom - last.ScrollTop) : 0;
+        int match = -1;
+        for (int i = 0; i < last.Rows.Length; i++)
+        {
+            int shared = Math.Min(last.Rows.Length - i, Rows.Length);
+            if (!thumb)
+            {
+                // Without a thumb, require two ordered, named rows with the same spacing.
+                if (shared < 2 || last.Rows[i].Position < Rows[0].Position - .01) continue;
+                travel = last.Rows[i].Position - Rows[0].Position;
+            }
+            bool aligned = true;
+            for (int j = 0; j < shared; j++)
+            {
+                var old = last.Rows[i + j];
+                var next = Rows[j];
+                bool sameNameBand = thumb && !last.HasPortraits && !HasPortraits && old.Name != null &&
+                    old.Name == next.Name && old.Kind == next.Kind && Math.Abs(old.Position - next.Position) < .008;
+                if ((!sameNameBand && Math.Abs(old.Position - travel - next.Position) > (thumb ? .045 : .012)) ||
+                    (old.Name != null && next.Name != null && old.Name != next.Name) ||
+                    (!thumb && (next.Name == null || old.Name != next.Name || old.Kind != next.Kind)))
+                {
+                    aligned = false;
+                    break;
+                }
+            }
+            if (!aligned) continue;
+            if (match >= 0) return -1;
+            match = i;
+        }
+        return match;
+    }
 
     internal static bool OverlapsLeader(RoundEnemyReadResult? previous, double top, double bottom) =>
         previous is { LastSection: "领袖" } &&

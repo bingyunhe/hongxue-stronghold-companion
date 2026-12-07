@@ -18,12 +18,12 @@ public partial class OcrScannerService
             connection is null ||
             RecordStartupInformationAsync is not { } record || EconomyReader is not { } economy) return false;
         var result = await OpenAndRecordInformationAsync(observed, connection, run, capture, economy,
-            () => Task.FromResult(_captureScreen()), record, startup: true);
+            () => Task.FromResult(_captureScreen()), record, startup: true, onCovered: message => InformationCaptureStatus?.Invoke(message));
         return result.Attempted;
     }
 
     public async Task<bool> RecordInformationFromSceneAsync(Func<Task<byte[]?>> beginCapture,
-        Func<Task<byte[]?>> captureCurrent, Func<Task<bool>> record)
+        Func<Task<byte[]?>> captureCurrent, Func<Task<bool>> record, Action<string>? onCovered = null)
     {
         var waiting = System.Diagnostics.Stopwatch.StartNew();
         while (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0)
@@ -33,11 +33,32 @@ public partial class OcrScannerService
         }
         try
         {
-            if (await beginCapture() is not { } observed || InformationControl(observed, false) is null)
+            if (await beginCapture() is not { } observed) return await record();
+            var connection = _getConnection?.Invoke();
+            if (InformationControl(observed, false) is null)
+            {
+                if (connection is { IsAdb: false } && onCovered != null && EconomyReader is { } reader)
+                {
+                    var (width, height) = ImageBytes.GetDimensions(observed);
+                    var capture = connection.CaptureRevision;
+                    var scale = Math.Min(width / 1434d, height / 807d);
+                    int lensX(int x) => (int)((width - 1434 * scale) / 2 + x * scale);
+                    int y = (int)((height - 807 * scale) / 2 + 28 * scale);
+                    if (CoverAt(connection, new(lensX(412), y), new(width, height), capture) is { } owner &&
+                        CoverAt(connection, new(lensX(378), y), new(width, height), capture) == owner &&
+                        (await reader.ReadPreparationAsync(observed, width, height)).IsPreparation &&
+                        !await _informationDetector.IsInformationScreenAsync(observed, width, height) &&
+                        IsCurrentCapture(connection, capture))
+                    {
+                        onCovered($"蓝色按钮区域被{owner}遮挡，请移开窗口后重新录入。");
+                        return false;
+                    }
+                }
                 return await record();
-            if (_getConnection?.Invoke() is not { } connection || EconomyReader is not { } economy) return false;
+            }
+            if (connection == null || EconomyReader is not { } economy) return false;
             var result = await OpenAndRecordInformationAsync(observed, connection, RunRevision,
-                connection.CaptureRevision, economy, captureCurrent, record, startup: false);
+                connection.CaptureRevision, economy, captureCurrent, record, startup: false, onCovered: onCovered);
             return result.Attempted ? result.Recorded : await record();
         }
         finally { Interlocked.Exchange(ref _scanning, 0); }
@@ -45,11 +66,12 @@ public partial class OcrScannerService
 
     private async Task<(bool Attempted, bool Recorded)> OpenAndRecordInformationAsync(byte[] observed,
         GameConnectionService connection, int run, long capture, ShopEconomyReader economy,
-        Func<Task<byte[]?>> captureCurrent, Func<Task<bool>> record, bool startup)
+        Func<Task<byte[]?>> captureCurrent, Func<Task<bool>> record, bool startup, Action<string>? onCovered = null)
     {
         // For an explicit request the fresh lens and preparation HUD supersede a
         // previously observed opening page before the next background scan clears it.
-        bool Current() => !_disposed && (!startup || !_startupCancelled && !_banScreenActive) && !_pauseBanScreenDetection &&
+        var dialogEpoch = DesktopDialogEpoch;
+        bool Current() => (connection.IsAdb || (dialogEpoch & 1) == 0 && DesktopDialogEpoch == dialogEpoch) && !_disposed && (!startup || !_startupCancelled && !_banScreenActive) && !_pauseBanScreenDetection &&
             RunRevision == run && IsCurrentCapture(connection, capture);
         if (!Current() || InformationControl(observed, false) is null || await captureCurrent() is not { } fresh ||
             InformationControl(fresh, false) is not { } lens) return (false, false);
@@ -73,6 +95,11 @@ public partial class OcrScannerService
         }
         var opened = SendCapturedClick(connection, lens.Point, lens.Size, capture);
         Step($"蓝色放大镜 {lens.Point} · {opened}", fresh);
+        if (opened == ClickResult.Covered && !connection.IsAdb)
+        {
+            var owner = CoverAt(connection,lens.Point,lens.Size,capture) ?? "遮挡窗口";
+            onCovered?.Invoke($"蓝色按钮被遮挡，请移开{owner}后重新录入。");
+        }
         if (opened != ClickResult.Sent) return (true, false);
 
         for (int attempt = 0; attempt < 4; attempt++)
@@ -89,6 +116,11 @@ public partial class OcrScannerService
             { Step("关闭前未确认当前信息页"); return (true, true); }
             var closed = SendCapturedClick(connection, target.Point, target.Size, capture);
             Step($"关闭对局信息 {target.Point} · {closed}", latest);
+            if (closed == ClickResult.Covered && !connection.IsAdb)
+            {
+                var owner = CoverAt(connection,target.Point,target.Size,capture) ?? "遮挡窗口";
+                onCovered?.Invoke($"对局信息已录入，关闭按钮被遮挡。请移开{owner}后关闭信息页。");
+            }
             if (closed == ClickResult.Sent)
             {
                 for (int verify = 0; verify < 4; verify++)
@@ -96,7 +128,12 @@ public partial class OcrScannerService
                     await Task.Delay(200);
                     if (!Current()) return (true, true);
                     if (await captureCurrent() is { } after && InformationControl(after, false) != null)
-                    { Step("已返回棋盘", after); return (true, true); }
+                    {
+                        Step("已返回棋盘", after);
+                        if (Current() && BoardRecognizer?.Recognize(ImageBytes.ToBmp(after)) is { } board && Current())
+                            ObserveBoard(board);
+                        return (true, true);
+                    }
                 }
                 Step("未确认返回棋盘");
             }

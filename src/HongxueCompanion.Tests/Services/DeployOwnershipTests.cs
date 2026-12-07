@@ -17,6 +17,36 @@ public class DeployOwnershipTests
         new(_game, new(DateTimeOffset.UtcNow, "实况原帧", []), "city", 8, units, []) { PersonalBoard = true }, units);
 
     [Fact]
+    public async Task ClearPersistsAndOnlyAcceptsEvidenceCapturedAfterTheClick()
+    {
+        var pool = new DeployPoolState { ManualMap = "city", Extra = ["维伊"] };
+        var sync = new DeployOwnership(pool);
+        var old = Board(Unit(1, "维伊", 3), Unit(2, "维伊", 4));
+        Assert.True(sync.Observe(old));
+        pool.SetElite("维伊", true);
+        pool.ManualLimits["杰克"] = new(0, old.Frame.Frame.Time);
+        var cutoff = old.Frame.Frame.Time.AddSeconds(1);
+        sync.Clear(cutoff);
+        var path = Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N"));
+        await new SettingsManager(path).SaveDeployPoolAsync(pool);
+        var loaded = await new SettingsManager(path).LoadDeployPoolAsync();
+        Assert.Equal("city", loaded.ManualMap);
+        Assert.Empty(loaded.Owned);
+        Assert.Empty(loaded.Elite);
+        Assert.Empty(loaded.Counts);
+        Assert.Empty(loaded.FieldCopies);
+        Assert.Empty(loaded.Extra);
+        Assert.Empty(loaded.ManualLimits);
+        sync = new(loaded);
+        Assert.False(sync.Observe(old with { Sequence = 99 }));
+        Assert.False(sync.Purchase("杰克", cutoff, 8));
+        Assert.True(sync.Purchase("杰克", cutoff.AddSeconds(1), 8));
+        var fresh = old.Frame with { Game = Guid.NewGuid(), Frame = old.Frame.Frame with { Time = cutoff.AddSeconds(2) } };
+        Assert.True(sync.Observe(old with { Frame = fresh }));
+        Assert.Equal(2, loaded.CountOf("维伊"));
+    }
+
+    [Fact]
     public void WeiLatePurchaseMovementAndSimultaneousCopies()
     {
         var pool = new DeployPoolState();

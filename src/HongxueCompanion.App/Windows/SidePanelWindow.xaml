@@ -392,7 +392,10 @@
                                         <CheckBox x:Name="AutomaticThemeToggle" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                   AutomationProperties.Name="模式主题自动识别" />
                                     </StackPanel>
-                                    <TextBlock Text="模式主题" Style="{StaticResource SettingsCaption}" />
+                                    <StackPanel Orientation="Horizontal" Margin="2,12,0,6">
+                                        <TextBlock Text="模式主题" Style="{StaticResource SettingsCaption}" Margin="0" VerticalAlignment="Center" />
+                                        <StaticResource ResourceKey="DesktopRecognitionHelp" />
+                                    </StackPanel>
                                 </DockPanel>
                                 <ListBox x:Name="GameThemeSelector" IsEnabled="{Binding IsChecked, ElementName=AutomaticThemeToggle, Converter={StaticResource FilterNotConverter}}">
                                     <ListBox.Style>
@@ -555,7 +558,10 @@
                                             <CheckBox x:Name="AutomaticPurchaseTrackingToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                       AutomationProperties.Name="自动标记购买" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                                <TextBlock Text="自动标记购买" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <WrapPanel>
+                                                    <TextBlock Text="自动标记购买" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    <StaticResource ResourceKey="DesktopRecognitionHelp" />
+                                                </WrapPanel>
                                                 <TextBlock x:Name="AutomaticPurchaseTrackingHint" Text="自动记录干员与装备的购买。商店展开时，按连接方式与画面状态自动调整识别节奏。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
@@ -564,7 +570,10 @@
                                             <CheckBox x:Name="AutomaticRoundEnemiesToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                       AutomationProperties.Name="每回合自动识别小怪" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                                <TextBlock Text="每回合自动识别小怪" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <WrapPanel>
+                                                    <TextBlock Text="每回合自动识别小怪" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    <StaticResource ResourceKey="DesktopRecognitionHelp" />
+                                                </WrapPanel>
                                                 <TextBlock Text="备战时自动打开敌人面板读取名单。关闭后仍可手动识别。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
@@ -573,7 +582,10 @@
                                             <CheckBox x:Name="StartupInformationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                       AutomationProperties.Name="中途启动自动识别对局信息" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                                <TextBlock Text="中途启动自动识别对局信息" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <WrapPanel>
+                                                    <TextBlock Text="中途启动自动识别对局信息" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    <StaticResource ResourceKey="DesktopRecognitionHelp" />
+                                                </WrapPanel>
                                                 <TextBlock Text="下次中途启动助手时，在整备阶段自动录入对局信息，成功后返回棋盘。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>

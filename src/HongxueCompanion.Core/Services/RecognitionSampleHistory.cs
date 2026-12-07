@@ -65,7 +65,9 @@ public sealed class RecognitionSampleHistory
         }
     }
 
-    public void Step(long id, string result, byte[]? image = null)
+    public void Step(long id, string result, byte[]? image = null) => StepAt(id, result, image, DateTimeOffset.Now);
+
+    internal void StepAt(long id, string result, byte[]? image, DateTimeOffset captured)
     {
         lock (_gate)
         {
@@ -75,7 +77,7 @@ public sealed class RecognitionSampleHistory
             var frames = sample.Frames;
             if (image is { Length: > 0 and <= RecognitionDiagnostics.MaximumFrameBytes })
             {
-                var next = new SampleFrame(DateTimeOffset.Now, result, image);
+                var next = new SampleFrame(captured, result, image);
                 // Keep the starting view and the newest observations of this action.
                 frames = frames.Length < 7 ? [..frames, next] : [frames[0], ..frames[2..], next];
             }

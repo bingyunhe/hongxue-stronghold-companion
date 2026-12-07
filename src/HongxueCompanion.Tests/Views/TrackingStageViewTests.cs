@@ -211,6 +211,12 @@ internal static class TrackingStageViewTests
                 autoBounds.Right.Should().BeLessThanOrEqualTo(deploy.ActualWidth + .1);
                 var overviewBounds = poolOverview.TransformToAncestor(deploy).TransformBounds(new Rect(poolOverview.RenderSize));
                 overviewBounds.Right.Should().BeLessThanOrEqualTo(deploy.ActualWidth + .1);
+                var clear = (Button)deploy.FindName("ClearOwnedButton");
+                var add = (Button)((StackPanel)clear.Parent).Children[0];
+                var cb = clear.TransformToAncestor(deploy).TransformBounds(new Rect(clear.RenderSize));
+                var ab = add.TransformToAncestor(deploy).TransformBounds(new Rect(add.RenderSize));
+                Assert.True(cb.Left >= ab.Right && Math.Abs(cb.Top - ab.Top) < .1);
+                Assert.True(cb.Right <= overviewBounds.Left + .1 && cb.Width > 20);
                 CaptureStage($"{width}-status-stage");
             }
             vm.Economy = new(2, 10, 3, false, null, true); poolAutomatic.IsChecked = true; Layout();
@@ -233,6 +239,28 @@ internal static class TrackingStageViewTests
                 File.WriteAllText(Path.Combine(TestOutput.Directory, $"pool-fold-{theme}-{night}-performance.json"), JsonSerializer.Serialize(new
                     { FoldClicks = 1000, FoldMilliseconds = foldingMs, OverviewSwitches = 20, OverviewMilliseconds = scopeMs,
                         StagePublications = stagePublications, Note = "Control event/model path; excludes rendering frames and OCR. Collapse only changes body visibility." }));
+            }
+            foreach (var all in new[] { false, true })
+            foreach (var ownedOnly in new[] { false, true })
+            {
+                poolOverview.IsChecked = all;
+                ((ListBox)deploy.FindName("PoolFilterList")).SelectedIndex = ownedOnly ? 1 : 0;
+                pool.SetOwned("蓝毒", true);
+                pool.Extra.Add("维伊");
+                var economy = vm.Economy;
+                var equipmentBefore = vm.TrackedEquipment.Select(e => (e.Name, e.IsAcquired)).ToArray();
+                int terminal = vm.TerminalLevel;
+                var stage = vm.SelectedStageChoice.StageId;
+                var clear = (Button)deploy.FindName("ClearOwnedButton");
+                Layout(); Assert.True(clear.IsVisible);
+                clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Layout();
+                Assert.Empty(pool.Owned); Assert.Empty(pool.Extra);
+                Assert.Equal(stage, vm.SelectedStageChoice.StageId);
+                Assert.Same(economy, vm.Economy);
+                Assert.Equal(terminal, vm.TerminalLevel);
+                Assert.Equal(equipmentBefore, vm.TrackedEquipment.Select(e => (e.Name, e.IsAcquired)));
+                Assert.Equal(all, vm.ShowAllStages);
+                Assert.Contains(vm.TrackedOperators, entry => entry.Name == "蓝毒" && !entry.IsAcquired);
             }
             pages.SelectedIndex = 0; host.Width = 280; Layout();
             vm.ClearAllTracking(); Layout();

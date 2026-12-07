@@ -14,6 +14,7 @@ public sealed class DeployPoolState
     public string? CustomOpeningResult { get; set; }
     public bool CustomCarryEdited { get; set; }
 
+    public DateTimeOffset? OwnershipClearedAt { get; set; }
     [JsonPropertyName("owned")] public List<string> Owned { get; set; } = [];
     [JsonPropertyName("elite")] public List<string> Elite { get; set; } = [];
     /// <summary>Owned copies beyond one (the same operator can be on the field more than once); absent = 1.</summary>

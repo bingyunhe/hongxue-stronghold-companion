@@ -9,7 +9,7 @@ using HongxueCompanion.Core.Services;
 
 namespace HongxueCompanion.Tests.Services;
 
-public sealed class RoundEnemyTests
+public sealed partial class RoundEnemyTests
 {
     [Theory]
     [InlineData(true)]
@@ -144,7 +144,7 @@ public sealed class RoundEnemyTests
         for (int i = 0; i < 2; i++)
         {
             checks = 0;
-            Assert.Equal(expected, MaaScrollService.Dispatch((IntPtr)1, target, -480, 2,
+            Assert.Equal((ClickResult)(before != (int)ClickResult.Sent ? before : after), MaaScrollService.Dispatch((IntPtr)1, target, -480, 2,
                 (_, x, y) =>
                 {
                     Assert.Equal(target, new Point(x, y));
@@ -163,7 +163,7 @@ public sealed class RoundEnemyTests
         var pointer = new Point(30, 50);
         var target = new Point(130, 250);
         var playerPosition = new Point(50, 300);
-        Assert.True(MaaScrollService.Dispatch((IntPtr)1, target, -480, 1,
+        Assert.Equal(ClickResult.Sent, MaaScrollService.Dispatch((IntPtr)1, target, -480, 1,
             (_, _, _) => ClickResult.Sent, () => pointer, point => { pointer = point; return true; },
             (_, _) => { pointer = playerPosition; return true; }));
         Assert.Equal(playerPosition, pointer);
@@ -255,11 +255,32 @@ public sealed class RoundEnemyTests
         => Assert.Equal(expected, OcrScannerService.InitialWheelPulses(adb, thumb, track));
 
     [Theory]
-    [InlineData("规程等级13", 5, "敌人", true)]
+    [InlineData(623, 1108, 1680, true)]
+    [InlineData(642, 1108, 1680, false)]
+    [InlineData(623, 1110, 1665, false)]
+    public void TallListNeedsAnOuterRimAboveTheScrollLimit(int bottom, int left, int right, bool startsAtTop)
+    {
+        using var panel = new Bitmap(1920, 1080);
+        using (var graphics = Graphics.FromImage(panel))
+        {
+            graphics.Clear(Color.Black);
+            graphics.FillRectangle(Brushes.White, 1174, 110, 32, 12);
+            graphics.FillRectangle(Brushes.Gray, left, bottom, right - left + 1, 1);
+        }
+
+        var layout = RoundEnemyReader.Inspect(panel, false);
+        Assert.False(layout.Title.IsEmpty);
+        Assert.Equal(0, layout.ThumbBottom);
+        Assert.False(layout.BottomUnknown);
+        Assert.Equal(startsAtTop, layout.StartsAtTop);
+    }
+
+    [Theory]
+    [InlineData("规程等级13", 5, "敌人", false)]
     [InlineData("规程等级13", 5, "悬赏", false)]
     [InlineData("规程等级13", 14, "敌人", false)]
     [InlineData("极速模拟", 9, "领袖", false)]
-    public async Task OnlyOrdinaryRoundsFinishWithoutBottomEvidence(string mode, int round, string heading, bool singlePage)
+    public async Task HeadingAloneCannotFinishAnUnverifiedRoster(string mode, int round, string heading, bool singlePage)
     {
         using var panel = new Bitmap(1280, 720);
         using (var graphics = Graphics.FromImage(panel))
@@ -454,6 +475,8 @@ public sealed class RoundEnemyTests
         var top = Load("top");
         var bottom = Load("bottom");
         var live = Load("changed");
+        var (width, height) = ImageBytes.GetDimensions(bottom);
+        var bottomHud = await new ShopEconomyReader(ocr).ReadPreparationEvidenceAsync(bottom, width, height);
         var hud = new ShopEconomy(4, 0, 0, false, "规程等级13", true);
         using var connection = new GameConnectionService();
         int clicks = 0, verifiedFrames = 0;
@@ -471,8 +494,12 @@ public sealed class RoundEnemyTests
             },
             SendCapturedClick = (_, point, _, _) =>
             {
-                Assert.Equal(new Point(945, 32), point);
-                if (++clicks == 2) live = board;
+                if (++clicks == 1) Assert.Equal(new Point(945, 32), point);
+                else
+                {
+                    Assert.True(bottomHud.RoundBox.Contains(point));
+                    live = board;
+                }
                 return ClickResult.Sent;
             }
         };
@@ -624,6 +651,98 @@ public sealed class RoundEnemyTests
     }
 
     [Theory]
+    [InlineData("delayed")]
+    [InlineData("fading")]
+    [InlineData("frozen-fade")]
+    [InlineData("release-unconfirmed")]
+    [InlineData("retry-panel")]
+    [InlineData("retry-board")]
+    public async Task CompleteRosterReturnWaitsForTheBoardAndOnlyRetriesOnRequest(string sequence)
+    {
+        using var board = new Bitmap(1280, 720);
+        DrawEnemyButton(board, 255);
+        using var panel = new Bitmap(board);
+        using (var graphics = Graphics.FromImage(panel))
+        {
+            graphics.FillRectangle(Brushes.Gray, 742, 250, 385, 14);
+            graphics.FillRectangle(Brushes.White, 795, 80, 40, 12);
+            graphics.FillRectangle(Brushes.White, 862, 122, 46, 19);
+        }
+        var open = ImageBytes.Encode(panel);
+        var closed = ImageBytes.Encode(board);
+        using var fading = new Bitmap(board);
+        using (var graphics = Graphics.FromImage(fading))
+            graphics.FillRectangle(Brushes.DimGray, 862, 122, 46, 19);
+        var faded = ImageBytes.Encode(fading);
+        Assert.True(RoundEnemyReader.Inspect(fading, true).Title.IsEmpty);
+        bool boardAppears = sequence is "delayed" or "release-unconfirmed" or "fading";
+        int captures = 0, boardAt = boardAppears ? 6 : int.MaxValue;
+        List<Point> clicks = [];
+        List<string?> statuses = [];
+        var ocr = new OversizedNameOcr();
+        var hud = new ShopEconomy(2, 5, 4, false, "规程等级7", true);
+        using var connection = new GameConnectionService();
+        byte[] Capture()
+        {
+            if (++captures >= boardAt) return closed;
+            return captures > 3 && sequence is ("fading" or "frozen-fade") ? faded : open;
+        }
+        using var scanner = new OcrScannerService(Capture,
+            new GarrisonOcrStrategy(), new ShopReader(ocr, []), ocr, new(), [], getConnection: () => connection)
+        {
+            RoundEnemyReader = new(ocr), EconomyReader = new(ocr), SaveRoundEnemySample = (_, _) => { },
+            RoundEnemyScroll = (_, _, _, _, _) => throw new InvalidOperationException("完整名单不应再滚动"),
+            SendCapturedClick = (_, point, _, _) =>
+            {
+                clicks.Add(point);
+                return sequence == "release-unconfirmed" ? ClickResult.ReleaseUnconfirmed : ClickResult.Sent;
+            }
+        };
+        scanner.RoundEnemiesChanged += () => statuses.Add(scanner.CurrentRoundEnemies?.Hint);
+        var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
+        tracker.Observe(hud);
+        tracker.Observe(hud);
+        Task Observe(byte[] image) => scanner.ObserveRoundEnemiesAsync(image, hud, true, connection,
+            scanner.RunRevision, connection.CaptureRevision, Environment.TickCount64);
+
+        Assert.Null(scanner.RequestRoundEnemyRead());
+        await Observe(open);
+        Assert.True(scanner.CurrentRoundEnemies!.HasCompleteList);
+        Assert.Equal(new Point(481, 30), Assert.Single(clicks));
+        Assert.Contains(sequence == "release-unconfirmed" ? "返回输入已尝试，投递结果待确认。" : "已发送返回点击，尚未确认回到棋盘。", statuses);
+        if (boardAppears)
+        {
+            Assert.Equal(6, captures);
+            Assert.Equal("已返回棋盘。", scanner.CurrentRoundEnemies.Hint);
+        }
+        else
+        {
+            Assert.Equal(9, captures);
+            Assert.Equal("已发送返回点击，尚未确认回到棋盘。", scanner.CurrentRoundEnemies.Hint);
+            int reads = ocr.RosterReads;
+            await Observe(open);
+            Assert.Equal(9, captures);
+            Assert.Single(clicks);
+            Assert.Null(scanner.RequestRoundEnemyRead());
+            if (sequence == "frozen-fade")
+            {
+                await Observe(faded);
+                Assert.Equal(9, captures);
+                Assert.Single(clicks);
+                Assert.Contains("尚未确认", scanner.CurrentRoundEnemies.Hint);
+                return;
+            }
+            boardAt = captures + 5;
+            await Observe(sequence == "retry-board" ? closed : open);
+            Assert.Equal(reads, ocr.RosterReads);
+            Assert.Equal(sequence == "retry-board" ? 1 : 2, clicks.Count);
+            Assert.All(clicks, p => Assert.Equal(new Point(481, 30), p));
+            Assert.Equal(sequence == "retry-board" ? "已在棋盘，未发送返回点击。" : "已返回棋盘。", scanner.CurrentRoundEnemies.Hint);
+        }
+        Assert.Contains("名单已识别", scanner.RequestRoundEnemyRead());
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AutomaticallyOpenedPanelClosesOnlyAfterPublishingACompleteList(bool hasNames)
@@ -633,7 +752,7 @@ public sealed class RoundEnemyTests
         using var open = new Bitmap(closed);
         using (var graphics = Graphics.FromImage(open))
         {
-            graphics.FillRectangle(Brushes.Gray, 742, 250, 20, 14);
+            graphics.FillRectangle(Brushes.Gray, 742, 250, 385, 14);
             graphics.FillRectangle(Brushes.White, 795, 80, 40, 12);
             graphics.FillRectangle(Brushes.White, 862, 122, 46, 19);
         }
@@ -666,8 +785,13 @@ public sealed class RoundEnemyTests
         var reads = ocr.Reads;
         await scanner.ObserveRoundEnemiesAsync(openBytes, null, false, connection, scanner.RunRevision,
             connection.CaptureRevision, Environment.TickCount64 + 1);
-        if (hasNames) Assert.Equal(reads, ocr.Reads);
-        else Assert.True(ocr.Reads > reads);
+        Assert.Equal(reads, ocr.Reads);
+        Assert.Equal(hasNames, scanner.CurrentRoundEnemies!.HasCompleteList);
+        if (!hasNames)
+        {
+            Assert.Empty(scanner.CurrentRoundEnemies.Names);
+            Assert.True(scanner.CurrentRoundEnemies.IsPartial);
+        }
         reads = ocr.Reads;
         await Observe(openBytes, null);
         Assert.Equal(reads, ocr.Reads);
@@ -688,7 +812,7 @@ public sealed class RoundEnemyTests
         using var panel = new Bitmap(board);
         using (var graphics = Graphics.FromImage(panel))
         {
-            graphics.FillRectangle(Brushes.Gray, 742, 250, 20, 14);
+            graphics.FillRectangle(Brushes.Gray, 742, 250, 385, 14);
             graphics.FillRectangle(Brushes.White, 795, 80, 40, 12);
         }
         var empty = ImageBytes.Encode(panel);
@@ -731,7 +855,7 @@ public sealed class RoundEnemyTests
         if (scene is "open" or "manual")
         {
             Assert.Equal(["猎狗pro"], scanner.CurrentRoundEnemies!.Names);
-            Assert.Equal(RoundEnemyReader.Inspect(panel, true).Button, Assert.Single(clicks));
+            Assert.Equal(new Point(481, 30), Assert.Single(clicks));
         }
         else if (scene == "passive")
         {
@@ -753,6 +877,199 @@ public sealed class RoundEnemyTests
     }
 
     [Theory]
+    [InlineData(false, "board")]
+    [InlineData(false, "round")]
+    [InlineData(false, "phase")]
+    [InlineData(false, "page")]
+    [InlineData(true, "board")]
+    [InlineData(true, "round")]
+    [InlineData(true, "phase")]
+    [InlineData(true, "page")]
+    [InlineData(false, "connection")]
+    [InlineData(true, "connection")]
+    [InlineData(false, "request")]
+    [InlineData(true, "request")]
+    [InlineData(false, "dialog-board")]
+    [InlineData(true, "dialog-board")]
+    public async Task HudWaitCannotAuthorizeInputOnAChangedFrame(bool scrolling, string change)
+    {
+        using var board = new Bitmap(1280, 720);
+        DrawEnemyButton(board, 255);
+        using var panel = new Bitmap(board);
+        using (var g = Graphics.FromImage(panel))
+        {
+            g.FillRectangle(Brushes.Gray, 742, 250, 385, 14);
+            g.FillRectangle(Brushes.White, 795, 80, 40, 12);
+            g.FillRectangle(Brushes.White, 862, 122, 46, 19);
+        }
+        var layout = RoundEnemyReader.Inspect(panel, false);
+        using var changed = new Bitmap(change is "board" or "dialog-board" ? board : panel);
+        if (change == "round") changed.SetPixel(477, 30, Color.White);
+        if (change == "phase") changed.SetPixel(645, 31, Color.White);
+        if (change == "page") changed.SetPixel(layout.Names.Left, layout.Title.Top, Color.White);
+        var first = ImageBytes.Encode(panel);
+        var next = ImageBytes.Encode(changed);
+        byte[] live = first;
+        int captures = 0, inputs = 0;
+        var ocr = new OversizedNameOcr
+        {
+            WaitForRead = async () => { if (captures > 0) { await Task.Yield(); live = next; } },
+            LocalHudLine = (image, x) => Task.FromResult(x == 450
+                ? ReferenceEquals(image, next) && change == "round" ? "3" : "2"
+                : ReferenceEquals(image, next) && change == "phase" ? "作战中" : "休息一下")
+        };
+        using var connection = new GameConnectionService();
+        using var replacement = new GameConnectionService();
+        var active = connection;
+        Action? supersede = null;
+        using var scanner = new OcrScannerService(() =>
+        {
+            if (++captures == 2)
+            {
+                if (change == "connection") active = replacement;
+                if (change is "request" or "dialog-board") supersede!();
+            }
+            return live;
+        }, new GarrisonOcrStrategy(), new ShopReader(ocr, []), ocr, new(), [], getConnection: () => active)
+        {
+            RoundEnemyReader = new(ocr), EconomyReader = new(ocr),
+            RoundEnemyScroll = (_, _, _, _, _) => { inputs++; return false; },
+            SendCapturedClick = (_, _, _, _) => { inputs++; return ClickResult.Sent; },
+            SaveRoundEnemySample = (_, _) => { }
+        };
+        var hud = new ShopEconomy(2, 4, 5, false, null, true);
+        var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
+        tracker.Observe(hud);
+        tracker.Observe(hud);
+        Assert.Null(scanner.RequestRoundEnemyRead());
+        supersede = () =>
+        {
+            if (change == "dialog-board")
+            {
+                scanner.SetDesktopDialogVisible(true);
+                live = next;
+                scanner.SetDesktopDialogVisible(false);
+                return;
+            }
+            var nextHud = hud with { Round = 3 };
+            tracker.Observe(nextHud); tracker.Observe(nextHud);
+            Assert.Null(scanner.RequestRoundEnemyRead());
+        };
+        await scanner.ObserveRoundEnemiesAsync(first, hud, false, connection, scanner.RunRevision, connection.CaptureRevision,
+            Environment.TickCount64, (panel, layout with { MoreBelow = scrolling }));
+        Assert.Same(next, live);
+        Assert.Equal(2, captures);
+        Assert.Equal(!scrolling && change != "request", scanner.CurrentRoundEnemies!.HasCompleteList);
+        Assert.Equal(0, inputs);
+    }
+
+    [Theory]
+    [InlineData(false, "stable")]
+    [InlineData(true, "stable")]
+    [InlineData(false, "unreadable")]
+    [InlineData(true, "different-round")]
+    [InlineData(true, "unreadable-latest-round")]
+    [InlineData(false, "unreadable-latest-phase")]
+    [InlineData(false, "battle")]
+    [InlineData(true, "board")]
+    [InlineData(false, "page")]
+    [InlineData(true, "late-round")]
+    [InlineData(false, "late-phase")]
+    [InlineData(false, "revalidated-phase")]
+    [InlineData(true, "revalidated-phase")]
+    [InlineData(false, "icon")]
+    [InlineData(true, "icon")]
+    [InlineData(true, "request")]
+    [InlineData(true, "late-phase")]
+    [InlineData(true, "icon-and-phase")]
+    [InlineData(false, "icon-unreadable")]
+    [InlineData(false, "icon-after-round-read")]
+    [InlineData(true, "connection")]
+    [InlineData(false, "request")]
+    public async Task RechecksPanelAfterLocalHudOcr(bool scroll, string change)
+    {
+        using var board = new Bitmap(1280, 720);
+        DrawEnemyButton(board, 255);
+        using var before = new Bitmap(board);
+        using (var g = Graphics.FromImage(before))
+        {
+            g.FillRectangle(Brushes.Gray, 742, 250, 385, 14);
+            g.FillRectangle(Brushes.White, 795, 80, 40, 12);
+            g.FillRectangle(Brushes.White, 862, 122, 46, 19);
+            g.FillRectangle(Brushes.White, 475, 27, 5, 9);
+            g.FillRectangle(Brushes.White, 638, 25, 5, 9);
+            if (change.StartsWith("icon")) g.FillRectangle(Brushes.White, 631, 25, 3, 2);
+        }
+        var first = ImageBytes.Encode(before);
+        var layout = RoundEnemyReader.Inspect(before, false);
+        using var during = new Bitmap(before);
+        during.SetPixel(455, 30, Color.DimGray);
+        if (change != "icon-after-round-read") during.SetPixel(650, 32, Color.DimGray);
+        var changed = ImageBytes.Encode(during);
+        using var last = new Bitmap(change == "board" ? board : during);
+        if (change == "page") last.SetPixel(layout.Names.Left, layout.Title.Top, Color.White);
+        if (change == "late-round") last.SetPixel(477, 30, Color.Black);
+        if (change.StartsWith("icon")) last.SetPixel(632, 25, Color.Black);
+        if (change is "late-phase" or "revalidated-phase" or "icon-and-phase") last.SetPixel(640, 30, Color.Black);
+        if (change == "stable") last.SetPixel(650, 32, Color.Gray);
+        var after = ImageBytes.Encode(last);
+        using var connection = new GameConnectionService();
+        using var replacement = new GameConnectionService();
+        var active = connection;
+        int captures = 0, labels = 0, inputs = 0;
+        byte[] live = changed;
+        Action? supersede = null;
+        var ocr = new OversizedNameOcr { LocalHudLine = async (bytes, x) =>
+        {
+            if (ReferenceEquals(bytes, after))
+            {
+                labels++;
+                if (x == 450) return change == "unreadable" ? "" : change == "late-round" ? "3" : "2";
+                return change == "icon-unreadable" ? "" : change is "late-phase" or "icon-and-phase" ? "作战中" : "休息一下";
+            }
+            Assert.Same(changed, bytes);
+            if (change.StartsWith("unreadable-latest") && labels >= 2)
+            {
+                labels++;
+                return change == "unreadable-latest-round" ? "" : x == 450 ? "2" : "";
+            }
+            if (x != 450 && change.StartsWith("icon")) Assert.Equal(634, x);
+            labels++;
+            await Task.Yield();
+            live = change.StartsWith("unreadable-latest") ? changed : after;
+            if (change == "connection") active = replacement;
+            if (change == "request" && labels == 1) supersede!();
+            return x == 450 ? change == "different-round" ? "3" : change == "unreadable" ? "" : "2"
+                : change == "battle" ? "作战中" : change == "icon-unreadable" ? "" : "休息一下";
+        } };
+        using var scanner = new OcrScannerService(() => ++captures == 1 ? first : live, new GarrisonOcrStrategy(),
+            new ShopReader(ocr, []), ocr, new(), [], getConnection: () => active)
+        {
+            RoundEnemyReader = new(ocr), EconomyReader = new(ocr),
+            RoundEnemyScroll = (_, _, _, _, _) => { Assert.True(scroll); inputs++; return false; },
+            SendCapturedClick = (_, _, _, _) => { Assert.False(scroll); inputs++; return ClickResult.Covered; },
+            SaveRoundEnemySample = (_, _) => { }
+        };
+        var hud = new ShopEconomy(2, 4, 5, false, null, true);
+        var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
+        tracker.Observe(hud); tracker.Observe(hud);
+        Assert.Null(scanner.RequestRoundEnemyRead());
+        supersede = () =>
+        {
+            var next = hud with { Round = 3 };
+            tracker.Observe(next); tracker.Observe(next);
+            Assert.Null(scanner.RequestRoundEnemyRead());
+        };
+        await scanner.ObserveRoundEnemiesAsync(first, hud, false, connection, scanner.RunRevision, connection.CaptureRevision,
+            Environment.TickCount64, (before, layout with { MoreBelow = scroll }));
+        bool firstLabelStops = change is "unreadable" or "different-round" or "connection" or "request";
+        bool finalHud = change is "stable" or "late-phase" or "late-round" or "icon-and-phase" or "icon" or "icon-after-round-read" or "revalidated-phase";
+        Assert.Equal(change == "unreadable-latest-round" ? 5 : change == "unreadable-latest-phase" ? 8 : change == "unreadable" ? 3 : change == "icon-unreadable" ? 6 : finalHud ? change == "late-round" ? 3 : 4 : firstLabelStops ? 1 : 2, labels);
+        Assert.Equal(change.StartsWith("unreadable-latest") ? 5 : change is "unreadable" or "icon-unreadable" ? 4 : firstLabelStops || change == "battle" ? 2 : 3, captures);
+        Assert.Equal(change is "stable" or "icon" or "icon-after-round-read" or "revalidated-phase" ? 1 : 0, inputs);
+    }
+
+    [Theory]
     [InlineData("manual-board", 1280, "open")]
     [InlineData("manual-panel", 1600, "open")]
     [InlineData("automatic", 1920, "open")]
@@ -764,7 +1081,7 @@ public sealed class RoundEnemyTests
     [InlineData("automatic", 1280, "partial")]
     [InlineData("manual-panel", 1280, "changed-ink")]
     [InlineData("manual-panel", 1280, "scroll-by-player")]
-    public async Task ReturnsToBoardAfterRequestedReadIncludingPartialList(string entry, int latestWidth, string lastScene)
+    public async Task ReturnsToBoardOnlyWhenTheRequestedManualListIsComplete(string entry, int latestWidth, string lastScene)
     {
         using var board = new Bitmap(1280, 720);
         DrawEnemyButton(board, 255);
@@ -773,7 +1090,7 @@ public sealed class RoundEnemyTests
         if (lastScene != "no-button") DrawEnemyButton(panel, 255);
         using (var graphics = Graphics.FromImage(panel))
         {
-            graphics.FillRectangle(Brushes.Gray, 742, 250, 20, 14);
+            graphics.FillRectangle(Brushes.Gray, 742, 250, 385, 14);
             graphics.FillRectangle(Brushes.White, 795, 80, 40, 12);
             graphics.FillRectangle(Brushes.White, 862, 122, 46, 19);
         }
@@ -799,11 +1116,12 @@ public sealed class RoundEnemyTests
         {
             RoundEnemyReader = new(ocr), EconomyReader = new(ocr), AutomaticRoundEnemies = entry == "automatic",
             ShowPlacementOverlay = lastScene != "changed-ink",
+            SaveRoundEnemySample = (game, sample) => FieldFeedback.Save(Path.Combine(TestOutput.Directory, "partial-panel-marks"), game, sample),
             RoundEnemyScroll = (_, _, _, _, _) => false,
             SendCapturedClick = (_, point, size, _) =>
             {
                 clicks.Add(point);
-                returned = observingPanel && point == RoundEnemyReader.Inspect(latest, true).Button;
+                returned = observingPanel; // Simulated acknowledgement for this input-routing test.
                 return ClickResult.Sent;
             }
         };
@@ -843,18 +1161,100 @@ public sealed class RoundEnemyTests
         }
         Assert.Equal(["猎狗pro"], scanner.CurrentRoundEnemies!.Names);
         Assert.Equal(lastScene == "partial", scanner.CurrentRoundEnemies.IsPartial);
-        if (lastScene == "partial") Assert.Contains("已返回棋盘", scanner.CurrentRoundEnemies.Hint);
+        if (lastScene == "partial") Assert.DoesNotContain("已返回棋盘", scanner.CurrentRoundEnemies.Hint);
         int reads = ocr.Reads;
         await ObservePanel();
         Assert.Equal(reads, ocr.Reads);
-        bool shouldClose = entry != "passive" && lastScene is "open" or "partial" or "changed-ink" or "scroll-by-player";
-        Assert.Equal(entry == "passive" ? 0 : (shouldClose ? 2 : 1) +
-            (lastScene == "partial" ? 1 : lastScene == "scroll-by-player" ? 2 : 0), captures);
+        bool shouldClose = entry != "passive" && lastScene is ("open" or "changed-ink" or "scroll-by-player");
+        int scrollChecks = lastScene == "partial" ? 3 : lastScene == "scroll-by-player" ? 1 : 0;
+        int returnChecks = shouldClose ? 4 : lastScene == "no-button" ? 3 : entry == "passive" || lastScene == "partial" ? 0 : 1;
+        Assert.Equal(scrollChecks + returnChecks, captures);
         if (requested && shouldClose) Assert.False(scanner.PlacementOverlayPaused);
         if (requested && lastScene == "no-button") Assert.True(scanner.PlacementOverlayPaused);
         if (shouldClose)
-            Assert.Equal(RoundEnemyReader.Inspect(latest, true).Button, Assert.Single(clicks));
+        {
+            var point = Assert.Single(clicks);
+            Assert.InRange(point.X, 481 * latestWidth / 1280 - 1, 481 * latestWidth / 1280 + 1);
+            Assert.InRange(point.Y, 30 * latestWidth / 1280 - 1, 30 * latestWidth / 1280 + 1);
+        }
         else Assert.Empty(clicks);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task MultiPageWheelRetriesOnlyUnsentAndObservesLateMotion(bool automatic, bool unavailable)
+    {
+        using var board = new Bitmap(1280, 720);
+        DrawEnemyButton(board, 255);
+        var boardBytes = ImageBytes.Encode(board);
+        using var top = new Bitmap(board);
+        using (var g = Graphics.FromImage(top))
+        {
+            g.FillRectangle(Brushes.White, 795, 80, 40, 12);
+            g.FillRectangle(Brushes.White, 862, 122, 46, 19);
+            g.FillRectangle(Brushes.Gray, 742, 345, 385, 14);
+            g.FillRectangle(Brushes.Gray, 1118, 69, 3, 150);
+        }
+        using var bottom = new Bitmap(top);
+        using (var g = Graphics.FromImage(bottom))
+        {
+            g.FillRectangle(Brushes.Black, 1118, 69, 3, 150);
+            g.FillRectangle(Brushes.Gray, 1118, 191, 3, 150);
+            g.FillRectangle(Brushes.White, 865, 150, 32, 5);
+        }
+        var first = ImageBytes.Encode(top);
+        var last = ImageBytes.Encode(bottom);
+        var ocr = new OversizedNameOcr();
+        using var connection = new GameConnectionService();
+        int grabs = 0, scrolls = 0;
+        var clicks = new List<Point>();
+        var screens = new Queue<byte[]>();
+        byte[]? Capture()
+        {
+            if (++grabs == 1 || unavailable) return null;
+            return screens.Count > 0 ? screens.Dequeue() : first;
+        }
+        using var scanner = new OcrScannerService(Capture, new GarrisonOcrStrategy(), new ShopReader(ocr, []),
+            ocr, new(), [], getConnection: () => connection)
+        {
+            AutomaticRoundEnemies = automatic, RoundEnemyReader = new(ocr), EconomyReader = new(ocr),
+            RoundEnemyScroll = (_, _, _, _, pulses) => { Assert.True(pulses > 0); scrolls++; return true; },
+            SendCapturedClick = (_, point, _, _) => { clicks.Add(point); return ClickResult.Sent; },
+            SaveRoundEnemySample = (_, _) => { }
+        };
+        var hud = new ShopEconomy(2, 4, 5, false, null, true);
+        var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(scanner)!;
+        tracker.Observe(hud); tracker.Observe(hud);
+        long tick = Environment.TickCount64 + 10;
+        Task Observe(byte[] image) => scanner.ObserveRoundEnemiesAsync(image, hud, true, connection,
+            scanner.RunRevision, connection.CaptureRevision, tick += 200);
+        if (automatic) await Observe(boardBytes);
+        else Assert.Null(scanner.RequestRoundEnemyRead());
+        await Observe(first);
+        Assert.Equal(0, scrolls);
+        await Observe(first);
+        await Observe(first);
+        await Observe(first);
+        Assert.True(scanner.CurrentRoundEnemies!.IsPartial);
+        Assert.Equal(automatic ? 1 : 0, clicks.Count);
+        if (unavailable)
+        {
+            Assert.Equal(3, grabs);
+            Assert.Equal(0, scrolls);
+            return;
+        }
+        Assert.Equal(1, scrolls);
+        Assert.Contains("尚未确认页面移动", scanner.CurrentRoundEnemies.Hint);
+        await Observe(last);
+        Assert.True(scanner.CurrentRoundEnemies.IsPartial);
+        screens.Enqueue(last); screens.Enqueue(last); screens.Enqueue(last); screens.Enqueue(boardBytes);
+        await Observe(last);
+        Assert.True(scanner.CurrentRoundEnemies.HasCompleteList);
+        Assert.Equal("已返回棋盘。", scanner.CurrentRoundEnemies.Hint);
+        Assert.Equal(1, scrolls);
+        Assert.Equal(automatic ? 2 : 1, clicks.Count);
     }
 
     [Theory]
@@ -871,7 +1271,7 @@ public sealed class RoundEnemyTests
         using var opened = new Bitmap(closed);
         using (var graphics = Graphics.FromImage(opened))
         {
-            graphics.FillRectangle(Brushes.Gray, 742, 250, 20, 14);
+            graphics.FillRectangle(Brushes.Gray, 742, 250, 385, 14);
             graphics.FillRectangle(Brushes.White, 795, 80, 40, 12);
             graphics.FillRectangle(Brushes.White, 862, 122, 46, 19);
         }
@@ -950,7 +1350,7 @@ public sealed class RoundEnemyTests
         using var open = new Bitmap(closed);
         using (var g = Graphics.FromImage(open))
         {
-            g.FillRectangle(Brushes.Gray, 742, 250, 20, 14);
+            g.FillRectangle(Brushes.Gray, 742, 250, 385, 14);
             g.FillRectangle(Brushes.White, 795, 80, 40, 12);
             g.FillRectangle(Brushes.White, 862, 122, 46, 19);
         }
@@ -1257,7 +1657,7 @@ public sealed class RoundEnemyTests
         using (var graphics = Graphics.FromImage(frame))
         {
             graphics.Clear(Color.Black);
-            graphics.FillRectangle(Brushes.Gray, 742, 250, 20, 14);
+            graphics.FillRectangle(Brushes.Gray, 742, 250, 385, 14);
             graphics.FillRectangle(Brushes.White, 795, 80, 40, 12);
             graphics.FillRectangle(Brushes.White, 862, 122, 46, 19);
         }
@@ -1339,6 +1739,16 @@ public sealed class RoundEnemyTests
         Assert.Equal(3, state.Info.Names.Count);
     }
 
+    [Fact]
+    public void MatchingNameCannotBridgeAGapBetweenTwoKnownThumbPositions()
+    {
+        var state = new RoundEnemyState();
+        state.Observe(9);
+        state.ApplyRead(new(["猎狗pro"], [], true, false, false, "敌人", 0) { ScrollTop = .10, ScrollBottom = .22 });
+        state.ApplyRead(new(["猎狗pro"], [], false, true, false, "敌人", 0) { ScrollTop = .34, ScrollBottom = .46 });
+        Assert.False(state.Info!.HasCompleteList);
+    }
+
     [Theory]
     [InlineData(false, false, true)]
     [InlineData(true, false, true)]
@@ -1357,14 +1767,14 @@ public sealed class RoundEnemyTests
             DrawEnemyButton(top, 255);
             g.FillRectangle(Brushes.White, 795, 80, 40, 12);
             g.FillRectangle(Brushes.White, 862, 122, 46, 19);
-            g.FillRectangle(Brushes.Gray, 742, 345, 20, 14);
-            g.FillRectangle(Brushes.Gray, 1118, 69, 3, 95);
+            g.FillRectangle(Brushes.Gray, 742, 345, 385, 14);
+            g.FillRectangle(Brushes.Gray, 1118, 69, 3, 150);
         }
         using var bottom = new Bitmap(top);
         using (var g = Graphics.FromImage(bottom))
         {
-            g.FillRectangle(Brushes.Black, 1118, 69, 3, 95);
-            g.FillRectangle(Brushes.Gray, 1118, 246, 3, 95);
+            g.FillRectangle(Brushes.Black, 1118, 69, 3, 150);
+            g.FillRectangle(Brushes.Gray, 1118, 191, 3, 150);
             // A changed visible row footprint accompanies the moved thumb.
             g.FillRectangle(Brushes.White, 865, 150, 32, 5);
         }
@@ -1399,8 +1809,8 @@ public sealed class RoundEnemyTests
                     using var intermediate = new Bitmap(top);
                     using (var graphics = Graphics.FromImage(intermediate))
                     {
-                        graphics.FillRectangle(Brushes.Black, 1118, 69, 3, 95);
-                        graphics.FillRectangle(Brushes.Gray, 1118, 69 + scrolls * 4, 3, 95);
+                        graphics.FillRectangle(Brushes.Black, 1118, 69, 3, 150);
+                        graphics.FillRectangle(Brushes.Gray, 1118, 69 + scrolls * 4, 3, 150);
                     }
                     live = ImageBytes.Encode(intermediate);
                 }
@@ -1409,9 +1819,12 @@ public sealed class RoundEnemyTests
             },
             SendCapturedClick = (_, point, _, _) =>
             {
-                Assert.Equal(RoundEnemyReader.Inspect(board, true).Button, point);
-                if (interruption != null && opens == 0) opens++;
-                else { closes++; live = boardBytes; }
+                if (interruption != null && opens == 0)
+                {
+                    Assert.Equal(RoundEnemyReader.Inspect(board, true).Button, point);
+                    opens++;
+                }
+                else { Assert.Equal(new Point(481, 30), point); closes++; live = boardBytes; }
                 return ClickResult.Sent;
             }
         };
@@ -1449,7 +1862,7 @@ public sealed class RoundEnemyTests
             await Observe(last);
         }
         Assert.Equal(passive ? 0 : gradual ? 6 : 1, scrolls);
-        Assert.Equal(passive ? 0 : 1, closes);
+        Assert.Equal(passive || !moves ? 0 : 1, closes);
         Assert.Equal(moves, scanner.CurrentRoundEnemies!.HasCompleteList);
     }
 
@@ -1493,6 +1906,10 @@ public sealed class RoundEnemyTests
     {
         using var graphics = Graphics.FromImage(frame);
         graphics.Clear(Color.Black);
+        graphics.ScaleTransform(frame.Width / 1280f, frame.Height / 720f);
+        graphics.FillRectangle(Brushes.Cyan, 469, 21, 24, 18);
+        graphics.FillRectangle(Brushes.Black, 479, 25, 4, 11);
+        graphics.ResetTransform();
         graphics.ScaleTransform(frame.Width / 1920f, frame.Height / 1080f);
         using var outline = new Pen(Color.FromArgb(brightness, brightness * 4 / 5, 25), 3);
         using var glyph = new SolidBrush(outline.Color);
@@ -1507,14 +1924,17 @@ public sealed class RoundEnemyTests
     {
         public string Heading { get; init; } = "敌人";
         public int Reads { get; private set; }
+        public int RosterReads { get; private set; }
         public byte[]? NextRoundFrame { get; init; }
         public Func<Task>? WaitForRead { get; init; }
+        public Func<byte[], int, Task<string>>? LocalHudLine { get; init; }
 
         public async Task<IReadOnlyList<OcrTextResult>> RecognizeRegionAsync(byte[] png, int x, int y, int w, int h)
         {
             Reads++;
             if (WaitForRead is not null) await WaitForRead();
-            IReadOnlyList<OcrTextResult> result = y == 0 && w > 700 ? [new($"回合{(ReferenceEquals(png, NextRoundFrame) ? hudRound + 1 : hudRound)}", (450, 26, 40, 13)), new("休息一下", (631, 24, 54, 16))]
+            if (!(y == 0 && w > 700)) RosterReads++;
+            IReadOnlyList<OcrTextResult> result = y == 0 && w > 700 ? [new($"回合{(ReferenceEquals(png, NextRoundFrame) ? hudRound + 1 : hudRound)}", (450*w/768, 26*w/768, 40*w/768, 13*w/768)), new("休息一下", (631*w/768, 24*w/768, 54*w/768, 16*w/768))]
                 : x != 0 ? [new(Heading, (x + 15, y, 35, 16))]
                 : !hasNames ? []
                 : w < 300 ? [new("措狗pro", (20, 3, 50, 36))]
@@ -1522,10 +1942,18 @@ public sealed class RoundEnemyTests
             return result;
         }
 
-        public Task<IReadOnlyList<OcrTextResult>> RecognizeLineAsync(byte[] png, int x, int y, int w, int h)
+        public async Task<IReadOnlyList<OcrTextResult>> RecognizeLineAsync(byte[] png, int x, int y, int w, int h)
         {
             Reads++;
-            return Task.FromResult<IReadOnlyList<OcrTextResult>>(hasNames ? [new("猎狗pro", (x, y, w, h))] : []);
+            var (width, _) = ImageBytes.GetDimensions(png);
+            int scaledX = (int)Math.Round(x * 1280d / width);
+            if (scaledX == 450 || scaledX is >= 630 and <= 664 && y <= width / 32)
+            {
+                string value = LocalHudLine != null ? await LocalHudLine(png, x) : scaledX == 450
+                    ? (ReferenceEquals(png, NextRoundFrame) ? hudRound + 1 : hudRound).ToString() : "休息一下";
+                return [new(value, (x, y, w, h))];
+            }
+            return hasNames ? [new("猎狗pro", (x, y, w, h))] : [];
         }
 
         public Task<string?> FindCandidateInRegionAsync(byte[] png, int x, int y, int w, int h, IReadOnlyList<string> candidates)

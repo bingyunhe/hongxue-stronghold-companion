@@ -5,7 +5,7 @@ using System.Text;
 
 namespace HongxueCompanion.Core.Interop;
 
-internal enum ClickResult { Sent, StaleCapture, MissingWindow, SizeChanged, NotForeground, Covered, MouseBusy, CursorUnavailable, TargetChanged, DownRejected, ReleaseUnconfirmed, AdbUnconfirmed }
+internal enum ClickResult { Sent, StaleCapture, MissingWindow, SizeChanged, NotForeground, Covered, MouseBusy, CursorUnavailable, TargetChanged, DownRejected, ReleaseUnconfirmed, AdbUnconfirmed, WheelRejected, CursorMoveRejected }
 
 [StructLayout(LayoutKind.Sequential)]
 public struct RECT
@@ -158,7 +158,7 @@ public static class User32
     public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr WindowFromPoint(POINT point);
+    internal static extern IntPtr WindowFromPoint(POINT point);
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int virtualKey);

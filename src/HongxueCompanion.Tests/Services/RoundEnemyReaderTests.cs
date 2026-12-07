@@ -10,6 +10,13 @@ namespace HongxueCompanion.Tests.Services;
 public sealed class RoundEnemyReaderTests
 {
     [Theory]
+    [InlineData("敌人", 5, "冰爆源石虫•α", "", "冰爆源石虫·α", false, 0)]
+    [InlineData("敌人", 5, "冰爆源石虫·a", "冰爆源石虫•α", "冰爆源石虫·α", false, 1)]
+    [InlineData("敌人", 5, "护障•P", "", "护障·P", false, 0)]
+    [InlineData("悬赏", 4, "无人机护障•P", "", "无人机护障·P", true, 0)]
+    [InlineData("悬赏", 4, "异质裂兽•α", "", "异质裂兽·α", true, 0)]
+    [InlineData("悬赏", 4, "转译基底•α", "", "转译基底·α", true, 0)]
+    [InlineData("悬赏", 4, "杰斯顿•威廉姆斯", "", "杰斯顿·威廉姆斯", true, 0)]
     [InlineData("敌人", 4, "萨卡兹子裔集很者", "萨卡兹子裔集很者", "萨卡兹子裔集恨者", false, 1)]
     [InlineData("敌人", 4, "萨卡兹子裔集很者", "萨卡兹子裔补给车", "萨卡兹子裔补给车", false, 1)]
     [InlineData("敌人", 4, "深池喑影术师队长", "深池喑影术师队长", "深池暗影术师队长", true, 1)]
@@ -67,6 +74,25 @@ public sealed class RoundEnemyReaderTests
     }
 
     [Fact]
+    public void OverlappingRowsKeepSeparateEntriesWithTheSameName()
+    {
+        var state = new RoundEnemyState();
+        state.Observe(3);
+        state.ApplyRead(new(["同名", "同名"], [], true, false, false, "敌人", 0)
+        {
+            ScrollTop = .1, ScrollBottom = .4, ViewHeight = .6, HasPortraits = true,
+            Rows = [new("敌人", "同名", .2, false), new("敌人", "同名", .4, true)]
+        });
+        state.ApplyRead(new(["同名", "同名"], [], false, true, false, "敌人", 0)
+        {
+            ScrollTop = .2, ScrollBottom = .5, ViewHeight = .6, HasPortraits = true,
+            Rows = [new("敌人", "同名", .2, false), new("敌人", "同名", .4, false)]
+        });
+        Assert.True(state.Info!.HasCompleteList);
+        Assert.Equal(["同名", "同名", "同名"], state.Info.Names);
+    }
+
+    [Fact]
     public void QuotedCorrectionReturnsTheCatalogSpelling()
     {
         var candidates = new HashSet<string> { "“萨科塔之眼”" };
@@ -119,6 +145,55 @@ public sealed class RoundEnemyReaderTests
             Assert.Null(RoundEnemyReader.CorrectSingleCharacter(typo, regular, bounty, false));
             Assert.Null(RoundEnemyReader.CorrectSingleCharacter(typo, regular, bounty, true));
         }
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(250, true)]
+    [InlineData(420, false)]
+    [InlineData(250, false, true)]
+    public async Task OrdinaryRosterNeedsIndependentTopEvidence(int panelBottom, bool startsAtTop, bool singleColumn = false)
+    {
+        using var panel = new Bitmap(1280, 720);
+        using (var g = Graphics.FromImage(panel))
+        {
+            g.FillRectangle(Brushes.White, 795, 80, 40, 12);
+            foreach (int y in new[] { 126, 200 }) g.FillRectangle(Brushes.White, 862, y, 108, 18);
+            if (singleColumn)
+            {
+                for (int y = panelBottom; y < panelBottom + 8; y += 2) panel.SetPixel(751, y, Color.Gray);
+            }
+            else if (panelBottom != 0) g.FillRectangle(Brushes.Gray, 742, panelBottom, 385, 14);
+        }
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync((byte[] _, int x, int y, int w, int h) => (IReadOnlyList<OcrTextResult>)(x != 0
+                ? [new("敌人", (798, 79, 36, 25))]
+                : [new("Dor-1号失败品", (14, 18, 101, 18)), new("莱茵生命防卫科高级成员", (14, 92, 101, 18))]));
+        var routes = await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory);
+        var layout = RoundEnemyReader.Inspect(panel, false);
+        var read = await new RoundEnemyReader(ocr.Object, routes).ReadAsync(ImageBytes.Encode(panel), panel, layout, mode: "规程等级10", round: 3);
+        Assert.Equal(panelBottom == 0 || singleColumn, layout.BottomUnknown);
+        if (singleColumn) Assert.True(layout.Names.Bottom > panelBottom);
+        Assert.Equal(panelBottom != 0 && !singleColumn, read!.EndsAtBottom);
+        Assert.Equal(startsAtTop, read.StartsAtTop);
+        var state = new RoundEnemyState();
+        state.Observe(3);
+        state.ApplyRead(read);
+        Assert.Equal(["Dor-1号失败品", "莱茵生命防卫科高级成员"], state.Info!.Names);
+        Assert.Equal(startsAtTop, state.Info.HasCompleteList);
+    }
+
+    [Fact]
+    public async Task UncertainBottomRequiresEveryCompatibleGroupToEndAtTheObservedRow()
+    {
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        var names = new HashSet<string> { "Dor-1号失败品" };
+        Assert.False(routes.ConfirmsOrdinaryRoster("规程等级10", 3, names));
+        names.Add("莱茵生命防卫科高级成员");
+        Assert.True(routes.ConfirmsOrdinaryRoster("规程等级10", 3, names));
+        Assert.False(routes.ConfirmsOrdinaryRoster(null, 3, names));
+        Assert.False(routes.ConfirmsOrdinaryRoster("规程等级10", 14, names));
     }
 
     [Fact]

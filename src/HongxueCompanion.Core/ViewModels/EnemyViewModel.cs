@@ -25,8 +25,13 @@ public partial class EnemyViewModel : BossHealthViewModel
             if (current.Names.Count > 0) summary += $" · {string.Join("、", current.Names)}";
             if (current.Leaders.Count > 0) summary += $"\n领袖 · {string.Join("、", current.Leaders)}";
             if (current.Bounties.Count > 0) summary += $"\n悬赏 · {string.Join("、", current.Bounties)}";
-            if (current.IsPartial) return summary + $"\n部分识别 · {current.Hint}";
-            if (current.HasCompleteList) return summary;
+            if (current.IsPartial)
+            {
+                var count = current.VisibleRows > 0 ? $"本屏已认名 {current.NamedVisibleRows}/{current.VisibleRows} 条 · " : "";
+                var clipped = current.ClippedRows > 0 ? $"截断 {current.ClippedRows} 条 · " : "";
+                return summary + $"\n部分识别 · {count}{clipped}{current.Hint}";
+            }
+            if (current.HasCompleteList) return current.Hint is { } hint ? summary + $"\n{hint}" : summary;
             return summary + $" · {current.Hint ?? "待确认，可点击「识别小怪」"}";
         }
     }

@@ -1,5 +1,11 @@
 [
   {
+    "Version": "v1.10.4",
+    "PublishedDate": "2026-12-07",
+    "Title": "鸿雪·卫戍助手 v1.10.4",
+    "Content": "# 鸿雪·卫戍助手 v1.10.4\n\n## 新增\n\n- 「追踪 → 干员状态」新增清空按钮。新开一局后若仍显示上一局的干员，可以手动清空，之后取得的干员会重新计入。\n\n## 修改\n\n- 敌人名单按可见行逐条识别。遇到截断的末行或多页悬赏名单时会翻页补读，跨页的领袖说明不会多算一名敌人。读全后点击回合数字返回棋盘，未读全时显示已识别数量。\n- 改善桌面版开局信息录入与滚动。手动识别所需区域被遮挡时，会用当前主题的中央弹框提示；相关开关旁的问号可查看遮挡说明。\n- 修正 Boss 回合推荐图上的干员站位和小怪路线终点，路线与蓝门对齐。改善休整期的地图和阵容识别。\n- 改善棋盘干员的姓名确认。其他地图也能使用局部外观证据，外观仍难区分的干员保留手动确认。\n- 修复卫戍战绩自动同步后，再点「同步战绩」可能提示同步失败的问题。\n\n[点击加入 QQ 交流群（1104531618）](https://qm.qq.com/q/x5Z2uPdJRK)\n\n已有 Mirror酱 CDK 可以 [前往 Mirror酱 高速下载](https://mirrorchyan.com/zh/projects?rid=hongxue-stronghold-companion)\n\n## 下载与使用\n\n下载 `hongxue-stronghold-companion-v1.10.4-win-x64.zip`，完整解压后双击根目录的 `HongxueCompanion.exe`。适用于 Windows 10/11 x64，无需另装 .NET。森空岛登录功能使用 Microsoft Edge WebView2 运行时。\n\nv1.10.3 用户可在助手内检查更新，支持增量更新。更新前请完全退出旧版助手，包括托盘中的实例。\n\n下载页提供 `SHA256SUMS.txt` 和 `PACKAGE-MANIFEST.txt`，可核对下载文件及包内版本。"
+  },
+  {
     "Version": "v1.10.3",
     "PublishedDate": "2026-12-04",
     "Title": "鸿雪·卫戍助手 v1.10.3",
