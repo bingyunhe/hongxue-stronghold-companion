@@ -1,19 +1,23 @@
 $tests = 'HongxueCompanion.Tests'
 $views = "$tests.Views."
 $theme = "${views}ThemeAndHighlightTests."
-$update = "$tests.Services.UpdateScriptExecutionTests."
+$update = "$tests.Services.Update"
+# Shop recognition cases share the shorter update runner to balance core wall time.
+$shop = "$tests.Services.Shop"
 
-# Prefixes were balanced using the v1.10.1 UI timings. Keep the two auto-recommendation scenarios apart.
+# Based on PR #59 timings. Keep the two auto-recommendation scenarios apart.
 $shardA = @('A', 'E', 'P', 'U' | ForEach-Object { "FullyQualifiedName~$theme$_" })
 $shardB = @('C', 'G', 'I', 'R' | ForEach-Object { "FullyQualifiedName~$theme$_" })
 $funding = "${theme}AutoRecommend_FundingAcrossThemes"
-$other = ($shardA + $shardB -replace '^FullyQualifiedName~', 'FullyQualifiedName!~') -join '&'
+$shardD = @('Skland', 'Operator' | ForEach-Object { "FullyQualifiedName~$theme$_" })
+$other = ($shardA + $shardB + $shardD -replace '^FullyQualifiedName~', 'FullyQualifiedName!~') -join '&'
 $public = 'Category!=LocalScreenshot'
 
 [ordered]@{
-    core = "$public&FullyQualifiedName!~$views&FullyQualifiedName!~$update"
+    core = "$public&FullyQualifiedName!~$views&FullyQualifiedName!~$update&FullyQualifiedName!~$shop"
     'ui-a' = "$public&FullyQualifiedName!=$funding&($($shardA -join '|'))"
     'ui-b' = "$public&($($shardB -join '|')|FullyQualifiedName=$funding)"
     'ui-c' = "$public&FullyQualifiedName~$views&$other"
-    update = "$public&FullyQualifiedName~$update"
+    'ui-d' = "$public&($($shardD -join '|'))"
+    update = "$public&(FullyQualifiedName~$update|FullyQualifiedName~$shop)"
 }
