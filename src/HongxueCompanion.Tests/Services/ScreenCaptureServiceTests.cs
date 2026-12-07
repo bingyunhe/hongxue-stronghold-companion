@@ -16,6 +16,7 @@ public sealed class WindowCaptureCollection;
 [Collection("Window capture")]
 public sealed class ScreenCaptureServiceTests(ITestOutputHelper output)
 {
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] private static extern int GetGuiResources(IntPtr process, int kind);
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();
 
@@ -32,7 +33,8 @@ public sealed class ScreenCaptureServiceTests(ITestOutputHelper output)
         try
         {
             var target = (IntPtr)long.Parse((await child.StandardOutput.ReadLineAsync().WaitAsync(timeout))!);
-            Assert.False(ScreenCaptureService.IsUncoveredGameClient(target, User32.GetClientRectScreen(target)!.Value));
+            var bounds = User32.GetClientRectScreen(target)!.Value;
+            Assert.False(ScreenCaptureService.IsUncoveredGameClient(target, bounds));
             using var capture = new ScreenCaptureService();
             using var process = Process.GetCurrentProcess();
 
@@ -51,8 +53,8 @@ public sealed class ScreenCaptureServiceTests(ITestOutputHelper output)
                 Assert.Equal("painted", await child.StandardOutput.ReadLineAsync().WaitAsync(timeout));
                 var bmp = Assert.IsType<byte[]>(capture.CaptureCleanGameClient(target));
                 var (w, h) = ImageBytes.GetDimensions(bmp);
-                Assert.Equal((1920, 1080), (w, h));
-                int at = 54 + (h - 1 - h / 2) * w * 3 + w / 2 * 3;
+                Assert.Equal((bounds.Width, bounds.Height), (w, h));
+                int at = 54 + (h - 1 - h / 2) * ((w * 3 + 3) & ~3) + w / 2 * 3;
                 Assert.Equal((color.B, color.G, color.R), (bmp[at], bmp[at + 1], bmp[at + 2]));
                 if (i % 25 != 0) continue;
 
@@ -91,13 +93,16 @@ public sealed class ScreenCaptureServiceTests(ITestOutputHelper output)
             ShowActivated = false, Background = Brushes.White, Width = 640, Height = 360 };
         target.Show();
         var hwnd = new WindowInteropHelper(target).Handle;
-        User32.SetWindowBounds(hwnd, new RECT { Left = 10, Top = 10, Right = 1930, Bottom = 1090 });
+        // Hosted CI desktops may be smaller than the 1080p stress fixture.
+        User32.SetWindowBounds(hwnd, new RECT { Right = Math.Min(1920, GetSystemMetrics(0)), Bottom = Math.Min(1080, GetSystemMetrics(1)) });
         User32.SetWindowLayer(hwnd, (IntPtr)1);
         var cover = new Window { Owner = target, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
             ShowActivated = false, ShowInTaskbar = false, Background = Brushes.Black, Width = 64, Height = 64 };
         cover.Show();
+        var bounds = User32.GetClientRectScreen(hwnd)!.Value;
+        int x = bounds.Left + bounds.Width / 2, y = bounds.Top + bounds.Height / 2;
         User32.SetWindowBounds(new WindowInteropHelper(cover).Handle,
-            new RECT { Left = 938, Top = 518, Right = 1002, Bottom = 582 });
+            new RECT { Left = x - 32, Top = y - 32, Right = x + 32, Bottom = y + 32 });
         var ui = target.Dispatcher;
         // Keep the renderer and its lazy WPF resources out of the process being measured.
         var commands = Task.Run(async () =>
