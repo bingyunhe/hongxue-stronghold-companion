@@ -44,6 +44,13 @@ public partial class OverlayWindow : Window
     public bool ShowDebugCardBorders { get; set; } = false;
     public Func<IntPtr> FindGameWindow { get; init; } = User32.FindArknightsWindow;
 
+    // Window polling and focus notifications may run while a desktop capture is awaiting its wheel input.
+    internal bool InformationCaptureActive { get; set; }
+    internal void ShowForGame()
+    {
+        if (!InformationCaptureActive) Show();
+    }
+
     public OverlayWindow()
     {
         InitializeComponent();

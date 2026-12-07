@@ -102,10 +102,7 @@ internal sealed class AssistantTray : IDisposable
         {
             if (window.Window == _panel && !window.Window.IsVisible)
             {
-                var activate = _panel.ShowActivated;
-                _panel.ShowActivated = false;
-                _panel.Show();
-                _panel.ShowActivated = activate;
+                _panel.CaptureVisibility.ShowPanel(_panel);
             }
             if (window.Window.IsVisible && PresentationSource.FromVisual(window.Window) is HwndSource source
                 && source.Handle == window.Handle)

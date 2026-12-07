@@ -263,24 +263,27 @@ internal sealed class SklandSessionWindow : Window
         try
         {
             if (AccountId != accountId) throw new IOException("当前账号已变化，请重新同步。");
+            await CallOnPageAsync("history-role", new { accountId });
             var raw = await CaptureHistoryAsync("history", accountId);
-            int? firstCode = raw is { ValueKind: JsonValueKind.Object } envelope
-                && envelope.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var number)
-                ? number : null;
-            if (raw == null || firstCode is not (null or 0))
+            if (raw is { ValueKind: JsonValueKind.Object } envelope && envelope.TryGetProperty("code", out var code)
+                && code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var firstCode) && firstCode == 10001)
+            {
+                await CallOnPageAsync("history-role", new { accountId });
+                raw = await CaptureHistoryAsync("history", accountId);
+                if (raw is not { ValueKind: JsonValueKind.Object })
+                    throw new IOException("首次同步返回业务码 10001，重新读取角色后未收到新的战绩响应。");
+                if (raw.Value.TryGetProperty("code", out var retry) && retry.ValueKind == JsonValueKind.Number
+                    && retry.TryGetInt32(out var rejected) && rejected != 0)
+                    throw new InvalidDataException($"已重新读取游戏角色，森空岛仍未提供战绩（业务码 {rejected}）。");
+            }
+            if (raw is { ValueKind: JsonValueKind.False })
             {
                 var returnPage = browser.CoreWebView2.Source;
                 try
                 {
                     await NavigateAsync(Home + "/edit");
-                    raw = await CaptureHistoryAsync("history-editor", accountId) ?? raw;
-                    if (firstCode == 10001 && raw is { ValueKind: JsonValueKind.Object } retry
-                        && retry.TryGetProperty("code", out var retryCode) && retryCode.TryGetInt32(out var rejected) && rejected != 0)
-                        throw new InvalidDataException($"直接同步返回业务码 10001，编辑页重试返回业务码 {rejected}。请确认当前账号已绑定角色后重试。");
-                }
-                catch (Exception ex) when (firstCode is not (null or 0) && AccountId == accountId && ex is IOException or TimeoutException)
-                {
-                    throw new IOException($"编辑页同步未完成（首次业务码 {firstCode}）。" + ex.Message, ex);
+                    await CallOnPageAsync("history-role", new { accountId });
+                    raw = await CaptureHistoryAsync("history-editor", accountId);
                 }
                 finally
                 {
@@ -356,10 +359,9 @@ internal sealed class SklandSessionWindow : Window
             catch (Exception ex) when (AccountId == accountId && (ex is IOException or TimeoutException) && (received || command == "history"))
             {
                 // The official decoder can fail after a valid response, or the method may have moved.
-                if (!received) return null;
             }
             if (result.ValueKind == JsonValueKind.Object) return result;
-            if (result.ValueKind == JsonValueKind.False) return null;
+            if (result.ValueKind == JsonValueKind.False) return result;
             try { return await response.Task.WaitAsync(TimeSpan.FromSeconds(command == "history" ? 5 : 15)); }
             catch (TimeoutException) when (command == "history" && !received) { return null; }
         }

@@ -35,7 +35,7 @@ public partial class SklandHistoryView : UserControl
     private bool updatingChartFilters;
     private bool working;
     private int accountRevision;
-    private bool syncedThisSession;
+    private bool syncAttemptedThisSession;
     private Button? detailAnchor;
     private ScrollViewer? originScroll;
     private double originOffset;
@@ -104,7 +104,7 @@ public partial class SklandHistoryView : UserControl
     private async void OnAccountChanged(string? account)
     {
         accountRevision++;
-        syncedThisSession = false;
+        syncAttemptedThisSession = false;
         UpdateAccountButton();
         if (service == null) return;
         LoadArchive(account);
@@ -147,7 +147,7 @@ public partial class SklandHistoryView : UserControl
     }
 
     private Task TryAutoSyncAsync() => IsVisible && service != null && !working && !browse.IsRestoringAccount
-        && !syncedThisSession && browse.SignedSession != null ? SyncAsync(interactive: false) : Task.CompletedTask;
+        && !syncAttemptedThisSession && browse.SignedSession != null ? SyncAsync(interactive: false) : Task.CompletedTask;
 
     private async void OnAccountAction(object sender, RoutedEventArgs e)
     {
@@ -156,6 +156,7 @@ public partial class SklandHistoryView : UserControl
 
     private async Task SyncAsync(bool interactive)
     {
+        var revision = accountRevision;
         working = true;
         UpdateAccountButton();
         try
@@ -170,8 +171,8 @@ public partial class SklandHistoryView : UserControl
                 }
             }
             if (browse.SignedSession is not { AccountId: { } owner } session) return;
-            var revision = accountRevision;
-            syncedThisSession = true;
+            revision = accountRevision;
+            syncAttemptedThisSession = true;
             if (interactive) Status.Text = "正在读取森空岛战绩…";
             var fetched = await session.LoadHistoryAsync(owner);
             if (accountRevision != revision || browse.SignedSession?.AccountId != owner) return;
@@ -182,9 +183,14 @@ public partial class SklandHistoryView : UserControl
             RefreshScope();
             Status.Text = $"同步完成 · 读取 {fetched.Length} 局";
         }
-        catch (TimeoutException) { Status.Text = interactive || records.Length == 0 ? "同步战绩超时，请重试。" : "已显示本地战绩"; }
+        catch (TimeoutException)
+        {
+            if (revision == accountRevision) Status.Text = records.Length == 0 ? "同步战绩超时，请重试。" : "本次同步超时，已保留本地战绩。";
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or COMException)
-        { Status.Text = interactive || records.Length == 0 ? "同步失败。" + ex.Message : "已显示本地战绩"; }
+        {
+            if (revision == accountRevision) Status.Text = (records.Length == 0 ? "同步失败。" : "同步失败，已保留本地战绩。") + ex.Message;
+        }
         finally
         {
             working = false;

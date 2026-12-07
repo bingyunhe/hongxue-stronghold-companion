@@ -6,6 +6,8 @@ internal sealed class RoundEnemyScrollStability(ulong previous, int previousTop,
     private long _anchorTick;
     private bool _titleMissing;
 
+    internal void ResetAnchor() => _anchor = null;
+
     internal bool TolerateMissingTitle()
     {
         _anchor = null;

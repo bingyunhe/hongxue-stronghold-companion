@@ -167,6 +167,7 @@ public sealed partial class LiveFieldReader
         bool expanded = board.Camera == BoardCamera.Expanded;
         bool desertBoss = board.FieldProjection != null && board.Map.Id.StartsWith("desert_", StringComparison.Ordinal);
         bool androidBoss = android && desertBoss && expanded;
+        bool snowBoss = board.FieldProjection != null && board.Map.Id.StartsWith("snow", StringComparison.Ordinal);
         var projection = board.FieldProjection ?? _maps.Cameras[board.Camera];
         foreach (var (cell, type) in board.Map.AllCells())
         {
@@ -220,7 +221,7 @@ public sealed partial class LiveFieldReader
             bool anchored = false;
             bool foreground = city && ChangedFromEmpty(frame, cx, cy, tile,
                 high, slot.Row == 0, _cityField.Empty[slot.ToString()], out anchored);
-            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, expanded, out var bounds, desertBoss, androidBoss);
+            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, expanded, out var bounds, desertBoss, androidBoss, snowBoss);
             int badgeTier = badge is { Score: >= .76 } ? badge.Tier : 0;
             void Trace(string reason) { if (readings != null) readings[slot] = new(bounds, reason) { BadgeTier = badgeTier }; }
             if (!slot.Bench && (badge != null || expanded && slot.Row == 0))
@@ -531,7 +532,7 @@ public sealed partial class LiveFieldReader
     }
 
     private FieldBadge? ReadBadge(BmpPixels px, int width, int height, double cx, double cy, bool board, bool high, bool expanded,
-        out Rectangle bounds, bool desertBoss, bool androidBoss)
+        out Rectangle bounds, bool desertBoss, bool androidBoss, bool snowBoss)
     {
         double scale = width / 1920d;
         // 展开商店时第一排角标与盟约栏重叠，只比较角标下半部。
@@ -599,7 +600,7 @@ public sealed partial class LiveFieldReader
                         // Narrow coloured numerals can fall between coarse samples.
                         if (!board || !expanded || lower) continue;
                         int color = px.Color(x + mid, y + mid);
-                        int coloredTier = desertBoss ? BadgeInkTier(px, x, y, actualSize) : 0;
+                        int coloredTier = desertBoss || snowBoss ? BadgeInkTier(px, x, y, actualSize) : 0;
                         if (coloredTier == 6 || androidBoss && coloredTier == 4) inkTier = coloredTier;
                         else if (((color >> 8) & 255) < 115 || ((color >> 8) & 255) < (color >> 16) + 65) continue;
                     }

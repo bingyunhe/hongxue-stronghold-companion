@@ -67,6 +67,7 @@ public partial class SidePanelWindow : Window
     private IntPtr _lastTopmostForeground;
     private bool _atBottom;
     private bool _hadGameWindow;
+    internal InformationCaptureVisibility CaptureVisibility { get; } = new();
     internal bool SuppressGameOverlay => IsAssistantHidden && _positionSettings.HideOverlayWithAssistant;
     internal event Action<bool>? FocusHideRequested;
     private MainWindowCloseBehavior _closeBehavior;

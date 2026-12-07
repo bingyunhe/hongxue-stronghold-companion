@@ -308,6 +308,7 @@ internal static class RoundRoutesViewTests
                 if (label != null) Assert.Equal(label, side.Content);
                 Assert.Equal(cols * 23, canvas.Width);
                 Assert.Equal(rows * 23, canvas.Height);
+                Assert.Equal(Visibility.Collapsed, ((Viewbox)deploy.FindName("StageRoutesBox")).Visibility);
                 Assert.Empty(((Canvas)deploy.FindName("StageRoutesCanvas")).Children);
                 var stageTiles = canvas.Children.Cast<UIElement>().Take(rows * cols).Cast<System.Windows.Shapes.Rectangle>().ToArray();
                 Assert.Equal(rows * cols, stageTiles.Length);
@@ -318,7 +319,7 @@ internal static class RoundRoutesViewTests
                 }
                 var gates = canvas.Children.OfType<System.Windows.Shapes.Rectangle>().Where(g =>
                     g.Stroke is SolidColorBrush { Color: var color } && color == Color.FromRgb(0x00, 0x7e, 0xac)).ToArray();
-                var blue = Center(rows == 6 ? new(0, 4) : new(-1, 3), own, offset, anchor);
+                var blue = Center(Assert.Single(deploy.CurrentPlan!.Map.AllCells(), p => p.Type == BoardCellType.Defense).Cell, own, offset, anchor);
                 var ownGate = Assert.Single(gates, g => g.StrokeThickness == 2);
                 Assert.Equal(blue.X - 10.5, Canvas.GetLeft(ownGate));
                 Assert.Equal(blue.Y - 10.5, Canvas.GetTop(ownGate));

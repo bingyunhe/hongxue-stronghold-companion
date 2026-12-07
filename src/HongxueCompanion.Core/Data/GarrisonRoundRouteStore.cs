@@ -52,9 +52,20 @@ public sealed class GarrisonRoundRouteStore
         }
     }
 
-    internal bool IsKnownNonBossRound(string? mode, int round) =>
-        mode is not null && _data.Modes.TryGetValue(mode, out var rules) && rules.Rounds.ContainsKey(round) &&
-        rules.BossRounds is { } bosses && !bosses.Contains(round);
+    internal bool ConfirmsOrdinaryRoster(string? mode, int round, IReadOnlySet<string> names)
+    {
+        if (names.Count == 0 || mode is null || !_data.Modes.TryGetValue(mode, out var rules) ||
+            rules.BossRounds is not { } bosses || bosses.Contains(round) || !rules.Rounds.TryGetValue(round, out var levels))
+            return false;
+        bool matched = false;
+        foreach (var group in levels.SelectMany(id => _data.Levels[id].Groups))
+        {
+            if (rules.Inactive.Contains(group.Key) || !names.All(group.Units.ContainsKey)) continue;
+            if (group.Units.Count != names.Count) return false;
+            matched = true;
+        }
+        return matched;
+    }
 
     public int PlacementWaveRound(string? mode, int round)
     {

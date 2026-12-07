@@ -57,6 +57,7 @@
                                               Click="OnAutomaticFieldClick" ToolTip="实时识别阵容" />
                                     <Label Target="{Binding ElementName=AutomaticFieldToggle}" Content="实时识别" Padding="3,0,0,0"
                                            VerticalAlignment="Center" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <StaticResource ResourceKey="DesktopRecognitionHelp" />
                                 </StackPanel>
                 </WrapPanel>
             <DockPanel>
@@ -82,6 +83,8 @@
             </StackPanel>
         </Border>
 
+        <StackPanel DockPanel.Dock="Top" Visibility="{Binding Visibility, ElementName=MapFooter}">
+        </StackPanel>
         <ScrollViewer x:Name="Scroller" Style="{StaticResource SidePanelScrollViewer}">
             <StackPanel Margin="10,10,0,8">
                 <!-- ── Main view ─────────────────────────────────────────── -->
@@ -167,15 +170,12 @@
                                 <TextBlock x:Name="BoardStatusText" DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock x:Name="BoardTitleText" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <Border x:Name="BoardHelp" Width="15" Height="15" Margin="6,0,0,0" CornerRadius="8"
-                                            Background="{DynamicResource LineBrush}" VerticalAlignment="Center" Focusable="True">
+                                    <Border x:Name="BoardHelp" Style="{StaticResource HelpBadge}" Child="{StaticResource HelpBadgeGlyph}">
                                         <Border.ToolTip>
                                             <ToolTip>
                                                 <TextBlock x:Name="BoardHelpText" MaxWidth="220" TextWrapping="Wrap" />
                                             </ToolTip>
                                         </Border.ToolTip>
-                                        <TextBlock Text="?" FontSize="10" FontWeight="SemiBold" HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
                                     </Border>
                                 </StackPanel>
                             </DockPanel>
@@ -287,7 +287,10 @@
                             <ListBoxItem Content="全部" /><ListBoxItem Content="已获取" />
                         </ListBox>
                         <Button Content="本阶段已获取" Margin="0,0,5,4" Style="{StaticResource SmallActionButton}" Click="OnOwnCurrentStage" ToolTip="仅标记当前阶段干员已获取，不会自动标记精锐" />
-                        <Button Content="＋ 添加" Margin="0,0,0,4" Tag="accent" Style="{StaticResource SmallActionButton}" Click="OnAddOther" />
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="＋ 添加" Margin="0,0,0,4" Tag="accent" Style="{StaticResource SmallActionButton}" Click="OnAddOther" />
+                            <Button x:Name="ClearOwnedButton" Content="清空" Margin="4,0,0,4" Style="{StaticResource SmallActionButton}" Click="OnClearOwned" ToolTip="清空本局干员的获取、数量、精锐和手动添加记录" />
+                        </StackPanel>
                         </WrapPanel>
                     </DockPanel>
                     <ItemsControl x:Name="PoolCovenantFilters" Style="{StaticResource MissingCovenantChips}" Margin="0,0,5,3" />
@@ -307,8 +310,9 @@
                         <TextBlock x:Name="PoolTrackedCount" Grid.Column="2" FontSize="10" FontWeight="Bold" Margin="5,0" VerticalAlignment="Center"
                                    Foreground="{DynamicResource AccentBrush}" ToolTip="当前查看范围的已获取人数 / 总人数" />
                         <StackPanel x:Name="PoolAutomaticPanel" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                            <TextBlock Text="自动" FontSize="11" Margin="0,0,4,0" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                            <CheckBox x:Name="PoolAutomaticToggle" Style="{StaticResource SwitchToggle}" Checked="OnPoolAutomaticChanged" Unchecked="OnPoolAutomaticChanged"
+                            <TextBlock Text="自动" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <StaticResource ResourceKey="DesktopRecognitionHelp" />
+                            <CheckBox x:Name="PoolAutomaticToggle" Style="{StaticResource SwitchToggle}" Margin="4,0,0,0" Checked="OnPoolAutomaticChanged" Unchecked="OnPoolAutomaticChanged"
                                       ToolTip="按已识别回合自动切换；手动选择阶段会关闭自动" />
                         </StackPanel>
                     </Grid>

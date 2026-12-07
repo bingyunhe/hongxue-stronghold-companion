@@ -386,6 +386,8 @@ public partial class OcrScannerService : IDisposable
         try
         {
             connection = _getConnection?.Invoke();
+            var dialogEpoch = DesktopDialogEpoch;
+            if (connection is { IsAdb: false } && (dialogEpoch & 1) != 0) return;
             captureRevision = connection?.CaptureRevision ?? 0;
             if (!ReferenceEquals(connection, _lastConnection) || captureRevision != _lastCaptureRevision)
             {
@@ -407,18 +409,27 @@ public partial class OcrScannerService : IDisposable
             }
             int runRevision;
             BufferedPanel? pending;
-            bool awaitingEnemyPanel;
+            bool awaitingEnemyPanel, returnTimedOut;
             lock (_runLock)
             {
                 runRevision = _runRevision;
+                returnTimedOut = false;
+                if (_roundEnemyState.ReturnWatch is { } watch && CaptureTick() > watch.Until)
+                {
+                    _roundEnemyState.ReturnWatch = null;
+                    _roundEnemyState.SetReturnHint(watch.Sent ? "返回已尝试，观察超时，尚未确认棋盘。" : "名单已完整，等待新画面超时，未发送返回点击。");
+                    AppLogger.Info("RoundEnemy", $"round={_roundEnemyState.Info?.Round} return-watch=timed-out sent={watch.Sent}");
+                    returnTimedOut = true;
+                }
                 pending = _bufferedPanel;
                 awaitingEnemyPanel = _roundEnemyState.AwaitingPanel;
-                if (pending != null || awaitingEnemyPanel || _roundEnemyState.Info?.IsReading == true || PlacementOverlayPaused)
+                if (pending != null || awaitingEnemyPanel || _roundEnemyState.ReturnWatch != null || _roundEnemyState.Info?.IsReading == true || PlacementOverlayPaused)
                 {
                     _shopFrames.Clear();
                     _lastShopTick = CaptureTick();
                 }
             }
+            if (returnTimedOut) RoundEnemiesChanged?.Invoke();
             var stageStart = elapsed.ElapsedMilliseconds;
             var bufferedShop = TakeShopFrame(captureRevision, runRevision);
             var screenshot = bufferedShop?.Bytes ?? _captureScreen();
@@ -441,6 +452,13 @@ public partial class OcrScannerService : IDisposable
                 }
                 if (cancelledEnemyRead) RoundEnemiesChanged?.Invoke();
                 _informationState.Suspend();
+                if (!awaitingEnemyPanel && await ReadWindowBoardAsync(connection, captureRevision, runRevision) is { } windowBoard &&
+                    IsCurrentCapture(connection, captureRevision) && RunRevision == runRevision)
+                    ObserveBoard(windowBoard);
+                if (connection is { IsAdb: false } && CurrentEconomy?.IsPreparation == true &&
+                    Interop.User32.GetClientRectScreen(connection.FindGameWindow()) is { Width: > 0, Height: > 0 } visible)
+                    ObservePassiveCover(connection,captureRevision,new(visible.Width,visible.Height),frameTick,
+                        CurrentBoard == null, AutomaticLiveField);
                 if (connection?.IsAdb == true)
                     PublishShopItems([]);
                 else
@@ -564,6 +582,7 @@ public partial class OcrScannerService : IDisposable
 
             if (pending is not null && !_pauseBanScreenDetection && !_banScreenActive)
                 await ReadBufferedEnemyPanelAsync(pending, screenshot, imgWidth, imgHeight, connection, runRevision, captureRevision);
+            observedEnemyFrame = await ObservePendingReturnAsync(screenshot, connection, runRevision, captureRevision, frameTick, bufferedShop != null);
             long manualVersion;
             bool confirmingEnemyPanel;
             lock (_runLock)
@@ -572,7 +591,7 @@ public partial class OcrScannerService : IDisposable
                 confirmingEnemyPanel = !_pauseBanScreenDetection && !_banScreenActive &&
                     (_roundEnemyState.AwaitingPanel || _roundEnemyState.Info?.IsReading == true);
             }
-            using var enemyStream = confirmingEnemyPanel || PlacementOverlayPaused ? new MemoryStream(screenshot) : null;
+            using var enemyStream = !observedEnemyFrame && (confirmingEnemyPanel || PlacementOverlayPaused) ? new MemoryStream(screenshot) : null;
             using var enemyFrame = enemyStream is null ? null : new Bitmap(enemyStream);
             (Bitmap Frame, RoundEnemyReader.Layout Layout)? preview = null;
             if (enemyFrame is not null)
@@ -813,9 +832,15 @@ public partial class OcrScannerService : IDisposable
             }
             if (!IsCurrentCapture(connection, captureRevision)) return;
             if (catchingUp) return;
+            bool boardRecoveredForStatus = false;
             if (!observedEnemyFrame && boardMatch is null && RunRevision == runRevision)
-                ObserveBoard(shopOpenThisScan && pixels is not null
-                    ? BoardRecognizer?.RecognizePannedDesertOverlay(pixels) : null);
+            {
+                var recovered = shopOpenThisScan && pixels != null ? BoardRecognizer?.RecognizePannedDesertOverlay(pixels) : null;
+                recovered ??= await ReadWindowBoardAsync(connection, captureRevision, runRevision);
+                if (!IsCurrentCapture(connection, captureRevision) || RunRevision != runRevision) return;
+                ObserveBoard(recovered);
+                boardRecoveredForStatus = recovered != null;
+            }
             if (PlacementOverlayPaused && !confirmingEnemyPanel && !observedEnemyFrame &&
                 (boardMatch is not null || shopOpenThisScan) && preview is { } main && main.Layout.Title.IsEmpty && main.Layout.Button.HasValue)
                 ResumePlacementOverlay(manualVersion);
@@ -824,6 +849,7 @@ public partial class OcrScannerService : IDisposable
             if (readClosedHud)
                 (economy, observedMode) = await ReadEconomyAsync(screenshot, imgWidth, imgHeight, connection, runRevision, captureRevision, false, rawItems, hudOnly: true);
             bool fieldSettled;
+            bool fieldReadForStatus = false;
             lock (_runLock)
             {
                 if (boardMatch is not null && LiveFieldReader.IsDragging(pixels!))
@@ -841,9 +867,8 @@ public partial class OcrScannerService : IDisposable
                 lock (_runLock) needsBalance = _liveState?.NeedsBalance(rawItems) ?? true;
                 if (fieldWallet == null && needsBalance && shopOpenThisScan && EconomyReader != null)
                     fieldWallet = fieldHud with { Money = await EconomyReader.ReadMoneyAsync(screenshot,imgWidth,imgHeight) };
-                var previousRoster = LiveRoster;
-                if (ObserveField(screenshot, pixels!, boardMatch, fieldRound, rawItems, fieldWallet, shopOpenThisScan, frameTick, runRevision, connection, captureRevision, false, fieldHud.Mode, observedMode != null, false))
-                    RecordFieldPurchases(previousRoster, LiveRoster, screenshot, fieldWallet?.Money);
+                fieldReadForStatus = await ObserveAutomaticFieldAsync(screenshot, pixels!, boardMatch, fieldRound, rawItems, fieldWallet,
+                    shopOpenThisScan, frameTick, runRevision, connection, captureRevision, fieldHud.Mode, observedMode != null);
             }
             else if (fieldSettled && !shopOccluded && LiveReader != null && pixels != null && shopOpenThisScan && economy is { IsPreparation:true, Round:int shopRound })
             {
@@ -866,7 +891,12 @@ public partial class OcrScannerService : IDisposable
             }
             else if (!shopOccluded && !shopOpenThisScan)
                 lock (_runLock) _liveState?.HideShop(frameTick);
+            var prepForStatus = !observedEnemyFrame && !shopOccluded && (economy ?? CurrentEconomy)?.IsPreparation == true;
+            ObservePassiveCover(connection,captureRevision,new(imgWidth,imgHeight),frameTick,
+                prepForStatus && boardMatch == null && !boardRecoveredForStatus,
+                prepForStatus && AutomaticLiveField && !fieldReadForStatus);
             await ReadTerminalLevelAsync(screenshot, imgWidth, imgHeight, connection, captureRevision);
+            if (connection is { IsAdb: false } && DesktopDialogEpoch != dialogEpoch) return;
             if (!observedEnemyFrame && RoundEnemyReader is not null && (boardMatch is not null || CurrentEconomy?.IsPreparation == true
                 || shopOpenThisScan || ProbeRoundEnemyPanel(screenshot)))
             {
@@ -1043,10 +1073,15 @@ public partial class OcrScannerService : IDisposable
     /// <summary>New game (opening information recorded): forget the last game's HUD values.</summary>
     public void ResetEconomy()
     {
+        bool hadBoard;
         lock (_runLock)
         {
             _runEnded = false;
             _runRevision++;
+            hadBoard = _board.Current != null;
+            _board.Reset();
+            _nextWindowBoardRead = 0;
+            _windowBoardStatus = null;
             _shopFrames.Clear();
             _lastShopMoney = [];
             _lastObservedBalance = [];
@@ -1069,6 +1104,7 @@ public partial class OcrScannerService : IDisposable
             EconomyReader?.ResetPurchaseCache();
             _nextEconomyRead = DateTime.MinValue;
         }
+        if (hadBoard) BoardChanged?.Invoke(null);
         LiveFieldChanged?.Invoke();
         EconomyChanged?.Invoke(null);
         RoundEnemiesChanged?.Invoke();

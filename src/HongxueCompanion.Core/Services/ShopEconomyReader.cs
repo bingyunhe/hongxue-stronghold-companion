@@ -44,7 +44,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     internal async Task<ShopEconomy> ReadAsync(byte[] png, int width, int height, bool reuseIdleFunds)
     {
         double s = Math.Min(width / 1920.0, height / 1080.0);
-        var (round, mode, preparation) = await ReadTopAsync(png, width, height, s);
+        var (round, mode, preparation, _, _) = await ReadTopAsync(png, width, height, s);
 
         // Upgrade card: find 升级 / 已满级 in the lower-left band, then derive the HUD scale from its height above the bottom.
         var bottom = await ocr.RecognizeRegionAsync(png, 0, (int)(height - 160 * s * 1.15), (int)(width * 0.6), (int)(160 * s * 1.15));
@@ -180,18 +180,21 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         return Number(inner) ?? await ReadBadgeAsync(png, x, height, scale, w);
     }
 
-    internal async Task<ShopEconomy> ReadPreparationAsync(byte[] png, int width, int height)
+    internal async Task<ShopEconomy> ReadPreparationAsync(byte[] png, int width, int height) =>
+        (await ReadPreparationEvidenceAsync(png, width, height)).Hud;
+
+    internal async Task<(ShopEconomy Hud, Rectangle RoundBox, Rectangle PhaseBox)> ReadPreparationEvidenceAsync(byte[] png, int width, int height)
     {
         double scale = Math.Min(width / 1920d, height / 1080d);
-        var (round, mode, preparation) = await ReadTopAsync(png, width, height, scale);
+        var (round, mode, preparation, roundBox, phaseBox) = await ReadTopAsync(png, width, height, scale);
         if (preparation && round is null)
         {
             // The compact round badge can be omitted by the wide HUD text detector.
-            var line = await ocr.RecognizeLineAsync(png, width / 2 - (int)(211 * scale), (int)(33 * scale),
-                (int)(36 * scale), (int)(24 * scale));
+            roundBox = new(width / 2 - (int)(211 * scale), (int)(33 * scale), (int)(36 * scale), (int)(24 * scale));
+            var line = await ocr.RecognizeLineAsync(png, roundBox.X, roundBox.Y, roundBox.Width, roundBox.Height);
             if (Number(line) is > 0 and <= 15 and var inferred) round = inferred;
         }
-        return new(round, null, null, false, mode, preparation);
+        return (new(round, null, null, false, mode, preparation), roundBox, phaseBox);
     }
 
     /// <summary>Fresh round, preparation phase and funds for a pending purchase; reuse the measured HUD scale.</summary>
@@ -234,6 +237,32 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
 
         Task<IReadOnlyList<OcrTextResult>> ReadLabel(Rectangle box) =>
             ocr.RecognizeLineAsync(png, box.X, box.Y, box.Width, box.Height);
+    }
+
+    internal async Task<int?> ReadActionRoundAsync(byte[] frame, Rectangle box)
+    {
+        var words = await ocr.RecognizeLineAsync(frame, box.X, box.Y, box.Width, box.Height);
+        var text = string.Concat(words.Select(word => word.Text)).Trim().Normalize(NormalizationForm.FormKC);
+        if (HiddenRound(text, frame, box)) return 15;
+        if (text.StartsWith("回合", StringComparison.Ordinal)) text = text[2..].Trim();
+        return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out var round) && round is > 0 and <= 15 ? round : null;
+    }
+
+    internal async Task<bool?> ReadActionPhaseAsync(byte[] frame, Rectangle box)
+    {
+        var words = await ocr.RecognizeLineAsync(frame, box.X, box.Y, box.Width, box.Height);
+        if (words.Any(IsPreparation)) return true;
+        var text = string.Concat(words.Select(word => word.Text)).Normalize(NormalizationForm.FormKC);
+        return IsBattleCounter(text) || text.Contains("作战") || text.Contains("战斗") ? false : null;
+    }
+
+    private static bool IsBattleCounter(string text) => Regex.IsMatch(text, @"^\s*[0-9]+\s*/\s*[0-9]+\s*$");
+
+    internal async Task<bool> HasBattleCounterAsync(byte[] frame, Rectangle box)
+    {
+        var words = await ocr.RecognizeLineAsync(frame, box.X, box.Y, box.Width, box.Height);
+        return IsBattleCounter(string.Concat(words.Select(word => word.Text)).Normalize(NormalizationForm.FormKC));
     }
 
     internal void ResetPurchaseCache() => (_purchaseHeader, _verifiedWallet) = (null, null);
@@ -345,7 +374,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         return null;
     }
 
-    private async Task<(int? Round, string? Mode, bool Preparation)> ReadTopAsync(byte[] png, int width, int height, double s)
+    private async Task<(int? Round, string? Mode, bool Preparation, Rectangle RoundBox, Rectangle PhaseBox)> ReadTopAsync(byte[] png, int width, int height, double s)
     {
         var top = await ocr.RecognizeRegionAsync(png, 0, 0, (int)(width * 0.6), (int)(height * 0.09));
         var modeText = top.Select(t => (Text: t, Match: ModeName.Match(t.Text.Trim()))).FirstOrDefault(t => t.Match.Success);
@@ -393,8 +422,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         if (!preparation && round is > 0 and < 100 && mode is not null)
         {
             // During co-op the wide HUD detector can omit the text beside the skull.
-            phaseBounds = new(width / 2 - (int)Math.Round(27 * s), (int)Math.Round(27 * s),
-                (int)Math.Round(122 * s), (int)Math.Round(36 * s));
+            phaseBounds = PreparationPhraseBox(width, s);
             var phase = await ocr.RecognizeLineAsync(png, phaseBounds.X, phaseBounds.Y, phaseBounds.Width, phaseBounds.Height);
             preparation = phase.Any(IsPreparation);
         }
@@ -416,8 +444,12 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
                     _purchaseHeader = (pixels, modeBounds, phaseBounds, roundBounds, round.Value, mode);
             }
         }
-        return (round is > 0 and < 100 ? round : null, mode, preparation);
+        return (round is > 0 and < 100 ? round : null, mode, preparation, roundBounds, phaseBounds);
     }
+
+    internal static Rectangle PreparationPhraseBox(int width, double scale) =>
+        new(width / 2 - (int)Math.Round(27 * scale), (int)Math.Round(27 * scale),
+            (int)Math.Round(122 * scale), (int)Math.Round(36 * scale));
 
     private static Rectangle Bounds(OcrTextResult text) => new(text.Box.X, text.Box.Y, text.Box.W, text.Box.H);
     private static bool IsPreparation(OcrTextResult text) => text.Text.Contains("休息", StringComparison.Ordinal) ||

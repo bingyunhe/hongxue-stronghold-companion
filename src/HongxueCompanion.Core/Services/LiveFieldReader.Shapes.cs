@@ -123,6 +123,27 @@ public sealed partial class LiveFieldReader
                     { Tile=tile,Portrait=BodySample(frame,foot,tile,true) };
                 if (readings!=null) readings[slot]=readings[slot] with { Decision="人物脚下与身体轮廓匹配" };
             }
+            // A clear colour match can confirm a near-threshold silhouette on an occupied tile.
+            if (identify && occupied && best == null && mark.StandaloneName == null && mark.Tier > 0 &&
+                ranked is [{ Score: >= .58 } silhouette, var runnerUp, ..] && silhouette.Score - runnerUp.Score >= .15 &&
+                mark.SpriteName == silhouette.Name && mark.Scores is { Count: >= 2 } spriteScores)
+            {
+                var colorsByError = spriteScores.OrderBy(pair => pair.Value).Take(2).ToArray();
+                if (colorsByError[0].Key == silhouette.Name && colorsByError[0].Value <= 30 &&
+                    colorsByError[1].Value - colorsByError[0].Value >= 5)
+                    best = silhouette;
+            }
+            if (identify && occupied && best == null && mark.StandaloneName == null &&
+                ranked is [{ Score: >= .60 } whole, var rivalShape, ..] && whole.Score - rivalShape.Score >= .065 &&
+                mark.SpriteName == whole.Name)
+            {
+                // The lower body can remain distinct when a neighbour overlaps the head or weapon.
+                var lower = _shapes.Value.Match(frame, x + .02 * tile, floor + .16 * tile, tile, mark.Tier,
+                    cancellation, fromY: BodyMidline(mark), known: known, excluded: excluded);
+                if (lower is [{ Score: >= .70 } first, var second, ..] &&
+                    first.Name == whole.Name && first.Score - second.Score >= .11)
+                    best = whole;
+            }
             string? name=best?.Name??mark.StandaloneName;
             if (androidBoss && best == null && mark.Tier == 6 && ranked.Length > 0 && ranked.All(c => c.Name != name))
                 name = null;
@@ -135,6 +156,36 @@ public sealed partial class LiveFieldReader
             if (index<0) marks.Add(mark); else marks[index]=mark;
         }
         if (!identify) return;
+        if (board.Camera == BoardCamera.Expanded)
+        {
+            // The full occupancy map determines which part of an overlapped unit is visible.
+            for (int i = 0; i < marks.Count; i++)
+            {
+                var mark = marks[i];
+                if (mark.Slot.Bench || mark.StandaloneName != null || mark.ShapeCenter is not { } at ||
+                    mark.ShapeCandidates is not [var whole, var rival, ..]) continue;
+
+                if (mark.Tier == 0)
+                {
+                    bool above = marks.Exists(m => m.Slot == new FieldSlot(mark.Slot.Col, mark.Slot.Row - 1) && !m.Slot.Bench);
+                    bool below = marks.Exists(m => m.Slot == new FieldSlot(mark.Slot.Col, mark.Slot.Row + 1));
+                    if (!above || !below) continue;
+                    var visible = MatchVisibleBody(frame, mark, 0, above, below, cancellation, excluded, known);
+                    if (visible is [{ Score: >= .80 } body, var runnerUp, ..] && body.Score - runnerUp.Score >= .18)
+                        marks[i] = mark with { StandaloneName = body.Name };
+                    continue;
+                }
+
+                if (whole.Score - rival.Score < .035 || mark.Scores is not { Count: >= 2 } colors ||
+                    !colors.TryGetValue(whole.Name, out double error) || error > 35 ||
+                    colors.Any(c => c.Key != whole.Name && c.Value - error < 4)) continue;
+                var lower = _shapes.Value.Match(frame, at.X, at.Y, mark.Tile, mark.Tier, cancellation,
+                    fromY: BodyMidline(mark), known: known, excluded: excluded);
+                if (lower is [{ Score: >= .74 } bodyPart, var second, ..] && bodyPart.Name == whole.Name &&
+                    bodyPart.Score - second.Score >= .15)
+                    marks[i] = mark with { StandaloneName = whole.Name };
+            }
+        }
         bool desertBench = board.Camera == BoardCamera.Expanded && board.Map.Id.StartsWith("desert_", StringComparison.Ordinal);
         for (int i=0;i<marks.Count;i++)
         {
@@ -173,11 +224,14 @@ public sealed partial class LiveFieldReader
         }
     }
 
+    private static int BodyMidline(FieldMark mark) =>
+        (int)Math.Round((Math.Round(mark.Foot.Y-1.22*mark.Tile)+Math.Round(mark.Foot.Y+.32*mark.Tile))/2);
+
     internal string[] ReviewVisibleParts(BmpPixels frame,FieldMark mark,IReadOnlySet<string> known)
     {
         var center=mark.Slot.Bench ? (mark.Foot.X+.05*mark.Tile,mark.Foot.Y+.039*mark.Tile) : mark.ShapeCenter;
         if (center is not {} at || mark.ShapeCandidates.Length<2) return [];
-        int cut=(int)Math.Round((Math.Round(mark.Foot.Y-1.22*mark.Tile)+Math.Round(mark.Foot.Y+.32*mark.Tile))/2);
+        int cut=BodyMidline(mark);
         var supported=new List<FieldShapeLibrary.Candidate>();
         foreach (var (from,until) in new[]{(cut,int.MaxValue),(int.MinValue,cut)})
         {
@@ -197,12 +251,18 @@ public sealed partial class LiveFieldReader
         bool close = mark.ShapeCandidates is [var first, var second, ..] && first.Score - second.Score < .065;
         if (mark.Tier != 0 && !above && !below && !close) return null;
 
+        var visible = MatchVisibleBody(frame, mark, badgeTier, above, below, CancellationToken.None, excluded, known);
+        return visible is [var best, var next, ..] && best.Score >= .65 && best.Score - next.Score >= .065
+            ? best.Name : null;
+    }
+
+    private FieldShapeLibrary.Candidate[] MatchVisibleBody(BmpPixels frame, FieldMark mark, int badgeTier,
+        bool above, bool below, CancellationToken cancellation, IReadOnlySet<string>? excluded, IReadOnlySet<string>? known)
+    {
         var (x, y) = mark.ShapeCenter ?? (mark.Foot.X + .05 * mark.Tile, mark.Foot.Y + .039 * mark.Tile);
         int top = (int)Math.Round(mark.Foot.Y - mark.Tile * (above ? .92 : 1.20));
         int bottom = (int)Math.Round(mark.Foot.Y + mark.Tile * (below ? -.10 : .19));
-        var visible = _shapes.Value.Match(frame, x, y, mark.Tile, badgeTier, CancellationToken.None, top, bottom, known, excluded);
-        return visible is [var best, var next, ..] && best.Score >= .65 && best.Score - next.Score >= .065
-            ? best.Name : null;
+        return _shapes.Value.Match(frame, x, y, mark.Tile, badgeTier, cancellation, top, bottom, known, excluded);
     }
 
     private static FieldShapeLibrary.Candidate? Accepted(FieldShapeLibrary.Candidate[] ranked) =>

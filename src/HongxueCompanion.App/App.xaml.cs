@@ -46,6 +46,9 @@ public partial class App : Application
     private List<HongxueCompanion.Core.Models.ShopItem> _lastShopItems = [];
     private List<TrackingEntry> _shopTrackingEntries = [];
 
+    internal static bool CanCaptureInformation(IntPtr game, bool manualFocus, Func<IntPtr> foreground, Func<IntPtr, bool> activate) =>
+        game != IntPtr.Zero && (foreground() == game || manualFocus && activate(game));
+
     public App()
     {
         // Catches exceptions before the WPF Dispatcher is running (e.g. DllNotFoundException
@@ -325,6 +328,8 @@ public partial class App : Application
             RoundEnemyReader = new RoundEnemyReader(ocrEngine, roundRoutes,
                 Views.CodexBounty.Load().Select(b => b.Title).ToHashSet(StringComparer.Ordinal)),
             CaptureEnemyPanelFrame = captureService.CaptureEnemyPanelFrame,
+            CaptureRosterWindow = captureService.CaptureRosterWindow,
+            CaptureBoardWindow = captureService.CaptureBoardWindow,
             StartupInformationEnabled = await _settingsManager.LoadStartupInformationAsync(),
             AutomaticRoundEnemies = await _settingsManager.LoadAutomaticRoundEnemiesAsync(),
             AutomaticPurchaseTracking = await _settingsManager.LoadAutomaticPurchaseTrackingAsync(),
@@ -372,20 +377,20 @@ public partial class App : Application
         };
 
         var informationScroll = new MaaScrollService();
+        Action<string>? recordScrollCover = null;
         var customReader = new CustomRosterReader(ocrEngine, customOperators);
         _ocrScanner.CustomRosterReader = customReader;
         sidePanel.ReadCustomRoster = async () =>
         {
             var connection = captureService.Connection;
             var revision = connection.CaptureRevision;
-            var (image, _) = await CaptureInformationScreenAsync(0);
+            var (image, _) = await CaptureInformationScreenAsync(0, manualFocus: true);
             if (image == null) return null;
             var result = await Task.Run(async () => BmpPixels.TryRead(ImageBytes.ToBmp(image)) is { } pixels
                 ? await customReader.ReadAsync(image, pixels, false) : null);
             return ReferenceEquals(connection,captureService.Connection) && revision == connection.CaptureRevision ? result : null;
         };
-        bool preserveInformationForeground = false;
-        async Task<(byte[]? Frame, bool Settled)> CaptureInformationScreenAsync(int scrollDirection, bool focusGame = true)
+        async Task<(byte[]? Frame, bool Settled)> CaptureInformationScreenAsync(int scrollDirection, bool manualFocus, Action<string>? onFocusFailure = null)
         {
             var connection = captureService.Connection;
             if (connection.Settings.Source == GameCaptureSource.Auto) connection.FindGameWindow();
@@ -401,62 +406,68 @@ public partial class App : Application
                     return (null, false);
                 return await BanScreenAnalyzer.WaitForScrolledFrameAsync(before, Capture, Current);
             }
-            var visibility = await Dispatcher.InvokeAsync(() =>
+            var game = await Dispatcher.InvokeAsync(() =>
             {
-                var game = captureService.Connection.FindGameWindow();
-                if (!focusGame && Core.Interop.User32.GetForegroundWindow() != game)
-                    return (Allowed: false, Panel: false, Overlay: false, Game: IntPtr.Zero);
-                if (game == IntPtr.Zero)
+                var target = connection.FindGameWindow();
+                Core.Interop.User32.GetWindowThreadProcessId(Core.Interop.User32.GetForegroundWindow(), out var foregroundPid);
+                if (!Current() || !CanCaptureInformation(target, manualFocus && foregroundPid == Environment.ProcessId,
+                    Core.Interop.User32.GetForegroundWindow, Core.Interop.User32.SetForegroundWindow))
                 {
-                    AppLogger.Warn("ScreenCapture", "Manual capture rejected: game window not found");
-                    return (Allowed: false, Panel: false, Overlay: false, Game: IntPtr.Zero);
+                    AppLogger.Info("InformationScroll", target == IntPtr.Zero ? "capture blocked: missing window" :
+                        !Current() ? "capture blocked: connection changed" : "capture blocked: game not foreground");
+                    return IntPtr.Zero;
                 }
-                var before = (Allowed: true, Panel: !sidePanel.IsAssistantHidden && sidePanel.IsVisible, Overlay: overlay.IsVisible, Game: game);
-                if (!sidePanel.IsAssistantHidden) sidePanel.Hide();
-                overlay.Hide();
-                if (focusGame && Core.Interop.User32.GetForegroundWindow() != game)
-                    Core.Interop.User32.SetForegroundWindow(game);
-                return before;
+                return target;
             });
-            if (!visibility.Allowed) return (null, false);
-            try
+            if (game == IntPtr.Zero || manualFocus && !await OcrScannerService.WaitForGameForegroundAsync(game,
+                Core.Interop.User32.GetForegroundWindow, CancellationToken.None))
             {
-                // CopyFromScreen sees desktop pixels, including our attached panel.
-                // Give the compositor time to display the game after hiding it.
-                await Task.Delay(150);
-                if (!Current() || Core.Interop.User32.GetForegroundWindow() != visibility.Game) return (null, false);
-                var before = await Capture();
-                if (scrollDirection == 0) return (before, true);
-                if (before is null || !await Task.Run(() => Current()
-                    && informationScroll.TryScrollAtWindowCenter(visibility.Game, scrollDirection > 0 ? 360 : -120)))
-                    return (null, false);
-                return await BanScreenAnalyzer.WaitForScrolledFrameAsync(before, Capture, Current);
+                if (Current() && manualFocus) onFocusFailure?.Invoke("未能切到游戏前台，请激活游戏后重新录入。");
+                return (null, false);
             }
-            finally
+            var dialogEpoch = _ocrScanner.DesktopDialogEpoch;
+            bool Active() => (dialogEpoch & 1) == 0 && dialogEpoch == _ocrScanner.DesktopDialogEpoch &&
+                Current() && Core.Interop.User32.GetForegroundWindow() == game && connection.FindGameWindow() == game;
+            async Task<byte[]?> ReadGameFrame()
             {
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    if (visibility.Panel && !sidePanel.IsAssistantHidden)
-                    {
-                        bool showActivated = sidePanel.ShowActivated;
-                        sidePanel.ShowActivated = false;
-                        sidePanel.Show();
-                        sidePanel.ShowActivated = showActivated;
-                    }
-                    if (visibility.Overlay) UpdateOverlayPosition(refreshShopItems: false);
-                });
+                if (!Active()) return null;
+                var frame = await Task.Run(() => captureService.CaptureCleanGameClient(game));
+                if (!Active()) return null;
+                frame ??= await Capture();
+                return Active() ? frame : null;
             }
+            var initialFrame = await ReadGameFrame();
+            if (initialFrame == null || !Active()) return (null, false);
+            if (scrollDirection == 0) return (initialFrame, true);
+            if (!await Task.Run(() => Active() && informationScroll.TryScrollAtWindowCenter(game, scrollDirection > 0 ? 360 : -120)))
+            {
+                var (width, height) = ImageBytes.GetDimensions(initialFrame);
+                if (Active() && OcrScannerService.DesktopCoverAt(connection, new(width / 2, height / 2),
+                        new(width, height), revision) is { } owner)
+                    recordScrollCover?.Invoke($"对局信息的滚动位置被{owner}遮挡，请移开窗口后重新录入。");
+                return (null, false);
+            }
+            var result = await BanScreenAnalyzer.WaitForScrolledFrameAsync(initialFrame, ReadGameFrame, Active);
+            AppLogger.Info("InformationScroll", $"PC wheel sent, panel movement confirmed={result.Settled}");
+            return Active() ? result : (null, false);
         }
 
         _banScreenAnalyzer = new BanScreenAnalyzer(
-            async () => (await CaptureInformationScreenAsync(0, !preserveInformationForeground)).Frame, ocrEngine, garrisonMode.OcrStrategy,
+            async () => (await CaptureInformationScreenAsync(0, manualFocus: false)).Frame, ocrEngine, garrisonMode.OcrStrategy,
             enemyRecognizer, operators,
             coreCovenantNames, additionalCovenantNames);
-        _banScreenAnalyzer.ScrollInformationPanelAsync = () => CaptureInformationScreenAsync(-1, !preserveInformationForeground);
-        _banScreenAnalyzer.ScrollInformationPanelUpAsync = () => CaptureInformationScreenAsync(1, !preserveInformationForeground);
+        _banScreenAnalyzer.ScrollInformationPanelAsync = () => CaptureInformationScreenAsync(-1, manualFocus: false);
+        _banScreenAnalyzer.ScrollInformationPanelUpAsync = () => CaptureInformationScreenAsync(1, manualFocus: false);
         _banScreenAnalyzer.CaptureRevisionProvider = () => captureService.Connection.CaptureRevision;
         _banScreenAnalyzer.ScrollRequired += message => Dispatcher.BeginInvoke(() =>
-            ConfirmDialog.Tell(sidePanel, "请下拉盟约面板", message));
+        {
+            var connection = captureService.Connection;
+            var foreground = Core.Interop.User32.GetForegroundWindow();
+            if (!connection.IsAdb && !sidePanel.IsActive && (foreground == IntPtr.Zero || foreground != connection.FindGameWindow()))
+                sidePanel.ShowToast(message);
+            else
+                ConfirmDialog.Tell(sidePanel, "请下拉盟约面板", message);
+        });
 
         sidePanel.GameConnectionRequested += () =>
         {
@@ -505,7 +516,7 @@ public partial class App : Application
             overlay.UpdatePosition(viewport.Value);
             if (refreshShopItems)
                 overlay.UpdateShopItems(_lastShopItems);
-            overlay.Show();
+            overlay.ShowForGame();
         }
 
         // Wire window tracker → window positioning
@@ -583,6 +594,43 @@ public partial class App : Application
         // 追踪 · 站位: placement planning for the recognised map; its plan is drawn on the same board overlay.
         var deployState = await _settingsManager.LoadDeployPoolAsync();
         var deploy = sidePanel.TrackingView.DeployPage;
+        void ShowDesktopNotice(string title, string message)
+        {
+            if (captureService.Connection.IsAdb || (_ocrScanner.DesktopDialogEpoch & 1) != 0) return;
+            _ocrScanner.SetDesktopDialogVisible(true);
+            try { ConfirmDialog.Tell(sidePanel, title, message); }
+            finally { _ocrScanner.SetDesktopDialogVisible(false); }
+        }
+        var pendingNotices = new List<(string Title, string Message, Func<bool> Current)>();
+        void QueueDesktopNotice(string title, string message, Func<bool>? current = null)
+        {
+            var epoch = _ocrScanner.DesktopDialogEpoch;
+            var connection = captureService.Connection;
+            var revision = connection.CaptureRevision;
+            var run = _ocrScanner.RunRevision;
+            if ((epoch & 1) != 0 || connection.IsAdb) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                bool StillCurrent() => epoch == _ocrScanner.DesktopDialogEpoch && run == _ocrScanner.RunRevision &&
+                    ReferenceEquals(connection, captureService.Connection) && revision == connection.CaptureRevision &&
+                    (current == null || current());
+                pendingNotices.Add((title, message, StillCurrent));
+                if (pendingNotices.Count > 1) return;
+                Dispatcher.InvokeAsync(() =>
+                {
+                    var valid = pendingNotices.Where(notice => notice.Current()).ToArray();
+                    pendingNotices.Clear();
+                    if (valid.Length == 0) return;
+                    ShowDesktopNotice(valid.Length == 1 ? valid[0].Title : "画面遮挡",
+                        string.Join(Environment.NewLine, valid.Select(notice => notice.Message).Distinct()));
+                }, System.Windows.Threading.DispatcherPriority.Background);
+            });
+        }
+        _ocrScanner.PassiveCaptureStatus += message => QueueDesktopNotice("画面遮挡", message);
+        _ocrScanner.FieldObstructed += message => QueueDesktopNotice("识别阵容", message);
+        _ocrScanner.InformationCaptureStatus += message => QueueDesktopNotice("截屏录入", message);
+        _ocrScanner.EnemyObstructed += (run, round, version, message) =>
+            QueueDesktopNotice("识别小怪", message, () => _ocrScanner.IsEnemyNoticeCurrent(run, round, version));
         deploy.Initialize(operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First()), covenantInfos,
             boardData, trackingVm, _settingsManager, deployState, deployState.ShowInGame, roundRoutes);
         sidePanel.InitBoardOverlay(showBoard, showRoutes, deployState);
@@ -610,6 +658,7 @@ public partial class App : Application
         deploy.ShowInGameChanged += _ => DrawGameOverlay(_ocrScanner.CurrentBoard);
         _ocrScanner.BoardChanged += match => Dispatcher.Invoke(() =>
         {
+            if (!ReferenceEquals(_ocrScanner.CurrentBoard, match)) return;
             sidePanel.SetBoardStatus(match?.Map.Name, match?.Camera == Core.Models.BoardCamera.Expanded, _ocrScanner.RunEnded);
             deploy.SetRecognizedBoard(match);
             DrawGameOverlay(match);
@@ -722,12 +771,20 @@ public partial class App : Application
             if (!_informationScanGate.Wait(0)) return false;
             try
             {
-                preserveInformationForeground = manual || !showGameResult;
-                if (!manual) return await _banScreenAnalyzer.RunAnalysisAsync(showGameResult);
-                return await _ocrScanner.RecordInformationFromSceneAsync(
-                    async () => (await CaptureInformationScreenAsync(0)).Frame,
-                    async () => (await CaptureInformationScreenAsync(0, focusGame: false)).Frame,
-                    () => _banScreenAnalyzer.RunAnalysisAsync(showGameResult));
+                var connection = captureService.Connection;
+                var revision = connection.CaptureRevision;
+                string? notice = null;
+                recordScrollCover = message => notice ??= message;
+                var recorded = manual
+                    ? await _ocrScanner.RecordInformationFromSceneAsync(
+                        async () => (await CaptureInformationScreenAsync(0, true, message => notice = message)).Frame,
+                        async () => (await CaptureInformationScreenAsync(0, false)).Frame,
+                        () => notice == null ? _banScreenAnalyzer.RunAnalysisAsync(showGameResult) : Task.FromResult(false),
+                        message => notice = message)
+                    : await _banScreenAnalyzer.RunAnalysisAsync(showGameResult);
+                if (notice != null && ReferenceEquals(connection, captureService.Connection) && revision == connection.CaptureRevision)
+                    await Dispatcher.InvokeAsync(() => ShowDesktopNotice("截屏录入", notice));
+                return recorded;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -737,7 +794,7 @@ public partial class App : Application
             }
             finally
             {
-                preserveInformationForeground = false;
+                recordScrollCover = null;
                 _informationScanGate.Release();
             }
         }

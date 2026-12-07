@@ -10,14 +10,18 @@ public sealed class MaaScrollService
 
     internal bool TryScrollAtPoint(IntPtr hwnd, int dy, Point? client, int pulses = 1)
     {
-        if (hwnd == IntPtr.Zero || !User32.IsWindow(hwnd)) return false;
-        if (!client.HasValue && User32.GetForegroundWindow() != hwnd) User32.SetForegroundWindow(hwnd);
-        if (User32.GetClientRectScreen(hwnd) is not { } rect) return false;
+        bool Reject(string reason)
+        {
+            AppLogger.Info("InformationScroll", $"PC wheel dy={dy}, skipped={reason}");
+            return false;
+        }
+        if (hwnd == IntPtr.Zero || !User32.IsWindow(hwnd)) return Reject("MissingWindow");
+        if (User32.GetClientRectScreen(hwnd) is not { } rect) return Reject("MissingClientBounds");
         var point = client ?? new Point(rect.Width / 2, rect.Height / 2);
-        if (point.X < 0 || point.Y < 0 || point.X >= rect.Width || point.Y >= rect.Height) return false;
+        if (point.X < 0 || point.Y < 0 || point.X >= rect.Width || point.Y >= rect.Height) return Reject("OutsideClient");
         var target = new Point(rect.Left + point.X, rect.Top + point.Y);
         var timer = System.Diagnostics.Stopwatch.StartNew();
-        var sent = Dispatch(hwnd, target, dy, pulses,
+        var result = Dispatch(hwnd, target, dy, pulses,
             User32.CheckClickTarget,
             () => User32.GetCursorPos(out var p) ? new Point(p.X, p.Y) : null,
             p => User32.SetCursorPos(p.X, p.Y),
@@ -28,23 +32,30 @@ public sealed class MaaScrollService
                 Thread.Sleep(35);
                 return true;
             });
-        AppLogger.Info("InformationScroll", $"PC wheel dy={dy}, pulses={pulses}, sent={sent}, elapsed={timer.ElapsedMilliseconds}ms");
-        return sent;
+        AppLogger.Info("InformationScroll", $"PC wheel dy={dy}, pulses={pulses}, result={result}, elapsed={timer.ElapsedMilliseconds}ms");
+        return result == ClickResult.Sent;
     }
 
-    internal static bool Dispatch(IntPtr window, Point target, int delta, int pulses,
+    internal static ClickResult Dispatch(IntPtr window, Point target, int delta, int pulses,
         Func<IntPtr, int, int, ClickResult> check, Func<Point?> cursor,
         Func<Point, bool> move, Func<int, int, bool> sendWheel)
     {
-        if (check(window, target.X, target.Y) != ClickResult.Sent ||
-            cursor() is not { } previous || !move(target)) return false;
+        var ready = check(window, target.X, target.Y);
+        if (ready != ClickResult.Sent) return ready;
+        if (cursor() is not { } previous) return ClickResult.CursorUnavailable;
+        if (!move(target)) return ClickResult.CursorMoveRejected;
         try
         {
-            return check(window, target.X, target.Y) == ClickResult.Sent && cursor() == target && sendWheel(delta, pulses);
+            ready = check(window, target.X, target.Y);
+            if (ready != ClickResult.Sent) return ready;
+            if (cursor() is not { } current) return ClickResult.CursorUnavailable;
+            if (current != target) return ClickResult.TargetChanged;
+            return sendWheel(delta, pulses) ? ClickResult.Sent : ClickResult.WheelRejected;
         }
         finally
         {
-            if (cursor() == target) move(previous);
+            if (cursor() == target && !move(previous))
+                AppLogger.Warn("InformationScroll", "wheel cursor restore rejected");
         }
     }
 }

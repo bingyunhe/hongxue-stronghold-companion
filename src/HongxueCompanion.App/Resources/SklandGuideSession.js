@@ -9,7 +9,8 @@ async function runGuideCommand(command, args) {
         for (let i = 0; i < 180; i++) {
             const entry = assets().find(url => /\/entry_index-[\w-]+\.js$/.test(url.pathname));
             if (entry) {
-                const account = (await import(entry.href)).n;
+                bridge.entry = await import(entry.href);
+                const account = bridge.entry.n;
                 if (typeof account?.ready !== "function") throw Error("官网登录组件已更新。");
                 return account;
             }
@@ -49,11 +50,26 @@ async function runGuideCommand(command, args) {
         }
         throw Error("官网攻略组件已更新或尚未加载。");
     })().catch(error => { delete bridge.client; throw error; }));
+    if (command === "history-role") {
+        const sdk = bridge.entry;
+        if (typeof sdk.a !== "function" || typeof client.setGameRole !== "function")
+            throw Error("官网角色组件已更新，暂时无法同步战绩。");
+        sdk.a();
+        const player = new sdk.i({});
+        await new Promise(resolve => player.ready(resolve));
+        const role = await player.getGameRole("ak");
+        if (!account.isLogin || String((await account.userInfo)?.user?.id) !== args.accountId)
+            throw Object.assign(Error("当前账号已变化，请重新同步。"), { name: "GuideAccountChanged" });
+        if (role?.code !== 0) throw Error("森空岛暂未能读取游戏角色，请稍后重试。");
+        if (!role.data?.uid) throw Error("森空岛未返回已绑定的明日方舟角色，请核对当前账号。");
+        client.setGameRole(role.data.uid);
+        return true;
+    }
     if (command === "history") {
         if (typeof client.fetchGameHistoryRecord !== "function") return false;
         await client.getStaticInfo();
         const result = await client.fetchGameHistoryRecord();
-        // Preserve a direct rejection for the host's single editor retry and diagnostic.
+        // Preserve a direct rejection for the host's role refresh and diagnostic.
         if (typeof result?.code === "number" && result.code !== 0) return { code: result.code };
         // A decoded list needs the original network response.
         return typeof result?.code === "number" ? result : true;

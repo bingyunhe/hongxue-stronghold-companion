@@ -18,6 +18,18 @@ public sealed class DeployOwnership(DeployPoolState pool)
     private int _boardRevision;
     private readonly Dictionary<(bool Personal, long Track), (string Name, bool Reviewed)> _fieldTracks = [];
 
+    public void Clear(DateTimeOffset at)
+    {
+        pool.OwnershipClearedAt = at;
+        pool.Owned.Clear();
+        pool.Counts.Clear();
+        pool.Elite.Clear();
+        pool.Extra.Clear();
+        pool.FieldCopies.Clear();
+        pool.ManualLimits.Clear();
+        _fieldTracks.Clear();
+    }
+
     public void SetManualCount(string name, int count, int? round = null, Guid game = default)
     {
         var before = pool.CountOf(name);
@@ -31,6 +43,7 @@ public sealed class DeployOwnership(DeployPoolState pool)
 
     public bool Purchase(string name, DateTimeOffset lastOffer, int? round, Guid game = default)
     {
+        if (lastOffer <= pool.OwnershipClearedAt) return false;
         int before = pool.CountOf(name);
         if (pool.ManualLimits.TryGetValue(name, out var limit) && lastOffer <= limit.ChangedAt)
         {
@@ -52,7 +65,7 @@ public sealed class DeployOwnership(DeployPoolState pool)
     public bool Observe(FieldOwnership evidence)
     {
         var frame = evidence.Frame;
-        if (!frame.PersonalBoard) return false;
+        if (!frame.PersonalBoard || frame.Frame.Time <= pool.OwnershipClearedAt) return false;
         if (_game != frame.Game || _boardRevision != frame.BoardRevision)
         {
             _fieldTracks.Clear();

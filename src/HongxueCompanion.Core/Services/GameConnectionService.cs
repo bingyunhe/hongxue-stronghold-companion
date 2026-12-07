@@ -467,13 +467,13 @@ public sealed partial class GameConnectionService : IDisposable
             return SendAdbGesture((w, h) =>
             {
                 int x = point.X * w / frame.Width, y = point.Y * h / frame.Height;
-                return (x, y, x, y - h / 9, 220);
+                return (x, y, x, y - Math.Sign(pulses) * h / 9, 220);
             }, revision);
         var window = FindGameWindow();
         if (CaptureRevision != revision || window == IntPtr.Zero || User32.GetClientRectScreen(window) is not { } bounds
             || Math.Abs(bounds.Width * (double)frame.Height / frame.Width - bounds.Height) > 2) return false;
         var client = new System.Drawing.Point(point.X * bounds.Width / frame.Width, point.Y * bounds.Height / frame.Height);
-        return new MaaScrollService().TryScrollAtPoint(window, -480, client, pulses);
+        return new MaaScrollService().TryScrollAtPoint(window, -480 * Math.Sign(pulses), client, Math.Abs(pulses));
     }
 
     internal bool CanRetryCapturedPoint(System.Drawing.Point point, int width, int height)
