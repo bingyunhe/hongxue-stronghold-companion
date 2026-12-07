@@ -457,7 +457,7 @@ public partial class OcrScannerService : IDisposable
                     ObserveBoard(windowBoard);
                 if (connection is { IsAdb: false } && CurrentEconomy?.IsPreparation == true &&
                     Interop.User32.GetClientRectScreen(connection.FindGameWindow()) is { Width: > 0, Height: > 0 } visible)
-                    ObservePassiveCover(connection,captureRevision,new(visible.Width,visible.Height),frameTick,
+                    ObservePassiveCover(DesktopWindowAt, connection,captureRevision,new(visible.Width,visible.Height),frameTick,
                         CurrentBoard == null, AutomaticLiveField);
                 if (connection?.IsAdb == true)
                     PublishShopItems([]);
@@ -892,7 +892,7 @@ public partial class OcrScannerService : IDisposable
             else if (!shopOccluded && !shopOpenThisScan)
                 lock (_runLock) _liveState?.HideShop(frameTick);
             var prepForStatus = !observedEnemyFrame && !shopOccluded && (economy ?? CurrentEconomy)?.IsPreparation == true;
-            ObservePassiveCover(connection,captureRevision,new(imgWidth,imgHeight),frameTick,
+            ObservePassiveCover(DesktopWindowAt, connection,captureRevision,new(imgWidth,imgHeight),frameTick,
                 prepForStatus && boardMatch == null && !boardRecoveredForStatus,
                 prepForStatus && AutomaticLiveField && !fieldReadForStatus);
             await ReadTerminalLevelAsync(screenshot, imgWidth, imgHeight, connection, captureRevision);

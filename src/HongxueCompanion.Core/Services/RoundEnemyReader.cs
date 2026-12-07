@@ -14,6 +14,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         internal bool BottomUnknown { get; init; }
         internal bool FullHeightWithoutThumb { get; init; }
         internal bool StartsAtTop => !Scrolled && !BottomUnknown && !FullHeightWithoutThumb;
+        internal bool WideScrollablePanel { get; init; }
         internal int ThumbTop { get; init; }
         internal int ThumbBottom { get; init; }
     }
@@ -29,8 +30,8 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         Bitmap frame, Layout layout, double scale)
     {
         // The two narrow raised sides of a portrait persist for its full height.
-        var left = Area(frame.Size, 1120, 0, 27, 1);
-        var right = Area(frame.Size, 1228, 0, 27, 1);
+        var left = Area(frame.Size, layout.WideScrollablePanel ? 1140 : 1120, 0, 27, 1);
+        var right = Area(frame.Size, layout.WideScrollablePanel ? 1261 : 1228, 0, 27, 1);
         int shoulder = Math.Max(2, (int)Math.Round(6 * scale));
         bool HasRim(Rectangle strip, int y)
         {
@@ -140,6 +141,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         int searchBottom = names.Bottom;
         var (thumbTop, thumbBottom) = (0, 0);
         int topInset = 14;
+        bool wideScrollablePanel = false;
         bool compactPanel = false;
         if (darkEdge)
         {
@@ -175,6 +177,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
                 scrollbar = Area(frame.Size, 1748, 96, 13, 755);
                 scrollbar.Height = searchBottom - scrollbar.Top;
                 (thumbTop, thumbBottom) = FindScrollThumb(frame, scrollbar, scale);
+                wideScrollablePanel = thumbBottom > 0;
             }
             if (thumbBottom == 0 && !compactPanel)
             {
@@ -206,6 +209,29 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
                     bool brightBorder = min >= 67 && max - min <= 24;
                     // At the foot of the track the border can be dim over palace tiles.
                     // Check that it extends to the panel gutter and stands above the row behind it.
+                    // On the wider panel a dark bottom rim extends through both the
+                    // portrait and name columns, with the battlefield directly below it.
+                    if (!brightBorder && wideScrollablePanel && min >= 32 && max - min <= 3)
+                    {
+                        int differentBelow = 0;
+                        int belowMin = 255, belowMax = 0;
+                        for (int n = 0; n <= 12; n++)
+                        {
+                            int x = title.Left + n * (scrollbar.Left - title.Left) / 12;
+                            int rim = frame.GetPixel(x, y).G;
+                            if (Math.Abs(rim - min) > 3) break;
+                            int below = frame.GetPixel(x, y + 2).G;
+                            belowMin = Math.Min(belowMin, below);
+                            belowMax = Math.Max(belowMax, below);
+                            if (Math.Abs(below - rim) >= 8) differentBelow++;
+                            if (n == 12 && differentBelow >= 6 && belowMax - belowMin > 30)
+                            {
+                                names.Height = y - names.Top;
+                                borderFound = true;
+                            }
+                        }
+                        if (borderFound) break;
+                    }
                     if (!brightBorder)
                     {
                         if (y - thumbBottom > 20 * scale || min < 32 || max - min > 12 ||
@@ -266,7 +292,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         {
             BottomUnknown = thumbBottom == 0 && !compactPanel,
             FullHeightWithoutThumb = fullHeightWithoutThumb,
-            ThumbTop = thumbTop, ThumbBottom = thumbBottom
+            WideScrollablePanel = wideScrollablePanel, ThumbTop = thumbTop, ThumbBottom = thumbBottom
         };
     }
 

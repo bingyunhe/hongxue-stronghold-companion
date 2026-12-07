@@ -785,8 +785,13 @@ public sealed partial class RoundEnemyTests
         var reads = ocr.Reads;
         await scanner.ObserveRoundEnemiesAsync(openBytes, null, false, connection, scanner.RunRevision,
             connection.CaptureRevision, Environment.TickCount64 + 1);
-        if (hasNames) Assert.Equal(reads, ocr.Reads);
-        else Assert.True(ocr.Reads > reads);
+        Assert.Equal(reads, ocr.Reads);
+        Assert.Equal(hasNames, scanner.CurrentRoundEnemies!.HasCompleteList);
+        if (!hasNames)
+        {
+            Assert.Empty(scanner.CurrentRoundEnemies.Names);
+            Assert.True(scanner.CurrentRoundEnemies.IsPartial);
+        }
         reads = ocr.Reads;
         await Observe(openBytes, null);
         Assert.Equal(reads, ocr.Reads);

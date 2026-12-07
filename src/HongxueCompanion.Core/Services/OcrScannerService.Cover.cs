@@ -99,7 +99,7 @@ public partial class OcrScannerService
         }
     }
 
-    private void ObservePassiveCover(GameConnectionService? connection, long revision, Size size, long tick,
+    internal void ObservePassiveCover(Func<GameConnectionService, Point, Size, long, string?> windowAt, GameConnectionService? connection, long revision, Size size, long tick,
         bool boardMissing, bool fieldMissing)
     {
         if (connection is not { IsAdb: false } || !IsCurrentCapture(connection, revision) ||
@@ -112,7 +112,7 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             foreach (var (stage, target) in _autoCoverStages.ToArray())
-                if (DesktopWindowAt(connection, target.Point, target.Size, revision) == "")
+                if (windowAt(connection, target.Point, target.Size, revision) == "")
                     _autoCoverStages.Remove(stage);
         }
         if (PassiveCaptureStatus == null) return;
@@ -123,7 +123,7 @@ public partial class OcrScannerService
             string? hit = "";
             foreach (var x in xs)
             {
-                var observed = DesktopWindowAt(connection, new((int)(x * size.Width), (int)(y * size.Height)), size, revision);
+                var observed = windowAt(connection, new((int)(x * size.Width), (int)(y * size.Height)), size, revision);
                 if (observed == null) hit = null;
                 else if (observed.Length > 0) { hit = observed; break; }
             }
