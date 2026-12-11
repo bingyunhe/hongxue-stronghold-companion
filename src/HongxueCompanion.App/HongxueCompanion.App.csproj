@@ -40,25 +40,8 @@
     <Content Include="..\..\data\**\*.json" Link="data\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="..\..\data\icons\**\*.png" Link="data\icons\%(RecursiveDir)%(Filename)%(Extension)">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <!-- Enemy-type icons downloaded by fetch_spdatabase.py (7 type badges) -->
-    <Content Include="..\..\data\icons\enemy_types\*.png"
-             Link="data\icons\enemy_types\%(Filename)%(Extension)"
-             Condition="Exists('..\..\data\icons\enemy_types')">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <!-- Special-enemy (小怪) portraits downloaded by fetch_spdatabase.py -->
-    <Content Include="..\..\data\icons\enemies\*.png"
-             Link="data\icons\enemies\%(Filename)%(Extension)"
-             Condition="Exists('..\..\data\icons\enemies')">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <!-- Boss avatar portraits downloaded by fetch_spdatabase.py -->
-    <Content Include="..\..\data\icons\bosses\*.png"
-             Link="data\icons\bosses\%(Filename)%(Extension)"
-             Condition="Exists('..\..\data\icons\bosses')">
+    <Content Include="..\..\data\icons\**\*.png" Exclude="..\..\data\icons\skin_avatars\**\*.png"
+             Link="data\icons\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\..\data\template\field-sprites.bin" Link="data\template\field-sprites.bin" CopyToOutputDirectory="PreserveNewest" />
@@ -78,16 +61,6 @@
     <Content Include="..\..\data\template\ban_indicator.png"
              Link="data\maa_resource\image\ban_indicator.png"
              Condition="Exists('..\..\data\template\ban_indicator.png')">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <!-- PRTS operator portrait icons (kept as reference; used until ban_screen set is complete).
-         MaaBanIconMatcher previously looked them up at [bundle]/image/operators/{name}.png. -->
-    <Content Include="..\..\data\icons\operators\*.png" Link="data\maa_resource\image\operators\%(Filename)%(Extension)">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <!-- Skin avatar portraits from PRTS skin_table; used as ban-matching templates.
-         MaaBanIconMatcher looks them up at [bundle]/image/skin_avatars/{avatarId}.png. -->
-    <Content Include="..\..\data\icons\skin_avatars\*.png" Link="data\maa_resource\image\skin_avatars\%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <!-- MaaFramework requires at least one valid JSON file inside pipeline/. -->
