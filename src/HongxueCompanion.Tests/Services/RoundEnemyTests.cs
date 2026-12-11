@@ -12,6 +12,129 @@ namespace HongxueCompanion.Tests.Services;
 public sealed partial class RoundEnemyTests
 {
     [Theory]
+    [InlineData("palace-round1-enemy-panel.png", true)]
+    [InlineData("palace-round4-expanded-board.png", false)]
+    public void PalaceHeadingDistinguishesThePanelFromCovenantIcons(string file, bool open)
+    {
+        using var frame = new Bitmap(Path.Combine(AppContext.BaseDirectory, "TestData", file));
+        using var probe = frame.Clone(RoundEnemyReader.ProbeArea(frame.Size), frame.PixelFormat);
+        Assert.Equal(open, RoundEnemyReader.ProbeVisible(probe, frame.Size));
+        Assert.Equal(open, !RoundEnemyReader.Inspect(frame, false).Title.IsEmpty);
+    }
+
+    [Fact]
+    public void PalaceTwoEnemyPanelEndsAtTheRimAboveTheTileShadow()
+    {
+        using var frame = new Bitmap(Path.Combine(AppContext.BaseDirectory, "TestData", "palace-round1-enemy-panel.png"));
+        var layout = RoundEnemyReader.Inspect(frame, false);
+        Assert.InRange(layout.Names.Bottom, 344, 346);
+        Assert.True(layout.StartsAtTop);
+        Assert.False(layout.FullHeightWithoutThumb);
+        Assert.False(layout.Scrolled);
+        Assert.False(layout.MoreBelow);
+    }
+
+    [Fact]
+    public async Task PalaceRoundEightReadsThreeEnemiesAndReturnsWithoutScrolling()
+    {
+        string samples = Path.Combine(AppContext.BaseDirectory, "TestData");
+        using var panel = new Bitmap(Path.Combine(samples, "palace-round8-enemy-panel.png"));
+        var layout = RoundEnemyReader.Inspect(panel, false);
+        Assert.Equal(460, layout.Names.Bottom);
+        Assert.Equal((0, 0), (layout.ThumbTop, layout.ThumbBottom));
+        Assert.True(layout.StartsAtTop);
+        Assert.False(layout.BottomUnknown || layout.FullHeightWithoutThumb || layout.Scrolled || layout.MoreBelow);
+
+        // The return frame is simulated: keep the round-eight HUD and replace the open panel with the palace board.
+        using var board = new Bitmap(panel);
+        using (var closed = new Bitmap(Path.Combine(samples, "palace-round4-expanded-board.png")))
+        using (var graphics = Graphics.FromImage(board))
+        {
+            var area = new Rectangle(730, 58, 465, 420);
+            graphics.DrawImage(closed, area, area, GraphicsUnit.Pixel);
+        }
+        var open = ImageBytes.Encode(panel);
+        var returned = ImageBytes.Encode(board);
+        var live = open;
+        var clicks = new List<Point>();
+        int scrolls = 0;
+        using var ocr = new MaaOcrEngine(Path.Combine(AppContext.BaseDirectory, "data"));
+        var routes = await HongxueCompanion.Core.Data.GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory);
+        using var connection = new GameConnectionService();
+        using var scanner = new OcrScannerService(() => live, new GarrisonOcrStrategy(), new ShopReader(ocr, []),
+            ocr, new(), [], getConnection: () => connection)
+        {
+            RoundEnemyReader = new(ocr, routes), EconomyReader = new(ocr),
+            RoundEnemyScroll = (_, _, _, _, _) => { scrolls++; return false; },
+            SendCapturedClick = (_, point, _, _) => { clicks.Add(point); live = returned; return ClickResult.Sent; }
+        };
+        var hud = await scanner.EconomyReader.ReadPreparationAsync(open, panel.Width, panel.Height);
+        Assert.Equal(8, hud.Round);
+        var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
+        tracker.Observe(hud);
+        tracker.Observe(hud);
+        Assert.Null(scanner.RequestRoundEnemyRead());
+        await scanner.ObserveRoundEnemiesAsync(open, hud, true, connection, scanner.RunRevision,
+            connection.CaptureRevision, Environment.TickCount64);
+        Assert.Equal(["Dor-1号失败品", "莱茵生命防卫科高级成员", "弧光镜卫"], scanner.CurrentRoundEnemies!.Names);
+        Assert.True(scanner.CurrentRoundEnemies.HasCompleteList);
+        Assert.Equal(0, scrolls);
+        var click = Assert.Single(clicks);
+        Assert.InRange(click.X, 479, 485);
+        Assert.InRange(click.Y, 29, 35);
+        Assert.Equal("已返回棋盘。", scanner.CurrentRoundEnemies.Hint);
+    }
+
+    [Theory]
+    [InlineData("track")]
+    [InlineData("thumb")]
+    [InlineData("broken-rim")]
+    [InlineData("full-height")]
+    public void WidePalacePanelNeedsAnIntactRimAndClearTrackAboveTheViewportLimit(string scene)
+    {
+        using var panel = new Bitmap(Path.Combine(AppContext.BaseDirectory, "TestData", "palace-round8-enemy-panel.png"));
+        using (var graphics = Graphics.FromImage(panel))
+        {
+            if (scene == "full-height")
+            {
+                using var foot = panel.Clone(new Rectangle(0, 435, panel.Width, 65), panel.PixelFormat);
+                graphics.DrawImageUnscaled(foot, 0, 450);
+            }
+            else if (scene == "broken-rim") graphics.FillRectangle(Brushes.Black, 1166, 457, 10, 7);
+            else
+            {
+                using var ink = new SolidBrush(scene == "track" ? Color.FromArgb(42, 42, 42) : Color.Gray);
+                graphics.FillRectangle(ink, 1170, 160, 4, 190);
+            }
+        }
+        var layout = RoundEnemyReader.Inspect(panel, false);
+        Assert.False(layout.Title.IsEmpty);
+        Assert.False(layout.StartsAtTop);
+        Assert.Equal(scene == "thumb", layout.Scrolled);
+        Assert.Equal(scene != "thumb", layout.FullHeightWithoutThumb);
+        if (scene == "full-height") Assert.InRange(layout.Names.Bottom, 474, 476);
+    }
+
+    [Theory]
+    [InlineData("palace-round1-enemy-panel.png", 1)]
+    [InlineData("palace-round4-expanded-board.png", 4)]
+    public async Task PalaceReturnTargetIsTheDarkDigitInsideTheRecognizedRound(string file, int round)
+    {
+        using var frame = new Bitmap(Path.Combine(AppContext.BaseDirectory, "TestData", file));
+        var bytes = ImageBytes.Encode(frame);
+        using var ocr = new MaaOcrEngine(Path.Combine(AppContext.BaseDirectory, "data"));
+        var (hud, label, _) = await new ShopEconomyReader(ocr).ReadPreparationEvidenceAsync(bytes, frame.Width, frame.Height);
+        Assert.Equal(round, hud.Round);
+        var badge = OcrScannerService.RoundDigitBadge(BmpPixels.TryRead(bytes)!, label);
+        Assert.InRange(badge.Left + badge.Width / 2, 479, 485);
+        Assert.InRange(badge.Top + badge.Height / 2, 29, 35);
+
+        using (var graphics = Graphics.FromImage(frame))
+            graphics.FillRectangle(Brushes.LightGray, 459, 22, 46, 20);
+        Assert.True(OcrScannerService.RoundDigitBadge(BmpPixels.TryRead(ImageBytes.Encode(frame))!, label).IsEmpty);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task FirstDesktopRequestFocusesAndConfirmsTheRoundFromOneFrame(bool preparation)
@@ -273,6 +396,7 @@ public sealed partial class RoundEnemyTests
         Assert.Equal(0, layout.ThumbBottom);
         Assert.False(layout.BottomUnknown);
         Assert.Equal(startsAtTop, layout.StartsAtTop);
+        Assert.Equal(!startsAtTop, layout.FullHeightWithoutThumb);
     }
 
     [Theory]

@@ -304,11 +304,25 @@ public partial class OcrScannerService
         if (displayed.Observations.LastOrDefault() is not { PersonalBoard: true } shown ||
             _fieldObservations.LastOrDefault() is not { PersonalBoard: true } latest || _liveState == null ||
             !IsCurrentOwnership(shown) || shown.Map != latest.Map || shown.Round != latest.Round) return false;
-        if (ReferenceEquals(shown, latest)) return true;
+        if (ReferenceEquals(shown, latest) && ReferenceEquals(displayed.Units, _liveState.Roster.Units)) return true;
         // Automatic reads can refresh the image while the player is choosing. Only accept an unchanged roster.
         var now = _liveState.Roster.Units;
         return displayed.Units.Count == now.Count && displayed.Units.All(old =>
             now.Any(u => u.Id == old.Id && u.Mark.Slot == old.Mark.Slot && u.Name == old.Name));
+    }
+
+    public (int Added, int Removed, int Pending)? ReconcileDisplayedField(LiveRoster displayed, DeployOwnership ownership)
+    {
+        lock (_runLock)
+        {
+            if (!SameCorrectionBoard(displayed) || _economy.Current is { Round: var round } && round != displayed.Round)
+                return null;
+            var result = ownership.ReconcileFromField(new(_fieldObservations[^1], _liveState!.Roster.Units));
+            if (result is { Pending: 0 })
+                foreach (var member in _liveState.Roster.Unlocated)
+                    _liveState.Forget(member.Id);
+            return result;
+        }
     }
 
     public bool ConfirmMapUnit(LiveRoster displayed, LiveUnit target, string name)
@@ -505,6 +519,7 @@ public partial class OcrScannerService
             if (!manual) _liveState.Shop(pixels, cards, economy, open, tick);
             _liveState.Observe(match.Map.Id, round, marks, tick, (mark, name) => LiveReader.SamplePurchasePose(pixels, mark, name),
                 slot => LiveReader.SampleManualSlot(pixels, match, slot, 0));
+            _liveState.FillPendingNames(LiveReader.Embedding, pixels, readings, cancellation);
             var after = _liveState.Roster;
             _reviewBoard = _observedBoard = (pixels, match, after, marks);
             _manualPreparation = manual ? economy : null;

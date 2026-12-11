@@ -50,7 +50,7 @@ public partial class OcrScannerService
                         !await _informationDetector.IsInformationScreenAsync(observed, width, height) &&
                         IsCurrentCapture(connection, capture))
                     {
-                        onCovered($"蓝色按钮区域被{owner}遮挡，请移开窗口后重新录入。");
+                        onCovered($"放大镜按钮区域被{owner}遮挡，请移开窗口后重新录入。");
                         return false;
                     }
                 }
@@ -94,11 +94,11 @@ public partial class OcrScannerService
             AppLogger.Info("StartupInfo", $"round={round} {message}");
         }
         var opened = SendCapturedClick(connection, lens.Point, lens.Size, capture);
-        Step($"蓝色放大镜 {lens.Point} · {opened}", fresh);
+        Step($"放大镜 {lens.Point} · {opened}", fresh);
         if (opened == ClickResult.Covered && !connection.IsAdb)
         {
             var owner = CoverAt(connection,lens.Point,lens.Size,capture) ?? "遮挡窗口";
-            onCovered?.Invoke($"蓝色按钮被遮挡，请移开{owner}后重新录入。");
+            onCovered?.Invoke($"放大镜按钮被遮挡，请移开{owner}后重新录入。");
         }
         if (opened != ClickResult.Sent) return (true, false);
 
@@ -150,31 +150,72 @@ public partial class OcrScannerService
         double scale = Math.Min(frame.Width / 1434d, frame.Height / 807d);
         int left = (int)((frame.Width - 1434 * scale) / 2);
         int top = (int)((frame.Height - 807 * scale) / 2);
-        bool Lit(int x, int y)
+        Point? FindClose(int hudTop)
         {
-            var c = frame.GetPixel(left + (int)(x * scale), top + (int)(y * scale));
-            return close ? Math.Min(c.R, Math.Min(c.G, c.B)) > 180 :
-                c.G > 115 && c.G - c.R > 35 && c.B - c.R > 30;
+            bool Lit(int x, int y)
+            {
+                var c = frame.GetPixel(left + (int)(x * scale), hudTop + (int)(y * scale));
+                return Math.Min(c.R, Math.Min(c.G, c.B)) > 180;
+            }
+            Point? best = null;
+            int nearest = int.MaxValue;
+            for (int y = 37; y <= 61; y++)
+            for (int x = 1337; x <= 1370; x++)
+            {
+                int distance = (x - 1348) * (x - 1348) + (y - 49) * (y - 49);
+                if (distance >= nearest || !Lit(x,y) || !Lit(x-11,y-11) || !Lit(x+11,y+11) ||
+                    !Lit(x-11,y+11) || !Lit(x+11,y-11) || Lit(x,y-12) || Lit(x+12,y) ||
+                    Lit(x-12,y) || Lit(x,y+12)) continue;
+                nearest = distance;
+                best = new Point(left + (int)(x * scale), hudTop + (int)(y * scale));
+            }
+            return best;
         }
-        // The cyan lens has a dark center and a diagonal handle. The modal uses a white X.
-        int cx = close ? 1348 : 378, cy = close ? 49 : 28;
-        Point? best = null;
-        int nearest = int.MaxValue;
-        for (int y = cy - 12; y <= cy + 12; y++)
-        for (int x = cx - (close ? 11 : 22); x <= cx + (close ? 22 : 52); x++)
+
+        Point? FindLens(int hudTop)
         {
-            int dx = close ? x - cx : Math.Min(Math.Abs(x - cx), Math.Abs(x - 412));
-            int distance = dx * dx + (y-cy)*(y-cy);
-            if (distance >= nearest) continue;
-            bool matches = close
-                ? Lit(x,y) && Lit(x-11,y-11) && Lit(x+11,y+11) && Lit(x-11,y+11) && Lit(x+11,y-11) &&
-                    !Lit(x,y-12) && !Lit(x+12,y) && !Lit(x-12,y) && !Lit(x,y+12)
-                : !Lit(x,y) && Lit(x,y-7) && Lit(x-8,y) && Lit(x+8,y) && Lit(x,y+7) &&
-                    Lit(x+6,y+13) && Lit(x-14,y-3);
-            if (!matches) continue;
-            nearest = distance;
-            best = new Point(left + (int)(x*scale), top + (int)(y*scale));
+            // Sample just the toolbar beside the round number, in reference-resolution coordinates.
+            const int leftEdge = 352, topEdge = 11;
+            var light = new byte[88, 44];
+            for (int i = 0; i < light.GetLength(0); i++)
+            for (int j = 0; j < light.GetLength(1); j++)
+            {
+                var c = frame.GetPixel(left + (int)((i + leftEdge) * scale), hudTop + (int)((j + topEdge) * scale));
+                light[i, j] = (byte)((77 * c.R + 150 * c.G + 29 * c.B) >> 8);
+            }
+
+            // Small round and larger oval glyphs have different handle lengths and slopes.
+            ReadOnlySpan<(int rx, int ry, int dx, int dy, int hx, int hy, int tipX, int tipY)> shapes =
+                [(5, 5, 4, 4, 7, 7, 8, 8), (6, 6, 4, 4, 8, 8, 10, 10), (8, 7, 6, 5, 6, 12, 7, 14)];
+            Point? best = null;
+            int bestContrast = 35;
+            foreach (int anchor in (ReadOnlySpan<int>)[378, 412])
+            for (int x = anchor - 8; x <= anchor + 8; x++)
+            for (int y = 18; y <= 40; y++)
+            {
+                int i = x - leftEdge, j = y - topEdge;
+                int background = Math.Max(light[i, j], Math.Max(light[i - 18, j], light[i + 19, j]));
+                foreach (var s in shapes)
+                {
+                    int handle = Math.Min(light[i + s.hx, j + s.hy], light[i + s.tipX, j + s.tipY]);
+                    if (handle - background <= bestContrast) continue;
+                    int cardinal = Math.Min(Math.Min(light[i - s.rx, j], light[i + s.rx, j]),
+                        Math.Min(light[i, j - s.ry], light[i, j + s.ry]));
+                    int diagonal = Math.Min(Math.Min(light[i - s.dx, j - s.dy], light[i + s.dx, j + s.dy]),
+                        Math.Min(light[i - s.dx, j + s.dy], light[i + s.dx, j - s.dy]));
+                    int contrast = Math.Min(handle, Math.Min(cardinal, diagonal)) - background;
+                    if (contrast <= bestContrast) continue;
+                    bestContrast = contrast;
+                    best = new Point(left + (int)(x * scale), hudTop + (int)(y * scale));
+                }
+            }
+            return best;
         }
-        return best is { } point ? (point, frame.Size) : null;
+
+        // Native tall clients anchor the HUD to the top. Letterboxed captures center it.
+        var cross = FindClose(top) ?? (top > 0 ? FindClose(0) : null);
+        if (close || cross.HasValue) return close && cross is { } point ? (point, frame.Size) : null;
+        var lens = FindLens(0) ?? (top > 0 ? FindLens(top) : null);
+        return lens is { } center ? (center, frame.Size) : null;
     }
 }

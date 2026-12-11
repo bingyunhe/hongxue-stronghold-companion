@@ -5244,35 +5244,37 @@
    "consumes": []
   },
   "阿米娅": {
-   "profession": "术师",
-   "subProfession": "中坚术师",
+   "profession": "医疗",
+   "subProfession": "咒愈师",
    "position": "远程",
    "blockCount": 1,
    "normalSkill": {
-    "name": "精神爆发",
-    "description": "每次攻击变为攻击力39%的7连发，随机攻击范围内的目标\n技能自动开启，持续时间结束后阿米娅晕眩10秒",
-    "spCost": 100,
-    "initSp": 0,
-    "duration": 25.0,
+    "name": "慈悲愿景",
+    "description": "立刻对攻击范围内所有敌人造成进行一次攻击力为155%的攻击并使目标在6秒内攻击速度-60，移动速度-60%，该次攻击每击中一个敌人获得攻击力+20%（最多叠加5次），接下来的伤害类型变为真实且可以同时攻击2名敌人；整场战斗中该技能只能释放一次",
+    "spCost": 28,
+    "initSp": 5,
+    "duration": 32.0,
     "spType": "自动回复"
    },
    "eliteSkill": {
-    "name": "精神爆发",
-    "description": "每次攻击变为攻击力45%的7连发，随机攻击范围内的目标\n技能自动开启，持续时间结束后阿米娅晕眩10秒",
-    "spCost": 100,
-    "initSp": 0,
-    "duration": 25.0,
+    "name": "慈悲愿景",
+    "description": "立刻对攻击范围内所有敌人造成进行一次攻击力为170%的攻击并使目标在7秒内攻击速度-60，移动速度-60%，该次攻击每击中一个敌人获得攻击力+25%（最多叠加5次），接下来的伤害类型变为真实且可以同时攻击2名敌人；整场战斗中该技能只能释放一次",
+    "spCost": 25,
+    "initSp": 10,
+    "duration": 32.0,
     "spType": "自动回复"
    },
    "normalRange": {
-    "base": "3-1",
+    "base": "3-3",
     "skill": null
    },
    "eliteRange": {
-    "base": "3-1",
+    "base": "3-3",
     "skill": null
    },
-   "roles": [],
+   "roles": [
+    "奶位"
+   ],
    "stack": {
     "kind": "amplifier",
     "covenants": [],

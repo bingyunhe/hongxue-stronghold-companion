@@ -17,6 +17,48 @@ public class DeployOwnershipTests
         new(_game, new(DateTimeOffset.UtcNow, "实况原帧", []), "city", 8, units, []) { PersonalBoard = true }, units);
 
     [Fact]
+    public void ReconcileCompleteBoardCountsBenchAndPreservesSurvivingElite()
+    {
+        var pool = new DeployPoolState { Extra = ["杰克"] };
+        var sync = new DeployOwnership(pool);
+        var kept = Unit(1, "维伊", 2);
+        var old = Board(kept, Unit(2, "维伊", 4), Unit(3, "杰克", 5));
+        sync.Observe(old);
+        pool.SetElite("维伊", true);
+        pool.SetElite("杰克", true);
+        var current = Board(kept, Unit(4, "卡达", 5, -1));
+        Assert.True(sync.HasFieldDifference(current.Units));
+        Assert.Equal((1, 2, 0), sync.ReconcileFromField(current));
+        Assert.Equal(1, pool.CountOf("卡达"));
+        Assert.Equal(1, pool.CountOf("维伊"));
+        Assert.Equal(0, pool.CountOf("杰克"));
+        Assert.Equal(["维伊"], pool.Elite);
+        Assert.Empty(pool.Extra);
+        Assert.Empty(pool.FieldCopies);
+        Assert.False(sync.Observe(old));
+        Assert.False(sync.Purchase("杰克", old.Frame.Frame.Time, 8));
+        Assert.False(sync.HasFieldDifference(current.Units));
+        Assert.Equal((0, 0, 0), sync.ReconcileFromField(current));
+    }
+
+    [Fact]
+    public void ReconcilePendingBoardOnlyAddsKnownCopiesUpToNine()
+    {
+        var pool = new DeployPoolState();
+        var sync = new DeployOwnership(pool);
+        sync.SetManualCount("维伊", 2);
+        sync.SetManualCount("杰克", 1);
+        var copies = Enumerable.Range(1, 10).Select(i => Unit(i, "卡达", i, -1));
+        var current = Board([.. copies, Unit(11, "维伊", 2), Unit(12, "杰克", 3) with { Name = null }]);
+        Assert.Null(sync.ReconcileFromField(current with { Frame = current.Frame with { PersonalBoard = false } }));
+        Assert.Null(sync.ReconcileFromField(Board()));
+        Assert.Equal((9, 0, 1), sync.ReconcileFromField(current));
+        Assert.Equal(9, pool.CountOf("卡达"));
+        Assert.Equal(2, pool.CountOf("维伊"));
+        Assert.Equal(1, pool.CountOf("杰克"));
+    }
+
+    [Fact]
     public async Task ClearPersistsAndOnlyAcceptsEvidenceCapturedAfterTheClick()
     {
         var pool = new DeployPoolState { ManualMap = "city", Extra = ["维伊"] };

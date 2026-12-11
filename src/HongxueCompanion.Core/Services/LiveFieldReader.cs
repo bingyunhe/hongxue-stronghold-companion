@@ -26,8 +26,10 @@ public sealed record FieldMark(FieldSlot Slot, int Tier, Point Foot, byte[] Appe
     internal byte[]? BenchShapeDigest { get; init; }
 }
 internal sealed record FieldBadge(double X, double Y, int Tier, double Score, double Size);
-public sealed partial class LiveFieldReader
+public sealed partial class LiveFieldReader : IDisposable
 {
+    internal FieldEmbeddingFallback Embedding { get; }
+    public void Dispose() => Embedding.Dispose();
     private readonly List<(int Tier, int Size, double[] Values, double[] Fine, double[] Lower, double[] LowerFine)> _templates = [];
     private readonly GarrisonBoardData _maps;
     private readonly Lazy<FieldSpriteLibrary> _sprites;
@@ -44,6 +46,7 @@ public sealed partial class LiveFieldReader
     private readonly (string Name, double[] Head)[] _reviewHeads;
     public LiveFieldReader(string directory, GarrisonBoardData maps)
     {
+        Embedding = new(Path.Combine(directory, "model", "field"));
         _maps = maps;
         using var boardFile = File.OpenRead(Path.Combine(directory, "template", "field-board-appearances.json"));
         var appearances = System.Text.Json.JsonSerializer.Deserialize<BoardAppearance[]>(boardFile)!;
@@ -148,7 +151,11 @@ public sealed partial class LiveFieldReader
     }
     public List<FieldMark> Read(BmpPixels frame, BoardMatch board, bool identify, bool force = false, CancellationToken cancellation = default,
         IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? knownOperators = null, bool android = false)
-        => ReadWithTrace(frame, board, identify, force, cancellation, null, null, excluded, knownOperators, android);
+    {
+        var marks = ReadWithTrace(frame, board, identify, force, cancellation, null, null, excluded, knownOperators, android);
+        if (identify) Embedding.Fill(frame, marks, excluded, cancellation, null);
+        return marks;
+    }
 
     internal List<FieldMark> ReadWithTrace(BmpPixels frame, BoardMatch board, bool identify, bool force,
         CancellationToken cancellation, Dictionary<FieldSlot, SlotReading>? readings,

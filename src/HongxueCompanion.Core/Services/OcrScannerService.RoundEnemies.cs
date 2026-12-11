@@ -1170,21 +1170,29 @@ public partial class OcrScannerService
         }
     }
 
-    // OCR may return "回合 2" in a single box. Recover the filled cyan badge that
-    // intersects those recognized characters; its dark digit is inside the badge.
+    // OCR may return "回合 2" in a single box. Locate the badge inside that reading.
     internal static Rectangle RoundDigitBadge(BmpPixels pixels, Rectangle label)
     {
         var search = label;
         search.Inflate(label.Height, label.Height / 2);
         search.Intersect(new(0, 0, pixels.Width, pixels.Height));
         if (search.IsEmpty) return Rectangle.Empty;
+        var cyan = FindRoundBadge(pixels, label, search, pale: false);
+        return cyan.IsEmpty ? FindRoundBadge(pixels, label, search, pale: true) : cyan;
+    }
+
+    private static Rectangle FindRoundBadge(BmpPixels pixels, Rectangle label, Rectangle search, bool pale)
+    {
         var mask = new bool[search.Width * search.Height];
         for (int y = 0; y < search.Height; y++)
         for (int x = 0; x < search.Width; x++)
         {
             int color = pixels.Color(search.X + x, search.Y + y);
             int gb = Math.Min(color >> 8 & 255, color & 255);
-            mask[y * search.Width + x] = gb > 110 && gb - (color >> 16) > 65;
+            int r = color >> 16;
+            mask[y * search.Width + x] = pale
+                ? Math.Min(r, gb) >= 115 && Math.Max(r, Math.Max(color >> 8 & 255, color & 255)) - Math.Min(r, gb) <= 65
+                : gb > 110 && gb - r > 65;
         }
         var queue = new Queue<int>();
         int largest = 0;
@@ -1209,7 +1217,25 @@ public partial class OcrScannerService
             var box = Rectangle.FromLTRB(search.X + left, search.Y + top, search.X + right + 1, search.Y + bottom + 1);
             if (count > largest && box.IntersectsWith(label) && box.Height >= label.Height / 2 &&
                 box.Width >= box.Height && box.Width <= 4 * box.Height && count >= box.Width * box.Height / 2)
-            { best = box; largest = count; }
+            {
+                if (pale)
+                {
+                    // A white HUD label or an empty grey tile is not a digit badge.
+                    if (box.Width * 2 < 3 * box.Height || count < box.Width * box.Height * .72) continue;
+                    int inkRows = 0;
+                    for (int y = box.Top + 2; y < box.Bottom - 2; y++)
+                    for (int x = box.Left + box.Width / 3; x < box.Right - box.Width / 3; x++)
+                    {
+                        int rgb = pixels.Color(x, y);
+                        if ((rgb >> 16) >= 100 || (rgb >> 8 & 255) >= 100 || (rgb & 255) >= 100) continue;
+                        inkRows++;
+                        break;
+                    }
+                    if (inkRows < box.Height / 3) continue;
+                }
+                best = box;
+                largest = count;
+            }
         }
         return best;
 

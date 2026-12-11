@@ -232,6 +232,25 @@ public class RegulationDataTests
         operators.Count(o => o.Profile!.IsHealer).Should().BeGreaterThan(10);
     }
 
+    [Theory]
+    [InlineData(false, 28, 5)]
+    [InlineData(true, 25, 10)]
+    public async Task AmiyaUsesHerMedicForm(bool elite, int spCost, int initSp)
+    {
+        var amiya = (await _store.LoadOperatorsAsync()).Single(o => o.Name == "阿米娅");
+        var profile = amiya.Profile!;
+        Assert.Equal(("医疗", "咒愈师"), (profile.Profession, profile.SubProfession));
+        Assert.True(profile.IsHealer);
+        var skill = (elite ? amiya.Elite : amiya.Normal).Skill!;
+        Assert.Equal(("慈悲愿景", spCost, initSp), (skill.Name, skill.SpCost, skill.InitSp));
+        var range = profile.RangeFor(elite)!;
+        Assert.Equal("3-3", range.Id);
+        Assert.Equal(12, range.Cells.Count);
+        Assert.Same(range, profile.RangeFor(elite, duringSkill: true));
+        var amplify = profile.Stack!.Amplify!;
+        Assert.Equal(("amplifier", "perEvent", "front", 1d), (profile.Stack.Kind, amplify.Type, amplify.Scope, amplify.Value));
+    }
+
     [Fact]
     public async Task Covenants_LoadHandMaintainedEffects()
     {

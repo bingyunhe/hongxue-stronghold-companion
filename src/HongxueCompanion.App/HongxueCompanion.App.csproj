@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <!-- Version is overridden by CI via -p:Version=x.y.z during release builds -->
-    <Version>1.10.5</Version>
+    <Version>1.11.0</Version>
     <AssemblyTitle>Hongxue Stronghold Companion</AssemblyTitle>
     <Product>Hongxue Stronghold Companion</Product>
     <!-- Custom entry point with OS version guard (Program.cs); overrides WPF auto-generated Main -->
@@ -71,4 +71,12 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+  <!-- RID-specific publish flattens the SDK's native asset into the app directory. -->
+  <Target Name="IncludeFieldRuntimeInNativeDirectory" AfterTargets="ComputeFilesToPublish"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <ItemGroup>
+      <_FieldNativeRuntime Include="@(ResolvedFileToPublish)" Condition="'%(RelativePath)' == 'onnxruntime.dll'" />
+      <ResolvedFileToPublish Include="@(_FieldNativeRuntime)" RelativePath="runtimes\win-x64\native\onnxruntime.dll" />
+    </ItemGroup>
+  </Target>
 </Project>

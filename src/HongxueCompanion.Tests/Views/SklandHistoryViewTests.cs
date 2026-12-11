@@ -799,8 +799,8 @@ internal static class SklandHistoryViewTests
                 var path = new Uri(e.Request.Uri).AbsolutePath;
                 const string modules = """
                     <!doctype html><meta charset="utf-8">
-                    <script type="module" src="https://assets.skland.com/_static_assets/game-tools/entry_index-fixture.js"></script>
-                    <script type="module" src="https://assets.skland.com/_static_assets/game-tools/dist-fixture.js"></script>
+                    <script type="module" src="https://assets.skland.com/_static_assets/game-tools-arknights/entry_index-fixture.js"></script>
+                    <script type="module" src="https://assets.skland.com/_static_assets/game-tools-arknights/dist-fixture.js"></script>
                     """;
                 if (path.EndsWith("/edit", StringComparison.Ordinal)) EditorNavigations++;
                 if (path.EndsWith("/history-log", StringComparison.Ordinal)) HistoryRequests++;
@@ -810,16 +810,25 @@ internal static class SklandHistoryViewTests
                     "/arknights/stronghold-guide/edit" => modules + """
                         <button onclick="window.requestFixtureHistory()">导入历史战绩</button>
                         """,
-                    "/_static_assets/game-tools/entry_index-fixture.js" => """
-                        export function a() {}
-                        export class i {
+                    "/_static_assets/game-tools-arknights/entry_index-fixture.js" => """
+                        export function a() { throw Error('unrelated initializer called'); }
+                        export const aStyled = new Proxy(() => {}, {
+                            get(target, key) {
+                                if (!(key in target)) throw Error('not tagName or tagName is not exist');
+                                return Reflect.get(target, key);
+                            }
+                        });
+                        let GamePlayer;
+                        function init_GamePlayer() { GamePlayer = Player; }
+                        class Player {
                             ready(done) { setTimeout(done, 25); }
                             async getGameRole() {
                                 window.roleReads = (window.roleReads || 0) + 1;
                                 return {code: 0, data: window.fixtureUnbound ? null : {uid: 'fixture-role'}};
                             }
                         }
-                        export const n = {
+                        export { init_GamePlayer as i, GamePlayer as r };
+                        export const t = {
                             ready() {},
                             get isLogin() { return !!localStorage.getItem('fixture-account'); },
                             get userInfo() { return { user: { id: localStorage.getItem('fixture-account'), nickname: '测试账号' } }; },
@@ -827,8 +836,9 @@ internal static class SklandHistoryViewTests
                                 localStorage.setItem('fixture-account', 'fixture'); resolve();
                             }); }
                         };
-                        """,
-                    "/_static_assets/game-tools/dist-fixture.js" => """
+                        """ + (useEditor ? "init_GamePlayer();" : ""),
+                    "/_static_assets/game-tools-arknights/dist-fixture.js" => """
+                        export { aStyled } from './entry_index-fixture.js';
                         const page = { list: [], seasonResourceMap: {}, pageToken: '', hasMore: false };
                         export const client = {
                             getStaticInfo() { return { latestSeasonId: 'season',

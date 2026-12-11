@@ -282,8 +282,7 @@ public sealed class ShopPurchaseDetector
              Math.Min(a.OcrRegion.X + a.OcrRegion.Width, b.OcrRegion.X + b.OcrRegion.Width)
                 - Math.Max(a.OcrRegion.X, b.OcrRegion.X) > .5 * Math.Min(a.OcrRegion.Width, b.OcrRegion.Width));
 
-    // Empty merchandise slots reveal the dark scene behind the shop. Check the card body and its bottom
-    // edge as well as the name: losing OCR text on a frozen/dark card must never count as a purchase.
+    // Inspect the revealed shelf at the missing card's position, independently of name OCR.
     public static bool IsEmpty(Bitmap image, ShopItem card)
         => IsEmpty(card, image.Width, image.Height, image.GetPixel);
 
@@ -294,6 +293,25 @@ public sealed class ShopPurchaseDetector
     {
         var left = (int)(card.OcrRegion.X * width);
         var right = Math.Min(width - 1, left + (int)(height * .075));
+        if (right <= left) return false;
+
+        // The Ursus shelf has an eagle on beige above the red DEPARTMENT strip.
+        // Its broad body narrows into separated feathers just above the name line.
+        int bodyColumns = 0, featherColumns = 0, gapColumns = 0;
+        for (int n = 0; n < 12; n++)
+        {
+            int x = left + n * (right - left) / 12;
+            var footer = read(x, (int)(height * .967));
+            if (footer.R * 2 <= footer.G * 3 || footer.G <= footer.B) continue;
+            var beige = read(x, (int)(height * .948));
+            if (beige.R < beige.G || beige.G <= beige.B || beige.G < footer.G * 1.6) continue;
+            if (beige.G < read(x, (int)(height * .875)).G * 1.45) continue;
+            bodyColumns++;
+            if (beige.G > read(x, (int)(height * .926)).G * 1.45) featherColumns++;
+            else gapColumns++;
+        }
+        if (bodyColumns >= 9 && featherColumns >= 2 && gapColumns >= 2) return true;
+
         var top = (int)(height * .84);
         int dark = 0, samples = 0;
         double strongestEdge = 0;
@@ -305,12 +323,15 @@ public sealed class ShopPurchaseDetector
                 var color = read(x, y);
                 var below = read(x, Math.Min(height - 1, y + Math.Max(1, height / 360)));
                 if (color.R < 85 && color.G < 100 && color.B < 145) dark++;
-                if (Math.Abs(color.R - below.R) + Math.Abs(color.G - below.G) + Math.Abs(color.B - below.B) > 90) edge++;
+                int delta = Math.Abs(color.R - below.R) + Math.Abs(color.G - below.G) + Math.Abs(color.B - below.B);
+                // A dimmed card still ends in a full-width drop to the black base.
+                if (delta > 90 || y >= height * .98 && delta > 30 &&
+                    (below.R + below.G + below.B) * 3 < color.R + color.G + color.B) edge++;
                 samples++; row++;
             }
             if (row > 0) strongestEdge = Math.Max(strongestEdge, edge / (double)row);
         }
         // Empty-slot emblems create short edges; a card border crosses most of the sampled width.
-        return samples > 0 && dark / (double)samples > .92 && strongestEdge < .5;
+        return dark > samples * .92 && strongestEdge < .5;
     }
 }

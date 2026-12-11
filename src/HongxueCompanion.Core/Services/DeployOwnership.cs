@@ -62,6 +62,33 @@ public sealed class DeployOwnership(DeployPoolState pool)
         return changed;
     }
 
+    private static Dictionary<string, int> FieldCounts(IReadOnlyList<LiveUnit> units) =>
+        units.Where(u => u.Name != null).GroupBy(u => u.Name!).ToDictionary(g => g.Key, g => Math.Min(9, g.Count()));
+
+    public bool HasFieldDifference(IReadOnlyList<LiveUnit> units)
+    {
+        var counts = FieldCounts(units);
+        return counts.Count != pool.Owned.Count || counts.Any(p => pool.CountOf(p.Key) != p.Value);
+    }
+
+    public (int Added, int Removed, int Pending)? ReconcileFromField(FieldOwnership evidence)
+    {
+        if (!evidence.Frame.PersonalBoard || evidence.Units.Count == 0) return null;
+        var counts = FieldCounts(evidence.Units);
+        int pending = evidence.Units.Count(u => u.Name == null);
+        int added = 0, removed = 0;
+        foreach (var name in counts.Keys.Union(pool.Owned).ToArray())
+        {
+            int before = pool.CountOf(name), after = counts.GetValueOrDefault(name);
+            if (after == before || (pending > 0 && after < before)) continue;
+            SetManualCount(name, after, evidence.Frame.Round, evidence.Frame.Game);
+            if (after == 0) pool.Extra.Remove(name);
+            added += Math.Max(0, after - before);
+            removed += Math.Max(0, before - after);
+        }
+        return (added, removed, pending);
+    }
+
     public bool Observe(FieldOwnership evidence)
     {
         var frame = evidence.Frame;

@@ -1,0 +1,68 @@
+{
+ "source": "synthetic-hard-only",
+ "seed": 200000173,
+ "positive": 2000,
+ "negative": 666,
+ "background_sources": [
+  "9a6eac38c6f266274307c07cd2d1976f4a878764dd92c2e385aeba8003c94598",
+  "bcdf77e13b7c28f2a56646a5964ae49fdd1f3097847e85de3b72681d68138e3f",
+  "d83a28af6c37ee207ddc9b2fa3993174ee1011c1e6e1116a141bd77c716c3e5f"
+ ],
+ "tta_gate": 0.08,
+ "views": [
+  [
+   -4,
+   0,
+   0.92
+  ],
+  [
+   4,
+   0,
+   1.08
+  ],
+  [
+   0,
+   -4,
+   1.04
+  ],
+  [
+   0,
+   4,
+   0.96
+  ]
+ ],
+ "blind_threshold": {
+  "single/visual": {
+   "cosine_min": 0.4986444711685181,
+   "gap_min": 0.12599977850914001,
+   "correct": 1958,
+   "total": 2666,
+   "wrong": 0,
+   "abstain": 708
+  },
+  "tta/visual": {
+   "cosine_min": 0.5997698903083802,
+   "gap_min": 0.12599977850914001,
+   "correct": 1924,
+   "total": 2666,
+   "wrong": 0,
+   "abstain": 742
+  },
+  "single/tier_soft": {
+   "cosine_min": -1.0,
+   "gap_min": 0.12599977850914001,
+   "correct": 1966,
+   "total": 2666,
+   "wrong": 0,
+   "abstain": 700
+  },
+  "tta/tier_soft": {
+   "cosine_min": -1.0,
+   "gap_min": 0.18034387469291685,
+   "correct": 1937,
+   "total": 2666,
+   "wrong": 0,
+   "abstain": 729
+  }
+ }
+}

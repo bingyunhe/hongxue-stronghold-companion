@@ -154,7 +154,8 @@ public partial class ThemeAndHighlightTests
         var calc = new CovenantCalculator(operators, bonds, equipmentMap);
         var ops = operators.ToDictionary(o => o.Name);
         var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult()!;
-        var frame = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "Board", "short-field-r10.png"));
+        var boardFrames = Path.Combine(AppContext.BaseDirectory, "TestData", "Board");
+        var frame = File.ReadAllBytes(Path.Combine(boardFrames, "short-field-r10.png"));
         using var ocr = new MaaOcrEngine(data);
         using var connection = new GameConnectionService(new() { Source = GameCaptureSource.Adb });
         int captures = 0;
@@ -269,10 +270,16 @@ public partial class ThemeAndHighlightTests
             Assert.Equal(1, holdings.CountOf("灰喉"));
             Assert.True(holdings.IsElite("灰喉"));
             Assert.False(scanner.PlaceMissedUnit(captured, place, "夜莺"));
-            var pending = scanner.LiveRoster.Units.Single(u => u.Mark.Slot.ToString() == "D7");
-            Tap(pending.Mark.Slot);
-            Until(() => options.Children.OfType<Button>().Any(b => Equals(b.Content, "蛇屠箱")));
-            options.Children.OfType<Button>().Single(b => Equals(b.Content, "蛇屠箱")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var snake = scanner.LiveRoster.Units.Single(u => u.Mark.Slot.ToString() == "D7");
+            Assert.Equal("蛇屠箱", snake.Name);
+            var pending = scanner.LiveRoster.Units.Single(u => u.Mark.Slot == new FieldSlot(5, -1));
+            Assert.Null(pending.Name);
+            var seat = Get<System.Windows.Controls.Primitives.UniformGrid>("BenchRow").Children[pending.Mark.Slot.Col];
+            seat.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+            const string quickChoice = "波登可";
+            Until(() => options.Children.OfType<Button>().Any(b => Equals(b.Content, quickChoice)));
+            options.Children.OfType<Button>().Single(b => Equals(b.Content, quickChoice)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Save("review");
             var reviewChoices = options.Children.OfType<Button>().Select(b => (string)b.Content).ToArray();
             if (night)
@@ -300,9 +307,13 @@ public partial class ThemeAndHighlightTests
             Until(() => saved.Count == 2);
             var review = saved.Last().Correction!;
             Assert.Equal(reviewChoices, review.Candidates);
-            Assert.Equal(("D7", night ? "地图复核·选其他干员" : "地图复核·快捷确认", "蛇屠箱"), (review.Slot, review.Entry, review.Chosen));
-            Assert.Equal("蛇屠箱", scanner.LiveRoster.Units.Single(u => u.Mark.Slot == pending.Mark.Slot).Name);
-            Assert.Equal(1, holdings.CountOf("蛇屠箱"));
+            var chosen = night ? "蛇屠箱" : quickChoice;
+            Assert.Equal(("整备区右起第5席", night ? "地图复核·选其他干员" : "地图复核·快捷确认", chosen), (review.Slot, review.Entry, review.Chosen));
+            Assert.Equal(chosen, scanner.LiveRoster.Units.Single(u => u.Mark.Slot == pending.Mark.Slot).Name);
+            Assert.Equal(night ? 2 : 1, holdings.CountOf(chosen));
+            Tap(snake.Mark.Slot);
+            Assert.Empty(options.Children.OfType<Button>());
+            Assert.Contains("蛇屠箱", Get<Button>("ConfirmCorrectionButton").Content.ToString());
             Click("LeaveCorrectionButton");
             var nextSlot = captured.Observations[^1].Readings.Keys.First(s => !s.Bench && scanner.LiveRoster.Units.All(u => u.Mark.Slot != s));
             holdings.SetCount("维伊", 1);
@@ -341,9 +352,12 @@ public partial class ThemeAndHighlightTests
             Assert.True(readButton.ContextMenu.IsOpen);
             Assert.Equal(requestedReads, captures);
             readButton.ContextMenu.IsOpen = false;
+            // The previous frame's last pending seat was confirmed. The next capture has a fresh review at C6.
+            frame = File.ReadAllBytes(Path.Combine(boardFrames, "redfloor-memory-r2.png"));
             readButton.ContextMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "识别我的棋盘并同步"))
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Until(() => readButton.IsEnabled && Get<Border>("CorrectionPanel").IsVisible);
+            Assert.Equal("复核 C6", Get<TextBlock>("CorrectionTitle").Text);
             Click("LeaveCorrectionButton");
             Assert.Equal(2, Get<ListBox>("ModeList").SelectedIndex);
             Task.Run(() => scanner.ReadLiveFieldAsync()).GetAwaiter().GetResult(); Pump();

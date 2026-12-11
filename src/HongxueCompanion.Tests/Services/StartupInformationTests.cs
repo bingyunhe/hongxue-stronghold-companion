@@ -10,6 +10,143 @@ namespace HongxueCompanion.Tests.Services;
 public class StartupInformationTests
 {
     [Theory]
+    [InlineData("shop-terminal-ui100-2000x1125.png", 579, 46)]
+    [InlineData("shop-ui100-2000x1125.png", 528, 40)]
+    [InlineData("shop-ursus-ui100-2000x1125.png", 573, 45)]
+    [InlineData("shop-closure-round1-1600x1024.png", 459, 30)]
+    public void RecordedShopThemesTargetTheRingBesideTheRound(string file, int x, int y)
+    {
+        var pixels = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", file));
+        var point = OcrScannerService.InformationControl(pixels, false)!.Value.Point;
+        Assert.InRange(point.X, x - 3, x + 3);
+        Assert.InRange(point.Y, y - 3, y + 3);
+    }
+
+    [Theory]
+    [InlineData("ban-sample-1920x1080.png")]
+    [InlineData("gameplay-markers-1920x1080.png")]
+    [InlineData("info-ingame-1920x1080.png")]
+    public void UnrelatedAndOpenInformationScreensHaveNoLensTarget(string file)
+    {
+        var pixels = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", file));
+        Assert.Null(OcrScannerService.InformationControl(pixels, false));
+    }
+
+    [Theory]
+    [InlineData(0x471833, 0xB44F80, true)]
+    [InlineData(0x8C7060, 0xFFDB87, true)]
+    [InlineData(0x202030, 0x282233, false)]
+    public void RingAndHandleUseLocalContrastAcrossPalettes(int backdrop, int stroke, bool expected)
+    {
+        using var board = new Bitmap(1434, 807);
+        using (var g = Graphics.FromImage(board))
+        using (var pen = new Pen(Color.FromArgb(stroke | (255 << 24)), 3))
+        {
+            g.Clear(Color.FromArgb(backdrop | (255 << 24)));
+            g.DrawEllipse(pen, 372, 29, 12, 12);
+            g.DrawLine(pen, 382, 39, 389, 46);
+        }
+        var lens = OcrScannerService.InformationControl(ImageBytes.Encode(board), false);
+        Assert.Equal(expected, lens.HasValue);
+        if (lens is { } match)
+        {
+            Assert.InRange(match.Point.X, 377, 379);
+            Assert.InRange(match.Point.Y, 34, 36);
+        }
+    }
+
+    [Theory]
+    [InlineData("palace-round4-expanded-board.png", 1280, 720)]
+    [InlineData("ursus-round9-information-hud.png", 1280, 720)]
+    [InlineData("ursus-round9-information-hud.png", 1920, 1080)]
+    public void UrsusLensTargetsTheCenterOfTheGrayRing(string file, int width, int height)
+    {
+        using var source = new Bitmap(Path.Combine(AppContext.BaseDirectory, "TestData", file));
+        using var board = new Bitmap(source, width, height);
+        var bytes = ImageBytes.Encode(board);
+        var lens = OcrScannerService.InformationControl(bytes, false)!.Value;
+        Assert.Equal(board.Size, lens.Size);
+        Assert.InRange(lens.Point.X, 336 * width / 1280 - 2, 336 * width / 1280 + 2);
+        Assert.InRange(lens.Point.Y, 31 * height / 720 - 2, 31 * height / 720 + 2);
+        Assert.Null(OcrScannerService.InformationControl(bytes, true));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GrayRingRequiresItsHandleAndDarkButton(bool eraseHandle)
+    {
+        using var board = new Bitmap(Path.Combine(AppContext.BaseDirectory, "TestData", "ursus-round9-information-hud.png"));
+        using (var g = Graphics.FromImage(board))
+        {
+            if (eraseHandle) g.FillRectangle(Brushes.Black, 341, 38, 8, 6);
+            else g.FillRectangle(Brushes.Silver, 311, 19, 13, 28);
+        }
+        Assert.Null(OcrScannerService.InformationControl(ImageBytes.Encode(board), false));
+    }
+
+    [Theory]
+    [InlineData("preparation", 2)]
+    [InlineData("no-preparation-hud", 0)]
+    [InlineData("already-open", 0)]
+    public async Task ManualUrsusRecordingOnlyOpensFromTheFreshPreparationBoard(string scene, int expectedClicks)
+    {
+        var samples = Path.Combine(AppContext.BaseDirectory, "TestData");
+        using var board = new Bitmap(Path.Combine(samples, "ursus-round9-information-hud.png"));
+        using var source = new Bitmap(Path.Combine(samples, "info-ingame-1920x1080.png"));
+        using var modal = new Bitmap(source, board.Size);
+        var initial = ImageBytes.Encode(board);
+        if (scene == "already-open")
+        {
+            // Even a still-visible lens behind the modal must not trigger another click.
+            using var g = Graphics.FromImage(modal);
+            var lensArea = new Rectangle(308, 19, 63, 29);
+            g.DrawImage(board, lensArea, lensArea, GraphicsUnit.Pixel);
+        }
+        if (scene == "no-preparation-hud")
+        {
+            using var g = Graphics.FromImage(board);
+            g.FillRectangle(Brushes.Black, 400, 0, 880, 144);
+        }
+        var page = ImageBytes.Encode(modal);
+        var freshBoard = ImageBytes.Encode(board);
+        Assert.Null(OcrScannerService.InformationControl(page, false));
+        Assert.NotNull(OcrScannerService.InformationControl(freshBoard, false));
+        var live = scene == "already-open" ? page : freshBoard;
+        using var ocr = new MaaOcrEngine(Path.Combine(AppContext.BaseDirectory, "data"));
+        using var connection = new GameConnectionService();
+        var clicks = new List<Point>();
+        using var scanner = new OcrScannerService(() => live, new GarrisonOcrStrategy(), new ShopReader(ocr, []),
+            ocr, new(), [], getConnection: () => connection)
+        {
+            EconomyReader = new(ocr),
+            SendCapturedClick = (_, point, _, _) =>
+            {
+                clicks.Add(point);
+                live = clicks.Count == 1 ? page : freshBoard;
+                return ClickResult.Sent;
+            }
+        };
+        int records = 0;
+        var recorded = await scanner.RecordInformationFromSceneAsync(
+            () => Task.FromResult<byte[]?>(scene == "already-open" ? page : initial),
+            () => Task.FromResult<byte[]?>(live), () =>
+            {
+                records++;
+                return Task.FromResult(ReferenceEquals(live, page));
+            });
+        Assert.Equal(1, records);
+        Assert.Equal(scene != "no-preparation-hud", recorded);
+        Assert.Equal(expectedClicks, clicks.Count);
+        if (scene == "preparation")
+        {
+            Assert.Equal(OcrScannerService.InformationControl(initial, false)!.Value.Point, clicks[0]);
+            Assert.Equal(OcrScannerService.InformationControl(page, true)!.Value.Point, clicks[1]);
+            Assert.Same(freshBoard, live);
+        }
+    }
+
+    [Theory]
     [InlineData(1280, 720)]
     [InlineData(1434, 807)]
     [InlineData(1600, 900)]
