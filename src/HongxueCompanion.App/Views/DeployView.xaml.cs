@@ -530,7 +530,7 @@ public partial class DeployView : UserControl
         BoardTitleText.Text = ShowingLive ? "实况棋盘" : "推荐站位";
         BoardHelpText.Text = ShowingLive
             ? "左键棋盘或整备区格子，可复核/更换干员，或补录漏识干员。\n右键干员可复核、更换、标为空格、出售，或忽略（召唤物/非干员）。"
-            : "左键点击干员可查看攻击范围与详情，拖动可调整站位。\n右键模拟地图或整备区的干员可出售，右键模拟地图也可标记推荐站位有误。";
+            : "左键点击干员可查看攻击范围与详情，拖动可调整站位。\n右键模拟地图或整备区的干员，可以出售干员；右键模拟地图也可标记推荐站位有误。";
         if (ShowingLive)
         {
             var visible = VisibleUnits;
