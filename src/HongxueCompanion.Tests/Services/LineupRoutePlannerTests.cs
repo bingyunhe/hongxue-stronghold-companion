@@ -188,7 +188,7 @@ public class LineupRoutePlannerTests
         var capped = WithProfile(Op("战斗叠层", 4, ["炎"]), "术师", new OperatorStackInfo { Kind = "covenant", Covenants = ["炎"], Amount = 1, Cap = 16, PerRound = 12 });
         var mon3tr = WithProfile(Op("Mon3tr", 5, extra: ["协防干员"]), "医疗", new OperatorStackInfo
             { Kind = "amplifier", Amplify = new OperatorStackAmplify { Type = "capPercent", Value = 0.3, Scope = "around" } });
-        var amiya = WithProfile(Op("阿米娅", 5, extra: ["奇迹"]), "术师", new OperatorStackInfo
+        var amiya = WithProfile(Op("阿米娅", 5, extra: ["奇迹"]), "医疗", new OperatorStackInfo
             { Kind = "amplifier", Amplify = new OperatorStackAmplify { Type = "perEvent", Value = 1, Scope = "front" } });
         var team = new List<Operator> { capped, mon3tr, amiya, Op("炎1", 1, ["炎"]), Op("炎2", 1, ["炎"]) };
         var planner = new LineupRoutePlanner(team, Covenants);

@@ -397,6 +397,27 @@ internal sealed partial class LiveFieldState(IReadOnlyDictionary<string, int> ti
         Publish(changed || old.Count != 0 || added.Count != 0, samplePose);
     }
 
+    internal void FillPendingNames(FieldEmbeddingFallback fallback, BmpPixels frame,
+        Dictionary<FieldSlot, SlotReading> readings, CancellationToken token)
+    {
+        // Purchases, confirmed moves, per-game memory and explicit reviews have first say.
+        var pending = Roster.Units.Where(u => u.Name == null && u.Mark.StandaloneName == null &&
+            !u.NeedsReview && !u.Final && u.Suggestion == null).Select(u => u.Mark).ToList();
+        if (pending.Count == 0) return;
+        try { fallback.Fill(frame, pending, _excluded, token, readings); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Observe already committed the rule result. Finish publishing that coherent frame.
+            return;
+        }
+        var hits = pending.Where(m => m.StandaloneName != null).ToDictionary(m => m.Slot);
+        if (hits.Count == 0) return;
+        LiveUnit Fill(LiveUnit u) => u.Name == null && hits.TryGetValue(u.Mark.Slot, out var hit)
+            ? u with { Name = hit.StandaloneName, Mark = hit } : u;
+        _observed = _observed with { Units = _observed.Units.Select(Fill).ToArray() };
+        Roster = Roster with { Units = Roster.Units.Select(Fill).ToArray() };
+    }
+
     private bool SameOccupant(LiveUnit previous,FieldMark mark,List<FieldMark> marks,long now)
     {
         if (previous.Final && previous.Name != null && _excluded?.Contains(previous.Name) == true &&

@@ -1,17 +1,26 @@
 async function runGuideCommand(command, args) {
     if (location.origin !== "https://game.skland.com") throw Error("请先完成官网登录。");
     const bridge = window.__hongxueSklandBridge ??= {};
+    function safeFind(obj, test) {
+        return Object.values(obj).find(v => {
+            // Some official exports are proxies that reject unknown properties.
+            try { return Boolean(test(v)); }
+            catch { return false; }
+        });
+    }
     // Use the same guide client already loaded by the official page. Its browser profile owns authentication.
     const assets = () => performance.getEntriesByType("resource")
-        .filter(entry => entry.name.startsWith("https://assets.skland.com/_static_assets/game-tools/"))
+        .filter(entry => /^https:\/\/assets\.skland\.com\/_static_assets\/game-tools(?:-[\w-]+)?\//.test(entry.name))
         .map(entry => new URL(entry.name));
     const account = await (bridge.account ??= (async () => {
         for (let i = 0; i < 180; i++) {
             const entry = assets().find(url => /\/entry_index-[\w-]+\.js$/.test(url.pathname));
             if (entry) {
                 bridge.entry = await import(entry.href);
-                const account = bridge.entry.n;
-                if (typeof account?.ready !== "function") throw Error("官网登录组件已更新。");
+                bridge.entryUrl = entry.href;
+                const account = safeFind(bridge.entry, v =>
+                    typeof v?.ready === "function" && typeof v.login === "function" && "isLogin" in v);
+                if (!account) throw Error("官网登录组件已更新。");
                 return account;
             }
             await new Promise(resolve => setTimeout(resolve, 80));
@@ -45,17 +54,33 @@ async function runGuideCommand(command, args) {
     const client = await (bridge.client ??= (async () => {
         for (const url of assets().filter(url => /\/dist-[\w-]+\.js$/.test(url.pathname))) {
             const module = await import(url.href);
-            const client = Object.values(module).find(value => typeof value?.getMyCollectedList === "function");
+            const client = safeFind(module, value => typeof value?.getMyCollectedList === "function");
             if (client) return client;
         }
         throw Error("官网攻略组件已更新或尚未加载。");
     })().catch(error => { delete bridge.client; throw error; }));
     if (command === "history-role") {
-        const sdk = bridge.entry;
-        if (typeof sdk.a !== "function" || typeof client.setGameRole !== "function")
+        const findPlayer = () => safeFind(bridge.entry, v =>
+            typeof v === "function" && typeof v.prototype?.getGameRole === "function");
+        let GamePlayer = findPlayer();
+        if (!GamePlayer) {
+            // Rolldown leaves the class binding undefined until its own initializer runs.
+            // Resolve that export from the same module without invoking unrelated functions.
+            const response = await fetch(bridge.entryUrl, { credentials: "omit" });
+            if (!response.ok) throw Error("官网角色组件加载失败，请重新连接。");
+            const exports = (await response.text()).matchAll(/\bexport\s*\{([^{}]*)\}/g);
+            for (const [, names] of exports) {
+                const alias = names.match(/(?:^|,)\s*init_GamePlayer(?:\s+as\s+([\w$]+))?\s*(?:,|$)/);
+                if (!alias) continue;
+                const initialize = bridge.entry[alias[1] ?? "init_GamePlayer"];
+                if (typeof initialize === "function") initialize();
+                break;
+            }
+            GamePlayer = findPlayer();
+        }
+        if (!GamePlayer || typeof client.setGameRole !== "function")
             throw Error("官网角色组件已更新，暂时无法同步战绩。");
-        sdk.a();
-        const player = new sdk.i({});
+        const player = new GamePlayer({});
         await new Promise(resolve => player.ready(resolve));
         const role = await player.getGameRole("ak");
         if (!account.isLogin || String((await account.userInfo)?.user?.id) !== args.accountId)

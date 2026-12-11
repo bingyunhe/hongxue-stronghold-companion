@@ -225,6 +225,15 @@
                             <Button x:Name="SyncReadFieldButton" Content="用这次识别同步我的棋盘" Visibility="Collapsed"
                                     HorizontalAlignment="Left" Margin="0,3,0,0" Style="{StaticResource SmallActionButton}"
                                     Click="OnSyncReadField" />
+                            <DockPanel Margin="0,3,0,0" Visibility="{Binding Visibility, ElementName=SyncOperatorStatusButton}">
+                                <Button x:Name="SyncOperatorStatusButton" Content="同步干员状态" Visibility="Collapsed"
+                                        Style="{StaticResource SmallActionButton}" Click="OnSyncOperatorStatus"
+                                        ToolTip="按场上和整备区的实际数量更新干员状态，保留精锐勾选。还有待复核格时只补增，补完再点即可清理已卖干员。" />
+                                <Viewbox Margin="6,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" StretchDirection="DownOnly">
+                                    <TextBlock Text="确认场面无误后点击按钮同步至干员状态" FontSize="10"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Viewbox>
+                            </DockPanel>
                             <UniformGrid x:Name="BenchRow" Columns="2" Margin="0,4,0,0" />
                         </StackPanel>
                     </Border>

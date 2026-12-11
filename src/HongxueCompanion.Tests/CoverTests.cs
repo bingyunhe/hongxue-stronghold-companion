@@ -123,7 +123,7 @@ public sealed partial class RoundEnemyTests
         int notices=0,records=0;
         Task<byte[]?> Capture()=>Task.FromResult<byte[]?>(frame);
         await scanner.RecordInformationFromSceneAsync(Capture,Capture,()=>{records++;return Task.FromResult(true);},
-            message=>{Assert.Contains("蓝色按钮区域",message);notices++;});
+            message=>{Assert.Contains("放大镜按钮区域",message);notices++;});
         Assert.Equal(expected,notices); Assert.Equal(1-expected,records);
     }
 }

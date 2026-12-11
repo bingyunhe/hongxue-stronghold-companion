@@ -38,6 +38,8 @@ Live field badge matching and tier icons adapt StrongholdAssistant FieldReader a
 The current field-shapes.bin and field-sprites.bin are sampled from Spine data in ArknightsAssets/ArknightsAssets2 and textures from the version-matched official client bundles.
 See tools/field-template-pipeline.md for pinned revisions and regeneration.
 The sparse pack also preserves 15 calibration records previously shipped by this project in 615a1ff586a9af8dd8ed7ecc2e78d1285c848142.
+The optional local field-recognition fallback model (data/model/field/chibi_embed.onnx) is fine-tuned on synthetic renders of the same Spine assets and runs locally via Microsoft.ML.OnnxRuntime (MIT License).
+The model backbone architecture is ConvNeXt-Atto (timm / Facebook Research, Apache License 2.0 / MIT License).
 The original game artwork belongs to Hypergryph.
 Round-route matching uses enemy groups, gates and templates from the 路标档案馆
 Garrison Protocol spawn preview with permission (https://www.lubiao.wiki/tools/garrison-spawn-preview).

@@ -18,6 +18,83 @@ namespace HongxueCompanion.Tests.Views;
 
 public partial class ThemeAndHighlightTests
 {
+    [Fact, Trait("Category", "UI")]
+    public Task DeployOwnershipButtonReconcilesAfterLastManualReview() => ui.RunAsync(() =>
+    {
+        var tiers = new Dictionary<string, int> { ["杰克"] = 1, ["维伊"] = 2, ["卡达"] = 3 };
+        var operators = tiers.ToDictionary(p => p.Key, p => new Operator { Name = p.Key, Tier = p.Value });
+        var pool = new DeployPoolState { ManualMap = "city", Owned = ["杰克"], Elite = ["杰克"] };
+        var tracking = new TrackingViewModel();
+        tracking.AddTracking("杰克", TrackingType.Operator);
+        var settings = new SettingsManager(Path.Combine(TestOutput.Directory, "reconcile-settings"));
+        var maps = GarrisonBoardStore.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data")).GetAwaiter().GetResult()!;
+        var view = new DeployView();
+        view.Initialize(operators, [], maps, tracking, settings, pool, false);
+        ((ListBox)view.FindName("ModeList")).SelectedIndex = 0;
+        var engine = new Moq.Mock<IOcrEngine>().Object;
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(),
+            new ShopReader(engine, []), engine, new(), []) { FieldTiers = tiers };
+        view.ConnectLiveField(scanner);
+        var state = new LiveFieldState(tiers);
+        var sold = new FieldMark(new(1, 2), 1, default, [8, 16], "杰克") { StandaloneName = "杰克" };
+        state.Observe("city", 1, [sold], 0);
+        Assert.True(state.Confirm(state.Roster.Units.Single().Id, sold.Slot, "杰克", true));
+        state.Observe("city", 2, [], 12000);
+        var bench = new FieldMark(new(3, -1), 2, default, [20, 40], "维伊") { StandaloneName = "维伊" };
+        var unknown = new FieldMark(new(4, 2), 3, default, [30, 60], null);
+        state.Observe("city", 2, [bench, unknown], 20000);
+        var observation = new FieldObservation(scanner.OwnershipContext.Game,
+            new(DateTimeOffset.UtcNow, "测试棋盘", []), "city", 2, state.Roster.Units, []) { RunRevision = scanner.RunRevision };
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(OcrScannerService).GetField("_liveState", fields)!.SetValue(scanner, state);
+        var observations = typeof(OcrScannerService).GetField("_fieldObservations", fields)!;
+        observations.SetValue(scanner, new[] { observation with { PersonalBoard = false } });
+        var sync = (Button)view.FindName("SyncOperatorStatusButton");
+        var adopt = (Button)view.FindName("SyncReadFieldButton");
+        var message = (TextBlock)view.FindName("LiveMessage");
+        view.ShowLiveRoster(scanner.LiveRoster);
+        Assert.Equal(Visibility.Visible, adopt.Visibility);
+        Assert.Equal(Visibility.Collapsed, sync.Visibility);
+
+        observations.SetValue(scanner, new[] { observation with { PersonalBoard = true } });
+        view.ShowLiveRoster(scanner.LiveRoster);
+        Assert.Equal(Visibility.Collapsed, adopt.Visibility);
+        Assert.Equal(Visibility.Visible, sync.Visibility);
+        ClickAndWaitForSave();
+        Assert.Contains("还有 1 格待复核", message.Text);
+        Assert.Equal(1, pool.CountOf("维伊"));
+        Assert.True(pool.IsElite("杰克"));
+        Assert.Single(scanner.LiveRoster.Unlocated);
+
+        var pending = scanner.LiveRoster.Units.Single(u => u.Name == null);
+        Assert.True(scanner.ConfirmMapUnit(scanner.LiveRoster, pending, "卡达"));
+        view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        Assert.Equal(Visibility.Visible, sync.Visibility);
+        Assert.True(sync.IsEnabled);
+        var clock = Stopwatch.StartNew();
+        ClickAndWaitForSave();
+        clock.Stop();
+        Assert.InRange(clock.ElapsedMilliseconds, 0, 999);
+        File.WriteAllText(Path.Combine(TestOutput.Directory, "reconcile-timing.txt"), $"{clock.Elapsed.TotalMilliseconds:F1} ms");
+        Assert.Contains("移除 1 份", message.Text);
+        Assert.False(tracking.TrackedOperators.Single().IsAcquired);
+        Assert.Empty(scanner.LiveRoster.Unlocated);
+        Assert.Equal(Visibility.Collapsed, sync.Visibility);
+        var saved = settings.LoadDeployPoolAsync().GetAwaiter().GetResult();
+        Assert.True(saved.IsOwned("卡达"));
+        Assert.False(saved.IsOwned("杰克"));
+
+        void ClickAndWaitForSave()
+        {
+            view.Dispatcher.Invoke(() => sync.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)), DispatcherPriority.Normal);
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                return sync.IsEnabled;
+            }, 1000));
+        }
+    }, "DeployOwnershipButton");
+
     [Theory, Trait("Category", "UI")]
     [InlineData(false, false, 1)]
     [InlineData(false, true, 2)]

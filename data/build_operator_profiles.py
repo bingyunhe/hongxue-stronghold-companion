@@ -13,7 +13,7 @@ status.skillLevel（普通 / 精锐各一份）。
   consumes —— 作战能力随【盟约】层数成长的干员（吃层核心）
 
 用法：python build_operator_profiles.py [--gamedata DIR]
-  DIR 中需包含上述四个 json；不给则从 GitHub 下载。
+  DIR 中需包含 TABLES 列出的六张表（含升变形态和攻击范围）；不给则从 GitHub 下载。
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from fetch_spdatabase import strip_rich_text
 
 GAMEDATA_URL = "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/excel/{}.json"
 SEASON = ("act3autochess", "V3_1_1")
-TABLES = ["activity_table", "character_table", "skill_table", "uniequip_table", "range_table"]
+TABLES = ["activity_table", "character_table", "char_patch_table", "skill_table", "uniequip_table", "range_table"]
 
 PROFESSION = {"PIONEER": "先锋", "WARRIOR": "近卫", "SNIPER": "狙击", "SUPPORT": "辅助",
               "CASTER": "术师", "SPECIAL": "特种", "MEDIC": "医疗", "TANK": "重装"}
@@ -193,6 +193,7 @@ def main() -> None:
     seasons = tables["activity_table"]["activity"]["AUTOCHESS"][SEASON[0]]
     season = seasons[SEASON[1]]
     chars, skills = tables["character_table"], tables["skill_table"]
+    patch_chars = tables["char_patch_table"]["patchChars"]
     subprof = {k: v["subProfessionName"] for k, v in tables["uniequip_table"]["subProfDict"].items()}
     operators = json.loads((DATA_DIR / "operators.json").read_text(encoding="utf-8-sig"))["operators"]
     by_name = {o["name"]: o for o in operators}
@@ -203,17 +204,18 @@ def main() -> None:
     used_ranges: set[str] = set()
     legacy = seasons["V3_1"]
     shop = [(season, chess_id, entry) for chess_id, entry in season["charShopChessDatas"].items()]
-    shop.extend((legacy, chess_id, entry) for chess_id, entry in legacy["charShopChessDatas"].items()
-                if chars.get(entry["charId"], {}).get("name") in rotated)
+    shop.extend((legacy, chess_id, entry) for chess_id, entry in legacy["charShopChessDatas"].items())
     for version, chess_id, entry in shop:
         chess_dict = version["charChessDataDict"]
         chess = chess_dict.get(chess_id)
         if not chess or not chess.get("upgradeChessId") or "diy" in chess_id:
             continue
-        char = chars.get(entry["charId"])
+        char = patch_chars[entry["tmplId"]] if entry["tmplId"] else chars.get(entry["charId"])
         if not char or char["name"] not in by_name:
             continue
         name = char["name"]
+        if version is legacy and name not in rotated:
+            continue
         elite = chess_dict.get(chess["upgradeChessId"]) or chess
         phase = phase_index(elite["status"])
         normal_phase = phase_index(chess["status"])

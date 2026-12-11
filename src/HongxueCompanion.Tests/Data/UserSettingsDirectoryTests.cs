@@ -91,6 +91,24 @@ public class UserSettingsDirectoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Migration_LoadsUpstreamTrackingAsIndependentTargets()
+    {
+        Directory.CreateDirectory(Legacy);
+        const string json = """[{"name":"角峰","type":0,"origins":["manual","lineup:abc"]}]""";
+        await File.WriteAllTextAsync(Path.Combine(Legacy, "tracking.json"), json);
+
+        var destination = UserSettingsDirectory.Prepare(_root, null);
+        destination.Should().Be(Current);
+        var state = await new SettingsManager(destination).LoadTrackingStateAsync(EquipmentTestData.Rules);
+
+        var entry = state.Entries.Should().ContainSingle().Which;
+        entry.Name.Should().Be("角峰");
+        entry.Origins.Should().BeEmpty();
+        (await File.ReadAllTextAsync(Path.Combine(Current, "tracking.json"))).Should().Be(json);
+        (await File.ReadAllTextAsync(Path.Combine(Legacy, "tracking.json"))).Should().Be(json);
+    }
+
+    [Fact]
     public void Migration_ExcludesOriginalOnlySettingsLogsAndUnfinishedRootWrites()
     {
         Directory.CreateDirectory(Path.Combine(Legacy, "logs"));

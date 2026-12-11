@@ -1194,5 +1194,6 @@ public partial class OcrScannerService : IDisposable
             _shopFrames.Clear();
             _bufferedPanel = null;
         }
+        LiveReader?.Dispose();
     }
 }

@@ -1,6 +1,8 @@
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.ViewModels;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using FluentAssertions;
 
@@ -11,6 +13,9 @@ public class RegulationDataTests
     private static readonly string[] NewPresets = ["镜匠", "截云", "诗怀雅"];
     private readonly JsonDataStore _store = new(Path.Combine(
         AppContext.BaseDirectory, "TestData", "Regulation"));
+
+    private static string RepositoryRoot([CallerFilePath] string testFile = "") =>
+        Path.GetFullPath("../../..", Path.GetDirectoryName(testFile)!);
 
     [Fact]
     public async Task ActiveOperatorsHaveLocalPortraitsAndCompleteNewSkinMappings()
@@ -62,8 +67,34 @@ public class RegulationDataTests
         foreach (string file in new[] { "char_4152_morphs.png", "char_4152_morphs_2.png" })
         {
             Assert.Equal(morphs.Name, avatars[file]);
-            Assert.True(File.Exists(Path.Combine(data, "icons", "skin_avatars", file)));
+            Assert.True(File.Exists(Path.Combine(RepositoryRoot(), "data", "icons", "skin_avatars", file)), file);
         }
+    }
+
+    [Fact]
+    public void AppContentExcludesUnusedPortraitDirectories()
+    {
+        var start = new ProcessStartInfo("dotnet",
+            "msbuild HongxueCompanion.App.csproj -nologo -p:Configuration=Release -p:RuntimeIdentifier=win-x64 -getItem:Content")
+        {
+            WorkingDirectory = Path.Combine(RepositoryRoot(), "src", "HongxueCompanion.App"),
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+
+        using var items = JsonDocument.Parse(output);
+        var paths = items.RootElement.GetProperty("Items").GetProperty("Content").EnumerateArray()
+            .Select(item => item.TryGetProperty("TargetPath", out var target) ? target
+                : item.TryGetProperty("Link", out var link) ? link : item.GetProperty("Identity"))
+            .Select(path => path.GetString()!.Replace('\\', '/')).ToArray();
+        Assert.Contains("data/skin_avatar_map.json", paths);
+        foreach (var directory in new[] { "data/maa_resource/image/operators/", "data/maa_resource/image/skin_avatars/", "data/icons/skin_avatars/" })
+            Assert.DoesNotContain(paths, path => path.StartsWith(directory, StringComparison.OrdinalIgnoreCase));
     }
 
     [Theory]
@@ -199,6 +230,25 @@ public class RegulationDataTests
         by["折桠"].Elite.Skill!.Description.Should().Contain("攻击力+120%");
         operators.Count(o => o.Profile!.IsTank).Should().BeGreaterThan(10);
         operators.Count(o => o.Profile!.IsHealer).Should().BeGreaterThan(10);
+    }
+
+    [Theory]
+    [InlineData(false, 28, 5)]
+    [InlineData(true, 25, 10)]
+    public async Task AmiyaUsesHerMedicForm(bool elite, int spCost, int initSp)
+    {
+        var amiya = (await _store.LoadOperatorsAsync()).Single(o => o.Name == "阿米娅");
+        var profile = amiya.Profile!;
+        Assert.Equal(("医疗", "咒愈师"), (profile.Profession, profile.SubProfession));
+        Assert.True(profile.IsHealer);
+        var skill = (elite ? amiya.Elite : amiya.Normal).Skill!;
+        Assert.Equal(("慈悲愿景", spCost, initSp), (skill.Name, skill.SpCost, skill.InitSp));
+        var range = profile.RangeFor(elite)!;
+        Assert.Equal("3-3", range.Id);
+        Assert.Equal(12, range.Cells.Count);
+        Assert.Same(range, profile.RangeFor(elite, duringSkill: true));
+        var amplify = profile.Stack!.Amplify!;
+        Assert.Equal(("amplifier", "perEvent", "front", 1d), (profile.Stack.Kind, amplify.Type, amplify.Scope, amplify.Value));
     }
 
     [Fact]

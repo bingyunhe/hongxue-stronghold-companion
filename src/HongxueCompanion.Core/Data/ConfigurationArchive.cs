@@ -250,7 +250,7 @@ public static class ConfigurationArchive
         }
         else if (path == "tracking.json")
         {
-            if (kind == JsonValueKind.Array) _ = JsonSerializer.Deserialize<List<TrackingEntry>>(bytes, JsonOptions);
+            if (kind == JsonValueKind.Array) _ = SettingsManager.DeserializeLegacyTrackingEntries(json.RootElement, JsonOptions);
             else
             {
                 var state = JsonSerializer.Deserialize<TrackingState>(bytes, JsonOptions)!;

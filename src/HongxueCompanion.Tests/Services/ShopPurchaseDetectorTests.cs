@@ -12,6 +12,47 @@ public class ShopPurchaseDetectorTests
     private static ShopEconomy Funds(int money, int round = 1) => new(round, money, 5, false, "规程等级7", true);
 
     [Theory]
+    [InlineData(289, true)]  // sold equipment
+    [InlineData(451, false)] // 波登可
+    [InlineData(614, false)] // 折光
+    [InlineData(775, true)]  // sold operator
+    [InlineData(938, false)] // 地灵
+    public void UrsusShelfNeedsEmptyPixelsAtBothTheLayoutAndNameAnchors(int slotLeft, bool empty)
+    {
+        using var frame = new Bitmap(Path.Combine(AppContext.BaseDirectory, "TestData", "shop-ursus-two-sold-1280x720.png"));
+        var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+        // ShopReader also checks a slot for which the current OCR supplied no name.
+        var slot = new ShopItem { OcrRegion = ((slotLeft + 162 * .14) / frame.Width, 0, 0, 0) };
+        Assert.Equal(empty, ShopPurchaseDetector.IsEmpty(pixels, slot));
+        Assert.Equal(empty, ShopPurchaseDetector.IsEmpty(frame, Card("", (slotLeft + 39d) / frame.Width)));
+    }
+
+    [Fact]
+    public void DimmingTheUrsusShopDoesNotTurnRemainingMerchandiseIntoEmptySlots()
+    {
+        using var source = new Bitmap(Path.Combine(AppContext.BaseDirectory, "TestData", "shop-ursus-two-sold-1280x720.png"));
+        using var dimmed = new Bitmap(source.Width, source.Height, PixelFormat.Format24bppRgb);
+        using (var attributes = new ImageAttributes())
+        using (var graphics = Graphics.FromImage(dimmed))
+        {
+            attributes.SetColorMatrix(new ColorMatrix { Matrix00 = .35f, Matrix11 = .35f, Matrix22 = .35f });
+            graphics.DrawImage(source, new Rectangle(0, 0, source.Width, source.Height),
+                0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
+        }
+        var pixels = BmpPixels.TryRead(ImageBytes.Encode(dimmed))!;
+        foreach (int x in new[] { 328, 490, 652, 814, 976 })
+            Assert.Equal(x is 328 or 814, ShopPurchaseDetector.IsEmpty(pixels, Card("", x / (double)source.Width)));
+    }
+
+    [Fact]
+    public void OriginalFrozenShopStillRevealsItsTwoDarkEmptySlots()
+    {
+        using var frame = new Bitmap(Path.Combine(AppContext.BaseDirectory, "TestData", "shop-tier6-frozen.png"));
+        foreach (int x in new[] { 400, 620 })
+            Assert.True(ShopPurchaseDetector.IsEmpty(frame, Card("", x / (double)frame.Width)));
+    }
+
+    [Theory]
     [InlineData(3, true)]
     [InlineData(2, false)]
     [InlineData(0, false)]

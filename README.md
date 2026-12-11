@@ -298,6 +298,7 @@ python fetch_spdatabase.py --skip-bosses --skip-enemies
 
 - [Moonfair/ASP_Assistant](https://github.com/Moonfair/ASP_Assistant)：本项目的上游代码与设计基础。
 - [MaaFramework](https://github.com/MaaXYZ/MaaFramework)：OCR、模板与特征匹配。
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime)：棋盘干员局部视觉特征的本地 CPU 推理（MIT License）。
 - [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet)：MVVM 基础设施。
 - [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC)：内置界面字体（子集），SIL Open Font License 1.1，许可文本随字体文件分发。
 - [PRTS Wiki](https://prts.wiki/) 与 [SPDatabase](https://github.com/Yanstory/SPDatabase)：游戏数据和图片来源，具体接口保留在数据脚本中。

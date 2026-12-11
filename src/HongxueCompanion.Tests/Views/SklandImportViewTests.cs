@@ -294,18 +294,27 @@ internal static class SklandImportViewTests
             web.WebResourceRequested += (_, e) =>
             {
                 var path = new Uri(e.Request.Uri).AbsolutePath;
+                var assetDirectory = action == "public-pending" ? "game-tools" : "game-tools-arknights";
                 var body = path switch
                 {
-                    "/arknights/stronghold-guide" => """
+                    "/arknights/stronghold-guide" => $$"""
                         <!doctype html>
-                        <script type="module" src="https://assets.skland.com/_static_assets/game-tools/entry_index-fixture.js"></script>
-                        <script type="module" src="https://assets.skland.com/_static_assets/game-tools/dist-fixture.js"></script>
+                        <script type="module" src="https://assets.skland.com/_static_assets/{{assetDirectory}}/entry_index-fixture.js"></script>
+                        <script type="module" src="https://assets.skland.com/_static_assets/{{assetDirectory}}/dist-fixture.js"></script>
                         """,
-                    "/_static_assets/game-tools/entry_index-fixture.js" => """
-                        export const n = { ready() { fixture.accountCalls++; return fixture.login; },
+                    _ when path == $"/_static_assets/{assetDirectory}/entry_index-fixture.js" => $$"""
+                        export const aStyled = new Proxy(() => {}, {
+                            get(target, key) {
+                                if (!(key in target)) throw Error('not tagName or tagName is not exist');
+                                return Reflect.get(target, key);
+                            }
+                        });
+                        export const decoy = { ready() { throw Error('wrong account'); } };
+                        export const {{(action == "public-pending" ? "n" : "z")}} = { login() {}, ready() { fixture.accountCalls++; return fixture.login; },
                             isLogin: true, userInfo: { user: { id: 'fixture', nickname: '回归账号' } } };
                         """,
-                    "/_static_assets/game-tools/dist-fixture.js" => """
+                    _ when path == $"/_static_assets/{assetDirectory}/dist-fixture.js" => """
+                        export { aStyled } from './entry_index-fixture.js';
                         const page = { list: [{ guide: { id: 'fixture-guide', title: '已登录攻略', seasonId: 'act3autochess', versionId: 'fixture',
                             strategyIds: [], publishAt: 0, applicableScope: '', tabs: [{ type: 'FORMATION', description: '', operators: [], equips: [] }] },
                             relation: { liked: true, collected: true }, stats: { liked: 1, collected: 1 },

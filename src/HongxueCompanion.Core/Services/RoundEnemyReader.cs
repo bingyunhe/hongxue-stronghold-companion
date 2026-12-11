@@ -127,6 +127,24 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         bool panelBackground = darkEdge && darkTitle >= titleSamples * .24 &&
             HasDarkBackground(header, 180, .55) && (HasDarkBackground(gutter, 165, .65) ||
                 HasDarkBackground(gutter, 165, .20) && HasDarkBackground(narrowGutter, 165, .85));
+        if (panelBackground)
+        {
+            // The shaded header (or the empty gaps between scrolled names) has
+            // flat horizontal bands. Dark palace scenery behind icons does not.
+            int flatRows = 0;
+            for (int y = header.Top; y < header.Bottom && flatRows < 3; y += 2)
+            {
+                int min = 255, max = 0;
+                for (int n = 0; n <= 8; n++)
+                {
+                    int value = frame.GetPixel(header.Left + n * (header.Width - 1) / 8, y).G;
+                    min = Math.Min(min, value);
+                    max = Math.Max(max, value);
+                }
+                if (max <= 76 && max - min <= 16) flatRows++;
+            }
+            panelBackground = flatRows >= 3;
+        }
         return (headingVisible || bounty || red >= titleThreshold, bounty, panelBackground, edge);
     }
 
@@ -183,7 +201,9 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             {
                 // A short panel has a thin raised border extending across both outer gutters.
                 // A section header stops inside those gutters.
-                var span = Area(frame.Size, 1110, 0, 555, 1);
+                // Sample just inside the vertical frame: on the palace theme
+                // x=1110 can already be on the tile outside the panel.
+                var span = Area(frame.Size, 1125, 0, 540, 1);
                 for (int y = edge.Bottom; y < names.Bottom; y++)
                 {
                     if (!HasBottomRim(span, y)) continue;
@@ -273,13 +293,38 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         // In the standard layout the scrollable viewport ends at y=642 (1080p).
         // For taller lists, require the actual rim across both outer gutters and
         // clearance above that limit. A missing thumb on a full page proves nothing.
-        if (fullHeightWithoutThumb && compactPanel && names.Bottom < (642 - 8) * scale)
+        // The wide viewport ends at y=475 on a 720p frame (about 713 at 1080p).
+        // Its bottom rim reaches the wide scrollbar gutter even on a single page.
+        if (fullHeightWithoutThumb && darkEdge && names.Bottom < (713 - 8) * scale)
         {
             var outerGutters = Area(frame.Size, 1108, 0, 572, 1);
+            var wideRim = Area(frame.Size, 1125, 0, 637, 1);
             int tolerance = Math.Max(1, (int)Math.Ceiling(2 * scale));
             for (int y = names.Bottom - tolerance; y <= names.Bottom + tolerance; y++)
             {
-                if (!HasBottomRim(outerGutters, y)) continue;
+                bool standard = compactPanel && names.Bottom < (642 - 8) * scale && HasBottomRim(outerGutters, y);
+                if (!standard)
+                {
+                    if (!HasBottomRim(wideRim, y)) continue;
+                    // The unoccupied part of a scroll track is much dimmer than
+                    // its thumb, but still forms a stripe against the inner gutter.
+                    var track = Area(frame.Size, 1754, 0, 8, 1);
+                    int stripedRows = 0;
+                    for (int n = 1; n <= 12; n++)
+                    {
+                        int row = title.Bottom + n * (y - title.Bottom) / 13;
+                        int gutter = frame.GetPixel(track.Left - (int)(8 * scale), row).G;
+                        for (int x = track.Left; x < track.Right; x++)
+                        {
+                            if (Math.Abs(frame.GetPixel(x, row).G - gutter) <= 12) continue;
+                            stripedRows++;
+                            break;
+                        }
+                    }
+                    if (stripedRows >= 3) continue;
+                    names.Height = y - names.Top;
+                    compactPanel = true;
+                }
                 fullHeightWithoutThumb = false;
                 break;
             }

@@ -389,11 +389,12 @@ public class FieldShapeReplayTests
         var image=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Board",$"short-field-r{round}.png"));
         var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
         var board=new BoardRecognizer(maps).Recognize(pixels)!;
-        var mark=Assert.Single(reader.Read(pixels,board,true,true),m=>m.Slot.ToString()==slot);
+        var mark=Assert.Single(reader.ReadWithTrace(pixels,board,true,true,default,null),m=>m.Slot.ToString()==slot);
         Assert.Null(mark.StandaloneName);
         Assert.DoesNotContain(mark.ShapeCandidates,c=>c.Name=="蛇屠箱");
         Assert.Equal("蛇屠箱",reader.ReviewVisibleParts(pixels,mark,new HashSet<string>{"蛇屠箱"})[0]);
         Assert.Null(mark.StandaloneName);
+        Assert.Equal("蛇屠箱",reader.Read(pixels,board,true,true).Single(m=>m.Slot==mark.Slot).StandaloneName);
     }
 
     [Trait("Category","LocalScreenshot")]
@@ -411,13 +412,14 @@ public class FieldShapeReplayTests
             var image=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Board",$"short-field-r{round}.png"));
             var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
             var match=board.Recognize(pixels)!;
-            var marks=reader.Read(pixels,match,true,true);
+            var marks=reader.ReadWithTrace(pixels,match,true,true,default,null);
             var d4=Assert.Single(marks,m=>m.Slot.ToString()=="D4");
             state.Observe(match.Map.Id,round,marks,round*60000);
             var unit=Assert.Single(state.Roster.Units,u=>u.Mark.Slot==d4.Slot);
             if (round==3)
             {
                 Assert.Null(d4.StandaloneName);
+                Assert.Equal(support,reader.Read(pixels,match,true,true).Single(m=>m.Slot==d4.Slot).StandaloneName);
                 Assert.Equal(support,state.ReviewShapeCandidates(d4)[0]);
                 Assert.True(state.Confirm(unit.Id,d4.Slot,support,true));
                 continue;
@@ -444,7 +446,7 @@ public class FieldShapeReplayTests
         var image=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Board",$"short-field-r{round}.png"));
         var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
         var board=new BoardRecognizer(maps).Recognize(pixels)!;
-        var marks=reader.Read(pixels,board,true,true);
+        var marks=reader.ReadWithTrace(pixels,board,true,true,default,null);
         var target=Assert.Single(marks,m=>m.Slot.ToString()==slot);
         Assert.Equal(automaticName?name:null,target.StandaloneName);
         Assert.Equal(name,target.ShapeCandidates[0].Name);
@@ -454,7 +456,7 @@ public class FieldShapeReplayTests
         Assert.Equal(marks.Select(m=>m.Slot.ToString()).Order(),
             reader.Read(pixels,board,false).Select(m=>m.Slot.ToString()).Order());
         var repeated=Assert.Single(reader.Read(pixels,board,true),m=>m.Slot.ToString()==slot);
-        Assert.Equal(target.StandaloneName,repeated.StandaloneName);
+        Assert.Equal(name,repeated.StandaloneName);
         Assert.Equal(name,repeated.ShapeCandidates[0].Name);
         if (target.Slot.Bench) Assert.Same(target.ShapeCandidates,repeated.ShapeCandidates);
         if (round==9)
@@ -509,9 +511,11 @@ public class FieldShapeReplayTests
         var source=Path.Combine(AppContext.BaseDirectory,"TestData","Board","redfloor-memory-r9.png");
         var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(File.ReadAllBytes(source)))!;
         var match=new BoardRecognizer(maps).Recognize(pixels)!;
-        var mark=new LiveFieldReader(path,maps).Read(pixels,match,true,true).Single(m=>m.Slot.ToString()=="B7");
+        using var reader=new LiveFieldReader(path,maps);
+        var mark=reader.ReadWithTrace(pixels,match,true,true,default,null).Single(m=>m.Slot.ToString()=="B7");
         Assert.Null(mark.StandaloneName);
         Assert.Contains("摆渡人",new LiveFieldState(new Dictionary<string,int>()).ReviewShapeCandidates(mark));
+        Assert.Equal("摆渡人",reader.Read(pixels,match,true,true).Single(m=>m.Slot==mark.Slot).StandaloneName);
     }
 
     [Trait("Category","LocalScreenshot")]
