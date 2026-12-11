@@ -72,6 +72,32 @@ public sealed class ConfigurationArchiveTests : IDisposable
     }
 
     [Fact]
+    public void ImportAcceptsUpstreamTrackingArrayWithStringOrigins()
+    {
+        const string json = """[{"name":"角峰","type":0,"origins":["manual","lineup:abc"]}]""";
+        var package = Path.Combine(_root, "upstream.zip");
+        WritePackage(package, "tracking.json", json);
+        var destination = Profile("destination", 1);
+
+        ConfigurationArchive.StageImport(destination, package);
+        ConfigurationArchive.ApplyPending(destination)!.Succeeded.Should().BeTrue();
+        File.ReadAllText(Path.Combine(destination, "tracking.json")).Should().Be(json);
+    }
+
+    [Theory]
+    [InlineData("""[{"origins":[123]}]""")]
+    [InlineData("""{"entries":[{"origins":["manual"]}]}""")]
+    public void ImportRejectsInvalidTrackingOrigins(string json)
+    {
+        var package = Path.Combine(_root, "invalid-tracking.zip");
+        WritePackage(package, "tracking.json", json);
+        var destination = Profile("destination", 1);
+        Action stage = () => ConfigurationArchive.StageImport(destination, package);
+        stage.Should().Throw<JsonException>();
+        ConfigurationArchive.HasPendingImport(destination).Should().BeFalse();
+    }
+
+    [Fact]
     public void ExportWillNotOverwriteAnExistingUserFile()
     {
         var source = Profile("source", 1); var target = Path.Combine(_root, "existing.zip"); File.WriteAllText(target, "original");

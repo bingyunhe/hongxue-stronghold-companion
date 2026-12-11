@@ -392,6 +392,43 @@ public class SettingsManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task LegacyTrackingArrayIgnoresStringOriginsAndPreservesStructuredOrigins()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "tracking.json"), """
+            [
+              {"name":"角峰","type":0,"equipments":["炎国短刀"],"origins":["manual","lineup:abc"]},
+              {"name":"炎国短刀","type":1,"origins":["covenant:炎"]},
+              {"name":"芬","type":0,"origins":[]},
+              {"name":"讯使","type":0,"origins":[{"lineupId":"existing"}]}
+            ]
+            """);
+
+        var state = await _manager.LoadTrackingStateAsync(EquipmentTestData.Rules);
+
+        state.Lineups.Should().BeEmpty();
+        state.Entries.Select(e => (e.Name, e.Type)).Should().Equal(("角峰", TrackingType.Operator),
+            ("炎国短刀", TrackingType.Equipment), ("芬", TrackingType.Operator), ("讯使", TrackingType.Operator));
+        state.Entries[0].Equipments.Should().Equal("炎国短刀");
+        state.Entries.Take(3).Should().OnlyContain(e => e.Origins.Count == 0);
+        state.Entries[3].Origins.Should().ContainSingle().Which.LineupId.Should().Be("existing");
+    }
+
+    [Theory]
+    [InlineData("""[{"origins":[123]}]""")]
+    [InlineData("""[{"origins":["manual",false]}]""")]
+    [InlineData("""[{"origins":[{},"manual"]}]""")]
+    [InlineData("""[{"origins":[null]}]""")]
+    [InlineData("""[{"origins":["manual"]}""")]
+    [InlineData("""{"entries":[{"origins":["manual"]}]}""")]
+    [InlineData("""{"lineups":null}""")]
+    public async Task InvalidTrackingStillThrowsJsonException(string json)
+    {
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "tracking.json"), json);
+        Func<Task> load = () => _manager.LoadTrackingStateAsync(EquipmentTestData.Rules);
+        await load.Should().ThrowAsync<System.Text.Json.JsonException>();
+    }
+
+    [Fact]
     public async Task OldTrackingEntriesDefaultToNoPlannedTransformation()
     {
         await File.WriteAllTextAsync(Path.Combine(_tempDir, "tracking.json"), """[{"name":"角峰","type":0}]""");

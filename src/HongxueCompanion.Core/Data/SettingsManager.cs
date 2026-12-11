@@ -637,6 +637,34 @@ public class SettingsManager
     public async Task<List<TrackingEntry>> LoadTrackingEntriesAsync(LineupEquipmentService equipmentRules)
         => (await LoadTrackingStateAsync(equipmentRules)).Entries;
 
+    internal static List<TrackingEntry> DeserializeLegacyTrackingEntries(JsonElement array, JsonSerializerOptions options)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer);
+        writer.WriteStartArray();
+        foreach (var entry in array.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+                throw new JsonException("追踪条目必须是对象");
+            writer.WriteStartObject();
+            foreach (var property in entry.EnumerateObject())
+            {
+                if (property.Name.Equals("origins", StringComparison.OrdinalIgnoreCase) && property.Value.ValueKind == JsonValueKind.Array)
+                {
+                    var origins = property.Value.EnumerateArray();
+                    if (origins.All(origin => origin.ValueKind == JsonValueKind.String)) continue;
+                    if (origins.Any(origin => origin.ValueKind != JsonValueKind.Object))
+                        throw new JsonException("追踪来源必须全部为字符串或全部为对象");
+                }
+                property.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        writer.WriteEndArray();
+        writer.Flush();
+        return JsonSerializer.Deserialize<List<TrackingEntry>>(buffer.WrittenSpan, options)!;
+    }
+
     public async Task<TrackingState> LoadTrackingStateAsync(LineupEquipmentService equipmentRules)
     {
         var path = Path.Combine(_settingsDir, "tracking.json");
@@ -645,7 +673,7 @@ public class SettingsManager
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(); }
         using var document = JsonDocument.Parse(json);
         var state = document.RootElement.ValueKind == JsonValueKind.Array
-            ? new TrackingState { Entries = JsonSerializer.Deserialize<List<TrackingEntry>>(json, JsonOptions)! }
+            ? new TrackingState { Entries = DeserializeLegacyTrackingEntries(document.RootElement, JsonOptions) }
             : JsonSerializer.Deserialize<TrackingState>(json, JsonOptions) ?? throw new JsonException("追踪配置不能为空");
         if (state.PurchasedEquipment is null || state.PurchasedEquipment.Any(string.IsNullOrWhiteSpace)
             || state.Entries is null || state.Lineups is null || state.Lineups.Any(l => l is null || string.IsNullOrEmpty(l.Id))
