@@ -14,6 +14,15 @@ public class FieldEmbeddingFallbackTests(ITestOutputHelper output)
     private static readonly string Data = Path.Combine(AppContext.BaseDirectory, "data");
     private static readonly string Model = Path.Combine(Data, "model", "field");
 
+    private sealed class LocalReplayFactAttribute : FactAttribute
+    {
+        public LocalReplayFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("ASPASSISTANT_FIELD_REPLAY_MANIFEST") == null)
+                Skip = "Requires locally reviewed frames and mvp-v3 reference scores.";
+        }
+    }
+
     [Fact]
     public void MissingDirectoryLeavesRulesIntactAndCancellationPropagates()
     {
@@ -72,15 +81,6 @@ public class FieldEmbeddingFallbackTests(ITestOutputHelper output)
         {
             foreach (var entry in folder.EnumerateFiles()) entry.Delete();
             folder.Delete();
-        }
-    }
-
-    private sealed class LocalReplayFactAttribute : FactAttribute
-    {
-        public LocalReplayFactAttribute()
-        {
-            if (Environment.GetEnvironmentVariable("ASPASSISTANT_FIELD_REPLAY_MANIFEST") == null)
-                Skip = "Requires locally reviewed frames and mvp-v3 reference scores.";
         }
     }
 
