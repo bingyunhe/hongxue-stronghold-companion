@@ -716,8 +716,15 @@ internal static class SklandHistoryViewTests
                 }
             }
             Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-tip-{template}-{(root == firstCard ? "card" : "detail")}.png"));
-            tip.IsOpen = false;
-            Pump(view);
+            bool closed = false;
+            void OnClosed(object sender, RoutedEventArgs e) => closed = true;
+            tip.Closed += OnClosed;
+            try
+            {
+                tip.IsOpen = false;
+                WaitFor(() => closed);
+            }
+            finally { tip.Closed -= OnClosed; }
             Assert.Null(tip.Content);
             Assert.Null(tip.DataContext);
             tip.PlacementTarget = null;
