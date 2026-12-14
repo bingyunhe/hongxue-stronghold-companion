@@ -298,6 +298,83 @@ public class ShopReaderTests(ShopReaderFixture fixture, Xunit.Abstractions.ITest
         Assert.Equal(2, ocr.Invocations.Count);
     }
 
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task LockedMapSkipsAnimatedShopButStillChecksTheCamera()
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        using var image = new Bitmap(fixture.Sample("shop-round1-multiplayer-1449x815.png"));
+        var frame = ImageBytes.Encode(image);
+        var original = frame;
+        var theme = new GameShopThemeDetector(Path.Combine(data, "shop_theme_refs.json")).Detect(frame);
+        var reader = new ShopReader(fixture.Engine, fixture.Names) { Theme = theme!.Value };
+        int fullScans = 0;
+        long tick = 0;
+        var names = fixture.Names.ToHashSet();
+        using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(), reader,
+            fixture.Engine, new(), fixture.Names)
+        {
+            BoardRecognizer = new(maps), CaptureTick = () => tick, EconomyReader = new(fixture.Engine),
+            AutomaticPurchaseTracking = true, PurchaseTargets = () => { fullScans++; return names; }
+        };
+        await scanner.ScanAsync(true);
+        tick = 300;
+        await scanner.ScanAsync(true);
+        Assert.Equal("desert_steel", scanner.ConfirmedMap?.Id);
+        Assert.Equal(BoardCamera.Expanded, scanner.CurrentBoard?.Camera);
+        Assert.Equal(2, fullScans);
+        using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.Red, 350, 200, 100, 80);
+        var animated = ImageBytes.Encode(image);
+        Assert.NotEqual(OcrScannerService.FrameFingerprint(original), OcrScannerService.FrameFingerprint(animated));
+        for (int i = 1; i <= 5; i++)
+        {
+            tick += 300;
+            frame = i % 2 == 1 ? animated : original;
+            await scanner.ScanAsync(true);
+            Assert.Equal(i < 5 ? 2 : 3, fullScans);
+        }
+        Assert.Equal(BoardCamera.Expanded, scanner.CurrentBoard?.Camera);
+    }
+
+    [Fact]
+    public async Task AnimatedShortNameGlintKeepsEightSecondDeadline()
+    {
+        using var image = new Bitmap(fixture.Sample("shop-terminal-tier4-frozen-gray.png"));
+        var original = ImageBytes.Encode(image);
+        using (var g = Graphics.FromImage(image))
+        {
+            g.FillRectangle(Brushes.Red, 400, 200, 500, 300);
+            // A sweep above 风絮 and a few dim particles beside the lettering.
+            g.FillRectangle(Brushes.White, 1240, 996, 120, 5);
+            g.FillRectangle(Brushes.Gray, 1340, 1016, 24, 6);
+        }
+        var glint = ImageBytes.Encode(image);
+        var frame = original;
+        long tick = 0;
+        var engine = new CountingOcr(fixture.Engine);
+        var reader = new ShopReader(engine, fixture.Names);
+        using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(), reader,
+            engine, new(), fixture.Names) { CaptureTick = () => tick };
+        await scanner.ScanAsync(true);
+        Assert.Equal(6, reader.Slots.Count);
+        using var process = Process.GetCurrentProcess();
+        var cpu = process.TotalProcessorTime;
+        var allocated = GC.GetTotalAllocatedBytes();
+        var start = Stopwatch.GetTimestamp();
+        int calls = engine.Calls;
+        for (int i = 1; i <= 26; i++)
+        {
+            tick = i * 300;
+            frame = i % 2 == 1 ? glint : original;
+            await scanner.ScanAsync(true);
+        }
+        output.WriteLine($"26 animated ticks: probes={engine.ShopProbes - 1}, OCR={engine.Calls - calls}, elapsed={Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms, CPU={(process.TotalProcessorTime - cpu).TotalMilliseconds:F1} ms, allocated={GC.GetTotalAllocatedBytes() - allocated}");
+        Assert.Equal(1, engine.ShopProbes);
+        tick = 8000;
+        await scanner.ScanAsync(true);
+        Assert.Equal(2, engine.ShopProbes);
+    }
+
     [Fact]
     public async Task SixOffersTolerateInkJitterPerSlotButImmediatelyRejectAChangedName()
     {

@@ -7,6 +7,7 @@ public sealed record BoardMatch(GarrisonMap Map, BoardCamera Camera, double Scor
     public BoardProjection? OverlayProjection { get; init; }
     internal BoardProjection? FieldProjection { get; init; }
     public BoardSide? Side { get; init; }
+    internal bool HasBossBar { get; init; }
 }
 
 /// <summary>
@@ -35,9 +36,14 @@ public sealed class BoardRecognizer
     // so the full score can still distinguish them without a new map search.
     private readonly Dictionary<BoardCamera, List<byte[][]>> _similar = new();
 
+    // A small exposed lane can be shared even when the full fingerprints are very different.
+    private IReadOnlyList<GarrisonMap>? _variants;
+
     internal BoardRecognizer ForMap(GarrisonMap map)
     {
         var reader = new BoardRecognizer(_data) { KnownMap = map, MaxScore = ViewMaxScore, MinMargin = MinMargin };
+        string family = map.Id.Split('_')[0];
+        reader._variants = _data.Maps.Where(m => m.Id == family || m.Id.StartsWith(family + "_", StringComparison.Ordinal)).ToArray();
         if (!_data.Fingerprints.TryGetValue(map.Id, out var own)) return reader;
         foreach (var (camera, reference) in own)
         {
@@ -68,12 +74,18 @@ public sealed class BoardRecognizer
     internal BoardMatch? Recognize(BmpPixels pixels, out BoardSide? side, bool review = false)
     {
         side = FindBossSide(pixels);
-        return side is { } bossSide
-            ? RecognizeBoss(pixels, bossSide) ?? (RecognizeStandard(pixels, strict: true) is { } standard ? standard with { Side = side } : null)
-            : RecognizeStandard(pixels, strict: review);
+        if (side is { } bossSide)
+        {
+            // Prefer visible lanes when available: a crowded desert can pass the heavily
+            // trimmed health-bar check on the wrong pan.
+            var boss = RecognizeBossTerrain(pixels, bossSide) ?? RecognizeBoss(pixels, bossSide);
+            if (boss != null) return boss with { HasBossBar = true };
+        }
+        var match = RecognizeStandard(pixels, strict: review || side != null, allowTerrain: side == null);
+        return match == null || side == null ? match : match with { Side = side };
     }
 
-    private BoardMatch? RecognizeStandard(BmpPixels pixels, bool strict)
+    private BoardMatch? RecognizeStandard(BmpPixels pixels, bool strict, bool allowTerrain)
     {
         if (_data.Fingerprints.Count == 0) return null;
         var samples = new Dictionary<BoardCamera, byte[][]>();
@@ -81,16 +93,23 @@ public sealed class BoardRecognizer
             samples[camera] = Sample(pixels, projection);
 
         double limit = strict ? ViewMaxScore : MaxScore;
-        var direct = MatchStandard(samples, false, limit);
+        var direct = MatchStandard(samples, false, limit, out var ambiguous);
         // A boss can shift the projection. Never infer the ordinary locked view from
         // colour compensation alone in a strict check. Boss projections have their own calibration.
-        if (direct != null || strict && KnownMap != null) return direct;
-        return MatchStandard(samples, true, limit, calibrate: !strict);
+        if (direct == null && (!strict || KnownMap == null))
+        {
+            direct = MatchStandard(samples, true, limit, out var correctedAmbiguous, calibrate: !strict);
+            ambiguous |= correctedAmbiguous;
+        }
+        if (direct != null || ambiguous || !allowTerrain) return direct;
+
+        return RecognizeBossTerrain(pixels, null, samples.GetValueOrDefault(BoardCamera.Collapsed));
     }
 
     private BoardMatch? MatchStandard(Dictionary<BoardCamera, byte[][]> samples, bool compensate, double limit,
-        bool calibrate = false)
+        out bool ambiguous, bool calibrate = false)
     {
+        ambiguous = false;
         var scored = new List<(GarrisonMap Map, BoardCamera Camera, double Score, double Trimmed)>();
         byte[][]? corrected = null;
         IReadOnlyList<GarrisonMap> candidates = KnownMap is { } known ? [known] : _data.Maps;
@@ -146,8 +165,12 @@ public sealed class BoardRecognizer
         }
         if (KnownMap != null)
         {
-            // A locked view needs a distinct camera. It carries no discovery margin.
-            if (scored.Any(s => s.Camera != best.Camera && s.Score - best.Score < MinMargin)) return null;
+            // Partial terrain must not break a tie between two otherwise valid cameras.
+            if (scored.Any(s => s.Camera != best.Camera && s.Score - best.Score < MinMargin))
+            {
+                ambiguous = true;
+                return null;
+            }
             // Reject a clearly better matching variant, never reassign the locked identity.
             if (_similar.TryGetValue(best.Camera, out var similar) && similar.Count > 0)
             {
@@ -225,7 +248,9 @@ public sealed class BoardRecognizer
         return ratios;
     }
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<BoardSide, (BoardProjection First, BoardProjection Second)> _bossProjections = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<BoardSide,
+        (BoardProjection First, BoardProjection Second, BoardProjection Badges)> _bossProjections = new();
+    private BoardProjection? _mirroredCollapsed;
 
     private static BoardProjection Pan(BoardProjection projection, double offset, double skew, BoardSide side) =>
         new(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
@@ -235,11 +260,12 @@ public sealed class BoardRecognizer
             return (grid, (side == BoardSide.Right ? 1 - x : x, y));
         }).ToArray());
 
-    private (BoardProjection First, BoardProjection Second) BossProjections(BoardSide side) =>
+    private (BoardProjection First, BoardProjection Second, BoardProjection Badges) BossProjections(BoardSide side) =>
         _bossProjections.GetOrAdd(side, key =>
         {
             var projection = _data.Cameras[BoardCamera.Expanded];
-            return (Pan(projection, .029, 0, key), Pan(projection, .023, .0165, key));
+            // Before the health bar appears, badges follow the horizontal pan without the floor's skew.
+            return (Pan(projection, .029, 0, key), Pan(projection, .023, .0165, key), Pan(projection, .023, 0, key));
         });
 
     private BoardMatch? RecognizeBoss(BmpPixels pixels, BoardSide side)
@@ -247,16 +273,11 @@ public sealed class BoardRecognizer
         const BoardCamera camera = BoardCamera.Expanded;
         if (!_data.Cameras.ContainsKey(camera)) return null;
 
-        var (first, second) = BossProjections(side);
-        (string Id, byte[][] Full, byte[][] Own)[] references;
-        if (KnownMap is { } known)
-        {
-            if (!_data.Fingerprints[known.Id].TryGetValue(camera, out var full)) return null;
-            references = [(known.Id, full, LeftSamples(full))];
-        }
-        else
-            references = _data.Fingerprints.Where(pair => pair.Value.ContainsKey(camera))
-                .Select(pair => (pair.Key, pair.Value[camera], LeftSamples(pair.Value[camera]))).ToArray();
+        var (first, second, _) = BossProjections(side);
+        var references = (_variants ?? _data.Maps)
+            .Where(map => _data.Fingerprints.TryGetValue(map.Id, out var refs) && refs.ContainsKey(camera))
+            .Select(map => (map.Id, Full: _data.Fingerprints[map.Id][camera]))
+            .Select(r => (r.Id, r.Full, Own: LeftSamples(r.Full))).ToArray();
         var firstSample = Sample(pixels, first);
         var firstOwn = LeftSamples(firstSample);
         var secondSample = Sample(pixels, second);
@@ -290,6 +311,7 @@ public sealed class BoardRecognizer
             var scored = scores.OrderBy(score => score.Rank).ToArray();
             if (scored.Length == 0) return default;
             var best = scored[0];
+            if (KnownMap != null && best.Id != KnownMap.Id) return default;
             double margin = 0;
             if (KnownMap == null)
             {
@@ -312,30 +334,7 @@ public sealed class BoardRecognizer
                     ? Compensate(sample, ChannelRatios(own, reference.Own)!.Value, ColorBuffer(sample.Length))
                     : sample;
                 if (score > ViewMaxScore || Distance(observed, reference.Full, .55).Trimmed > ViewMaxScore)
-                {
-                    if (!snow || !compensate || !HasBlueGate(pixels, panned)) return default;
-                    // Operators can cover either the central terrain or the gate-side lanes.
-                    // Compare both snow variants on exactly the same visible terrain region.
-                    double TerrainScore(int firstColumn, int lastColumn)
-                    {
-                        var terrain = GateAndLanes(sample, firstColumn, lastColumn);
-                        double Error(byte[][] full)
-                        {
-                            var expected = GateAndLanes(full, firstColumn, lastColumn);
-                            return ChannelRatios(terrain, expected) is { } ratio
-                                ? Distance(Compensate(terrain, ratio, ColorBuffer(terrain.Length)), expected).Trimmed
-                                : double.MaxValue;
-                        }
-                        double candidate = Error(reference.Full);
-                        if (KnownMap != null) return candidate;
-                        return candidate <= ViewMaxScore && !references.Any(r => r.Id != best.Id &&
-                            (r.Id is "snow" or "snow_ice") && Error(r.Full) - candidate < MinMargin)
-                            ? candidate : double.MaxValue;
-                    }
-                    score = TerrainScore(3, 5);
-                    if (score > ViewMaxScore) score = TerrainScore(0, 2);
-                    if (score > ViewMaxScore) return default;
-                }
+                    return default;
             }
             return (new(KnownMap ?? _data.Find(best.Id)!, camera, score, margin)
                 { FieldProjection = panned, OverlayProjection = panned, Side = side }, best.Rank);
@@ -361,8 +360,8 @@ public sealed class BoardRecognizer
         bool HasOutline(double top, double bottom)
         {
             int lo = int.MaxValue, hi = int.MinValue;
-            for (int y = cy + (int)(top * tile); y < cy + bottom * tile; y += step)
-            for (int x = cx - (int)(.8 * tile); x < cx + .8 * tile; x += step)
+            for (int y = Math.Max(0, cy + (int)(top * tile)); y < Math.Min(pixels.Height, cy + bottom * tile); y += step)
+            for (int x = Math.Max(0, cx - (int)(.8 * tile)); x < Math.Min(pixels.Width, cx + .8 * tile); x += step)
             {
                 int rgb = pixels.Color(x, y);
                 int r = rgb >> 16, g = rgb >> 8 & 255, b = rgb & 255;
@@ -370,7 +369,8 @@ public sealed class BoardRecognizer
                 lo = Math.Min(lo, x);
                 hi = Math.Max(hi, x);
             }
-            return hi >= lo && hi - lo >= tile * .55;
+            // A gate from the ordinary camera can overlap one edge of the panned search box.
+            return lo <= cx - tile * .2 && hi >= cx + tile * .2 && hi - lo >= tile * .55;
         }
     }
 
@@ -408,60 +408,125 @@ public sealed class BoardRecognizer
         }
     }
 
-    // The staging camera can pan before the health bar appears. A crowded formation
-    // masks the central tiles, leaving the gate and the lanes just before the boss.
-    internal BoardMatch? RecognizeDesertPreparation(BmpPixels pixels)
-    {
-        const BoardCamera camera = BoardCamera.Expanded;
-        if (KnownMap is not { } map || !map.Id.StartsWith("desert_", StringComparison.Ordinal) ||
-            !_data.Fingerprints.TryGetValue(map.Id, out var refs) || !refs.TryGetValue(camera, out var reference)) return null;
-        var terrain = BossProjections(BoardSide.Left).Second;
-        if (!HasBlueGate(pixels, terrain)) return null;
-        var sample = GateAndLanes(Sample(pixels, terrain), 4, 5);
-        var expected = GateAndLanes(reference, 4, 5);
-        var corrected = ColorBuffer(sample.Length);
-        int keep = (int)(sample.Length * LockedCalibrationKeptShare);
-        if (Calibrate(sample, expected, corrected, new byte[keep][], new byte[keep][]) == null) return null;
-        double score = Distance(corrected, expected, LockedCalibrationKeptShare).Trimmed;
-        if (score > ViewMaxScore + 4) return null;
-        // Badge crops follow the horizontal pan without the floor's perspective skew.
-        var field = Pan(_data.Cameras[camera], .023, 0, BoardSide.Left);
-        return new(map, camera, score, 0) { Side = BoardSide.Left, FieldProjection = field, OverlayProjection = terrain };
-    }
+    private static readonly (int First, int Last)[] TerrainLanes = [(0, 5), (0, 2), (3, 5), (4, 5)];
 
-    internal BoardMatch? RecognizePannedDesertOverlay(BmpPixels pixels)
+    // A full formation and the boss can hide most of the floor, even before the health bar appears.
+    // Require one unambiguous gate and compare all variants on the same exposed terrain.
+    private BoardMatch? RecognizeBossTerrain(BmpPixels pixels, BoardSide? barSide, byte[][]? collapsedSamples = null)
     {
-        const BoardCamera camera = BoardCamera.Expanded;
-        const string mapId = "desert_crates";
-        if (KnownMap != null && KnownMap.Id != mapId) return null;
-        if (!_data.Fingerprints.TryGetValue(mapId,out var target) || !target.TryGetValue(camera,out var reference)) return null;
-        var panned = BossProjections(BoardSide.Left).Second;
-        var samples = Sample(pixels, panned);
-        return Match(false) ?? Match(true);
-
-        BoardMatch? Match(bool compensate)
+        BoardMatch? best = null;
+        double bestRank = double.MaxValue;
+        if (_data.Cameras.ContainsKey(BoardCamera.Expanded))
         {
-            // The boss covers several whole tiles. Require half the samples, plus rival separation during discovery.
-            byte[][]? corrected = null;
-            var (full, trimmed) = Score(reference, .5);
-            if (trimmed > ViewMaxScore) return null;
-            if (KnownMap != null)
-                return new BoardMatch(KnownMap, camera, trimmed, 0) { OverlayProjection = panned };
-            var rivals = _data.Fingerprints.Where(kv => kv.Key != mapId && kv.Value.ContainsKey(camera))
-                .Select(kv => Score(kv.Value[camera], KeptShare).Full);
-            if (compensate) rivals = rivals.Where(score => score < double.MaxValue);
-            double margin = rivals.DefaultIfEmpty(0).Min() - full;
-            return margin < MinMargin ? null : new BoardMatch(_data.Find(mapId)!, camera, trimmed, margin) { OverlayProjection = panned };
-
-            (double Full, double Trimmed) Score(byte[][] target, double keptShare)
+            var left = BossProjections(BoardSide.Left);
+            var right = BossProjections(BoardSide.Right);
+            bool openLeft = HasBlueGate(pixels, left.First) || HasBlueGate(pixels, left.Second);
+            bool openRight = HasBlueGate(pixels, right.First) || HasBlueGate(pixels, right.Second);
+            if (openLeft != openRight)
             {
-                if (!compensate) return Distance(samples, target, keptShare);
-                return ChannelRatios(samples, target) is { } correction
-                    ? Distance(Compensate(samples, correction, corrected ??= ColorBuffer(samples.Length)), target, keptShare)
-                    : (double.MaxValue, double.MaxValue);
+                var side = openLeft ? BoardSide.Left : BoardSide.Right;
+                var view = openLeft ? left : right;
+                Check(BoardCamera.Expanded, side, view.First, view.First);
+                Check(BoardCamera.Expanded, side, view.Second, barSide.HasValue ? view.Second : view.Badges);
             }
         }
+        if (_data.Cameras.TryGetValue(BoardCamera.Collapsed, out var collapsed))
+        {
+            var mirrored = LazyInitializer.EnsureInitialized(ref _mirroredCollapsed, () => Pan(collapsed, 0, 0, BoardSide.Right));
+            bool left = HasBlueGate(pixels, collapsed), right = HasBlueGate(pixels, mirrored);
+            if (left != right)
+            {
+                var view = left ? collapsed : mirrored;
+                Check(BoardCamera.Collapsed, left ? BoardSide.Left : BoardSide.Right, view, view);
+            }
+        }
+        // A different variant must win a complete discovery check to contradict the lock.
+        return KnownMap == null || best?.Map.Id == KnownMap.Id ? best : null;
+
+        void Check(BoardCamera camera, BoardSide side, BoardProjection floor, BoardProjection field)
+        {
+            if (barSide != null && barSide != side) return;
+            bool standard = floor == _data.Cameras[camera];
+            var samples = standard && collapsedSamples != null ? collapsedSamples : Sample(pixels, floor);
+            var maps = _variants ?? _data.Maps;
+            var own = GateAndLanes(samples, 0, 5);
+            byte[][]? correctedOwn = null;
+            foreach (var (first, last) in TerrainLanes)
+            {
+                bool partial = (first, last) != (0, 5);
+                var terrain = partial ? GateAndLanes(samples, first, last) : own;
+                var corrected = ColorBuffer(terrain.Length);
+                int keep = (int)(terrain.Length * LockedCalibrationKeptShare);
+                var colors = new byte[keep][];
+                var targets = new byte[keep][];
+                // A lower distance alone can only veto a candidate in the same lane.
+                double laneRank = bestRank;
+                BoardMatch? laneMatch = null;
+                foreach (var map in maps)
+                {
+                    if (Reference(map) is not { } reference) continue;
+                    var expected = GateAndLanes(reference, first, last);
+                    if (Calibrate(terrain, expected, corrected, colors, targets) is not { } ratios) continue;
+                    var (full, trimmed) = Distance(corrected, expected, .48);
+                    double limit = map.Id.StartsWith("desert_", StringComparison.Ordinal) ? ViewMaxScore + 4 : ViewMaxScore;
+                    if (trimmed > limit || full + trimmed >= laneRank) continue;
+
+                    laneRank = full + trimmed;
+                    laneMatch = null;
+                    double margin = Margin(map, corrected, expected, first, last);
+                    if (margin < (map.Id == KnownMap?.Id ? 0 : MinMargin)) continue;
+                    if (partial)
+                    {
+                        // Keep the exposed lane's calibration when the rest of the floor is covered.
+                        var observed = Compensate(own, ratios, correctedOwn ??= ColorBuffer(own.Length));
+                        if (Margin(map, observed, GateAndLanes(reference, 0, 5), 0, 5) < 0) continue;
+                    }
+                    // Projection overrides signal a pan or mirror to both the overlay and badge reader.
+                    laneMatch = new(map, camera, trimmed, KnownMap == null ? margin : 0)
+                        { Side = side, OverlayProjection = standard ? null : floor, FieldProjection = standard ? null : field };
+                }
+                if (laneMatch == null) continue;
+                bestRank = laneRank;
+                best = laneMatch;
+            }
+
+            double Margin(GarrisonMap map, byte[][] observed, byte[][] expected, int first, int last)
+            {
+                double margin = double.MaxValue;
+                foreach (var other in maps)
+                {
+                    if (other.Id == map.Id || Reference(other) is not { } rival) continue;
+                    margin = Math.Min(margin, TerrainMargin(observed, expected, GateAndLanes(rival, first, last)));
+                }
+                return margin;
+            }
+
+            byte[][]? Reference(GarrisonMap map) =>
+                _data.Fingerprints.TryGetValue(map.Id, out var refs) && refs.Count > 0
+                    ? refs.GetValueOrDefault(camera) ?? refs.Values.First() : null;
+        }
     }
+
+    private static double TerrainMargin(byte[][] observed, byte[][] expected, byte[][] rival)
+    {
+        // Shared floor contributes no identity evidence. Apply the same colour correction and
+        // distance cap to both references so covered points cannot vote for either variant.
+        double difference = 0;
+        int count = 0;
+        for (int i = 0; i < observed.Length; i++)
+        {
+            if (ColorDistance(expected[i], rival[i]) < 25) continue;
+            difference += Math.Min(DistanceCap, ColorDistance(observed[i], rival[i]))
+                - Math.Min(DistanceCap, ColorDistance(observed[i], expected[i]));
+            count++;
+        }
+        return count == 0 ? 0 : difference / count;
+    }
+
+    // Existing offline replay entry points use the same decision as the scanner.
+    internal BoardMatch? RecognizeDesertPreparation(BmpPixels pixels) => Recognize(pixels);
+
+    internal BoardMatch? RecognizePannedDesertOverlay(BmpPixels pixels) => Recognize(pixels);
 
     private static (double R, double G, double B)? ChannelRatios(byte[][] observed, byte[][] reference)
     {
@@ -583,8 +648,8 @@ public sealed class BoardMatchStabilizer
         }
         _misses = 0;
         if (Same(match, Current)) { _pending = null; return false; }
-        // The panned boss match already passed independent terrain and health-bar checks.
-        bool confirmedBoss = match.FieldProjection is not null && match.Side is not null &&
+        // A confirmed bar and terrain are independent of whether the camera needs an override.
+        bool confirmedBoss = match.HasBossBar && match.Side is not null &&
             match.Score <= 15 && match.Margin >= 5;
         if (confirmedBoss || Same(match, _pending))
         {
@@ -614,7 +679,7 @@ public sealed class BoardMatchStabilizer
 
     private static bool Same(BoardMatch? a, BoardMatch? b) =>
         a is not null && b is not null && a.Map.Id == b.Map.Id && a.Camera == b.Camera &&
-        a.OverlayProjection == b.OverlayProjection && a.Side == b.Side;
+        a.OverlayProjection == b.OverlayProjection && a.FieldProjection == b.FieldProjection && a.Side == b.Side;
 }
 
 /// <summary>Direct pixel access to the uncompressed 24/32-bit BMP frames produced by ScreenCaptureService.</summary>

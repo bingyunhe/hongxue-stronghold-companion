@@ -64,6 +64,9 @@ public class ShopEconomyReaderTests(ShopReaderFixture fixture) : IClassFixture<S
     [InlineData(1600, "??", false, true, false, null)]
     [InlineData(1920, "??", true, false, false, null)]
     [InlineData(1280, "?", true, true, false, null)]
+    [InlineData(1600, "?7", false, true, true, null)]
+    [InlineData(1600, "??回合", true, true, true, null)]
+    [InlineData(1600, "7!", true, true, false, null)]
     [InlineData(1600, "14", false, true, true, 14)]
     public async Task HiddenRoundRequiresTwoRecognizableHooksInTheRoundBadge(int width, string badge,
         bool cyan, bool label, bool inline, int? expected)
@@ -74,7 +77,7 @@ public class ShopEconomyReaderTests(ShopReaderFixture fixture) : IClassFixture<S
         using var image = new Bitmap(width, height);
         using var graphics = Graphics.FromImage(image);
         graphics.Clear(Color.Black);
-        if (cyan) graphics.FillRectangle(Brushes.Cyan, x, y, w, h);
+        if (cyan) DrawBadge(graphics, new(x, y, w, h), Brushes.Cyan, Brushes.Black);
         var frame = ImageBytes.Encode(image);
         var top = new List<OcrTextResult> { new("休息一下", (width / 2, y, w, h)) };
         if (label && inline) top.Add(new($"回合 {badge}", (x - w, y, 2 * w, h)));
@@ -90,6 +93,117 @@ public class ShopEconomyReaderTests(ShopReaderFixture fixture) : IClassFixture<S
         var hud = await new ShopEconomyReader(ocr.Object).ReadPreparationAsync(frame, width, height);
         Assert.True(hud.IsPreparation);
         Assert.Equal(expected, hud.Round);
+    }
+
+    private static void DrawBadge(Graphics graphics, Rectangle box, Brush background, Brush ink)
+    {
+        graphics.FillRectangle(background, box);
+        using var font = new Font("Arial", box.Height * .92f, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        graphics.DrawString("??", font, ink, box, format);
+    }
+
+    [Theory]
+    [InlineData("gray", "??", 15)]
+    [InlineData("cyan", "？7", 15)]
+    [InlineData("inverted", "7?", 15)]
+    [InlineData("blank", "??", null)]
+    [InlineData("noise", "??", null)]
+    [InlineData("gray", "?", null)]
+    [InlineData("gray", "X?", null)]
+    [InlineData("gray", "77", null)]
+    public async Task FixedBadgeAndActionReadRequireContrastingQuestionMarks(string style, string text, int? expected)
+    {
+        using var image = new Bitmap(1600, 900);
+        var box = new Rectangle(625, 27, 30, 20);
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.Black);
+            if (style == "blank") g.FillRectangle(Brushes.Cyan, box);
+            else if (style == "inverted") DrawBadge(g, box, Brushes.DarkViolet, Brushes.White);
+            else DrawBadge(g, box, style == "cyan" ? Brushes.Cyan : Brushes.LightGray, Brushes.Black);
+        }
+        if (style == "noise")
+        {
+            var random = new Random(15);
+            for (int y = box.Top; y < box.Bottom; y++)
+            for (int x = box.Left; x < box.Right; x++)
+                image.SetPixel(x, y, random.Next(2) == 0 ? Color.Black : Color.White);
+        }
+        var frame = ImageBytes.Encode(image);
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(frame, 0, 0, 960, 81)).ReturnsAsync([new("休息一下", (785, 25, 79, 19))]);
+        ocr.Setup(e => e.RecognizeLineAsync(frame, box.X, box.Y, box.Width, box.Height)).ReturnsAsync([new(text, default)]);
+        var reader = new ShopEconomyReader(ocr.Object);
+        var evidence = await reader.ReadPreparationEvidenceAsync(frame, 1600, 900);
+        Assert.Equal(box, evidence.RoundBox);
+        Assert.Equal(expected, evidence.Hud.Round);
+        Assert.Equal(expected, await reader.ReadActionRoundAsync(frame, box));
+    }
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task HiddenRoundAnchorsHeaderAndWalletOnBothClients()
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_HIDDEN_ROUND_DIR") is not { } directory) return;
+        var samples = Directory.GetFiles(directory, "*.png");
+        Assert.Equal(4, samples.Length);
+        foreach (var file in samples)
+        {
+            var png = File.ReadAllBytes(file);
+            var frame = ImageBytes.ToBmp(png);
+            var (width, height) = ImageBytes.GetDimensions(frame);
+            long now = 0;
+            var reader = new ShopEconomyReader(fixture.Engine) { WalletTick = () => now };
+            var evidence = await reader.ReadPreparationEvidenceAsync(frame, width, height);
+            Assert.Equal(15, await reader.ReadActionRoundAsync(frame, evidence.RoundBox));
+            var hud = await reader.ReadAsync(png, width, height);
+            Assert.True(hud.IsPreparation);
+            Assert.Equal(15, hud.Round);
+            Assert.Equal(0, hud.Money);
+            Assert.True(reader.HasPurchaseHeader(width, height, hud.Mode!), file);
+            now = 2000;
+            Assert.Equal(hud, await reader.ReadAsync(frame, width, height, reuseIdleFunds: true));
+            Assert.Equal(6000, reader.WalletRemainingMs);
+            var fresh = await reader.ReadPurchaseAsync(frame, width, height, hud);
+            Assert.Equal(hud, fresh);
+            Assert.Equal(8000, reader.WalletRemainingMs);
+        }
+    }
+
+    [Fact]
+    public async Task OrdinaryRoundLabelsKeepTheirNumber()
+    {
+        var ocr = new Mock<IOcrEngine>();
+        byte[] frame = [];
+        var reader = new ShopEconomyReader(ocr.Object);
+        for (int round = 1; round <= 15; round++)
+        {
+            ocr.Setup(e => e.RecognizeRegionAsync(frame, 0, 0, 960, 81))
+                .ReturnsAsync([new($"回合 {round}", (578, 24, 80, 24)), new("休息一下", (781, 20, 87, 28))]);
+            Assert.Equal(round, (await reader.ReadPreparationAsync(frame, 1600, 900)).Round);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExtendedGoldBorderRequiresVisibleWalletStrokes(bool hasDigits)
+    {
+        using var image = new Bitmap(1280, 720);
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.Black);
+            g.FillRectangle(Brushes.Gold, 1120, 513, 110, 3);
+            g.FillRectangle(Brushes.Gold, 1152, 541, 70, 2);
+            if (hasDigits)
+            {
+                using var pen = new Pen(Color.Gold, 3);
+                g.DrawEllipse(pen, 1193, 521, 11, 13);
+            }
+        }
+        var reader = new ShopEconomyReader(Mock.Of<IOcrEngine>());
+        var sample = reader.SampleMoneyPixels(BmpPixels.TryRead(ImageBytes.Encode(image))!);
+        Assert.Equal(hasDigits, sample.Length > 0);
     }
 
     [Fact]
@@ -176,17 +290,26 @@ public class ShopEconomyReaderTests(ShopReaderFixture fixture) : IClassFixture<S
                 reads++;
                 return (IReadOnlyList<OcrTextResult>)[new(ReferenceEquals(frame, changed) ? "7" : "10", default)];
             });
-        var reader = new ShopEconomyReader(ocr.Object);
+        long now = 0;
+        var reader = new ShopEconomyReader(ocr.Object) { WalletTick = () => now };
         Assert.Equal(10, (await reader.ReadAsync(original, 1920, 1080)).Money);
         Assert.False(reader.WalletPixelsChanged(BmpPixels.TryRead(original)!));
         Assert.True(reader.WalletPixelsChanged(BmpPixels.TryRead(changed)!));
-        Assert.Equal(10, (await reader.ReadAsync(original, 1920, 1080, reuseIdleFunds: true)).Money);
+        foreach (long tick in new long[] { 2000, 6000, 7999 })
+        {
+            now = tick;
+            Assert.Equal(10, (await reader.ReadAsync(original, 1920, 1080, reuseIdleFunds: true)).Money);
+        }
         Assert.Equal(1, reads);
+        now = 8000;
+        Assert.Equal(10, (await reader.ReadAsync(original, 1920, 1080, reuseIdleFunds: true)).Money);
+        Assert.Equal(2, reads);
+        now += 100;
         var current = await reader.ReadAsync(changed, 1920, 1080, reuseIdleFunds: true);
         Assert.Equal(7, current.Money);
-        Assert.Equal(2, reads);
-        Assert.Equal(7, (await reader.ReadPurchaseAsync(changed, 1920, 1080, current)).Money);
         Assert.Equal(3, reads);
+        Assert.Equal(7, (await reader.ReadPurchaseAsync(changed, 1920, 1080, current)).Money);
+        Assert.Equal(4, reads);
     }
     [Trait("Category", "LocalScreenshot")]
     [Theory]

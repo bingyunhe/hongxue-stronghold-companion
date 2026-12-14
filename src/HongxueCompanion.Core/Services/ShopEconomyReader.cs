@@ -31,18 +31,24 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     private (int Center, int Width, int Height, double Scale, byte[] Pixels, int Cost)? _upgradeBadge;
     private (BmpPixels Pixels, Rectangle ModeBox, Rectangle PhaseBox, Rectangle RoundBox, int Round, string Mode)? _purchaseHeader;
     private (BmpPixels Pixels, Rectangle Region, int Round, string Mode, int Value, long ReadAt)? _verifiedWallet;
+    internal Func<long> WalletTick { get; init; } = () => Environment.TickCount64;
+    private const int WalletLifetimeMs = 8000;
+    internal int WalletRemainingMs => _verifiedWallet is { } saved
+        ? (int)Math.Max(0, WalletLifetimeMs - (WalletTick() - saved.ReadAt)) : 0;
     // 1080p at UI size 90: 升级 text top is 101 px above the bottom edge; badges are 38 px tall, 273 px up.
     private const double ButtonFromBottom = 101;
     private const double BadgeFromBottom = 273;
     private const double BadgeHeight = 38;
 
-    private static readonly Regex RoundInline = new(@"回合\D{0,2}(\d{1,2})$", RegexOptions.Compiled);
+    private static readonly Regex RoundInline = new(@"回合[^\d?？]{0,2}(\d{1,2})$", RegexOptions.Compiled);
     private static readonly Regex ModeName = new(@"^[^\p{L}\p{N}]*(规程等级\d{1,2}|入门协议|[一-龥]{2}模拟)$", RegexOptions.Compiled);
 
     public Task<ShopEconomy> ReadAsync(byte[] png, int width, int height) => ReadAsync(png, width, height, false);
 
     internal async Task<ShopEconomy> ReadAsync(byte[] png, int width, int height, bool reuseIdleFunds, ShopUpgrade? upgrade = null)
     {
+        // Direct PNG reads need the same pixels as live scans for both the header and the wallet.
+        if (png is [0x89, (byte)'P', ..]) png = ImageBytes.ToBmp(png);
         double s = Math.Min(width / 1920.0, height / 1080.0);
         var (round, mode, preparation, _, _) = await ReadTopAsync(png, width, height, s);
 
@@ -66,8 +72,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         int? cost = null;
         if (buttonCenter is int center && !maxed)
         {
-            // Only the upgrade price is reusable. Compare all five OCR crop areas;
-            // the balance is still read from this observation on every funds check.
+            // The upgrade price has a separate cache covering all five OCR crops.
             var badge = BmpPixels.TryRead(png)?.RegionDigest(
                 center - (int)Math.Ceiling(32 * k), height - (int)Math.Ceiling((BadgeFromBottom + 4) * k),
                 center + (int)Math.Ceiling(38 * k), height - (int)Math.Floor((BadgeFromBottom - BadgeHeight - 4) * k));
@@ -80,7 +85,8 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
                 if (badge != null && cost is int price) _upgradeBadge = (center, width, height, k, badge, price);
             }
         }
-        // Skip the coin icon at the badge's left; it pulls the recogniser towards letters.
+        // A non-shop badge cannot validate a wallet from the previous preparation.
+        if (!preparation && upgrade == null) _verifiedWallet = null;
         var money = preparation || upgrade != null ? await ReadWalletAsync(png, width, height, round, mode, reuseIdleFunds)
             : await ReadBadgeAsync(png, width - (int)(120 * k), height, k, (int)(48 * k));
         return new(round, money, cost, maxed, mode, preparation);
@@ -107,6 +113,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         double scale = Math.Min(pixels.Width / 1920d, pixels.Height / 1080d);
         int left = pixels.Width - (int)(245 * scale), right = pixels.Width - (int)(25 * scale);
         var edges = new List<(int X, int End, int Y)>();
+        var mergedTop = Rectangle.Empty;
         for (int y = pixels.Height - (int)(315 * scale); y < pixels.Height - (int)(205 * scale); y++)
         {
             int start = left;
@@ -118,20 +125,32 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
                 int span = x - start, end = x - 1;
                 if (span >= 65 * scale && span <= 140 * scale)
                 {
+                    int coveringY = -1;
                     foreach (var edge in edges)
                     {
                         int height = y - edge.Y;
-                        if (height >= 29 * scale && height <= 50 * scale &&
+                        if (height < 29 * scale || height > 50 * scale) continue;
+                        if (edge.End - edge.X + 1 <= 140 * scale &&
                             Math.Abs(edge.X - start) < 8 * scale && Math.Abs(edge.End - end) < 8 * scale)
-                            return System.Drawing.Rectangle.FromLTRB(edge.X + (int)Math.Round(span * .42),
-                                edge.Y + (int)Math.Round(height * .07), edge.End + 1, y - (int)Math.Round(height * .04));
+                            return Digits(edge.X, edge.End, edge.Y);
+                        if (edge.X <= start && edge.End >= end) coveringY = edge.Y;
                     }
-                    edges.Add((start, end, y));
+                    // A gold background can extend the upper border. Use its innermost row
+                    // and the lower edge's width only if there are strokes between them.
+                    if (mergedTop.IsEmpty && coveringY >= 0)
+                    {
+                        var digits = Digits(start, end, coveringY);
+                        if (HasContrastingStrokes(pixels, digits)) mergedTop = digits;
+                    }
+
+                    Rectangle Digits(int x0, int x1, int top) => Rectangle.FromLTRB(x0 + (int)Math.Round(span * .42),
+                        top + (int)Math.Round((y - top) * .07), x1 + 1, y - (int)Math.Round((y - top) * .04));
                 }
+                if (span >= 65 * scale) edges.Add((start, end, y));
                 start = x + 1;
             }
         }
-        return System.Drawing.Rectangle.Empty;
+        return mergedTop;
     }
 
     private (int Width, int Height, System.Drawing.Rectangle Rect) _sampleBadge;
@@ -313,17 +332,20 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     internal bool HasPurchaseHeader(int width, int height, string mode) =>
         _purchaseHeader is { } anchor && anchor.Mode == mode && anchor.Pixels.Width == width && anchor.Pixels.Height == height;
 
-    internal bool WalletPixelsChanged(BmpPixels current) => _purchaseHeader is not null && _verifiedWallet is { } saved &&
+    internal bool WalletPixelsChanged(BmpPixels current) => _verifiedWallet is { } saved &&
         !SameInk(current, saved.Pixels, saved.Region, wallet: true);
 
-    private async Task<int?> ReadWalletAsync(byte[] png, int width, int height, int? round, string? mode, bool reuseIdleFunds)
+    internal async Task<int?> ReadWalletAsync(byte[] png, int width, int height, int? round, string? mode, bool reuseIdleFunds)
     {
         if (BmpPixels.TryRead(png) is not { } pixels || round is not int turn || mode is null)
+        {
+            _verifiedWallet = null;
             return await ReadMoneyAsync(png, width, height);
+        }
         var region = MoneyDigits(pixels);
-        var now = Environment.TickCount64;
+        var now = WalletTick();
         if (reuseIdleFunds && _verifiedWallet is { } saved && saved.Round == turn && saved.Mode == mode &&
-            saved.Region == region && now - saved.ReadAt <= 500 && SameInk(pixels, saved.Pixels, region, wallet: true))
+            saved.Region == region && now - saved.ReadAt < WalletLifetimeMs && SameInk(pixels, saved.Pixels, region, wallet: true))
             return saved.Value;
         var money = await ReadMoneyAsync(png, width, height, pixels, region);
         _verifiedWallet = !region.IsEmpty && money is int value ? (pixels, region, turn, mode, value, now) : null;
@@ -427,12 +449,14 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         var phaseBounds = phaseText is null ? Rectangle.Empty : Bounds(phaseText);
 
         int? round = null;
+        bool hidden = false;
         var roundBounds = Rectangle.Empty;
         foreach (var t in top)
         {
             string text = t.Text.Trim();
             if (text.StartsWith("回合", StringComparison.Ordinal) && HiddenRound(text, png, Bounds(t)))
             {
+                hidden = true;
                 round = 15;
                 roundBounds = Bounds(t);
                 break;
@@ -453,12 +477,14 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
             var adjacent = top.Where(t => t.Box.X >= label.Box.X + label.Box.W - 4 * s &&
                 t.Box.X < label.Box.X + label.Box.W + 80 * s && Math.Abs(t.Box.Y - label.Box.Y) < 20 * s)
                 .OrderBy(t => t.Box.X).FirstOrDefault(t => t != label);
-            if (adjacent is not null && HiddenRound(adjacent.Text, png, Bounds(adjacent)))
+            hidden = adjacent is not null && HiddenRound(adjacent.Text, png, Bounds(adjacent));
+            if (hidden)
                 round = 15;
             else
             {
                 var line = await ocr.RecognizeLineAsync(png, roundBounds.X, roundBounds.Y, roundBounds.Width, roundBounds.Height);
-                round = HiddenRound(string.Concat(line.Select(t => t.Text)), png, roundBounds) ? 15 :
+                hidden = HiddenRound(string.Concat(line.Select(t => t.Text)), png, roundBounds);
+                round = hidden ? 15 :
                     ValidRound(Number(line)) ?? (adjacent is null ? null : ValidRound(Number([adjacent])));
             }
         }
@@ -468,7 +494,8 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
             // Re-read the badge itself before publishing a round or caching its bounds.
             roundBounds = new(width / 2 - (int)(211 * s), (int)(33 * s), (int)(36 * s), (int)(24 * s));
             var line = await ocr.RecognizeLineAsync(png, roundBounds.X, roundBounds.Y, roundBounds.Width, roundBounds.Height);
-            round = ValidRound(Number(line));
+            hidden = HiddenRound(string.Concat(line.Select(t => t.Text)), png, roundBounds);
+            round = hidden ? 15 : ValidRound(Number(line));
         }
         if (!preparation && round.HasValue && mode is not null)
         {
@@ -490,8 +517,9 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
                 roundBounds = Rectangle.Intersect(roundBounds, frameBounds);
                 // A temporarily obscured label does not invalidate a visible anchor from
                 // this capture generation. Every use still checks the current frame.
-                if (HasLabelInk(pixels, modeBounds) && HasLabelInk(pixels, phaseBounds) &&
-                    HasLabelInk(pixels, roundBounds, allowCyan: true))
+                if (HasLabelInk(pixels, modeBounds) &&
+                    (HasLabelInk(pixels, phaseBounds) || hidden && HasContrastingStrokes(pixels, phaseBounds)) &&
+                    (hidden || HasLabelInk(pixels, roundBounds, allowCyan: true)))
                     _purchaseHeader = (pixels, modeBounds, phaseBounds, roundBounds, round.Value, mode);
             }
         }
@@ -508,21 +536,44 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
 
     private static bool HiddenRound(string text, byte[] frame, Rectangle box)
     {
-        text = text.Normalize(NormalizationForm.FormKC).Replace(" ", "").Replace("回合", "");
-        // OCR can mistake either hook for a 7. At least one question mark and the cyan badge are required.
+        text = text.Normalize(NormalizationForm.FormKC).Replace(" ", "");
+        if (text.StartsWith("回合", StringComparison.Ordinal))
+        {
+            // A merged OCR box must not count the label's own strokes as badge evidence.
+            text = text[2..];
+            box = Rectangle.FromLTRB(box.Left + box.Width / 2, box.Top, box.Right, box.Bottom);
+        }
+        // OCR can mistake either hook for a 7. Never infer this round from a single hook.
         if (text is not ("??" or "?7" or "7?") ||
             (BmpPixels.TryRead(frame) ?? BmpPixels.TryRead(ImageBytes.ToBmp(frame))) is not { } pixels)
             return false;
-        box = Rectangle.Intersect(box, new Rectangle(0, 0, pixels.Width, pixels.Height));
-        int cyan = 0;
+        return HasContrastingStrokes(pixels, Rectangle.Intersect(box, new Rectangle(0, 0, pixels.Width, pixels.Height)));
+    }
+
+    private static bool HasContrastingStrokes(BmpPixels pixels, Rectangle box)
+    {
+        if (box.Width < 6 || box.Height < 6) return false;
+
+        // Look for narrow strokes against both flanks, in either polarity. Require support
+        // across rows and reject high-frequency noise rather than testing a theme colour.
+        int radius = Math.Max(2, box.Height / 6);
+        int rows = 0, jumps = 0;
         for (int y = box.Top; y < box.Bottom; y++)
-        for (int x = box.Left; x < box.Right; x++)
         {
-            int color = pixels.Color(x, y);
-            int greenBlue = Math.Min(color >> 8 & 255, color & 255);
-            if (greenBlue > 110 && greenBlue - (color >> 16) > 65) cyan++;
+            bool previous = false, stroke = false;
+            for (int x = box.Left + radius; x < box.Right - radius; x++)
+            {
+                int value = pixels.Gray(x, y);
+                if (Math.Abs(value - pixels.Gray(x - 1, y)) >= 48) jumps++;
+                int left = value - pixels.Gray(x - radius, y);
+                int right = value - pixels.Gray(x + radius, y);
+                bool contrasting = left >= 48 && right >= 48 || left <= -48 && right <= -48;
+                if (contrasting && previous) stroke = true;
+                previous = contrasting;
+            }
+            if (stroke) rows++;
         }
-        return box.Width > 0 && box.Height > 0 && cyan >= box.Width * box.Height * .14;
+        return rows * 4 >= box.Height && jumps * 3 <= (box.Width - 2 * radius) * box.Height;
     }
 
     /// <summary>A 1–3 digit number made of the line's text; common OCR slips (O→0, l/I→1) are fixed.</summary>

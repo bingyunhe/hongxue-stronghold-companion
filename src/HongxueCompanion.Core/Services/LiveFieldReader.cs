@@ -224,7 +224,7 @@ public sealed partial class LiveFieldReader : IDisposable
             bool anchored = false;
             bool foreground = city && ChangedFromEmpty(frame, cx, cy, tile,
                 high, slot.Row == 0, _cityField.Empty[slot.ToString()], out anchored);
-            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, expanded, out var bounds, desertBoss, androidBoss, snowBoss);
+            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, board, out var bounds, desertBoss, androidBoss, snowBoss);
             int badgeTier = badge is { Score: >= .76 } ? badge.Tier : 0;
             void Trace(string reason) { if (readings != null) readings[slot] = new(bounds, reason) { BadgeTier = badgeTier }; }
             if (!slot.Bench && (badge != null || expanded && slot.Row == 0))
@@ -545,9 +545,10 @@ public sealed partial class LiveFieldReader : IDisposable
         return false;
     }
 
-    private FieldBadge? ReadBadge(BmpPixels px, int width, int height, double cx, double cy, bool board, bool high, bool expanded,
+    private FieldBadge? ReadBadge(BmpPixels px, int width, int height, double cx, double cy, bool board, bool high, BoardMatch match,
         out Rectangle bounds, bool desertBoss, bool androidBoss, bool snowBoss)
     {
+        bool expanded = match.Camera == BoardCamera.Expanded;
         double scale = width / 1920d;
         // 展开商店时第一排角标与盟约栏重叠，只比较角标下半部。
         bool lower = board && cy < 180 * scale;
@@ -555,9 +556,12 @@ public sealed partial class LiveFieldReader : IDisposable
         var fine = new double[lower ? 200 : 400];
         FieldBadge? best = null;
         bounds = Rectangle.Empty;
-        foreach (int size in new[] { 34, 40, 44 })
+        // Boss 收起态整备区缩放后，细笔画可能落在采样点之间。原尺寸未命中时才补采相邻尺度。
+        ReadOnlySpan<(int Size, int Template)> scales = [(34, 34), (40, 40), (44, 44), (42, 44), (45, 44)];
+        foreach (var (size, templateSize) in scales)
         {
-            var templates = _templates.Where(t => t.Size == size).ToArray();
+            if (size != templateSize && (board || expanded || match.Side == null || best != null)) break;
+            var templates = _templates.Where(t => t.Size == templateSize).ToArray();
             int actualSize = Math.Max(10, (int)Math.Round(size * scale));
             int radius = (int)Math.Ceiling((board ? 9 : 12) * scale);
             int horizontal = (int)Math.Ceiling((!board && expanded ? 18 : 12) * scale);

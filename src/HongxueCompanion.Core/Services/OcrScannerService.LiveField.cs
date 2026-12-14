@@ -753,9 +753,7 @@ public partial class OcrScannerService
                 bool sameSource = ReferenceEquals(connection, _lastConnection) && revision == _lastCaptureRevision;
                 if (!sameSource && ConfirmedMap != null) return "对局或画面来源已切换，请重新识别";
                 var reader = sameSource ? BoardRecognizer! : _mapSearch;
-                var board = reader.Recognize(pixels, out var bossSide);
-                if (board == null && bossSide == null && round is 14 or 15)
-                    board = reader.RecognizeDesertPreparation(pixels);
+                var board = reader.Recognize(pixels, out var bossSide, review: reader.KnownMap != null && round is 14 or 15);
                 if (board == null) return bossSide.HasValue ? "已检测到 Boss 血条，但未能确定棋盘地图" : "未能确定棋盘地图，请回到可见完整棋盘的休整画面";
                 if (LiveFieldReader.IsDragging(pixels)) return "棋盘正在拖动干员，请松开后识别阵容";
                 var preparedMs = timer.Elapsed.TotalMilliseconds;
