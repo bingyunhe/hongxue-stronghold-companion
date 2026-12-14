@@ -265,7 +265,10 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
                             if (frame.GetPixel(names.Left + n * names.Width / 9, y - 2).G <= min - 20) raised++;
                         if (raised < 8) continue;
                     }
-                    if (frame.GetPixel(scrollbar.Left - 2, y - 2).G > min - 15) continue;
+                    // A section heading can span the portrait and names but stops before the
+                    // scrollbar gutter. Require the rim itself to reach that gutter, even when dim.
+                    int gutter = scrollbar.Left - 2;
+                    if (frame.GetPixel(gutter, y).G < min - 12 || frame.GetPixel(gutter, y - 2).G > min - 15) continue;
                     names.Height = y - names.Top;
                     borderFound = true;
                     break;

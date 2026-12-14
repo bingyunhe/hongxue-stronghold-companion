@@ -23,7 +23,7 @@ public class BoardRecognizerTests
         foreach (int step in Enumerable.Range(0,7))
         {
             var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(File.ReadAllBytes(Path.Combine(dir,$"enemy-{attempt}-{step}.png"))))!;
-            var match=reader.RecognizePannedDesertOverlay(pixels);
+            var match=reader.Recognize(pixels);
             if (step!=0) { Assert.Null(match); continue; }
             Assert.Equal("desert_crates",match!.Map.Id);
             var (x,y)=maps.Cameras[BoardCamera.Expanded].Project(2.5,.5);
@@ -35,6 +35,7 @@ public class BoardRecognizerTests
 
     [Theory, Trait("Category", "LocalScreenshot")]
     [InlineData("mumu-shop-duplicates.png", "palace", "palace_arrows")]
+    [InlineData("Board/palace-field-r3.png", "palace", "palace_arrows")]
     [InlineData("Board/palace_arrows_expanded.bmp", "palace_arrows", "palace")]
     [InlineData("shop-terminal-ui100-2000x1125.png", "desert_crates", "desert_cactus")]
     [InlineData("shop-ui100-2000x1125.png", "desert_crates", "desert_cactus")]
@@ -46,7 +47,9 @@ public class BoardRecognizerTests
         var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", file))))!;
         Assert.Equal(expected, reader.Recognize(pixels)?.Map.Id);
         Assert.Equal(expected, reader.ForMap(maps.Find(expected)!).Recognize(pixels)?.Map.Id);
-        Assert.Null(reader.ForMap(maps.Find(wrong)!).Recognize(pixels));
+        var wrongView = reader.ForMap(maps.Find(wrong)!);
+        Assert.Null(wrongView.Recognize(pixels));
+        Assert.Null(wrongView.Recognize(pixels, out _, review: true));
     }
 
     [Fact, Trait("Category", "LocalScreenshot")]
@@ -62,6 +65,7 @@ public class BoardRecognizerTests
         var current = view.Recognize(pixels)!;
         Assert.Equal(BoardCamera.Expanded, current.Camera);
         Assert.Equal(first.Score, current.Score);
+        Assert.Null(view.Recognize(pixels, out _, review: true)?.OverlayProjection);
         Assert.Equal(0, current.Margin);
         using var drag = new Bitmap(path);
         using (var g = Graphics.FromImage(drag))
@@ -118,7 +122,7 @@ public class BoardRecognizerTests
     private static byte[] Frame(string name) => File.ReadAllBytes(Path.Combine(FrameDir, name + ".bmp"));
 
     [Fact]
-    public async Task PannedPreparationNeedsLockedDesertTerrainAndBlueGate()
+    public async Task PreparationRequiresTerrainAndExactlyOneBlueGate()
     {
         var data = await LoadAsync();
         var reader = new BoardRecognizer(data);
@@ -126,25 +130,163 @@ public class BoardRecognizerTests
         var projection = Pan(data.Cameras[BoardCamera.Expanded], .023, .0165, BoardSide.Left);
         using var frame = new Bitmap(1280, 720);
         DrawTerrain(frame, projection, data.Fingerprints["desert_steel"][BoardCamera.Expanded], (.86, .82, .83), (0, 0, 0));
-        BmpPixels Pixels() => BmpPixels.TryRead(ImageBytes.Encode(frame))!;
-        Assert.Null(locked.RecognizeDesertPreparation(Pixels()));
-        var (x, y) = projection.Project(-.5, 3.5);
-        void PaintGate()
+        void Reject()
         {
-            using var g = Graphics.FromImage(frame);
-            g.DrawRectangle(Pens.Cyan, (int)(x * frame.Width) - 32, (int)(y * frame.Height) - 60, 64, 64);
+            var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+            Assert.Null(reader.Recognize(pixels));
+            Assert.Null(locked.Recognize(pixels, out _, review: true));
         }
-        PaintGate();
-        var pixels = Pixels();
-        Assert.Null(reader.RecognizeDesertPreparation(pixels));
-        Assert.Null(reader.ForMap(data.Find("city")!).RecognizeDesertPreparation(pixels));
-        var match = locked.RecognizeDesertPreparation(pixels);
-        Assert.NotNull(match);
-        Assert.Equal(BoardCamera.Expanded, match.Camera);
-        Assert.NotNull(match.FieldProjection);
+        Reject();
+        DrawGate(frame, projection);
+        var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+        Assert.Equal("desert_steel", reader.Recognize(pixels)?.Map.Id);
+        Assert.Null(reader.ForMap(data.Find("city")!).Recognize(pixels));
+        Assert.Equal(BoardCamera.Expanded, locked.Recognize(pixels)?.Camera);
+        Assert.Null(new BoardRecognizer(data) { MinMargin = 100 }.Recognize(pixels));
+        DrawGate(frame, Pan(data.Cameras[BoardCamera.Expanded], .023, .0165, BoardSide.Right));
+        Reject();
         using (var g = Graphics.FromImage(frame)) g.Clear(Color.Black);
-        PaintGate();
-        Assert.Null(locked.RecognizeDesertPreparation(Pixels()));
+        DrawGate(frame, projection);
+        Reject();
+    }
+
+    private static void DrawGate(Bitmap frame, BoardProjection view)
+    {
+        var (x, y) = view.Project(-.5, 3.5);
+        float tile = (float)(Math.Abs(view.Project(.5, 3.5).X - x) * frame.Width);
+        using var graphics = Graphics.FromImage(frame);
+        using var pen = new Pen(Color.Cyan, 4);
+        graphics.DrawRectangle(pen, (float)x * frame.Width - .4f * tile, (float)y * frame.Height - .8f * tile,
+            .8f * tile, .85f * tile);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BossLastTwoColumnsCannotOverrideOrEraseTheBetterFullTerrain(bool locked)
+    {
+        var data = await LoadAsync();
+        const BoardCamera camera = BoardCamera.Collapsed;
+        var steel = data.Fingerprints["desert_steel"][camera];
+        var cactus = data.Fingerprints["desert_cactus"][camera];
+        // The two exposed columns favour cactus. The rest of the visible floor still
+        // identifies steel, with slight shading so its local distance is not zero.
+        var samples = steel.Select((rgb, i) =>
+        {
+            int col = i / 2 % 9 - 1;
+            if (i / 18 == 4 || col >= 6) return new byte[3];
+            if (col is -1 or 4 or 5) return cactus[i];
+            return rgb.Select(v => (byte)Math.Clamp(v + (i % 2 == 0 ? 6 : -6), 0, 255)).ToArray();
+        }).ToArray();
+        using var frame = new Bitmap(1280, 720);
+        DrawTerrain(frame, data.Cameras[camera], samples, (1, 1, 1), (0, 0, 0));
+        DrawGate(frame, data.Cameras[camera]);
+        using (var g = Graphics.FromImage(frame)) g.FillRectangle(Brushes.Red, 890, 252, 186, 7);
+        var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+        var reader = new BoardRecognizer(data);
+        if (locked) reader = reader.ForMap(data.Find("desert_steel")!);
+        var match = reader.Recognize(pixels, out _, review: locked);
+        Assert.NotNull(match);
+        Assert.Equal("desert_steel", match.Map.Id);
+        Assert.Equal(camera, match.Camera);
+        Assert.Equal(BoardSide.Left, match.Side);
+        Assert.Null(reader.ForMap(data.Find("desert_cactus")!).Recognize(pixels));
+    }
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task BossRejectsCamoLockWhenSteelWinsOnTheOtherProjection()
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_BOSS_REPLAY") is not { } directory) return;
+        var data = await LoadAsync();
+        var image = File.ReadAllBytes(Path.Combine(directory, "桌面端商店展开.png"));
+        var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
+        var reader = new BoardRecognizer(data);
+        Assert.Equal("desert_steel", reader.Recognize(pixels)?.Map.Id);
+        Assert.Null(reader.ForMap(data.Find("desert_camo")!).Recognize(pixels, out _, review: true));
+    }
+
+    public static TheoryData<string, BoardCamera, bool> CrowdedViews
+    {
+        get
+        {
+            var cases = new TheoryData<string, BoardCamera, bool>();
+            foreach (string map in new[] { "desert_crates", "desert_camo", "desert_cactus", "desert_laser", "desert_steel",
+                "snow", "snow_ice", "palace", "palace_arrows", "city" })
+            foreach (var camera in Enum.GetValues<BoardCamera>())
+            foreach (bool bar in new[] { false, true })
+                cases.Add(map, camera, bar);
+            return cases;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(CrowdedViews))]
+    public async Task CrowdedBossRejectsWrongLocksAndKeepsTheVisibleView(string id, BoardCamera camera, bool bar)
+    {
+        var data = await LoadAsync();
+        var probe = new OcrScannerServiceTests.BoardSearchProbe(data);
+        var reader = probe.Reader();
+        var views = data.Maps.ToDictionary(map => map.Id, reader.ForMap);
+        var refs = data.Fingerprints[id];
+        var reference = refs.GetValueOrDefault(camera) ?? refs.Values.First();
+        var crowded = reference.Select((rgb, i) =>
+            i / 18 == 4 || i / 2 % 9 - 1 is (>= 0 and <= 2) or >= 6 ? new byte[3] : rgb).ToArray();
+        foreach (var side in Enum.GetValues<BoardSide>())
+        foreach (int width in new[] { 1280, 1600 })
+        {
+            using var frame = new Bitmap(width, width * 9 / 16);
+            bool expanded = camera == BoardCamera.Expanded;
+            var floor = Pan(data.Cameras[camera], expanded ? .023 : 0, expanded ? .0165 : 0, side);
+            DrawTerrain(frame, floor, crowded, (1.18, 1.14, 1.10), (0, 0, 0));
+            DrawGate(frame, floor);
+            if (bar)
+            {
+                using var graphics = Graphics.FromImage(frame);
+                graphics.FillRectangle(Brushes.Red, width * (side == BoardSide.Left ? .70f : .15f), width * .21f, width * .15f, 7);
+            }
+            var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+            var match = reader.Recognize(pixels, out var detected);
+            Assert.Equal(bar ? side : (BoardSide?)null, detected);
+            Assert.NotNull(match);
+            Assert.Equal(id, match.Map.Id);
+            Assert.Equal(camera, match.Camera);
+            Assert.Equal(side, match.Side);
+            Assert.True(match.Margin >= reader.MinMargin);
+            bool standard = !expanded && side == BoardSide.Left;
+            Assert.Equal(standard, match.OverlayProjection == null);
+            Assert.Equal(standard, match.FieldProjection == null);
+            var overlay = match.OverlayProjection ?? data.Cameras[camera];
+            var field = match.FieldProjection ?? data.Cameras[camera];
+            Assert.Equal(floor.Project(4.5, 2.5).X, overlay.Project(4.5, 2.5).X, 8);
+            var badges = expanded && !bar ? Pan(data.Cameras[camera], .023, 0, side) : floor;
+            Assert.Equal(badges.Project(4.5, 2.5).X, field.Project(4.5, 2.5).X, 8);
+            var stabilizer = new BoardMatchStabilizer();
+            Assert.Equal(bar, stabilizer.Observe(match));
+            if (!bar) Assert.True(stabilizer.Observe(reader.Recognize(pixels)));
+            Assert.False(stabilizer.Observe(reader.Recognize(pixels)));
+            Assert.Equal(camera, stabilizer.Current?.Camera);
+
+            int searches = probe.Searches;
+            foreach (var (map, view) in views)
+            {
+                var locked = view.Recognize(pixels, out _, review: true);
+                if (map != id)
+                {
+                    Assert.True(locked == null, $"Accepted {map} for {id} ({side}, {width})");
+                    continue;
+                }
+                Assert.NotNull(locked);
+                Assert.Equal(id, locked.Map.Id);
+                Assert.Equal(camera, locked.Camera);
+                Assert.Equal(side, locked.Side);
+                Assert.Equal(0, locked.Margin);
+                Assert.Equal(standard, locked.OverlayProjection == null);
+                Assert.Equal(standard, locked.FieldProjection == null);
+                Assert.Equal(field.Project(2.5, 3.5), (locked.FieldProjection ?? data.Cameras[camera]).Project(2.5, 3.5));
+                if (standard) Assert.False(stabilizer.ObserveView(locked));
+            }
+            Assert.Equal(searches, probe.Searches);
+        }
     }
 
     [Fact]
@@ -181,6 +323,7 @@ public class BoardRecognizerTests
 
     [Theory, Trait("Category", "LocalScreenshot")]
     [InlineData("palace-round1-enemy-panel.png")]
+    [InlineData("palace-round8-enemy-panel.png")]
     [InlineData("info-ingame-1920x1080.png")]
     public async Task CalibrationRejectsPanelsDuringDiscoveryAndAfterLock(string file)
     {
@@ -188,7 +331,24 @@ public class BoardRecognizerTests
         var reader = new BoardRecognizer(data);
         var frame = ImageBytes.ToBmp(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", file)));
         Assert.Null(reader.Recognize(frame));
-        Assert.Null(reader.ForMap(data.Find("desert_steel")!).Recognize(frame));
+        foreach (var map in data.Maps)
+        {
+            var locked = reader.ForMap(map);
+            Assert.Null(locked.Recognize(frame));
+            Assert.Null(locked.Recognize(BmpPixels.TryRead(frame)!, out _, review: true));
+        }
+    }
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task OrdinaryGateAtEdgeOfSearchBoxDoesNotConfirmBossPan()
+    {
+        var data = await LoadAsync();
+        var reader = new BoardRecognizer(data);
+        var path = Path.Combine(AppContext.BaseDirectory, "TestData", "ui90-1600", "商店普通.png");
+        var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(File.ReadAllBytes(path)))!;
+        Assert.Null(reader.Recognize(pixels)?.OverlayProjection);
+        foreach (var map in data.Maps)
+            Assert.Null(reader.ForMap(map).Recognize(pixels, out _, review: true)?.OverlayProjection);
     }
 
     [Theory]
@@ -239,17 +399,20 @@ public class BoardRecognizerTests
         using var frame = new Bitmap(1280, 720);
         var projection = Pan(data.Cameras[camera], .023, .0165, BoardSide.Left);
         DrawTerrain(frame, projection, data.Fingerprints["desert_crates"][camera], (.72, .74, .76), (3, 4, 7));
-        var match = new BoardRecognizer(data).RecognizePannedDesertOverlay(BmpPixels.TryRead(ImageBytes.Encode(frame))!);
+        var reader = new BoardRecognizer(data);
+        Assert.Null(reader.Recognize(ImageBytes.Encode(frame)));
+        DrawGate(frame, projection);
+        var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+        var match = reader.Recognize(pixels);
         Assert.NotNull(match);
         Assert.Equal("desert_crates", match.Map.Id);
         var probe = new OcrScannerServiceTests.BoardSearchProbe(data);
         var locked = probe.Reader().ForMap(match.Map);
-        var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
-        Assert.Null(locked.Recognize(pixels));
-        var overlay = locked.RecognizePannedDesertOverlay(pixels)!;
+        var searches = probe.Searches;
+        var overlay = locked.Recognize(pixels)!;
         Assert.NotNull(overlay.OverlayProjection);
-        Assert.Null(overlay.FieldProjection);
-        Assert.Equal(0, probe.Searches);
+        Assert.NotNull(overlay.FieldProjection);
+        Assert.Equal(searches, probe.Searches);
         Assert.Equal(camera, match.Camera);
         Assert.Equal(projection.Project(4.5, 2.5), match.OverlayProjection!.Project(4.5, 2.5));
     }
@@ -283,7 +446,7 @@ public class BoardRecognizerTests
         var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
         var recognizer = new BoardRecognizer(data);
         Assert.Null(recognizer.Recognize(pixels));
-        Assert.Null(recognizer.RecognizePannedDesertOverlay(pixels));
+        foreach (var map in data.Maps) Assert.Null(recognizer.ForMap(map).Recognize(pixels));
     }
 
     [Theory]
@@ -473,6 +636,43 @@ public class BoardRecognizerTests
         Assert.False(LiveFieldReader.IsMobileShield(BmpPixels.TryRead(ImageBytes.Encode(frame))!, foot, 100, bench));
     }
 
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task CollapsedBossBadgeSearchRejectsEmptyBenchAndShopEdge()
+    {
+        var maps = await LoadAsync();
+        using var reader = new LiveFieldReader(Path.Combine(AppContext.BaseDirectory, "data"), maps);
+        var image = File.ReadAllBytes(Path.Combine(FrameDir, "palace-field-r4.png"));
+        var frame = BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
+        var board = new BoardRecognizer(maps).Recognize(frame)!;
+        Assert.Equal(BoardCamera.Collapsed, board.Camera);
+        var marks = reader.Read(frame, board with { Side = BoardSide.Left }, identify: true);
+        Assert.DoesNotContain(marks, mark => mark.Slot.Bench);
+    }
+
+    [Theory, Trait("Category", "LocalScreenshot")]
+    [InlineData("桌面端", false)]
+    [InlineData("模拟器", true)]
+    public async Task CollapsedBossBenchRecoversScaledBadgesAndKeepsEmptySeat(string device, bool android)
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_BOSS_REPLAY") is not { } directory) return;
+        var maps = await LoadAsync();
+        using var reader = new LiveFieldReader(Path.Combine(AppContext.BaseDirectory, "data"), maps);
+        var image = File.ReadAllBytes(Path.Combine(directory, device + "商店收起.png"));
+        var frame = BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
+        var board = new BoardRecognizer(maps).Recognize(frame)!;
+        Assert.Equal(BoardCamera.Collapsed, board.Camera);
+        Assert.Null(board.FieldProjection);
+
+        foreach (var (identify, force) in new[] { (false, false), (true, true), (true, false) })
+        {
+            var marks = reader.Read(frame, board, identify, force, android: android);
+            var bench = marks.Where(m => m.Slot.Bench).OrderBy(m => m.Slot.Col).ToArray();
+            Assert.Equal(8, marks.Count(m => !m.Slot.Bench));
+            Assert.Equal(Enumerable.Range(1, 9), bench.Select(m => m.Slot.Col));
+            Assert.Equal(new[] { 1, 3, 2, 6, 5, 3, 6, 4, 2 }, bench.Select(m => m.Tier));
+        }
+    }
+
     [Theory]
     [InlineData(BoardCamera.Expanded)]
     [InlineData(BoardCamera.Collapsed)]
@@ -560,7 +760,7 @@ public class BoardRecognizerTests
             (new(3,0),"烈夏"), (new(2,1),"地灵"), (new(4,1),"奥尔佳"),
             (new(1,2),"陨星"), (new(2,2),"卡达"), (new(4,2),"“暴躁铁皮”") })
             Assert.Equal(name, topRow[slot].StandaloneName);
-        Assert.Equal("烈夏", topRow[new(5, -1)].StandaloneName);
+        Assert.Equal("灰喉", topRow[new(5, -1)].StandaloneName);
         Assert.DoesNotContain(new FieldSlot(2, 0), topRow.Keys);
         Assert.DoesNotContain(new FieldSlot(4, 0), topRow.Keys);
         var cleared = Read(empty);

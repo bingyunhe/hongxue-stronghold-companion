@@ -54,21 +54,23 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         return last.Items;
     }
 
-    private Rectangle[] SampleBands(int w, int h)
+    private Rectangle[] SampleBands(int w, int h, IReadOnlyList<ShopItem> cards)
     {
         if (!IsShopOpen)
             return [Rectangle.FromLTRB((int)(w * .84), (int)(h * .87), w, (int)(h * .98))];
 
         // The bench, portraits, glowing card borders and refresh icon move independently.
         // Include empty slots too so a new offer in a sold slot wakes the reader.
-        int top = (int)Math.Ceiling(h * .89), bottom = (int)(h * .97);
+        // Anchor the core of the row to the actual OCR boxes, including at non-default UI scales.
+        var row = cards.Select(c => c.OcrRegion).OrderBy(r => r.Y + r.Height / 2).ElementAt(cards.Count / 2);
+        double center = (row.Y + row.Height / 2) * h;
+        double radius = Math.Clamp(row.Height * h * .4, h * .008, h * .014);
+        int top = (int)Math.Floor(center - radius), bottom = (int)Math.Ceiling(center + radius);
         var bands = new List<Rectangle>();
         foreach (var slot in _cardSlots)
         {
-            // The animated emblem below the name scales with the measured slot pitch.
-            int nameBottom = Math.Min(bottom, (int)(h - slot.Width * w * .22));
             bands.Add(Rectangle.FromLTRB((int)((slot.Left + .10 * slot.Width) * w), top,
-                (int)((slot.Left + .90 * slot.Width) * w), nameBottom));
+                (int)((slot.Left + .90 * slot.Width) * w), bottom));
         }
         if (_cardSlots.Length == 0)
             bands.Add(Rectangle.FromLTRB(0, top, (int)(w * .84), bottom));
@@ -89,7 +91,7 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         for (int bandIndex = 0; bandIndex < bands.Length; bandIndex++)
         {
             var band = bands[bandIndex];
-            int flips = 0, oldInk = 0, newInk = 0;
+            int flips = 0, oldInk = 0, newInk = 0, stableCore = 0, faintFlips = 0;
             bool darkLetters = bandIndex < bands.Length - 1 && Theme == GameShopTheme.Closure;
             for (int y = band.Top; y < band.Bottom; y += step)
                 for (int x = band.Left; x < band.Right; x += step)
@@ -102,14 +104,19 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
                         bool dark = darkLetters && (color & 255) < 70 &&
                             x >= band.Left + step && x + step < band.Right &&
                             (pixels.Color(x - step, y) & 255) >= 100 && (pixels.Color(x + step, y) & 255) >= 100;
-                        int ink = dark || NameInk(color) ? 1 : 0;
+                        int ink = dark ? 2 : NameInk(color);
                         if (previous == null) colors[i++] = ink;
                         else
                         {
                             int prior = previous[i++];
-                            oldInk += prior;
-                            newInk += ink;
-                            if (prior != ink) flips++;
+                            if (prior != 0) oldInk++;
+                            if (ink != 0) newInk++;
+                            if (prior == 2 && ink == 2) stableCore++;
+                            if ((prior == 0) != (ink == 0))
+                            {
+                                flips++;
+                                if (prior + ink == 1) faintFlips++;
+                            }
                         }
                         continue;
                     }
@@ -128,18 +135,22 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
                     if (changed >= 6) return null;
                 }
             // Each slot and the collapse button have independent noise budgets.
+            // A short name can have more shimmering grey edge pixels than white strokes.
+            // Discount only faint changes when the solid strokes still match.
+            if (bandIndex < bands.Length - 1 && stableCore >= 12)
+                flips -= Math.Min(12, faintFlips);
             if (open && flips > Math.Max(8, Math.Max(oldInk, newInk) / 5)) return null;
         }
         return open || difference <= colors.Length * 15 ? colors : null;
     }
 
-    private static bool NameInk(int color)
+    private static int NameInk(int color)
     {
         int r = color >> 16, g = color >> 8 & 255, b = color & 255;
         int low = Math.Min(r, Math.Min(g, b)), high = Math.Max(r, Math.Max(g, b));
         // White and dim grey lettering, plus the blue tint of frozen offers.
-        return low >= 175 && high - low <= 48 || low >= 125 && high - low <= 24 ||
-            r >= 108 && g - r >= 25 && b - r >= 38;
+        if (low >= 175 && high - low <= 48 || r >= 108 && g - r >= 25 && b - r >= 38) return 2;
+        return low >= 125 && high - low <= 24 ? 1 : 0;
     }
 
     public Task<IReadOnlyList<ShopItem>> ReadAsync(
@@ -176,7 +187,7 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         {
             if (!IsShopOpen || cards.Count > 0)
             {
-                var bands = SampleBands(pixels.Width, pixels.Height);
+                var bands = SampleBands(pixels.Width, pixels.Height, cards);
                 _sample = new(pixels.Width, pixels.Height, theme, trackedNames.ToArray(), tick,
                     bands, SampleShop(pixels, bands)!, cards);
             }

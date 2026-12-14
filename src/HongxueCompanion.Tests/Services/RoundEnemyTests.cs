@@ -212,12 +212,12 @@ public sealed partial class RoundEnemyTests
         DrawEnemyButton(frame, 255);
         using (var graphics = Graphics.FromImage(frame))
         {
-            graphics.FillRectangle(Brushes.Cyan, 483, 21, 32, 20);
+            ShopEconomyReaderTests.DrawBadge(graphics, new(485, 22, 32, 18), Brushes.Cyan, Brushes.Black);
         }
         var bytes = ImageBytes.Encode(frame);
         var ocr = new Mock<IOcrEngine>();
         ocr.Setup(engine => engine.RecognizeRegionAsync(bytes, 0, 0, 768, 64))
-            .ReturnsAsync([new("回合", (445, 21, 31, 21)), new("??", (488, 23, 22, 16)),
+            .ReturnsAsync([new("回合", (445, 21, 31, 21)), new("??", (485, 22, 32, 18)),
                 new("休息一下", (623, 21, 70, 21))]);
         using var connection = new GameConnectionService();
         var clicks = new List<Point>();
@@ -325,6 +325,26 @@ public sealed partial class RoundEnemyTests
             (_, _, _) => ClickResult.Sent, () => pointer, point => { pointer = point; return true; },
             (_, _) => { pointer = playerPosition; return true; }));
         Assert.Equal(playerPosition, pointer);
+    }
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task DesktopBossHeadingBelowThumbDoesNotFinishEnemyList()
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_BOSS_ENEMY_PANEL") is not { } path) return;
+        var image = File.ReadAllBytes(path);
+        using var stream = new MemoryStream(image);
+        using var frame = new Bitmap(stream);
+        var layout = RoundEnemyReader.Inspect(frame, true);
+        Assert.InRange(layout.Names.Bottom, 534, 536);
+        Assert.True(layout.Scrolled);
+        Assert.True(layout.MoreBelow);
+        Assert.False(layout.EndsAtBottom);
+        using var ocr = new MaaOcrEngine(Path.Combine(AppContext.BaseDirectory, "data"));
+        var routes = await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory);
+        var page = await new RoundEnemyReader(ocr, routes).ReadAsync(image, frame, layout, mode: "规程等级10", round: 14);
+        Assert.NotNull(page);
+        Assert.Contains("访问团新兵", page.Names);
+        Assert.False(page.EndsAtBottom);
     }
 
     [Fact, Trait("Category", "LocalScreenshot")]

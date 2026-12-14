@@ -148,6 +148,30 @@ public sealed class RoundEnemyReaderTests
     }
 
     [Theory]
+    [InlineData(63, 100, 406, true)]
+    [InlineData(80, 100, 406, true)]
+    [InlineData(63, 56, 525, false)]
+    public void ScrollablePanelRequiresTheRimToReachTheScrollbar(int heading, int rim, int thumbBottom, bool more)
+    {
+        using var panel = new Bitmap(1600, 900);
+        using (var g = Graphics.FromImage(panel))
+        {
+            using var section = new SolidBrush(Color.FromArgb(heading, heading, heading));
+            using var border = new SolidBrush(Color.FromArgb(rim, rim, rim));
+            g.FillRectangle(Brushes.Gray, 1394, 105, 3, thumbBottom - 104);
+            // The internal heading also covers the left edge sample, but stops short of the track.
+            g.FillRectangle(section, 936, 407, 445, 24);
+            g.FillRectangle(border, 920, 535, 480, 1);
+        }
+        var layout = RoundEnemyReader.Inspect(panel, false);
+        Assert.True(layout.Scrolled);
+        Assert.Equal(thumbBottom, layout.ThumbBottom);
+        Assert.Equal(535, layout.Names.Bottom);
+        Assert.Equal(more, layout.MoreBelow);
+        Assert.Equal(!more, layout.EndsAtBottom);
+    }
+
+    [Theory]
     [InlineData(0, false)]
     [InlineData(250, true)]
     [InlineData(420, false)]
