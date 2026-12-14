@@ -135,11 +135,19 @@ public class AppLoggerTests : IDisposable
         using var stream = new MemoryStream();
         image.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
         var occupied = stream.ToArray();
-        using (var graphics = Graphics.FromImage(image)) graphics.Clear(Color.FromArgb(15, 25, 40));
+        using (var graphics = Graphics.FromImage(image))
+        {
+            graphics.Clear(Color.FromArgb(15, 25, 40));
+            graphics.FillRectangle(Brushes.LightGray, 420, 420, 90, 120);
+        }
         stream.SetLength(0);
         image.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
         var empty = stream.ToArray();
-        ShopItem[] cards = [new() { Name = "坚守盾牌", OcrRegion = (.33, .94, .06, .025) }];
+        ShopItem[] cards = [
+            new() { Name = "坚守盾牌", OcrRegion = (.33, .94, .06, .025) },
+            new() { Name = "地灵", OcrRegion = (.46, .94, .06, .025) }
+        ];
+        var remaining = cards[1..];
         var funds = new ShopEconomy(1, 2, 5, false, "规程等级7", true);
         var targets = new HashSet<string> { "坚守盾牌" };
         var detector = new ShopPurchaseDetector();
@@ -152,17 +160,17 @@ public class AppLoggerTests : IDisposable
         for (var i = 0; i < 1000; i++) detector.Observe(occupied, cards, true, funds, targets, tick += 200);
         File.ReadAllText(LogPath).Should().Be(stable);
 
-        detector.Observe(empty, [], true, funds, targets, tick += 200).Should().BeEmpty();
+        detector.Observe(empty, remaining, true, funds, targets, tick += 200).Should().BeEmpty();
         var waiting = File.ReadAllText(LogPath);
         waiting.Should().Contain("reason=funds-not-decreased").And.Contain("money=2->2").And.Contain("坚守盾牌@0.330");
-        for (var i = 0; i < 100; i++) detector.Observe(empty, [], true, funds, targets, tick += 200).Should().BeEmpty();
+        for (var i = 0; i < 100; i++) detector.Observe(empty, remaining, true, funds, targets, tick += 200).Should().BeEmpty();
         File.ReadAllText(LogPath).Should().Be(waiting);
-        detector.Observe(occupied, [], true, funds with { Money = 1 }, targets, tick += 200).Should().BeEmpty();
+        detector.Observe(occupied, remaining, true, funds with { Money = 1 }, targets, tick += 200).Should().BeEmpty();
         File.ReadAllText(LogPath).Should().Contain("reason=slot-not-empty");
-        detector.Observe(empty, [], true, funds with { Money = 1 }, targets, tick += 200).Should().BeEmpty();
+        detector.Observe(empty, remaining, true, funds with { Money = 1 }, targets, tick += 200).Should().BeEmpty();
         image.SetPixel(0, 0, Color.Red);
         var independent = ImageBytes.Encode(image);
-        detector.Observe(independent, [], true, funds with { Money = 1 }, targets, tick += 200).Should().Equal("坚守盾牌");
+        detector.Observe(independent, remaining, true, funds with { Money = 1 }, targets, tick += 200).Should().Equal("坚守盾牌");
         File.ReadAllText(LogPath).Should().Contain("reason=awaiting-second-empty-frame").And.Contain("Confirmed [坚守盾牌], money=2->1");
         detector.Reset("source-changed");
         var reset = File.ReadAllText(LogPath);

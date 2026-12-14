@@ -14,6 +14,7 @@ using System.Windows.Threading;
 using HongxueCompanion.App;
 using HongxueCompanion.App.Views;
 using HongxueCompanion.App.Controls;
+using HongxueCompanion.App.Converters;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
@@ -642,9 +643,12 @@ internal static class SklandHistoryViewTests
     private static void Hover(FrameworkElement target, RoutedEvent routedEvent) =>
         target.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = routedEvent });
 
-    private static void AssertIcon(DependencyObject root, string path) =>
-        Assert.Contains(Descendants<Image>(root), image => image.Source is BitmapImage bitmap &&
-            bitmap.UriSource.LocalPath.EndsWith(path.Replace('/', Path.DirectorySeparatorChar), StringComparison.Ordinal));
+    private static void AssertIcon(DependencyObject root, string path)
+    {
+        var expected = LocalPathToImageConverter.LoadCached(path);
+        Assert.NotNull(expected);
+        Assert.Contains(Descendants<Image>(root), image => ReferenceEquals(image.Source, expected));
+    }
 
     private static Button CardAction(SklandHistoryView view, string name)
     {
