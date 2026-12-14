@@ -13,15 +13,433 @@ using HongxueCompanion.App.Views;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.GameModes.GarrisonProtocol;
+using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.ViewModels;
+using Moq;
 using Path = System.IO.Path;
 
 namespace HongxueCompanion.Tests.Views;
 
 public partial class ThemeAndHighlightTests
 {
+    [MapReplayFact("ASPASSISTANT_OVERLAY_MARKS"), Trait("Category", "LocalScreenshot")]
+    public Task LockedBoardRestoresOnlyGameMarkersOnCurrentFrames() => ui.RunAsync(() =>
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult()!;
+        var map = maps.Find("desert_steel")!;
+        var paths = Environment.GetEnvironmentVariable("ASPASSISTANT_CALIBRATION_MARKS")!.Split(';');
+        var latest = Environment.GetEnvironmentVariable("ASPASSISTANT_OVERLAY_MARKS")!.Split(';');
+        byte[] Read(string path, int index)
+        {
+            using var archive = System.IO.Compression.ZipFile.OpenRead(path);
+            using var input = archive.GetEntry($"frame-{index}")!.Open();
+            using var bytes = new MemoryStream();
+            input.CopyTo(bytes);
+            return bytes.ToArray();
+        }
+        var collapsed = File.ReadAllBytes(Path.Combine(Environment.GetEnvironmentVariable("ASPASSISTANT_MAP_BACKGROUND")!,
+            "沙漠（铁板箱）收起.png"));
+        var info = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "info-ingame-1920x1080.png"));
+        foreach (var source in new[] { GameCaptureSource.Adb, GameCaptureSource.Pc })
+        {
+            bool adb = source == GameCaptureSource.Adb;
+            byte[][] frames = adb
+                ? [Read(latest[0], 0), Read(latest[0], 1), .. latest[1..].Select(path => Read(path, 0)),
+                    File.ReadAllBytes(Environment.GetEnvironmentVariable("ASPASSISTANT_MAP_MUMU")!),
+                    .. paths[2..].SelectMany(path => new[] { Read(path, 0), Read(path, 1) })]
+                : [Read(paths[1], 0), Read(paths[0], 0)];
+            var panel = adb ? Read(latest[0], 3) :
+                File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "palace-round8-enemy-panel.png"));
+            var probe = new Services.OcrScannerServiceTests.BoardSearchProbe(maps);
+            var ocr = new Mock<IOcrEngine>();
+            ocr.Setup(o => o.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+                .ReturnsAsync([]);
+            using var connection = new GameConnectionService(new() { Source = source }, 0, _ => [], findPcWindow: User32.GetForegroundWindow);
+            string[] names = ["角峰"];
+            var shop = new ShopReader(ocr.Object, names) { Theme = GameShopTheme.Closure };
+            ocr.Setup(o => o.RecognizeLineAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+                .ReturnsAsync([]);
+            long tick = 0;
+            byte[]? frame = null, windowFrame = null;
+            int captures = 0, windowReads = 0, clicks = 0, updates = 0;
+            bool minimized = false, uncovered = !adb;
+            using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(), shop,
+                ocr.Object, new(), names, getConnection: () => connection)
+            {
+                BoardRecognizer = probe.Reader(), EconomyReader = new(ocr.Object), LiveReader = new(data, maps),
+                CaptureTick = () => tick,
+                CaptureScanFrame = () => { captures++; return (frame, uncovered); },
+                CaptureRosterWindow = _ => frame, SaveFieldReview = (_, _) => { },
+                CaptureBoardWindow = _ => { windowReads++; return windowFrame; },
+                BoardWindowState = _ => ((uint)Environment.ProcessId, true, minimized),
+                SendCapturedClick = (_, _, _, _) => { clicks++; return ClickResult.Sent; }
+            };
+            var view = new DeployView();
+            view.Initialize(new Dictionary<string, Operator>(), [], maps, new TrackingViewModel(),
+                new SettingsManager(TestOutput.Directory), new DeployPoolState(), false);
+            view.ConnectLiveField(scanner);
+            var hint = (TextBlock)view.FindName("InGameHint");
+            var toggle = (CheckBox)view.FindName("InGameToggle");
+            var overlay = new OverlayWindow { Width = 800, Height = 450, Left = -20000, Top = -20000,
+                Topmost = false, ShowActivated = false, ShowInTaskbar = false };
+            overlay.ShowForGame();
+            overlay.UpdateLayout();
+            bool cells = false, routes = false;
+            bool refresh = false, boardChanged = false;
+            void Draw()
+            {
+                HongxueCompanion.App.App.DrawGameOverlay(overlay, scanner, maps, view.ShowInGame, cells, routes);
+                view.UpdateInGameHint();
+            }
+            scanner.BoardChanged += _ => boardChanged = true;
+            scanner.BoardMarkerVisibilityChanged += () => refresh = true;
+            view.PlanChanged += overlay.UpdatePlacements;
+            view.ShowInGameChanged += _ => Draw();
+            void Scan(byte[]? image, bool periodic = true, bool buffered = false)
+            {
+                int before = captures;
+                tick = Math.Max(tick + 200, Environment.TickCount64);
+                frame = image;
+                if (buffered)
+                {
+                    Assert.True(shop.IsShopOpen);
+                    scanner.EnqueueShopFrame(new(image!, tick - 94, connection.CaptureRevision, scanner.RunRevision, []));
+                }
+                scanner.ScanAsync(periodic).GetAwaiter().GetResult();
+                Assert.Equal(buffered ? before : before + 1, captures);
+                if (boardChanged) view.SetRecognizedBoard(scanner.CurrentBoard);
+                if (boardChanged || refresh) Draw();
+                boardChanged = refresh = false;
+            }
+            Scan(frames[0]);
+            Scan(frames[1]);
+            Assert.Equal(map.Id, scanner.ConfirmedMap?.Id);
+            Assert.NotNull(scanner.CurrentBoard);
+            int searches = probe.Searches;
+            Scan(frames[0], false);
+            Assert.Equal(BoardCamera.Expanded, scanner.CurrentBoard?.Camera);
+            ocr.Setup(o => o.RecognizeRegionAsync(frames[0], 0, 0, It.IsAny<int>(), It.IsAny<int>()))
+                .ReturnsAsync([new("回合 11", default), new("休整", default)]);
+            Assert.StartsWith("上场", scanner.ReadLiveFieldAsync().GetAwaiter().GetResult());
+            var roster = Assert.Single(scanner.LiveRoster.Observations);
+            Assert.NotEmpty(roster.Units);
+            Assert.Equal(BoardCamera.Expanded, scanner.CurrentBoard?.Camera);
+            var layer = (Canvas)((Canvas)overlay.FindName("OverlayCanvas")).Children[0];
+            var plan = new PlacementPlan
+            {
+                Map = map, ActiveCovenants = [], Checks = [], Bench = [],
+                Placed = map.AllCells().Where(c => c.Type == BoardCellType.Ground).Take(8)
+                    .Select((c, i) => new PlacedOperator($"P{i}", c.Cell, Facing.Right, PlacementRole.Damage, false, [], $"P{i}")).ToArray()
+            };
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(DeployView).GetField("_plan", flags)!.SetValue(view, plan);
+            var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy", flags)!.GetValue(scanner)!;
+            void Round(int round) => tracker.Observe(new(round, null, null, false, "规程等级10", true), confirmRound: true);
+            Round(11);
+            Assert.False(scanner.AutomaticLiveField);
+            scanner.FieldOwnershipChanged += _ => updates++;
+            scanner.PurchasesDetected += (_, _, _) => updates++;
+            toggle.IsChecked = true;
+            Assert.Equal("格子 · 名字 · 朝向", hint.Text);
+            Scan(frames[0]);
+            Assert.Equal(8, layer.Children.OfType<Border>().Count());
+            Assert.Empty(layer.Children.OfType<Polyline>());
+            Assert.Empty(layer.Children.OfType<TextBlock>());
+            Assert.Equal("格子 · 名字 · 朝向", hint.Text);
+            toggle.IsChecked = false;
+            Assert.Empty(layer.Children);
+            routes = true;
+            Draw();
+            Scan(frames[0]);
+            Assert.NotEmpty(layer.Children.OfType<Polyline>());
+            Assert.Empty(layer.Children.OfType<Border>());
+            routes = false;
+            cells = true;
+            Draw();
+            Assert.NotEmpty(layer.Children.OfType<TextBlock>());
+            Assert.Empty(layer.Children.OfType<Polyline>());
+            toggle.IsChecked = routes = true;
+            void Check(BoardCamera camera)
+            {
+                Assert.Equal(camera, scanner.CurrentBoard?.Camera);
+                Assert.False(scanner.BoardMarkersHidden);
+                Assert.Equal(8, layer.Children.OfType<Border>().Count());
+                Assert.NotEmpty(layer.Children.OfType<TextBlock>());
+                var first = map.Routes.First(r => r.Count >= 2)[0];
+                var point = maps.Cameras[camera].Project(first.Col + .5, first.Row + .5);
+                var drawn = layer.Children.OfType<Polyline>().First().Points[0];
+                Assert.Equal(point.X * overlay.ActualWidth, drawn.X, 5);
+                Assert.Equal(point.Y * overlay.ActualHeight, drawn.Y, 5);
+            }
+            if (adb)
+            {
+                ocr.Setup(o => o.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270))
+                    .ReturnsAsync([new("收起", (502, 185, 80, 30))]);
+                scanner.AutomaticPurchaseTracking = true;
+                Scan(frames[0], false);
+            }
+            foreach (var image in frames)
+            {
+                Scan(image, buffered: adb);
+                Assert.Equal(map.Id, scanner.CurrentBoard?.Map.Id);
+                Check(BoardCamera.Expanded);
+            }
+            Assert.Same(roster, Assert.Single(scanner.LiveRoster.Observations));
+            Assert.Equal(0, updates);
+            Assert.Equal(0, clicks);
+            Assert.Equal(0, windowReads);
+            void Render(string name)
+            {
+                overlay.UpdateLayout();
+                var image = new RenderTargetBitmap(800, 450, 96, 96, PixelFormats.Pbgra32);
+                image.Render(layer);
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(image));
+                using var output = File.Create(Path.Combine(TestOutput.Directory, $"markers-{source}-{name}.png"));
+                png.Save(output);
+            }
+            Render("expanded");
+            scanner.AutomaticPurchaseTracking = false;
+            if (!adb)
+            {
+                var drawn = layer.Children.Cast<UIElement>().ToArray();
+                Scan(null);
+                Assert.Equal(drawn, layer.Children.Cast<UIElement>().ToArray());
+                Assert.Equal(0, windowReads);
+                uncovered = false;
+                windowFrame = ImageBytes.ToBmp(panel);
+                Scan(panel);
+                Assert.Null(scanner.CurrentBoard);
+                Assert.Empty(layer.Children);
+                Scan(null);
+                Assert.Equal(1, windowReads);
+                Assert.Empty(layer.Children);
+                Scan(collapsed);
+                Check(BoardCamera.Collapsed);
+                Scan(frames[1]);
+                Check(BoardCamera.Expanded);
+                windowFrame = ImageBytes.ToBmp(frames[0]);
+                ocr.Setup(o => o.RecognizeRegionAsync(windowFrame, 0, 0, It.IsAny<int>(), It.IsAny<int>()))
+                    .ReturnsAsync([new("回合 11", default), new("休整", default)]);
+                minimized = true;
+                Scan(null);
+                Assert.Empty(layer.Children);
+                minimized = false;
+                Scan(null);
+                Assert.Equal(2, windowReads);
+                Check(BoardCamera.Expanded);
+                windowFrame = null;
+                uncovered = true;
+                minimized = true;
+                Scan(null);
+                Assert.Empty(layer.Children);
+                minimized = false;
+            }
+            Scan(collapsed);
+            Check(BoardCamera.Collapsed);
+            Render("collapsed");
+            Scan(frames[0]);
+            Check(BoardCamera.Expanded);
+            scanner.RecordInformationFromSceneAsync(() => Task.FromResult<byte[]?>(null),
+                () => Task.FromResult<byte[]?>(null), () => Task.FromResult(true)).GetAwaiter().GetResult();
+            Draw();
+            Assert.Empty(layer.Children);
+            Scan(info);
+            Assert.True(scanner.BoardMarkersHidden);
+            Scan(frames[0]);
+            Check(BoardCamera.Expanded);
+            Assert.Null(scanner.RequestRoundEnemyRead());
+            Draw();
+            Assert.Empty(layer.Children);
+            Scan(panel);
+            Assert.True(scanner.BoardMarkersHidden);
+            Assert.Empty(layer.Children);
+            Scan(null);
+            scanner.ClearRoundEnemies(11);
+            Scan(panel);
+            Assert.Empty(layer.Children);
+            Scan(frames[0]);
+            Check(BoardCamera.Expanded);
+            foreach (int round in new[] { 14, 15 })
+            {
+                Round(round);
+                Assert.Equal(round, scanner.CurrentEconomy?.Round);
+                Scan(frames[0]);
+                Assert.Empty(layer.Children);
+            }
+            Round(11);
+            scanner.SetManualMap(map);
+            foreach (var image in frames)
+            {
+                Scan(info);
+                Assert.Null(scanner.CurrentBoard);
+                Scan(image);
+                Check(BoardCamera.Expanded);
+            }
+            scanner.SetManualMap(null);
+            Scan(frames[0]);
+            Check(BoardCamera.Expanded);
+            Assert.Equal(searches, probe.Searches);
+            Assert.Equal(0, clicks);
+            scanner.ResetEconomy();
+            Assert.Null(scanner.CurrentBoard);
+            Console.WriteLine($"{source} frames={frames.Length} extra searches={probe.Searches-searches} clicks={clicks} updates={updates}");
+            overlay.Close();
+        }
+    }, nameof(LockedBoardRestoresOnlyGameMarkersOnCurrentFrames));
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public Task AssistantFocusKeepsExpandedBoardRoutesAndEightPlacements() => ui.RunAsync(() =>
+    {
+        var maps = GarrisonBoardStore.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data")).GetAwaiter().GetResult()!;
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync([]);
+        var samples = Path.Combine(AppContext.BaseDirectory, "TestData");
+        var steel = File.ReadAllBytes(Path.Combine(samples, "shop-round1-multiplayer-1449x815.png"));
+        byte[]? frame = steel;
+        int reads = 0;
+        using var connection = new GameConnectionService(new() { Source = GameCaptureSource.Pc }, 0, _ => [], findPcWindow: () => 123);
+        using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(), new ShopReader(ocr.Object, []),
+            ocr.Object, new(), [], getConnection: () => connection)
+        {
+            BoardRecognizer = new(maps), EconomyReader = new(ocr.Object),
+            CaptureBoardWindow = _ => { reads++; return null; },
+            BoardWindowState = _ => ((uint)Environment.ProcessId, true, false)
+        };
+        var view = new DeployView();
+        view.Initialize(new Dictionary<string, Operator>(), [], maps, new TrackingViewModel(),
+            new SettingsManager(TestOutput.Directory), new DeployPoolState(), false);
+        view.ConnectLiveField(scanner);
+        var subline = (TextBlock)view.FindName("MapSubline");
+        var overlay = new OverlayWindow { Width = 1600, Height = 900, Left = -20000, Top = -20000,
+            Opacity = 0, Topmost = false, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            overlay.Show();
+            var updates = new Queue<BoardMatch?>();
+            scanner.BoardChanged += updates.Enqueue;
+            void Draw(BoardMatch? match) =>
+                overlay.UpdateBoard(match?.Map, match == null ? null : maps.Cameras[match.Camera], true, true);
+            void Scan(byte[]? image)
+            {
+                frame = image;
+                scanner.ScanNowAsync().GetAwaiter().GetResult();
+                while (updates.TryDequeue(out var match))
+                {
+                    view.SetRecognizedBoard(match);
+                    Draw(match);
+                }
+            }
+            Scan(steel);
+            Scan(steel);
+            var map = scanner.CurrentBoard!.Map;
+            var plan = new PlacementPlan
+            {
+                Map = map, ActiveCovenants = [], Checks = [], Bench = [],
+                Placed = map.AllCells().Where(c => c.Type == BoardCellType.Ground).Take(8)
+                    .Select((c, i) => new PlacedOperator($"P{i}", c.Cell, Facing.Right, PlacementRole.Damage, false, [], $"P{i}")).ToArray()
+            };
+            typeof(DeployView).GetField("_plan", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(view, plan);
+            view.PlanChanged += overlay.UpdatePlacements;
+            view.ShowInGameChanged += enabled => { scanner.ShowPlacementOverlay = enabled; Draw(scanner.CurrentBoard); };
+            ((CheckBox)view.FindName("InGameToggle")).IsChecked = true;
+            var layer = (Canvas)((Canvas)overlay.FindName("OverlayCanvas")).Children[0];
+            var drawn = layer.Children.Cast<UIElement>().ToArray();
+            Assert.Equal(8, drawn.OfType<Border>().Count());
+            Assert.NotEmpty(drawn.OfType<Polyline>());
+            Assert.Contains(drawn.OfType<TextBlock>(), t => t.Text == "地");
+            for (int i = 0; i < 15; i++)
+            {
+                Scan(i % 5 == 4 ? steel : null);
+                Assert.Contains("商店展开", subline.Text);
+                Assert.Equal(drawn, layer.Children.Cast<UIElement>().ToArray());
+            }
+            Assert.Equal(0, reads);
+            Console.WriteLine($"stable scans=15 placements=8 routes={drawn.OfType<Polyline>().Count()} window reads={reads}");
+            Scan(File.ReadAllBytes(Path.Combine(samples, "palace-round8-enemy-panel.png")));
+            Assert.Empty(layer.Children);
+            Assert.DoesNotContain("商店", subline.Text);
+            Scan(steel);
+            Assert.Equal(8, layer.Children.OfType<Border>().Count());
+            scanner.ResetEconomy();
+            Scan(null);
+            Assert.Empty(layer.Children);
+        }
+        finally { overlay.Close(); }
+    }, nameof(AssistantFocusKeepsExpandedBoardRoutesAndEightPlacements));
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public Task ConfirmedMapHeaderSurvivesHiddenBoardAndFollowsManualSelection() => ui.RunAsync(() =>
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult()!;
+        var mock = new Mock<IOcrEngine>();
+        mock.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync([]);
+        var ocr = mock.Object;
+        byte[]? image = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "shop-round1-multiplayer-1449x815.png"));
+        var clear = image;
+        using var scanner = new OcrScannerService(() => image, new GarrisonOcrStrategy(),
+            new ShopReader(ocr, []), ocr, new(), []) { BoardRecognizer = new(maps) };
+        var state = new DeployPoolState();
+        var view = new DeployView();
+        view.Initialize(new Dictionary<string, Operator>(), [], maps, new TrackingViewModel(),
+            new SettingsManager(Path.Combine(Path.GetTempPath(), $"confirmed-map-{Guid.NewGuid():N}")), state, false);
+        view.ConnectLiveField(scanner);
+        var name = (TextBlock)view.FindName("MapName");
+        var source = (TextBlock)view.FindName("MapSourceText");
+        var subline = (TextBlock)view.FindName("MapSubline");
+        void Scan()
+        {
+            scanner.ScanNowAsync().GetAwaiter().GetResult();
+            view.SetRecognizedBoard(scanner.CurrentBoard);
+        }
+        Scan();
+        Scan();
+        Assert.Equal("desert_steel", scanner.ConfirmedMap?.Id);
+        Assert.Equal(maps.Find("desert_steel")!.Name, name.Text);
+        Assert.Contains("商店展开", subline.Text);
+        image = null;
+        for (int i = 0; i < 5; i++) Scan();
+        Assert.Null(scanner.CurrentBoard);
+        Assert.Equal(maps.Find("desert_steel")!.Name, name.Text);
+        Assert.Equal("自动识别地图", source.Text);
+        Assert.DoesNotContain("商店", subline.Text);
+        Assert.DoesNotContain("暂时没看到棋盘", subline.Text);
+        ((Panel)view.FindName("MapChoices")).Children.OfType<Button>().Single(b => (string)b.Tag == "snow")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("snow", scanner.ManualMap?.Id);
+        image = clear;
+        Scan();
+        Assert.Null(scanner.CurrentBoard);
+        Assert.DoesNotContain("商店", subline.Text);
+        image = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "Board", "snow_collapsed.bmp"));
+        Scan();
+        Assert.Equal("snow", scanner.CurrentBoard?.Map.Id);
+        Assert.Contains("商店收起", subline.Text);
+        Assert.Equal("手动", source.Text);
+        Assert.Equal(maps.Find("snow")!.Name, name.Text);
+        ((Button)view.FindName("FollowRecognitionButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("自动识别地图", source.Text);
+        Assert.Equal(maps.Find("desert_steel")!.Name, name.Text);
+        image = clear;
+        Scan();
+        Assert.Contains("商店展开", subline.Text);
+        ((Panel)view.FindName("MapChoices")).Children.OfType<Button>().Single(b => (string)b.Tag == "snow")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        scanner.ResetEconomy();
+        Assert.Null(scanner.ManualMap);
+        view.SetRecognizedBoard(null);
+        Assert.Null(scanner.ConfirmedMap);
+        Assert.Equal(Visibility.Visible, ((FrameworkElement)view.FindName("NoMapPanel")).Visibility);
+        Assert.Equal(Visibility.Collapsed, ((FrameworkElement)view.FindName("MainPanel")).Visibility);
+    }, nameof(ConfirmedMapHeaderSurvivesHiddenBoardAndFollowsManualSelection));
+
     [Theory]
     [InlineData(false, 1.0)]
     [InlineData(false, 1.5)]

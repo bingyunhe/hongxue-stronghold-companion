@@ -42,9 +42,14 @@ public sealed class LocalPathToImageConverter : IValueConverter
 
         try
         {
+            using var stream = File.OpenRead(fullPath);
+            var header = BitmapFrame.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            int width = header.PixelWidth;
+            stream.Position = 0;
             var bmp = new BitmapImage();
             bmp.BeginInit();
-            bmp.UriSource   = new Uri(fullPath, UriKind.Absolute);
+            bmp.StreamSource = stream;
+            if (width > 128) bmp.DecodePixelWidth = 128;
             bmp.CacheOption = BitmapCacheOption.OnLoad;
             bmp.EndInit();
             bmp.Freeze();

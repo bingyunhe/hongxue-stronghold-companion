@@ -155,7 +155,7 @@ internal static class WindowUiScale
         try
         {
             state.Scale = scale;
-            if (window is GameConnectionWindow connection)
+            if (state.ContentHeight)
             {
                 // The inner scroll viewer takes the work-area limit while WPF remeasures visible sections.
                 state.ContentWork = work;
@@ -165,7 +165,7 @@ internal static class WindowUiScale
                 window.MinHeight = Math.Min(state.MinHeight * scale, window.MaxHeight);
                 window.Width = Math.Min(state.Width * scale, Math.Floor(work.Width / dpi));
                 ((FrameworkElement)state.Root.Child).LayoutTransform = scale == 1 ? Transform.Identity : new ScaleTransform(scale, scale);
-                connection.FitContentHeight(scale);
+                if (window is GameConnectionWindow connection) connection.FitContentHeight(scale);
                 window.SizeToContent = SizeToContent.Height;
                 window.Dispatcher.BeginInvoke(() => ClampContentWindow(state), DispatcherPriority.Loaded);
                 return;
@@ -275,7 +275,7 @@ internal static class WindowUiScale
         public double MaxWidth { get; } = window.MaxWidth;
         public double MaxHeight { get; } = window.MaxHeight;
         public SizeToContent SizeToContent { get; } = window.SizeToContent;
-        public bool ContentHeight { get; } = window is GameConnectionWindow;
+        public bool ContentHeight { get; } = window is GameConnectionWindow or UpdateDialog;
         public RECT ContentWork { get; set; }
         public double Scale { get; set; } = 1;
         public double ExpectedWidth { get; set; } = window.ActualWidth;

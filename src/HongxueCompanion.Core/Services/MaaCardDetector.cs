@@ -39,6 +39,7 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
     /// </summary>
     public int MaxCards { get; init; } = 8;
 
+    private readonly object _recognitionLock = new();
     private readonly MaaTasker _tasker;
     private readonly NullController _nullController;
     private readonly string _imageDir;
@@ -53,6 +54,7 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
     /// </param>
     public MaaCardDetector(string dataDir)
     {
+        MaaRecognitionOptions.Initialize();
         _nullController = new NullController();
 
         var controller = new MaaCustomController(_nullController);
@@ -81,45 +83,55 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
     {
         try
         {
-            using var imgBuf = new MaaImageBuffer();
-            if (!ImageBytes.TrySetRecognitionImage(imgBuf, pngBytes, new Rectangle(roiX, roiY, roiWidth, roiHeight),
-                    out var roi, out var offset))
+            lock (_recognitionLock)
             {
-                AppLogger.RecognitionFailure("CardDetector", "decode", $"Invalid encoded image; roi={roiX},{roiY},{roiWidth},{roiHeight}");
-                return [];
+                using var imgBuf = new MaaImageBuffer();
+                if (!ImageBytes.TrySetRecognitionImage(imgBuf, pngBytes, new Rectangle(roiX, roiY, roiWidth, roiHeight),
+                        out var roi, out var offset))
+                {
+                    AppLogger.RecognitionFailure("CardDetector", "decode", $"Invalid encoded image; roi={roiX},{roiY},{roiWidth},{roiHeight}");
+                    return [];
+                }
+
+                var templateName = GetScaledTemplateName(imgWidth, imgHeight);
+
+                // order_by "Horizontal" sorts results left-to-right, matching shop slot order.
+                var threshold = Threshold.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var paramJson = $$"""{"roi":[{{roi.X}},{{roi.Y}},{{roi.Width}},{{roi.Height}}],"template":"{{templateName}}","threshold":{{threshold}},"order_by":"Horizontal","green_mask":true,"method":10001}""";
+
+                try
+                {
+                    var job = _tasker.AppendRecognition("TemplateMatch", paramJson, imgBuf);
+                    var status = job.Wait();
+                    if (status != MaaJobStatus.Succeeded)
+                    {
+                        AppLogger.RecognitionFailure("CardDetector", "job", $"status={status}; roi={roiX},{roiY},{roiWidth},{roiHeight}");
+                        return [];
+                    }
+
+                    _tasker.GetTaskDetail(job.Id, out _, out long[]? nodeIds, out _);
+                    if (nodeIds is not { Length: > 0 })
+                    {
+                        AppLogger.RecognitionFailure("CardDetector", "detail", "Missing node details");
+                        return [];
+                    }
+
+                    _tasker.GetNodeDetail(nodeIds[0], out _, out long recoId, out _, out _);
+
+                    // hitBox only holds the single best match; parse detailJson["all"] for all cards.
+                    _tasker.GetRecognitionDetail(recoId, out _, out _, out bool wasHit,
+                        null, out string detailJson, null, null);
+
+                    if (!wasHit || string.IsNullOrWhiteSpace(detailJson))
+                        return [];
+
+                    return ParseAllBoxes(detailJson, offset);
+                }
+                finally
+                {
+                    if (!_tasker.ClearCache()) AppLogger.Warn("MaaCardDetector", "Failed to clear recognition cache.");
+                }
             }
-
-            var templateName = GetScaledTemplateName(imgWidth, imgHeight);
-
-            // order_by "Horizontal" sorts results left-to-right, matching shop slot order.
-            var threshold = Threshold.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            var paramJson = $$"""{"roi":[{{roi.X}},{{roi.Y}},{{roi.Width}},{{roi.Height}}],"template":"{{templateName}}","threshold":{{threshold}},"order_by":"Horizontal","green_mask":true,"method":10001}""";
-
-            var job = _tasker.AppendRecognition("TemplateMatch", paramJson, imgBuf);
-            var status = job.Wait();
-            if (status != MaaJobStatus.Succeeded)
-            {
-                AppLogger.RecognitionFailure("CardDetector", "job", $"status={status}; roi={roiX},{roiY},{roiWidth},{roiHeight}");
-                return [];
-            }
-
-            _tasker.GetTaskDetail(job.Id, out _, out long[]? nodeIds, out _);
-            if (nodeIds is not { Length: > 0 })
-            {
-                AppLogger.RecognitionFailure("CardDetector", "detail", "Missing node details");
-                return [];
-            }
-
-            _tasker.GetNodeDetail(nodeIds[0], out _, out long recoId, out _, out _);
-
-            // hitBox only holds the single best match; parse detailJson["all"] for all cards.
-            _tasker.GetRecognitionDetail(recoId, out _, out _, out bool wasHit,
-                null, out string detailJson, null, null);
-
-            if (!wasHit || string.IsNullOrWhiteSpace(detailJson))
-                return [];
-
-            return ParseAllBoxes(detailJson, offset);
         }
         catch (Exception ex)
         {
@@ -219,8 +231,11 @@ public sealed class MaaCardDetector : ICardDetector, IDisposable
 
     public void Dispose()
     {
-        _tasker.Dispose();
-        _nullController.Dispose();
+        lock (_recognitionLock)
+        {
+            _tasker.Dispose();
+            _nullController.Dispose();
+        }
     }
 
     private sealed class NullController : IMaaCustomController

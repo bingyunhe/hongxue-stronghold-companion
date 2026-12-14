@@ -25,6 +25,7 @@ public partial class DeployView
     public void ConnectLiveField(OcrScannerService scanner)
     {
         _liveScanner = scanner;
+        if (_state.ManualMap is { } id) scanner.SetManualMap(_board?.Find(id));
         scanner.SetReviewExclusions(PersonalScannerExclusions(), _runExcluded);
         AutomaticFieldToggle.IsChecked = scanner.AutomaticLiveField = _state.AutomaticLiveField;
         long appliedSequence = 0;
@@ -58,6 +59,7 @@ public partial class DeployView
         if (explicitRead && _state.ManualMap is { } manual && roster.Map is { } map && map != manual)
         {
             _state.ManualMap = null;
+            _liveScanner?.SetManualMap(null);
             _pickingMap = false;
             if (_recognized?.Map.Id != map) _recognized = null;
             _lastSeen = _board?.Find(map);
@@ -70,6 +72,7 @@ public partial class DeployView
         if (_recommendationRoster is not null)
         {
             _roster = roster;
+            RefreshOperatorSync();
             return;
         }
         var previousMap = CurrentMap?.Id;
@@ -87,6 +90,18 @@ public partial class DeployView
             if (!_readingField && !_reviewSlot) LiveMessage.Text = "";
             RefreshAll();
         }
+        else if (_ready) RefreshOperatorSync();
+    }
+
+    private bool CanSyncOperators => _roster.Observations.LastOrDefault() is { PersonalBoard: true } last
+        && VisibleUnits.Count > 0 && (ShowingLive ||
+            last.UncertainSlots.Length == 0 && VisibleUnits.All(u => u.Name != null && !u.NeedsReview));
+
+    private void RefreshOperatorSync()
+    {
+        bool show = CanSyncOperators && _ownership.HasFieldDifference(VisibleUnits);
+        SyncOperatorStatusButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        BenchCard.Visibility = ShowingLive || _selected is null || show ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SetLiveSummary()
@@ -94,8 +109,6 @@ public partial class DeployView
         var last = _roster.Observations.LastOrDefault();
         SyncReadFieldButton.Visibility = last is { PersonalBoard: false } && VisibleUnits.Count > 0
             ? Visibility.Visible : Visibility.Collapsed;
-        SyncOperatorStatusButton.Visibility = last is { PersonalBoard: true } && VisibleUnits.Count > 0
-            && _ownership.HasFieldDifference(VisibleUnits) ? Visibility.Visible : Visibility.Collapsed;
         LastFieldRead.Visibility = last is null ? Visibility.Collapsed : Visibility.Visible;
         LastFieldRead.Text = last is null ? "" : $"上次识别：第 {last.Round} 回合 {last.Frame.Time:HH:mm}";
         PoolSummary.Text = $"整备区 · {VisibleUnits.Count(u => u.Mark.Slot.Bench)} 人";
@@ -457,15 +470,23 @@ public partial class DeployView
     private async void OnSyncOperatorStatus(object sender, RoutedEventArgs e)
     {
         LiveMessage.Visibility = Visibility.Visible;
-        if (!ShowingLive || VisibleUnits.Count == 0 ||
+        if (!CanSyncOperators ||
             _liveScanner?.ReconcileDisplayedField(_roster, _ownership) is not { } result)
         {
             LiveMessage.Text = "棋盘已更新，请查看最新识别结果";
+            RefreshOperatorSync();
             return;
         }
         _roster = _liveScanner.LiveRoster;
         _frozenCandidates = null;
-        RefreshOwnership(null);
+        SyncTrackingPool();
+        if (ShowingLive) ScheduleReplan();
+        else
+        {
+            _recommendationRoster = _roster;
+            _replanTimer.Stop();
+            _ = ReplanAsync();
+        }
         LiveMessage.Text = result.Pending > 0
             ? $"已补增 {result.Added} 份，还有 {result.Pending} 格待复核，补完后再点即可清理已卖干员"
             : result.Added == 0 && result.Removed == 0 ? "干员状态已与当前阵容一致"
@@ -477,9 +498,12 @@ public partial class DeployView
         {
             LiveMessage.Text = $"干员状态已更新，保存失败：{ex.Message}";
             LiveMessage.Visibility = Visibility.Visible;
-            SyncOperatorStatusButton.Visibility = Visibility.Visible;
         }
-        finally { SyncOperatorStatusButton.IsEnabled = true; }
+        finally
+        {
+            SyncOperatorStatusButton.IsEnabled = true;
+            RefreshOperatorSync();
+        }
     }
 
     private async void OnReadField(object sender,RoutedEventArgs e) => await ReadField(null);

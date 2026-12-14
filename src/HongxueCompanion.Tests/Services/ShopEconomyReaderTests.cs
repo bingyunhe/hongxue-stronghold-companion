@@ -11,6 +11,33 @@ namespace HongxueCompanion.Tests.Services;
 [Collection("Native OCR")]
 public class ShopEconomyReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopReaderFixture>
 {
+    [Theory]
+    [InlineData("回合71", "7", 7)]
+    [InlineData("回合71", "71", null)]
+    [InlineData("回合0", "0", null)]
+    [InlineData("回合1", "1", 1)]
+    [InlineData("回合25", "25", 25)]
+    [InlineData("回合26", "26", null)]
+    public async Task RoundBadgeRejectsOutOfRangeDigitsBeforeUpdatingTheTracker(string label, string digit, int? expected)
+    {
+        var ocr = new Mock<IOcrEngine>();
+        byte[] frame = [];
+        ocr.Setup(e => e.RecognizeRegionAsync(frame, 0, 0, 960, 81))
+            .ReturnsAsync([new(label, (582, 27, 86, 20)), new("休息一下", (785, 25, 79, 19))]);
+        ocr.Setup(e => e.RecognizeLineAsync(frame, 625, 27, 30, 20)).ReturnsAsync([new(digit, default)]);
+        var reader = new ShopEconomyReader(ocr.Object);
+        var evidence = await reader.ReadPreparationEvidenceAsync(frame, 1600, 900);
+        Assert.Equal(expected, evidence.Hud.Round);
+        if (label == "回合71")
+        {
+            Assert.Equal(expected, await reader.ReadActionRoundAsync(frame, evidence.RoundBox));
+            var tracker = new ShopEconomyTracker();
+            tracker.Observe(new(7, null, null, false, null, true), confirmRound: true);
+            tracker.Observe(evidence.Hud, confirmRound: true);
+            Assert.Equal(7, tracker.Current!.Round);
+        }
+    }
+
     [Theory, Trait("Category", "LocalScreenshot")]
     [InlineData(1280, 720)]
     [InlineData(1600, 900)]

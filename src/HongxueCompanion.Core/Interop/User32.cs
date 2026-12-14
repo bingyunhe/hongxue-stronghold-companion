@@ -29,6 +29,9 @@ public static class User32
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    internal static extern int GetClassName(IntPtr hwnd, StringBuilder text, int count);
+
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 
@@ -192,10 +195,15 @@ public static class User32
         return SendInput((uint)pulses, inputs, Marshal.SizeOf<MouseInput>()) == (uint)pulses;
     }
 
-    internal static ClickResult CheckClickTarget(IntPtr window, int screenX, int screenY)
+    internal static ClickResult CheckClickTarget(IntPtr window, int screenX, int screenY) =>
+        CheckClickTarget(window, screenX, screenY, out _);
+
+    internal static ClickResult CheckClickTarget(IntPtr window, int screenX, int screenY, out IntPtr hit)
     {
+        hit = IntPtr.Zero;
         if (window != GetForegroundWindow()) return ClickResult.NotForeground;
-        if (GetAncestor(WindowFromPoint(new POINT { X = screenX, Y = screenY }), 2) != window) return ClickResult.Covered;
+        hit = WindowFromPoint(new POINT { X = screenX, Y = screenY });
+        if (GetAncestor(hit, 2) != window) return ClickResult.Covered;
         return GetAsyncKeyState(0x01) < 0 ? ClickResult.MouseBusy : ClickResult.Sent;
     }
 

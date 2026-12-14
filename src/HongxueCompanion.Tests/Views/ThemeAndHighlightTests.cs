@@ -838,6 +838,14 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
     public Task SklandPublish_ShowsStagesAndBlocksDisconnectedAccount(bool night) =>
         ui.RunAsync(() => SklandImportViewTests.VerifyPublishPreview(night), $"SklandPublishPreview-{night}");
 
+    [Theory]
+    [InlineData(0.75, false)]
+    [InlineData(1.0, false)]
+    [InlineData(1.25, true)]
+    [InlineData(1.5, true)]
+    public Task UpdateDialog_ContentFitsClient(double scale, bool night) =>
+        ui.RunAsync(() => PageScaleDialogViewTests.VerifyUpdateLayout(scale, night), $"UpdateDialogLayout-{scale}-{night}");
+
     [Fact]
     public Task UpdateDialog_ReportsDownloadProgress() => ui.RunAsync(() =>
     {

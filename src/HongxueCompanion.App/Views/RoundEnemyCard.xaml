@@ -3,6 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Border Style="{StaticResource ItemCardBorder}" Padding="10">
         <DockPanel>
+            <Button x:Name="ClearButton" DockPanel.Dock="Right" Style="{StaticResource RowIconButton}"
+                    Width="24" Height="24" Margin="4,0,0,0" VerticalAlignment="Center" Tag="{StaticResource IconClose}"
+                    IsEnabled="{Binding IsEnabled, ElementName=ReadButton}" Command="{Binding ClearRoundEnemiesCommand}"
+                    ToolTip="清除本回合敌人录入" AutomationProperties.Name="清除本回合敌人录入" />
             <Button x:Name="ReadButton" DockPanel.Dock="Right" Content="识别小怪"
                     Command="{Binding RequestRoundEnemyReadCommand}" Style="{StaticResource SmallActionButton}"
                     Margin="8,0,0,0" VerticalAlignment="Center" />

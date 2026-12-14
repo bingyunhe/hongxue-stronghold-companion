@@ -79,6 +79,93 @@ public class ShopPurchaseDetectorTests
     }
 
     [Fact]
+    public void SameNamedCardsAreDistinctAcrossSlotsAndRefreshes()
+    {
+        var detector = new ShopPurchaseDetector();
+        ShopItem[] cards = [Card("黑键", .33), Card("黑键", .46), Card("山", .59)];
+        var targets = new HashSet<string> { "黑键" };
+        var sync = new DeployOwnership(new());
+        var game = Guid.NewGuid();
+        Guid? firstBatch = null;
+        foreach (int money in new[] { 14, 7 })
+        {
+            Observe(detector, Frame(), cards, true, Funds(money, 9), targets);
+            Observe(detector, Frame(), cards, true, Funds(money, 9), targets);
+            Observe(detector, Frame(false, false), cards[2..], true, Funds(money - 6, 9), targets);
+            Assert.Equal(["黑键", "黑键"], Observe(detector, Frame(false, false), cards[2..], true, Funds(money - 6, 9), targets));
+            var batch = Assert.Single(detector.Confirmed.Select(c => c.Batch).Distinct());
+            Assert.NotEqual(firstBatch, batch);
+            firstBatch = batch;
+            Assert.Equal(2, detector.Confirmed.Select(c => c.Slot).Distinct().Count());
+            foreach (var card in detector.Confirmed)
+            {
+                Assert.True(sync.Purchase("黑键", card.OfferedAt, 9, game, card));
+                Assert.False(sync.Purchase("黑键", card.OfferedAt, 9, game, card));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(7, 3, true)]
+    [InlineData(null, 3, false)]
+    [InlineData(8, 3, false)]
+    [InlineData(7, 0, false)]
+    public void RoundNineRefreshRequiresMeasuredFundsOnAnIntactOffer(int? measured, int price, bool expected)
+    {
+        var detector = new ShopPurchaseDetector();
+        ShopItem[] cards = [Card("卡涅利安", .33), Card("山", .46), Card("玛恩纳", .59)];
+        var targets = new HashSet<string> { "卡涅利安" };
+        Observe(detector, Frame(), [Card("白铁", .33)], true, Funds(8, 9), targets);
+        var original = Frame();
+        Observe(detector, original, cards, true, Funds(8, 9) with { Money = null }, targets);
+        if (measured.HasValue)
+            Observe(detector, Frame(), cards, true, Funds(measured.Value, 9), targets);
+        var probe = detector.PriceToVerify(cards[1..], Funds(4, 9));
+        if (probe is { } offer)
+        {
+            Assert.Same(original, offer.Frame);
+            offer.Card.Price = price;
+        }
+        Assert.Empty(Observe(detector, Frame(false), cards[1..], true, Funds(4, 9), targets));
+        Assert.Equal(expected ? ["卡涅利安"] : Array.Empty<string>(),
+            Observe(detector, Frame(false), cards[1..], true, Funds(4, 9), targets));
+    }
+
+    [Fact]
+    public void IncompleteShelfWithWrongPitchCannotReplaceOrConfirmTheNamedOffers()
+    {
+        var detector = new ShopPurchaseDetector();
+        var cards = new[] { "紧急调度券", "宴", "卡涅利安", "灰喉", "泡泡" }.Select((string name, int i) =>
+            (ShopItem)new ShopOffer { Name = name, Slot = (.23 + i * .126, .126),
+                OcrRegion = (.253 + i * .126, .94, .05, .025) }).ToArray();
+        var targets = new HashSet<string> { "泡泡" };
+        Observe(detector, Frame(), cards, true, Funds(10, 7), targets);
+        Observe(detector, Frame(), cards, true, Funds(10, 7), targets);
+        var partial = cards[1..4].Select(c => new ShopOffer
+            { Name = c.Name, Slot = (c.OcrRegion.X - .023, .18), OcrRegion = c.OcrRegion }).ToArray();
+        Assert.Empty(Observe(detector, Frame(), partial, true, Funds(10, 7), targets));
+        Assert.False(detector.NeedsConfirmation);
+        Assert.Empty(Observe(detector, Frame(), cards[..4], true, Funds(10, 7), targets));
+        Assert.Empty(Observe(detector, Frame(), cards[..4], true, Funds(7, 7), targets));
+        Assert.Equal(["泡泡"], Observe(detector, Frame(), cards[..4], true, Funds(7, 7), targets));
+    }
+
+    [Fact]
+    public void RefreshDebitWithAnObscuredSlotWaitsForTwoRevealedFrames()
+    {
+        var detector = new ShopPurchaseDetector();
+        ShopItem[] cards = [Card("卡涅利安", .33), Card("山", .46), Card("玛恩纳", .59)];
+        var targets = new HashSet<string> { "卡涅利安" };
+        Observe(detector, Frame(), [Card("白铁", .33)], true, Funds(8, 9), targets);
+        Observe(detector, Frame(), cards, true, Funds(7, 9), targets);
+        cards[0].Price = 3;
+        Assert.Empty(Observe(detector, Frame(), cards[1..], true, Funds(4, 9), targets));
+        Assert.False(detector.NeedsConfirmation);
+        Assert.Empty(Observe(detector, Frame(false), cards[1..], true, Funds(4, 9), targets));
+        Assert.Equal(["卡涅利安"], Observe(detector, Frame(false), cards[1..], true, Funds(4, 9), targets));
+    }
+
+    [Fact]
     public void ReplayedOrPrematureEvidenceDoesNotConfirmOrReplaceTheCandidate()
     {
         var detector = new ShopPurchaseDetector();
@@ -113,6 +200,42 @@ public class ShopPurchaseDetectorTests
         detector.NeedsFundsRead(cards[1..], true, 1070).Should().BeTrue();
         detector.NeedsFundsRead(cards[1..], true, 2951).Should().BeFalse();
         detector.Observe(DistinctFrame(paid, 12), cards[1..], true, Funds(3), targets, 1070).Should().Equal("角峰");
+    }
+
+    [Fact]
+    public void SlowDebitGetsOnlyItsOwnIndependentRecheckAfterThePollingBudget()
+    {
+        var detector = new ShopPurchaseDetector();
+        ShopItem[] cards = [Card("角峰", .33), Card("霜叶", .46)];
+        var targets = new HashSet<string> { "角峰" };
+        detector.Observe(Frame(), cards, true, Funds(12), targets, 0);
+        detector.Observe(Frame(), cards, true, Funds(12), targets, 300);
+        detector.Observe(Frame(), cards[1..], true, Funds(12), targets, 500);
+        Assert.False(detector.NeedsFundsRead(cards[1..], true, 3600));
+        var paid = Frame(false);
+        Assert.Empty(detector.Observe(paid, cards[1..], true, Funds(9), targets, 3600));
+        Assert.False(detector.NeedsFastScan(3750));
+        Assert.False(detector.CanRecheckFunds(3600, 3719));
+        Assert.False(detector.CanRecheckFunds(3600, 5601));
+        Assert.True(detector.CanRecheckFunds(3600, 3800));
+        Assert.Empty(detector.Observe(paid.ToArray(), cards[1..], true, Funds(9), targets, 3800));
+        Assert.False(detector.CanRecheckFunds(3800, 4000));
+        Assert.Equal(["角峰"], detector.Observe(DistinctFrame(paid, 2), cards[1..], true, Funds(9), targets, 4000));
+        Assert.False(detector.CanRecheckFunds(3600, 4200));
+    }
+
+    [Fact]
+    public void AFlatCoverCannotStandInForTheRevealedShelf()
+    {
+        var card = new ShopOffer { Slot = (.3, .115), Theme = GameShopTheme.Terminal };
+        using var bitmap = new Bitmap(960, 540);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.Clear(Color.Black);
+        Assert.False(ShopPurchaseDetector.IsEmpty(bitmap, card));
+        graphics.FillRectangle(Brushes.LightGoldenrodYellow, 310, 450, 80, 80);
+        Assert.False(ShopPurchaseDetector.HasPurchaseButton(BmpPixels.TryRead(ImageBytes.Encode(bitmap))!, card));
+        graphics.FillRectangle(Brushes.Black, 335, 485, 12, 20);
+        Assert.True(ShopPurchaseDetector.HasPurchaseButton(BmpPixels.TryRead(ImageBytes.Encode(bitmap))!, card));
     }
 
     private long _tick;

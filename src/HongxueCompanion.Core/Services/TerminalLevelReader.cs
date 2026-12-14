@@ -36,13 +36,22 @@ public sealed class TerminalLevelReader(IOcrEngine ocr, Func<byte[], int, int, i
     }
 
     /// <summary>Returns the level, or null when the shop's upgrade card is not visible / not readable.</summary>
-    public async Task<int?> ReadAsync(byte[] png, int width, int height, GameShopTheme theme)
+    public Task<int?> ReadAsync(byte[] png, int width, int height, GameShopTheme theme) =>
+        ReadAsync(png, width, height, theme, null);
+
+    internal async Task<int?> ReadAsync(byte[] png, int width, int height, GameShopTheme theme, ShopUpgrade? upgrade)
     {
         double s = Math.Min(width / 1920.0, height / 1080.0);
         // The 升级 / 已满级 text sits at y≈980 (1080p) in every skin. The card sits left of the shop slots, so its
         // x depends on the slot count (6 / 5 / 4 / 3 slots ↔ 218 px steps). Reading those few spots without text
         // detection is ~10× cheaper than detecting over the whole bottom band, which is only the fallback.
         (string Text, int CenterX)? button = null;
+        if (upgrade is { } anchor)
+        {
+            if (anchor.Maxed) return MaxLevel;
+            button = ("升级", anchor.Center);
+            s = anchor.Pitch / 218.5;
+        }
         for (int slots = 6; slots >= 3 && button is null; slots--)
         {
             int c = (int)Math.Round(width / 2.0 + (-685 + 218 * (6 - slots)) * s);
@@ -69,8 +78,16 @@ public sealed class TerminalLevelReader(IOcrEngine ocr, Func<byte[], int, int, i
 
         var luma = _cropLuma(png, x0, y0, w, h);
         if (luma is null) return null;
-        var numeral = RomanNumeralShape.Read(luma, w, h, darkGlyph: theme == GameShopTheme.Closure);
+        // Compare the local field behind the numeral with its bright and dark
+        // extremes. Use the selected theme only when the polarity is ambiguous.
+        int low = luma.Min(), high = luma.Max();
+        double background = luma.Average();
+        bool darkGlyph = Math.Abs(background - (low + high) / 2d) < 15
+            ? theme == GameShopTheme.Closure : background > (low + high) / 2d;
+        var numeral = RomanNumeralShape.Read(luma, w, h, darkGlyph);
         if (Numerals.TryGetValue(numeral, out var level)) return level;
+        if (darkGlyph != (theme == GameShopTheme.Closure) &&
+            Numerals.TryGetValue(RomanNumeralShape.Read(luma, w, h, !darkGlyph), out level)) return level;
 
         // Fallback: plain OCR of the numeral (works for the default terminal skin).
         var texts2 = await ocr.RecognizeRegionAsync(png, x0, y0, w, h);

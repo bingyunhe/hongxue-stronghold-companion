@@ -22,6 +22,8 @@ public partial class OcrScannerService
             if (_roundEnemyState.Info?.IsReading == true) _roundEnemyState.Fail(RunEndedMessage);
             _placementOverlayPaused = false;
             _informationState = new();
+            _manualBoardView = null;
+            _boardView = null;
             _board.Reset();
             _stabilizer.Reset();
             _gameState.ShopItems = [];

@@ -14,6 +14,82 @@ namespace HongxueCompanion.Tests.Services;
 public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOutputHelper output) : IClassFixture<EnemyRecognitionFixture>
 {
     [Theory]
+    [InlineData("manual")]
+    [InlineData("startup")]
+    [InlineData("failed")]
+    [InlineData("cancelled")]
+    [InlineData("timeout")]
+    public async Task InformationCaptureWaitsForFreshBoardAfterRecording(string scenario)
+    {
+        var maps = (await GarrisonBoardStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        var board = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "shop-terminal-ui100-2000x1125.png"));
+        var lens = StartupInformationTests.DrawControl(close: false);
+        var modal = StartupInformationTests.DrawControl(close: true);
+        var current = board;
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(o => o.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync((byte[] frame, int x, int y, int w, int h) => (IReadOnlyList<OcrTextResult>)(
+                ReferenceEquals(frame, modal) ? [new("核心盟约", default), new("附加盟约", default)] :
+                ReferenceEquals(frame, lens) && x == 1434 * 84 / 100 ? [new("准备就绪", default)] : []));
+        using var connection = new GameConnectionService();
+        var visibility = new List<bool>();
+        int clicks = 0;
+        using var scanner = new OcrScannerService(() => current, new GarrisonOcrStrategy(), new ShopReader(ocr.Object, []),
+            ocr.Object, new(), [], getConnection: () => connection)
+        {
+            BoardRecognizer = new BoardRecognizer(maps), EconomyReader = new(ocr.Object), StartupInformationEnabled = true,
+            SendCapturedClick = (_, _, _, _) =>
+            {
+                Assert.True(Assert.Single(visibility));
+                if (++clicks == 1) current = modal;
+                else if (scenario != "timeout") current = lens;
+                return ClickResult.Sent;
+            }
+        };
+        scanner.SetManualMap(maps.Find("desert_crates"));
+        await scanner.ScanAsync(periodic: true);
+        Assert.NotNull(scanner.CurrentBoard);
+        scanner.BoardMarkerVisibilityChanged += () => visibility.Add(scanner.BoardMarkersHidden);
+        current = lens;
+        Task<byte[]?> Capture()
+        {
+            Assert.True(scanner.BoardMarkersHidden);
+            return Task.FromResult<byte[]?>(current);
+        }
+        async Task<bool> Record()
+        {
+            Assert.Same(modal, current);
+            await Task.Yield();
+            Assert.True(scanner.BoardMarkersHidden);
+            if (scenario == "cancelled") throw new OperationCanceledException();
+            return scenario != "failed";
+        }
+        if (scenario == "startup")
+        {
+            scanner.RecordStartupInformationAsync = Record;
+            Assert.True(await scanner.TryStartupInformationAsync(lens, connection, scanner.RunRevision, connection.CaptureRevision));
+        }
+        else if (scenario == "cancelled")
+            await Assert.ThrowsAsync<OperationCanceledException>(() => scanner.RecordInformationFromSceneAsync(Capture, Capture, Record));
+        else
+            Assert.Equal(scenario != "failed", await scanner.RecordInformationFromSceneAsync(Capture, Capture, Record));
+        Assert.Equal(scenario is "failed" or "cancelled" ? 1 : 2, clicks);
+        Assert.True(scanner.BoardMarkersHidden);
+        if (current == modal)
+        {
+            await scanner.ScanAsync(periodic: true);
+            Assert.True(scanner.BoardMarkersHidden);
+        }
+        current = board;
+        using (scanner.HideBoardMarkers())
+            await scanner.ScanAsync(periodic: true);
+        Assert.True(Assert.Single(visibility));
+        await scanner.ScanAsync(periodic: true);
+        Assert.NotNull(scanner.CurrentBoard);
+        Assert.Equal([true, false], visibility);
+    }
+
+    [Theory]
     [InlineData(1280, 720, 378, GameCaptureSource.Adb)]
     [InlineData(1600, 900, 412, GameCaptureSource.Pc)]
     [InlineData(1920, 1080, 378, GameCaptureSource.Adb)]
@@ -44,7 +120,15 @@ public class InformationRecordingTests(EnemyRecognitionFixture fixture, ITestOut
                 return ClickResult.Sent;
             }
         };
+        int automatic = 0;
+        scanner.BanScreenDetected += () =>
+        {
+            Assert.True(scanner.BoardMarkersHidden);
+            automatic++;
+        };
         await scanner.ScanNowAsync();
+        await scanner.ScanNowAsync();
+        Assert.Equal(1, automatic);
         current = board;
         Task<byte[]?> Capture() => Task.FromResult<byte[]?>(current);
         Assert.True(await scanner.RecordInformationFromSceneAsync(Capture, Capture, () =>

@@ -73,7 +73,9 @@ public class FieldShapeReplayTests
         Assert.Null(Assert.Single(marks, mark => mark.Slot == new FieldSlot(2, 2)).StandaloneName);
         var tierSix = Assert.Single(marks, mark => mark.Slot == new FieldSlot(3, 2));
         Assert.Equal(6, tierSix.Tier);
-        Assert.Equal("妮芙", tierSix.Scores!.MinBy(candidate => candidate.Value).Key);
+        Assert.Equal("妮芙", tierSix.StandaloneName);
+        Assert.Null(tierSix.Scores);
+        Assert.Empty(tierSix.ShapeCandidates);
         Assert.Equal("仇白", Assert.Single(marks, mark => mark.Slot == new FieldSlot(2, 3)).ShapeCandidates[0].Name);
     }
 
@@ -101,21 +103,13 @@ public class FieldShapeReplayTests
     }
 
     [Fact]
-    public async Task ConfirmedBenchShapeIsReusedOnlyWithTheSameBadgeTier()
+    public async Task ManualScanDoesNotReuseAnEarlierBenchShape()
     {
         var data = Path.Combine(AppContext.BaseDirectory, "data");
         var maps = (await GarrisonBoardStore.LoadAsync(data))!;
         var reader = new LiveFieldReader(data, maps);
         var board = new BoardMatch(maps.Find("desert_camo")!, BoardCamera.Expanded, 0, 10);
         var slot = new FieldSlot(0, -1);
-        var verified = new FieldMark(slot, 1, new(289, 741), [], null)
-        {
-            StandaloneName = "灰喉",
-            ShapeCandidates = [new("灰喉", 1, .82)],
-            Tile = 121.2,
-            Camera = BoardCamera.Expanded,
-        };
-        var stable = new Dictionary<FieldSlot, FieldMark> { [slot] = verified };
         using var frame = new System.Drawing.Bitmap(1920, 1080);
         using var graphics = System.Drawing.Graphics.FromImage(frame);
         foreach (int tier in new[] { 1, 2 })
@@ -125,9 +119,9 @@ public class FieldShapeReplayTests
             graphics.DrawImage(badge, new System.Drawing.Rectangle(234, 589, 40, 40));
             var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
             var readings = new Dictionary<FieldSlot, SlotReading>();
-            var marks = reader.ReadWithTrace(pixels, board, true, true, CancellationToken.None, readings, stable);
+            var marks = reader.ReadWithTrace(pixels, board, true, true, CancellationToken.None, readings);
             Assert.Equal(tier, readings[slot].BadgeTier);
-            Assert.Equal(tier == 1, marks.Any(mark => ReferenceEquals(mark, verified)));
+            Assert.DoesNotContain(marks, m => m.Slot == slot && m.StandaloneName != null);
         }
     }
 
@@ -365,13 +359,16 @@ public class FieldShapeReplayTests
     {
         var data=Path.Combine(AppContext.BaseDirectory,"data");
         var maps=(await GarrisonBoardStore.LoadAsync(data))!;
-        var reader=new LiveFieldReader(data,maps);
+        using var dataWithoutModel=new FieldRulesData();
+        using var rules=new LiveFieldReader(dataWithoutModel.DirectoryPath,maps);
+        using var reader=new LiveFieldReader(data,maps);
         var image=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Board",fixture+".png"));
         var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
         var board=new BoardRecognizer(maps).Recognize(pixels)!;
         var readings=new Dictionary<FieldSlot,SlotReading>();
-        var marks=reader.ReadWithTrace(pixels,board,true,true,CancellationToken.None,readings);
+        var marks=rules.ReadWithTrace(pixels,board,true,true,CancellationToken.None,readings);
         var target=Assert.Single(marks,m=>m.Slot.ToString()==slot);
+        Assert.Equal(expected??"蛇屠箱",reader.Read(pixels,board,true,true).Single(m=>m.Slot==target.Slot).StandaloneName);
         Assert.Null(target.StandaloneName);
         Assert.Equal(expected,reader.ReviewVisibleBody(pixels,target,readings[target.Slot].BadgeTier,marks.Select(m=>m.Slot)));
         Assert.Null(target.StandaloneName);
@@ -385,11 +382,13 @@ public class FieldShapeReplayTests
     {
         var data=Path.Combine(AppContext.BaseDirectory,"data");
         var maps=(await GarrisonBoardStore.LoadAsync(data))!;
-        var reader=new LiveFieldReader(data,maps);
+        using var dataWithoutModel=new FieldRulesData();
+        using var rules=new LiveFieldReader(dataWithoutModel.DirectoryPath,maps);
+        using var reader=new LiveFieldReader(data,maps);
         var image=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Board",$"short-field-r{round}.png"));
         var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
         var board=new BoardRecognizer(maps).Recognize(pixels)!;
-        var mark=Assert.Single(reader.ReadWithTrace(pixels,board,true,true,default,null),m=>m.Slot.ToString()==slot);
+        var mark=Assert.Single(rules.ReadWithTrace(pixels,board,true,true,default,null),m=>m.Slot.ToString()==slot);
         Assert.Null(mark.StandaloneName);
         Assert.DoesNotContain(mark.ShapeCandidates,c=>c.Name=="蛇屠箱");
         Assert.Equal("蛇屠箱",reader.ReviewVisibleParts(pixels,mark,new HashSet<string>{"蛇屠箱"})[0]);
@@ -404,7 +403,9 @@ public class FieldShapeReplayTests
         const string support="盟约·辅助干员";
         var data=Path.Combine(AppContext.BaseDirectory,"data");
         var maps=(await GarrisonBoardStore.LoadAsync(data))!;
-        var reader=new LiveFieldReader(data,maps);
+        using var dataWithoutModel=new FieldRulesData();
+        using var rules=new LiveFieldReader(dataWithoutModel.DirectoryPath,maps);
+        using var reader=new LiveFieldReader(data,maps);
         var board=new BoardRecognizer(maps);
         var state=new LiveFieldState(new Dictionary<string,int>{{support,3},{"Miss.Christine",2}});
         foreach (int round in new[]{3,5,9,10})
@@ -412,7 +413,7 @@ public class FieldShapeReplayTests
             var image=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Board",$"short-field-r{round}.png"));
             var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
             var match=board.Recognize(pixels)!;
-            var marks=reader.ReadWithTrace(pixels,match,true,true,default,null);
+            var marks=round==3?rules.Read(pixels,match,true,true):reader.Read(pixels,match,true,true);
             var d4=Assert.Single(marks,m=>m.Slot.ToString()=="D4");
             state.Observe(match.Map.Id,round,marks,round*60000);
             var unit=Assert.Single(state.Roster.Units,u=>u.Mark.Slot==d4.Slot);
@@ -442,11 +443,13 @@ public class FieldShapeReplayTests
     {
         var data=Path.Combine(AppContext.BaseDirectory,"data");
         var maps=(await GarrisonBoardStore.LoadAsync(data))!;
-        var reader=new LiveFieldReader(data,maps);
+        using var dataWithoutModel=new FieldRulesData();
+        using var rules=new LiveFieldReader(dataWithoutModel.DirectoryPath,maps);
+        using var reader=new LiveFieldReader(data,maps);
         var image=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Board",$"short-field-r{round}.png"));
         var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
         var board=new BoardRecognizer(maps).Recognize(pixels)!;
-        var marks=reader.ReadWithTrace(pixels,board,true,true,default,null);
+        var marks=rules.ReadWithTrace(pixels,board,true,true,default,null);
         var target=Assert.Single(marks,m=>m.Slot.ToString()==slot);
         Assert.Equal(automaticName?name:null,target.StandaloneName);
         Assert.Equal(name,target.ShapeCandidates[0].Name);
@@ -455,15 +458,18 @@ public class FieldShapeReplayTests
         Assert.DoesNotContain(marks,m=>m.Slot==new FieldSlot(0,-1));
         Assert.Equal(marks.Select(m=>m.Slot.ToString()).Order(),
             reader.Read(pixels,board,false).Select(m=>m.Slot.ToString()).Order());
-        var repeated=Assert.Single(reader.Read(pixels,board,true),m=>m.Slot.ToString()==slot);
-        Assert.Equal(name,repeated.StandaloneName);
+        var primary=reader.Read(pixels,board,true,true);
+        Assert.Equal(marks.Select(m=>m.Slot.ToString()).Order(),primary.Select(m=>m.Slot.ToString()).Order());
+        Assert.Equal(name,primary.Single(m=>m.Slot==target.Slot).StandaloneName);
+        var repeated=Assert.Single(rules.Read(pixels,board,true),m=>m.Slot.ToString()==slot);
+        Assert.Equal(automaticName?name:null,repeated.StandaloneName);
         Assert.Equal(name,repeated.ShapeCandidates[0].Name);
         if (target.Slot.Bench) Assert.Same(target.ShapeCandidates,repeated.ShapeCandidates);
         if (round==9)
         {
             var nextImage=File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,"TestData","Board","short-field-r9-repeat.png"));
             var nextPixels=BmpPixels.TryRead(ImageBytes.ToBmp(nextImage))!;
-            var changed=Assert.Single(reader.Read(nextPixels,board,true),m=>m.Slot==target.Slot);
+            var changed=Assert.Single(rules.Read(nextPixels,board,true),m=>m.Slot==target.Slot);
             Assert.NotSame(target.ShapeCandidates,changed.ShapeCandidates);
             Assert.Equal(name,changed.StandaloneName);
         }
@@ -512,7 +518,9 @@ public class FieldShapeReplayTests
         var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(File.ReadAllBytes(source)))!;
         var match=new BoardRecognizer(maps).Recognize(pixels)!;
         using var reader=new LiveFieldReader(path,maps);
-        var mark=reader.ReadWithTrace(pixels,match,true,true,default,null).Single(m=>m.Slot.ToString()=="B7");
+        using var dataWithoutModel=new FieldRulesData();
+        using var rules=new LiveFieldReader(dataWithoutModel.DirectoryPath,maps);
+        var mark=rules.ReadWithTrace(pixels,match,true,true,default,null).Single(m=>m.Slot.ToString()=="B7");
         Assert.Null(mark.StandaloneName);
         Assert.Contains("摆渡人",new LiveFieldState(new Dictionary<string,int>()).ReviewShapeCandidates(mark));
         Assert.Equal("摆渡人",reader.Read(pixels,match,true,true).Single(m=>m.Slot==mark.Slot).StandaloneName);

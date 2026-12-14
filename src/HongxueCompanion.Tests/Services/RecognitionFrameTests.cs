@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
@@ -9,8 +10,45 @@ using MaaFramework.Binding.Buffers;
 namespace HongxueCompanion.Tests.Services;
 
 [Collection("Native OCR")]
-public sealed class RecognitionFrameTests
+public sealed class RecognitionFrameTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Fact]
+    public async Task RepeatedAndConcurrentOcrKeepsResultsAndPrivateMemoryBounded()
+    {
+        var png = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "shop-tier2-color.png"));
+        using var ocr = new MaaOcrEngine(Path.Combine(AppContext.BaseDirectory, "data"));
+        var names = await ocr.RecognizeRegionAsync(png, 60, 840, 1820, 240);
+        var boxes = names.DistinctBy(r => r.Text).Take(2).Select(r => r.Box).ToArray();
+        Assert.Equal(2, boxes.Length);
+        Task<IReadOnlyList<OcrTextResult>> Read(int i)
+        {
+            var (x, y, w, h) = boxes[i];
+            return ocr.RecognizeLineAsync(png, x, y, w, h);
+        }
+        var expected = await Task.WhenAll(Read(0), Read(1));
+        Assert.All(expected, matches => Assert.NotEmpty(matches));
+        Assert.NotEqual(expected[0][0].Text, expected[1][0].Text);
+        async Task Batch()
+        {
+            var actual = await Task.WhenAll(Read(0), Read(1), Read(0), Read(1));
+            for (int i = 0; i < actual.Length; i++) Assert.Equal(expected[i % 2], actual[i]);
+        }
+        for (int i = 0; i < 4; i++) await Batch();
+        using var process = Process.GetCurrentProcess();
+        long start = process.PrivateMemorySize64;
+        for (int i = 0; i < 16; i++) Assert.Equal(expected[i % 2], await Read(i % 2));
+        process.Refresh();
+        long sequential = process.PrivateMemorySize64;
+        for (int i = 0; i < 8; i++) await Batch();
+        process.Refresh();
+        long end = process.PrivateMemorySize64;
+        output.WriteLine($"Private MiB (warm, +16 serial, +32 concurrent): {start / 1048576d:F1}, {sequential / 1048576d:F1}, {end / 1048576d:F1}");
+        Assert.True(Math.Max(sequential, end) - start < 64L * 1024 * 1024);
+        var tasker = (MaaFramework.Binding.MaaTasker)typeof(MaaOcrEngine).GetField("_tasker",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(ocr)!;
+        Assert.False(tasker.GetTaskDetail(tasker.LastJob!.Id, out _, out _, out _));
+    }
+
     [Theory]
     [InlineData(4, false)]
     [InlineData(5, false)]
@@ -137,7 +175,9 @@ public sealed class RecognitionFrameTests
 
         Assert.NotEmpty(expected);
         Assert.All(expected, box => Assert.True(box.X >= 40 && box.Y >= 756));
-        Assert.Equal(expected, await detector.DetectCardsAsync(bmp, 40, 756, 1880, 324, 1920, 1080));
+        var batches = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
+            detector.DetectCardsAsync(bmp, 40, 756, 1880, 324, 1920, 1080)));
+        Assert.All(batches, boxes => Assert.Equal(expected, boxes));
     }
 
     private static (byte[] Png, byte[] Bmp) ReadFrame(string file)

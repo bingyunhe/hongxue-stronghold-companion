@@ -25,6 +25,7 @@ public partial class OcrScannerService
     public async Task<bool> RecordInformationFromSceneAsync(Func<Task<byte[]?>> beginCapture,
         Func<Task<byte[]?>> captureCurrent, Func<Task<bool>> record, Action<string>? onCovered = null)
     {
+        using var markers = HideBoardMarkers();
         var waiting = System.Diagnostics.Stopwatch.StartNew();
         while (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0)
         {
@@ -33,6 +34,7 @@ public partial class OcrScannerService
         }
         try
         {
+            WaitForMarkerBoard();
             if (await beginCapture() is not { } observed) return await record();
             var connection = _getConnection?.Invoke();
             if (InformationControl(observed, false) is null)
@@ -93,6 +95,8 @@ public partial class OcrScannerService
             RecognitionDiagnostics.Samples.Step(sample, message, image);
             AppLogger.Info("StartupInfo", $"round={round} {message}");
         }
+        using var markers = startup ? HideBoardMarkers() : null;
+        if (startup) WaitForMarkerBoard();
         var opened = SendCapturedClick(connection, lens.Point, lens.Size, capture);
         Step($"放大镜 {lens.Point} · {opened}", fresh);
         if (opened == ClickResult.Covered && !connection.IsAdb)
@@ -147,6 +151,11 @@ public partial class OcrScannerService
     {
         using var stream = new MemoryStream(bytes);
         using var frame = new Bitmap(stream);
+        return InformationControl(frame, close);
+    }
+
+    private static (Point Point, Size Size)? InformationControl(Bitmap frame, bool close)
+    {
         double scale = Math.Min(frame.Width / 1434d, frame.Height / 807d);
         int left = (int)((frame.Width - 1434 * scale) / 2);
         int top = (int)((frame.Height - 807 * scale) / 2);

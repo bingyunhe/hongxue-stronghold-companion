@@ -22,6 +22,82 @@ namespace HongxueCompanion.Tests.Views;
 
 internal static class PageScaleDialogViewTests
 {
+    public static void VerifyUpdateLayout(double scale, bool night)
+    {
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        WindowUiScale.Initialize(new SidebarAppearance { UiScale = scale });
+        var notes = string.Join("\n", Enumerable.Repeat("更新说明", 24));
+        var dialog = new UpdateDialog(new UpdateInfo("v9.0", "9.0", notes, "https://example.test/u.zip", "u.zip", null))
+            { ShowActivated = false, Opacity = 0 };
+        try
+        {
+            dialog.Show();
+            Pump();
+            var hwnd = new WindowInteropHelper(dialog).Handle;
+            var root = (Border)dialog.Content;
+            var bounds = User32.ReadWindowRect(hwnd);
+            var work = User32.GetMonitorGeometry(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2).WorkArea;
+            void VerifyVisible(params FrameworkElement[] elements)
+            {
+                Pump();
+                var client = User32.GetClientRectScreen(hwnd)!.Value;
+                User32.ReadWindowRect(hwnd).Bottom.Should().BeLessThanOrEqualTo(work.Bottom);
+                foreach (var element in elements)
+                {
+                    element.IsVisible.Should().BeTrue(element.Name);
+                    element.ActualHeight.Should().BeGreaterThan(0);
+                    var top = element.PointToScreen(new Point(0, 0));
+                    var bottom = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
+                    top.Y.Should().BeGreaterThanOrEqualTo(client.Top);
+                    bottom.Y.Should().BeLessThanOrEqualTo(client.Bottom);
+                    top.X.Should().BeGreaterThanOrEqualTo(client.Left);
+                    bottom.X.Should().BeLessThanOrEqualTo(client.Right);
+                }
+            }
+
+            dialog.SizeToContent.Should().Be(SizeToContent.Height);
+            WindowUiScale.ScaleOf(dialog).Should().Be(scale);
+            dialog.DownloadActions.Children.Cast<UIElement>().Should().Equal(dialog.DownloadButton);
+            VerifyVisible(dialog.DownloadButton);
+            var requests = 0;
+            dialog.DownloadRequested += () => requests++;
+            dialog.DownloadButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            VerifyVisible(dialog.DownloadHintText, dialog.DialogProgress);
+            dialog.DownloadActions.Visibility.Should().Be(Visibility.Collapsed);
+            var downloadingHeight = dialog.ActualHeight;
+            dialog.Top += (work.Bottom - User32.ReadWindowRect(hwnd).Bottom) / User32.GetWindowDpiScale(hwnd);
+            Pump();
+
+            dialog.ReportProgress(1, night
+                ? "MirrorChyan 下载服务暂时不可用，当前更新包已经自动切换到备用下载来源"
+                : "MirrorChyan CDK 已过期");
+            VerifyVisible(dialog.DownloadHintText, dialog.DialogProgress, dialog.ProgressPercentText);
+            dialog.DownloadHintText.ActualHeight.Should().BeGreaterThan((night ? 3 : 2) * dialog.DownloadHintText.FontSize);
+            dialog.ActualHeight.Should().BeGreaterThan(downloadingHeight);
+            dialog.DialogProgress.Value.Should().Be(100);
+            dialog.ProgressPercentText.Text.Should().Be("100%");
+            dialog.DownloadActions.Visibility.Should().Be(Visibility.Collapsed);
+            Save(root, $"update-complete-{scale}-{night}");
+
+            foreach (var canResume in new[] { false, true })
+            {
+                dialog.ReportFailure("更新源返回 HTTP 503。\n请稍后再试", canResume);
+                VerifyVisible(dialog.DownloadHintText, dialog.DownloadButton);
+                dialog.DownloadButton.Content.Should().Be(canResume ? "继续下载" : "重试下载");
+                dialog.DialogProgress.Visibility.Should().Be(Visibility.Collapsed);
+                if (!canResume) Save(root, $"update-retry-{scale}-{night}");
+                dialog.DownloadButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.DownloadActions.Visibility.Should().Be(Visibility.Collapsed);
+            }
+            requests.Should().Be(3);
+        }
+        finally
+        {
+            dialog.Close();
+            WindowUiScale.Initialize(new SidebarAppearance());
+        }
+    }
+
     public static void Verify(GameShopTheme theme, bool night)
     {
         var operators = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data")).LoadOperatorsAsync().GetAwaiter().GetResult();
@@ -81,7 +157,12 @@ internal static class PageScaleDialogViewTests
             Pump();
             WindowUiScale.ScaleOf(window).Should().BeApproximately(expected, 0.0001, name);
             var root = (Border)window.Content;
-            if (expected != 1)
+            if (window is UpdateDialog)
+            {
+                window.SizeToContent.Should().Be(SizeToContent.Height);
+                ((FrameworkElement)root.Child).LayoutTransform.Value.M22.Should().BeApproximately(expected, 0.0001);
+            }
+            else if (expected != 1)
             {
                 root.Child.Should().BeOfType<ScaledViewport>();
                 ((ScaledViewport)root.Child).ContentScale.Should().BeApproximately(expected, 0.0001);

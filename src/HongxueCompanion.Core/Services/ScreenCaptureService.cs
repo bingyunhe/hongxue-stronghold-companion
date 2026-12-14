@@ -99,7 +99,7 @@ public class ScreenCaptureService : IDisposable
     [DllImport("user32.dll")]
     private static extern bool GetLayeredWindowAttributes(IntPtr window, out uint color, out byte alpha, out uint flags);
 
-    internal static bool IsUncoveredGameClient(IntPtr game, RECT bounds)
+    public static bool IsUncoveredGameClient(IntPtr game, RECT bounds, IntPtr overlay = default, IntPtr panel = default)
     {
         if (!User32.IsWindowVisible(game) || User32.IsIconic(game) || bounds.Width <= 0 || bounds.Height <= 0)
             return false;
@@ -112,6 +112,7 @@ public class ScreenCaptureService : IDisposable
         for (var window = User32.GetWindow(game, previousWindow); window != IntPtr.Zero; window = User32.GetWindow(window, previousWindow))
         {
             if (!seen.Add(window)) return false; // Z order changed during enumeration.
+            if (window == overlay || window == panel) continue;
             if (!User32.IsWindowVisible(window) || User32.IsIconic(window)) continue;
             if (GetFrameBounds(window, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out var rect, 16) != 0 &&
                 !User32.GetWindowRect(window, out rect)) return false;

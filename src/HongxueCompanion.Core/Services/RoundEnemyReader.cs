@@ -12,8 +12,11 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         bool HasBountyHeading, bool Scrolled, bool MoreBelow)
     {
         internal bool BottomUnknown { get; init; }
+        internal bool HasLeaderHeading { get; init; }
         internal bool FullHeightWithoutThumb { get; init; }
-        internal bool StartsAtTop => !Scrolled && !BottomUnknown && !FullHeightWithoutThumb;
+        // A newly opened panel starts at the top. Height only affects proof of the bottom.
+        internal bool StartsAtTop => !Scrolled;
+        internal bool EndsAtBottom => !MoreBelow && !BottomUnknown && !FullHeightWithoutThumb;
         internal bool WideScrollablePanel { get; init; }
         internal int ThumbTop { get; init; }
         internal int ThumbBottom { get; init; }
@@ -77,7 +80,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         return heading.Dark && heading.Visible;
     }
 
-    private static (bool Visible, bool Bounty, bool Dark, Rectangle Edge) InspectHeading(Bitmap frame, Size size, Point offset)
+    private static (bool Visible, bool Bounty, bool Leader, bool Dark, Rectangle Edge) InspectHeading(Bitmap frame, Size size, Point offset)
     {
         double scale = Math.Min(size.Width / 1920d, size.Height / 1080d);
         var title = Area(size, 1170, 105, 99, 55);
@@ -145,7 +148,8 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             }
             panelBackground = flatRows >= 3;
         }
-        return (headingVisible || bounty || red >= titleThreshold, bounty, panelBackground, edge);
+        bool leader = red >= titleThreshold && red > gold;
+        return (headingVisible || bounty || leader, bounty, leader, panelBackground, edge);
     }
 
     internal static Rectangle EnemyButtonArea(Size size) => Area(size, 1300, 24, 185, 42);
@@ -153,7 +157,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
     internal static Layout Inspect(Bitmap frame, bool locateButton)
     {
         double scale = Math.Min(frame.Width / 1920d, frame.Height / 1080d);
-        var (headingVisible, bounty, darkEdge, edge) = InspectHeading(frame, frame.Size, Point.Empty);
+        var (headingVisible, bounty, leader, darkEdge, edge) = InspectHeading(frame, frame.Size, Point.Empty);
         var title = Area(frame.Size, 1154, 94, 124, 66);
         var names = Area(frame.Size, 1250, 163, 416, 690);
         int searchBottom = names.Bottom;
@@ -277,16 +281,19 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
 
         bool HasBottomRim(Rectangle span, int y)
         {
-            int min = 255, max = 0, raised = 0;
+            int raised = 0;
+            Span<int> levels = stackalloc int[11];
             for (int n = 0; n <= 10; n++)
             {
                 int x = span.Left + n * span.Width / 10;
-                int value = frame.GetPixel(x, y).G;
-                min = Math.Min(min, value);
-                max = Math.Max(max, value);
-                if (value - frame.GetPixel(x, y - Math.Max(2, (int)(3 * scale))).G >= 20) raised++;
+                levels[n] = frame.GetPixel(x, y).G;
+                int contrast = levels[n] - frame.GetPixel(x, y - Math.Max(2, (int)(3 * scale))).G;
+                if (contrast >= 16) raised++;
+                else if (n is 0 or 10) return false;
             }
-            return raised == 11 && max - min <= 24 && min >= 48;
+            // Require both gutters, but tolerate local changes behind a translucent rim.
+            levels.Sort();
+            return raised >= 9 && levels[9] - levels[1] <= 24;
         }
 
         bool fullHeightWithoutThumb = thumbBottom == 0 && names.Bottom >= 570 * scale;
@@ -336,6 +343,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             thumbTop > title.Top + topInset * scale, thumbBottom > 0 && thumbBottom < names.Bottom - 20 * scale)
         {
             BottomUnknown = thumbBottom == 0 && !compactPanel,
+            HasLeaderHeading = leader,
             FullHeightWithoutThumb = fullHeightWithoutThumb,
             WideScrollablePanel = wideScrollablePanel, ThumbTop = thumbTop, ThumbBottom = thumbBottom
         };
@@ -421,16 +429,18 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
     private static (int Top, int Bottom) FindScrollThumb(Bitmap frame, Rectangle strip, double scale)
     {
         (int Top, int Bottom) longest = default;
+        int shoulder = Math.Max(2, (int)(7 * scale));
         for (int x = strip.Left; x < strip.Right; x++)
         {
             int start = strip.Top;
             for (int y = strip.Top; y < strip.Bottom; y++)
             {
                 var p = frame.GetPixel(x, y);
-                if (p.R is >= 106 and <= 142 && (Math.Abs(p.R - p.G) <= 4 && Math.Abs(p.R - p.B) <= 4 ||
-                    Math.Abs(p.R - p.B) <= 20 && Math.Abs(p.R - p.G) <= 15 &&
-                    p.G - frame.GetPixel(x - Math.Max(2, (int)(7 * scale)), y).G > 50 &&
-                    p.G - frame.GetPixel(x + Math.Max(2, (int)(7 * scale)), y).G > 50))
+                // A tinted thumb is a stripe, unlike the single-pixel outer frame.
+                if (p.R is >= 106 and <= 142 && Math.Abs(p.R - p.G) <= 4 && Math.Abs(p.R - p.B) <= 4 ||
+                    p.G - frame.GetPixel(x - shoulder, y).G > 50 &&
+                    p.G - frame.GetPixel(x + shoulder, y).G > 50 &&
+                    Math.Abs(p.G - frame.GetPixel(x + 1, y).G) <= 16)
                 {
                     if (y - start > longest.Bottom - longest.Top) longest = (start, y);
                 }
@@ -451,8 +461,10 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         var sections = headings.Select(t => (Name: Heading(t.Text), t.Box))
             .Where(t => t.Name is "敌人" or "悬赏" or "领袖").OrderBy(t => t.Box.Y).ToArray();
         string? inherited = layout.Scrolled ? previousPage?.LastSection : null;
-        bool clippedBounty = layout.Scrolled && layout.HasBountyHeading && sections.FirstOrDefault().Name == "敌人" && bountyNames is not null;
-        bool continuation = inherited is not null || clippedBounty;
+        // A small scroll can hide the gold title but leave its rows above the enemy heading.
+        bool bountyPrefix = bountyNames is not null && (sections.FirstOrDefault().Name == "敌人" ||
+            sections.Length == 0 && layout.HasBountyHeading);
+        bool continuation = inherited is not null || bountyPrefix || layout.HasLeaderHeading;
         double scrollTop = layout.ThumbTop / (double)frame.Height, scrollBottom = layout.ThumbBottom / (double)frame.Height;
         bool leaderContinuation = layout.Scrolled && inherited == "领袖" &&
             RoundEnemyReadResult.OverlapsLeader(previousPage, scrollTop, scrollBottom);
@@ -503,7 +515,7 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
         bool clippedTail = bands.Count > 0 && bands[^1].Bottom >= names.Height - 2 && bands[^1].Bottom - bands[^1].Top < 12 * scale;
         bands.RemoveAll(b => b.Bottom - b.Top < 12 * scale);
         if (bands.Count == 0 && portraits.Count == 0) return new([], [], layout.StartsAtTop,
-            !layout.MoreBelow && !layout.BottomUnknown, true, null, 0);
+            layout.EndsAtBottom, true, null, 0);
 
         if (stillRequested?.Invoke() == false) return null;
         var candidates = routes?.PossibleEnemies(mode, round);
@@ -571,17 +583,18 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
             if (section < 0 && previousPage is not null)
             {
                 // A partly repeated page can start in the preceding bounty or leader block.
-                if (previousPage.Bounties.Contains(name) && !previousPage.Names.Contains(name)) inherited = "悬赏";
-                else if (previousPage.Leaders.Contains(name) && !previousPage.Names.Contains(name)) inherited = "领袖";
+                if (previousPage.Leaders.Contains(name)) inherited = "领袖";
+                else if (previousPage.Bounties.Contains(name) && !previousPage.Names.Contains(name)) inherited = "悬赏";
                 else if (previousPage.Names.Contains(name)) inherited = "敌人";
             }
             var kind = section >= 0 ? sections[section].Name
-                : clippedBounty && (inherited is null || bountyNames!.Contains(name)) ? "悬赏" : inherited;
+                : layout.HasLeaderHeading ? "领袖"
+                : bountyPrefix && inherited != "领袖" ? "悬赏" : inherited;
             bool RegularEnemy(string value) => candidates!.Contains(value) ||
                 // This named summon appears as its own panel entry in 管's battle, outside the spawn table.
                 value == "“余音”" && candidates.Contains("假想敌：管");
             bool CarryoverBounty(string value) => kind == "敌人" && candidates is { Count: > 0 } &&
-                !RegularEnemy(value) && bountyNames?.Contains(value) == true;
+                !RegularEnemy(value) && previousPage?.Leaders.Contains(value) != true && bountyNames?.Contains(value) == true;
             bool Known(string value) => kind switch
             {
                 "悬赏" when bountyNames is not null => bountyNames.Contains(value),
@@ -603,23 +616,45 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
                     name = CorrectSingleCharacter(name, candidates, bountyNames, kind == "悬赏") ?? name;
             }
             bool recognized = name.Length > 0 && Known(name);
-            rows.Add(new(CarryoverBounty(name) ? "悬赏" : kind, recognized ? name : null,
-                origin / (double)frame.Height, clipped));
+            var rowKind = CarryoverBounty(name) ? "悬赏" : kind;
+            rows.Add(new(rowKind, recognized ? name : null, origin / (double)frame.Height, clipped)
+                { HasHeading = section >= 0 });
             if (!recognized) { unread = true; continue; }
             validAfterUnread |= unread;
             readEnemySection |= kind == "敌人";
-            (kind == "悬赏" || CarryoverBounty(name) ? bounties : kind == "领袖" ? leaders : enemies).Add(name);
+            (rowKind == "悬赏" ? bounties : rowKind == "领袖" ? leaders : enemies).Add(name);
         }
         return new(enemies.ToArray(), bounties.ToArray(),
             layout.StartsAtTop,
-            !layout.MoreBelow && !layout.BottomUnknown,
+            layout.EndsAtBottom,
             unread || clippedTail || sections.Any(s => s.Name == "敌人") && !readEnemySection,
-            sections.Length > 0 ? sections[^1].Name : inherited, retries)
+            sections.Length > 0 ? sections[^1].Name : layout.HasLeaderHeading ? "领袖" : bountyPrefix ? "悬赏" : inherited, retries)
         { BountyLanes = LocateBountyLanes(frame, bounties), Leaders = leaders.ToArray(),
             Rows = rows.ToArray(), HasPortraits = portraits.Count > 0, ViewHeight = (area.Bottom - title.Top) / (double)frame.Height,
             ScrollTop = scrollTop, ScrollBottom = scrollBottom, LeaderContinuation = leaderContinuation,
             UnreadTailAnchor = (unread && !validAfterUnread || clippedTail && !unread) && enemies.Count > 0
                 ? enemies[^1] : null };
+    }
+
+    internal string? FindMergedBounty(string? mode, int round, string[] names)
+    {
+        if (routes is null || bountyNames is null || names.Length < 2 || !names.Any(bountyNames.Contains)) return null;
+        var remaining = names.ToHashSet(StringComparer.Ordinal);
+        if (remaining.Count != names.Length) return null;
+        string? match = null;
+        foreach (var name in names)
+        {
+            if (!bountyNames.Contains(name)) continue;
+            remaining.Remove(name);
+            // Every compatible group must equal the remainder. If any group could
+            // contain the original list, it would be larger and fail this check.
+            bool exact = routes.ConfirmsOrdinaryRoster(mode, round, remaining);
+            remaining.Add(name);
+            if (!exact) continue;
+            if (match != null) return null;
+            match = name;
+        }
+        return match;
     }
 
     // Work in the same centered game viewport as the panel reader. Only the enemy staging
@@ -791,7 +826,10 @@ public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? ro
     private static bool Gold(Color p) => p.R >= 175 && p.G >= 124 && p.B < .6 * p.G;
 }
 
-internal sealed record RoundEnemyRow(string? Kind, string? Name, double Position, bool Clipped);
+internal sealed record RoundEnemyRow(string? Kind, string? Name, double Position, bool Clipped)
+{
+    internal bool HasHeading { get; init; }
+}
 
 internal sealed record RoundEnemyReadResult(string[] Names, string[] Bounties,
     bool StartsAtTop, bool EndsAtBottom, bool HasUnreadRows, string? LastSection, int Retries)
@@ -807,6 +845,16 @@ internal sealed record RoundEnemyReadResult(string[] Names, string[] Bounties,
     internal bool LeaderContinuation { get; init; }
     internal double ScrollTop { get; init; }
     internal double ScrollBottom { get; init; }
+
+    internal bool FollowsLeader(RoundEnemyReadResult last)
+    {
+        // The next heading can already be visible below a long leader description.
+        if (last.Leaders.Length == 0 || last.Rows[^1].Kind != "领袖" || Rows[0].Kind != "敌人" ||
+            last.LastSection is not ("领袖" or "敌人") || last.Leaders.Contains(Rows[0].Name)) return false;
+        if (last.ScrollBottom <= last.ScrollTop || ScrollBottom <= ScrollTop) return Rows[0].HasHeading;
+        return ScrollTop > last.ScrollTop && ScrollTop <= last.ScrollBottom &&
+            Math.Abs((ScrollBottom - ScrollTop) - (last.ScrollBottom - last.ScrollTop)) < .02;
+    }
 
     internal int OverlapStart(RoundEnemyReadResult last)
     {

@@ -59,6 +59,7 @@ public partial class OcrScannerService
                     !IsCurrentCapture(connection, capture) || _economy.Current is not { IsPreparation: true } hud ||
                     hud.Round != round || !_roundEnemyState.NeedsPanelFrame(round) ||
                     _roundEnemyState.Info?.IsReading == true && frameTick < _roundEnemyState.ManualStartTick) return;
+                _roundEnemyState.ManualOpen = null;
                 _bufferedPanel = new(bytes, frameTick, round, run, connection, capture);
             }
             AppLogger.Info("RoundEnemy", $"round={round} probe-frame=saved");
@@ -102,6 +103,12 @@ public partial class OcrScannerService
     internal Action<Guid, RecognitionSample> SaveRoundEnemySample { get; init; } = FieldFeedback.Save;
     internal Func<GameConnectionService, Point, Size, long, ClickResult> SendCapturedClick { get; init; } =
         static (connection, point, size, revision) => connection.ClickCapturedPoint(point, size.Width, size.Height, revision);
+    internal Func<GameConnectionService, Point, Size, IntPtr> EnemyInputWindow { get; init; } = static (connection, point, size) =>
+    {
+        var game = connection.FindGameWindow();
+        return game != IntPtr.Zero && User32.GetForegroundWindow() == game && !User32.IsIconic(game) &&
+            connection.CanRetryCapturedPoint(point, size.Width, size.Height) ? game : IntPtr.Zero;
+    };
     internal Func<GameConnectionService, Point, Size, long, int, bool> RoundEnemyScroll { get; init; } =
         static (connection, point, size, revision, pulses) => connection.ScrollEnemyPanel(point, size, revision, pulses);
 
@@ -130,6 +137,21 @@ public partial class OcrScannerService
 
     private const string RoundPreparationHint = "请回到游戏整备阶段，等助手确认回合后再识别小怪。";
 
+    public void ClearRoundEnemies(int round)
+    {
+        bool resume;
+        lock (_runLock)
+        {
+            if (_roundEnemyState.Info is not { IsReading: false } info || info.Round != round) return;
+            _roundEnemyState.ClearCurrent(round);
+            _bufferedPanel = null;
+            resume = PlacementOverlayPaused;
+            _placementOverlayPaused = false;
+        }
+        RoundEnemiesChanged?.Invoke();
+        if (resume) PlacementOverlayPauseChanged?.Invoke();
+    }
+
     public async Task<string?> RequestRoundEnemyReadAsync()
     {
         var connection = _getConnection?.Invoke();
@@ -144,6 +166,7 @@ public partial class OcrScannerService
     internal async Task<string?> RequestDesktopRoundEnemyReadAsync(GameConnectionService connection, IntPtr game,
         Func<IntPtr> foreground, Func<IntPtr, bool> activate)
     {
+        using var markers = HideBoardMarkers();
         if (foreground() != game && (!activate(game) || !await WaitForGameForegroundAsync(game, foreground, CancellationToken.None)))
             return "未能切到游戏前台，请激活游戏后再识别小怪。";
         return await ConfirmRoundEnemyRequestAsync(connection, () => foreground() == game);
@@ -151,6 +174,7 @@ public partial class OcrScannerService
 
     private async Task<string?> ConfirmRoundEnemyRequestAsync(GameConnectionService? connection, Func<bool> currentScene)
     {
+        using var markers = HideBoardMarkers();
         bool refresh;
         int revision;
         long capture;
@@ -193,6 +217,7 @@ public partial class OcrScannerService
             _placementOverlayPaused = true;
             _bufferedPanel = null;
         }
+        WaitForMarkerBoard();
         if (PlacementOverlayPaused) PlacementOverlayPauseChanged?.Invoke();
         RoundEnemiesChanged?.Invoke();
         return null;
@@ -323,7 +348,7 @@ public partial class OcrScannerService
             game = _fieldGame;
             round = confirmedRound;
             newRound = _roundEnemyState.Observe(round);
-            if (_roundEnemyState.Info?.Round != round) return;
+            if (_roundEnemyState.Info?.Round != round || _roundEnemyState.Cleared) return;
             if (resumed != null && (resumed.Version != _roundEnemyState.ManualVersion ||
                 !resumed.Manual && !AutomaticRoundEnemies || CaptureTick() > resumed.Until)) return;
             retryReturn = _roundEnemyState.Info.HasCompleteList;
@@ -441,6 +466,48 @@ public partial class OcrScannerService
                 if (!manual) LogRoundEnemyAutoSkip(round, "round-not-confirmed-on-frame");
                 return;
             }
+            if (manual && confirming)
+            {
+                bool Current() => RequestCurrent() && !_runEnded && !_pauseBanScreenDetection && !_banScreenActive &&
+                    revision == _runRevision && IsCurrentCapture(connection, captureRevision) &&
+                    _economy.Current is { IsPreparation: true } current && current.Round == round &&
+                    _roundEnemyState.Info is { IsReading: true } info && info.Round == round &&
+                    _roundEnemyState.AwaitingPanel && _bufferedPanel == null;
+                ManualEnemyOpen? first;
+                lock (_runLock)
+                {
+                    if (!Current()) return;
+                    first = _roundEnemyState.ManualOpen;
+                }
+                bool verified = first != null && !buffered && first.DialogEpoch == dialogEpoch &&
+                    first.Button == button && first.Size == frame.Size && EnemyInputWindow(connection, button, frame.Size) == first.Window &&
+                    await ConfirmUnopenedPanelAsync(first, economyReader, round);
+                lock (_runLock)
+                {
+                    if (!Current()) return;
+                    bool retry = verified && !_probeBusy && ReferenceEquals(first, _roundEnemyState.ManualOpen) &&
+                        _roundEnemyState.OpenedPanel == (connection, captureRevision) &&
+                        EnemyInputWindow(connection, button, frame.Size) == first!.Window && Current();
+                    _roundEnemyState.EndConfirmation();
+                    if (retry)
+                    {
+                        var sent = SendCapturedClick(connection, button, frame.Size, captureRevision);
+                        AppLogger.Info("RoundEnemy", $"round={round} manual-retry-input={sent}");
+                        if (!RequestCurrent() || revision != _runRevision || _roundEnemyState.Info?.Round != round) return;
+                        if (sent == ClickResult.Sent)
+                        {
+                            _roundEnemyState.BeginConfirmation();
+                            _roundEnemyState.PanelContext = (connection, captureRevision, revision);
+                            return;
+                        }
+                    }
+                    _roundEnemyState.Fail("尚未看到敌人面板，打开后会继续识别，也可点击重试。");
+                    _roundEnemyState.ContinuePartial(true);
+                }
+                AppLogger.Info("RoundEnemy", $"round={round} panel-not-confirmed manual=True");
+                RoundEnemiesChanged?.Invoke();
+                return;
+            }
             bool stillClosed = false;
             lock (_runLock)
             {
@@ -452,14 +519,8 @@ public partial class OcrScannerService
                 {
                     if (!_roundEnemyState.AwaitingPanel) return;
                     _roundEnemyState.EndConfirmation();
-                    if (!manual && !AutomaticRoundEnemies) return;
-                    if (manual && _roundEnemyState.OpenedPanel.HasValue)
-                    {
-                        _roundEnemyState.Fail("尚未看到敌人面板，打开后会继续识别，也可点击重试。");
-                        _roundEnemyState.ContinuePartial(true);
-                        stillClosed = true;
-                    }
-                    else if (!manual && !_roundEnemyState.TryRepeatSentClick())
+                    if (!AutomaticRoundEnemies) return;
+                    if (!_roundEnemyState.TryRepeatSentClick())
                     {
                         _roundEnemyState.Fail("未确认敌人面板已打开，可点击「识别小怪」重试。");
                         stillClosed = true;
@@ -474,16 +535,25 @@ public partial class OcrScannerService
                 RoundEnemiesChanged?.Invoke();
                 return;
             }
+            WaitForMarkerBoard();
+            var window = manual && sceneRecognized && !buffered && BoardRecognizer != null
+                ? EnemyInputWindow(connection, button, frame.Size) : IntPtr.Zero;
             var timer = Stopwatch.StartNew();
-            lock (_runLock) { if (!RequestCurrent()) return; }
-            var result = SendCapturedClick(connection, button, frame.Size, captureRevision);
+            ClickResult result;
             bool reportFailure = false;
             lock (_runLock)
             {
+                if (!RequestCurrent() || !IsCurrentCapture(connection, captureRevision)) return;
+                result = SendCapturedClick(connection, button, frame.Size, captureRevision);
                 if (!RequestCurrent() || revision != _runRevision || _roundEnemyState.Info?.Round != round) return;
                 if (result == ClickResult.Sent)
                 {
-                    if (manual) _roundEnemyState.OpenedPanel = (connection, captureRevision);
+                    if (manual)
+                    {
+                        _roundEnemyState.OpenedPanel = (connection, captureRevision);
+                        if (window != IntPtr.Zero)
+                            _roundEnemyState.ManualOpen = new(window, dialogEpoch, button, frame.Size, screenshot);
+                    }
                     _roundEnemyState.BeginConfirmation();
                     _roundEnemyState.PanelContext = (connection, captureRevision, revision);
                 }
@@ -510,17 +580,15 @@ public partial class OcrScannerService
             return;
         }
 
+        WaitForMarkerBoard();
         RoundEnemyReadResult? previousPage;
         PendingEnemyWheel? pendingWheel;
-        if (!buffered && BoardRecognizer is not null)
-        {
-            bool visible = _board.Current is not null;
-            _board.Reset();
-            if (visible) BoardChanged?.Invoke(null);
-        }
+        if (!buffered) ObserveBoard(null, connection, captureRevision, revision);
         var stamp = RoundEnemyReader.PageStamp(frame, layout);
         lock (_runLock)
         {
+            if (!RequestCurrent()) return;
+            _roundEnemyState.ManualOpen = null;
             pendingWheel = _roundEnemyState.Wheel;
             if (pendingWheel != null && pendingWheel.Context != (connection, captureRevision, revision, version))
             {
@@ -579,10 +647,12 @@ public partial class OcrScannerService
         try
         {
             bool reuseRead = retryReturn || pendingWheel is { Settlement: null };
-            var read = reuseRead ? pendingWheel?.Page ?? previousPage : await reader.ReadAsync(screenshot, frame, layout, previousPage, mode, round, manualRequest ? StillRequested : null);
+            var read = reuseRead ? pendingWheel?.Page ?? previousPage :
+                pendingWheel?.AtBottom == true ? pendingWheel.Page! with { EndsAtBottom = true } :
+                await reader.ReadAsync(screenshot, frame, pendingWheel?.ReadLayout(layout) ?? layout, previousPage, mode, round, manualRequest ? StillRequested : null);
             if (pendingWheel != null)
             {
-                if (pendingWheel.Settlement != null && !pendingWheel.Moved(layout, read)) return;
+                if (pendingWheel.Settlement != null && !pendingWheel.AtBottom && !pendingWheel.Moved(layout, read)) return;
                 if (pendingWheel.Settlement == null && !SameWheelPage(pendingWheel.Image, pendingWheel.Layout, screenshot, frame, layout) &&
                     !await SameReadPageAsync(screenshot, frame, layout))
                 {
@@ -599,7 +669,7 @@ public partial class OcrScannerService
                     _roundEnemyState.Wheel = null;
                 }
                 if (pendingWheel.Settlement != null)
-                    AppLogger.Info("RoundEnemy", $"round={round} direction={pendingWheel.Direction} moved=True observed=late");
+                    AppLogger.Info("RoundEnemy", $"round={round} direction={pendingWheel.Direction} moved={!pendingWheel.AtBottom} observed=late");
             }
             var lastLayout = layout;
             int scrolls = 0, captures = 0, pageReads = reuseRead ? 0 : 1, lineRetries = reuseRead ? 0 : read?.Retries ?? 0;
@@ -614,8 +684,7 @@ public partial class OcrScannerService
                 if (!RequestCurrent()) { samples.Step(sampleId, "请求已结束，忽略迟到的名单"); return; }
                 manual = resumeUnsent ?? (retryReturn || _roundEnemyState.Info.IsReading || _roundEnemyState.ManualContinuation);
                 returnToBoard = retryReturn || manual || retrying || _roundEnemyState.CanClosePanel;
-                bool uncertainTop = layout.Scrolled || !layout.StartsAtTop && read is { HasProgress: true };
-                rewind = returnToBoard && uncertainTop && !_roundEnemyState.HasConnectedPage;
+                rewind = returnToBoard && layout.Scrolled && !_roundEnemyState.HasConnectedPage;
                 if (!rewind && read is not { HasProgress: true } && !retrying && (manual || AutomaticRoundEnemies && _roundEnemyState.CanClosePanel))
                 {
                     // Retain ownership until a subsequent main scan sees the panel or the player leaves it.
@@ -624,9 +693,9 @@ public partial class OcrScannerService
                     AppLogger.Info("RoundEnemy", $"round={round} empty-read-retry=scheduled elapsed={readTimer.ElapsedMilliseconds}ms");
                     return;
                 }
-                if (!reuseRead && read is { HasProgress: true }) _roundEnemyState.ApplyRead(read);
+                if (!reuseRead && read is { HasProgress: true }) _roundEnemyState.ApplyRead(read, reader, mode);
                 else if (!reuseRead) _roundEnemyState.Fail("未读到小怪，可以点击「识别小怪」重试。");
-                rewind = returnToBoard && uncertainTop && (rewind || !_roundEnemyState.LastPageConnected);
+                rewind = returnToBoard && layout.Scrolled && (rewind || !_roundEnemyState.LastPageConnected);
                 complete = _roundEnemyState.Info.HasCompleteList;
                 ownedReturn = complete && !buffered && _roundEnemyState.OpenedPanel == (connection, captureRevision);
                 returnToBoard |= ownedReturn;
@@ -743,12 +812,19 @@ public partial class OcrScannerService
                         if (!wheel.ObservePosition(fresh, freshFrame, freshLayout, freshStamp, Environment.TickCount64)) continue;
                         var freshHud = await economyReader.ReadPreparationAsync(fresh, freshFrame.Width, freshFrame.Height);
                         if (!freshHud.IsPreparation || freshHud.Round != round || !CurrentPanelRead()) break;
-                        next = await reader.ReadAsync(fresh, freshFrame, freshLayout, rewind ? null : read, mode, round, manualRequest ? StillRequested : null);
-                        if (!wheel.Moved(freshLayout, next)) { next = null; continue; }
+                        next = wheel.AtBottom ? read! with { EndsAtBottom = true } :
+                            await reader.ReadAsync(fresh, freshFrame, wheel.ReadLayout(freshLayout), rewind ? null : read, mode, round, manualRequest ? StillRequested : null);
+                        if (!wheel.AtBottom && !wheel.Moved(freshLayout, next)) { next = null; continue; }
                         lock (_runLock)
                         {
                             if (!CurrentPanelRead() || _roundEnemyState.Wheel != wheel) return;
                             _roundEnemyState.Wheel = null;
+                        }
+                        if (wheel.AtBottom)
+                        {
+                            wheelReason = "stationary-bottom";
+                            samples.Step(sampleId, "向下滚动后名单稳定未移动，已到底", fresh);
+                            break;
                         }
                         wheelReason = "observed-motion";
                         AppLogger.Info("RoundEnemy", $"round={round} direction={direction} moved=True thumb={beforeLayout.ThumbTop}->{freshLayout.ThumbTop}");
@@ -799,7 +875,7 @@ public partial class OcrScannerService
                         if (!CurrentPanelRead()) return;
                         _roundEnemyState.LastStamp = stamp;
                         _roundEnemyState.LastReadTick = Environment.TickCount64;
-                        _roundEnemyState.ApplyRead(next);
+                        _roundEnemyState.ApplyRead(next, reader, mode);
                         complete = _roundEnemyState.Info!.HasCompleteList;
                         if (complete)
                         {
@@ -815,18 +891,33 @@ public partial class OcrScannerService
             }
             async Task<bool> SameReadPageAsync(byte[] image, Bitmap currentFrame, RoundEnemyReader.Layout currentLayout)
             {
-                if (read is { Rows.Length: > 0 } &&
+                if (read is { Rows.Length: > 0 } && currentLayout.EndsAtBottom == lastPage.Layout.EndsAtBottom &&
                     Math.Abs(read.ScrollTop - currentLayout.ThumbTop / (double)currentFrame.Height) < .002 &&
                     Math.Abs(read.ScrollBottom - currentLayout.ThumbBottom / (double)currentFrame.Height) < .002)
                 {
+                    if (currentLayout.ThumbBottom == 0 && !read.StartsAtTop) currentLayout = currentLayout with { Scrolled = true };
                     var current = await reader.ReadAsync(image, currentFrame, currentLayout, read, mode, round, StillRequested);
                     return current != null && current.StartsAtTop == read.StartsAtTop &&
-                        current.EndsAtBottom == read.EndsAtBottom && current.Rows.Length == read.Rows.Length &&
+                        current.Rows.Length == read.Rows.Length &&
                         current.Rows.Zip(read.Rows).All(pair => pair.First.Kind == pair.Second.Kind &&
                             pair.First.Name == pair.Second.Name && pair.First.Clipped == pair.Second.Clipped &&
                             Math.Abs(pair.First.Position - pair.Second.Position) < .01);
                 }
                 return false;
+            }
+            async Task<bool> SameReturnPageAsync(byte[] image, Bitmap currentFrame, RoundEnemyReader.Layout currentLayout)
+            {
+                if (read is not { Rows.Length: > 0 })
+                    return RoundEnemyReader.PageStamp(currentFrame, currentLayout) == stamp;
+                var reference = ReadPanelPixels(lastPage.Image);
+                if (reference.Width == currentFrame.Width && reference.Height == currentFrame.Height)
+                {
+                    if (!SameReturnLayout(lastPage.Layout, currentLayout, currentFrame.Size)) return false;
+                    var pixels = BmpPixels.TryRead(image) ?? BmpPixels.TryRead(ImageBytes.Encode(currentFrame))!;
+                    if (SameRosterInk(reference, pixels, currentLayout)) return true;
+                    if (lastPage.Layout.Names != currentLayout.Names) return false;
+                }
+                return await SameReadPageAsync(image, currentFrame, currentLayout);
             }
             void DeferUnsent(PendingEnemyWheel wheel, string reason)
             {
@@ -879,6 +970,8 @@ public partial class OcrScannerService
                     return Reject("phase-not-confirmed");
                 var original = BmpPixels.TryRead(bytes) ?? BmpPixels.TryRead(ImageBytes.Encode(observed))!;
                 var observedStamp = RoundEnemyReader.PageStamp(observed, observedLayout);
+                int? readBottom = closing && ImageBytes.GetDimensions(lastPage.Image) == (observed.Width, observed.Height)
+                    ? lastPage.Layout.Names.Bottom : null;
                 string captureFailure = "request-or-connection-changed";
                 async ValueTask<(byte[] Bytes, BmpPixels Pixels)?> CaptureSamePageAsync()
                 {
@@ -900,8 +993,9 @@ public partial class OcrScannerService
                             ? "panel-transition" : "panel-closed";
                         return null;
                     }
-                    if (closing && complete) layoutNow = layoutNow with { Button = observedLayout.Button };
-                    if (layoutNow != observedLayout)
+                    if (closing && complete
+                        ? !SameReturnLayout(observedLayout, layoutNow, bitmap.Size, readBottom)
+                        : layoutNow != observedLayout)
                     {
                         captureFailure = layoutNow.Title.IsEmpty ? "panel-closed" : "roster-position-changed";
                         return null;
@@ -978,13 +1072,14 @@ public partial class OcrScannerService
                     && _economy.Current is { IsPreparation: true } current && current.Round == round
                     && (manual || AutomaticRoundEnemies || ownedReturn && _roundEnemyState.OpenedPanel == (connection, captureRevision));
             }
-            AppLogger.Info("RoundEnemy", $"round={round} source={(buffered ? "buffered-panel" : manual ? "manual" : ownedReturn ? "owned-panel-complete" : returnToBoard ? "automatic" : "visible-panel")} names={read?.Names.Length ?? 0} bounties={read?.Bounties.Length ?? 0} complete={complete} empty-read-retry={retrying} pages={pageReads} scrolls={scrolls} scrollCaptures={captures} retries={lineRetries} direction={direction} wheel={wheelReason} visible={read?.Rows.Length} named={read?.Rows.Count(row => row.Name != null)} clipped={read?.Rows.Count(row => row.Clipped)} elapsed={readTimer.ElapsedMilliseconds}ms");
             var info = CurrentRoundEnemies;
-            string summary = $"本屏 {info?.NamedVisibleRows}/{info?.VisibleRows} 个名称，截断 {info?.ClippedRows} 条 · 名单{(complete ? "完整" : "待补全")} · {string.Join("、", info?.RouteNames ?? [])} · 悬赏 {string.Join("、", info?.Bounties ?? [])}";
+            var routeNames = string.Join("、", info?.RouteNames ?? []);
+            var bountyNames = string.Join("、", info?.Bounties ?? []);
+            AppLogger.Info("RoundEnemy", $"round={round} source={(buffered ? "buffered-panel" : manual ? "manual" : ownedReturn ? "owned-panel-complete" : returnToBoard ? "automatic" : "visible-panel")} names={info?.Names.Count ?? 0} bounties={info?.Bounties.Count ?? 0} complete={complete} empty-read-retry={retrying} pages={pageReads} scrolls={scrolls} scrollCaptures={captures} retries={lineRetries} direction={direction} wheel={wheelReason} visible={read?.Rows.Length} named={read?.Rows.Count(row => row.Name != null)} clipped={read?.Rows.Count(row => row.Clipped)} elapsed={readTimer.ElapsedMilliseconds}ms RouteNames=[{routeNames}] Bounties=[{bountyNames}]");
+            string summary = $"本屏 {info?.NamedVisibleRows}/{info?.VisibleRows} 个名称，截断 {info?.ClippedRows} 条 · 名单{(complete ? "完整" : "待补全")} · {routeNames} · 悬赏 {bountyNames}";
             samples.Step(sampleId, summary);
             bool digitReturn = complete && returnToBoard;
-            if (resumeUnsent.HasValue && !SameWheelPage(lastPage.Image, lastPage.Layout, screenshot, frame, layout) &&
-                !await SameReadPageAsync(screenshot, frame, layout))
+            if (resumeUnsent.HasValue && !await SameReturnPageAsync(screenshot, frame, layout))
             {
                 lock (_runLock)
                     if (RequestCurrent() && _roundEnemyState.Info?.Round == round)
@@ -1043,22 +1138,11 @@ public partial class OcrScannerService
                 AppLogger.Info("RoundEnemy", $"round={round} return-skipped=panel-no-longer-visible");
                 return;
             }
-            bool samePage = RoundEnemyReader.PageStamp(closeFrame, closeLayout) == stamp;
-            if (digitReturn && read is { Rows.Length: > 0 })
+            if (!await SameReturnPageAsync(latest, closeFrame, closeLayout))
             {
-                var reference = ReadPanelPixels(lastPage.Image);
-                samePage = reference.Width == closeFrame.Width && reference.Height == closeFrame.Height &&
-                    lastPage.Layout with { Button = closeLayout.Button } == closeLayout &&
-                    SameRosterInk(reference, BmpPixels.TryRead(latest) ?? BmpPixels.TryRead(ImageBytes.Encode(closeFrame))!, closeLayout);
-            }
-            if (!samePage)
-            {
-                if (!await SameReadPageAsync(latest, closeFrame, closeLayout))
-                {
-                    samples.StepAt(sampleId, summary + " · 敌人面板仍打开，等待识别变化后的页面", latest, actionDecision!.Time);
-                    AppLogger.Info("RoundEnemy", $"round={round} return-deferred=page-changed");
-                    return;
-                }
+                samples.StepAt(sampleId, summary + " · 敌人面板仍打开，等待识别变化后的页面", latest, actionDecision!.Time);
+                AppLogger.Info("RoundEnemy", $"round={round} return-deferred=page-changed");
+                return;
             }
             ClickResult? closed = null;
             Point targetPoint = default;
@@ -1160,7 +1244,7 @@ public partial class OcrScannerService
                 RoundEnemiesChanged?.Invoke();
             }
             if (coveredHint != null) Notify(coveredStage, coveredTarget.Point, coveredTarget.Size, coveredHint);
-            if (requestedReturn && (!verifiedReturn || CurrentRoundEnemies?.IsPartial == true) &&
+            if (requestedReturn && StillRequested() && (!verifiedReturn || CurrentRoundEnemies?.IsPartial == true) &&
                 samples.Event(sampleId) is { } failed)
             {
                 try { SaveRoundEnemySample(game, failed); }
@@ -1190,9 +1274,7 @@ public partial class OcrScannerService
             int color = pixels.Color(search.X + x, search.Y + y);
             int gb = Math.Min(color >> 8 & 255, color & 255);
             int r = color >> 16;
-            mask[y * search.Width + x] = pale
-                ? Math.Min(r, gb) >= 115 && Math.Max(r, Math.Max(color >> 8 & 255, color & 255)) - Math.Min(r, gb) <= 65
-                : gb > 110 && gb - r > 65;
+            mask[y * search.Width + x] = pale ? IsPale(color) : gb > 110 && gb - r > 65;
         }
         var queue = new Queue<int>();
         int largest = 0;
@@ -1221,7 +1303,14 @@ public partial class OcrScannerService
                 if (pale)
                 {
                     // A white HUD label or an empty grey tile is not a digit badge.
-                    if (box.Width * 2 < 3 * box.Height || count < box.Width * box.Height * .72) continue;
+                    if (box.Width * 2 < 3 * box.Height) continue;
+                    // The middle of a closed digit (e.g. 0) is disconnected from the outer fill.
+                    // Count only islands inside an intact inset rim, retaining the same fill threshold.
+                    if (count < box.Width * box.Height * .72)
+                    {
+                        int enclosed = EnclosedFill(left, right, top, bottom);
+                        if (count + enclosed < box.Width * box.Height * .72) continue;
+                    }
                     int inkRows = 0;
                     for (int y = box.Top + 2; y < box.Bottom - 2; y++)
                     for (int x = box.Left + box.Width / 3; x < box.Right - box.Width / 3; x++)
@@ -1238,6 +1327,29 @@ public partial class OcrScannerService
             }
         }
         return best;
+
+        static bool IsPale(int color)
+        {
+            int r = color >> 16, g = color >> 8 & 255, b = color & 255;
+            int low = Math.Min(r, Math.Min(g, b));
+            return low >= 115 && Math.Max(r, Math.Max(g, b)) - low <= 65;
+        }
+
+        int EnclosedFill(int left, int right, int top, int bottom)
+        {
+            int fill = 0;
+            for (int y = top + 1; y < bottom; y++)
+            for (int x = left + 1; x < right; x++)
+            {
+                bool unvisited = mask[y * search.Width + x];
+                if (x == left + 1 || x == right - 1 || y == top + 1 || y == bottom - 1)
+                {
+                    if (unvisited || !IsPale(pixels.Color(search.X + x, search.Y + y))) return 0;
+                }
+                else if (unvisited) fill++;
+            }
+            return fill;
+        }
 
         void Visit(int index)
         {
@@ -1300,6 +1412,31 @@ public partial class OcrScannerService
         return box;
     }
 
+    private async Task<bool> ConfirmUnopenedPanelAsync(ManualEnemyOpen first, ShopEconomyReader economy, int round)
+    {
+        // The yellow button can remain on the open panel. Require a recognized board and
+        // the original background in the panel heading, including after the HUD read.
+        if (BoardRecognizer is not { } boards) return false;
+        var original = ReadPanelPixels(first.Image);
+        var probe = RoundEnemyReader.ProbeArea(first.Size);
+        BmpPixels? MainScreen(byte[] bytes)
+        {
+            using var stream = new MemoryStream(bytes);
+            using var frame = new Bitmap(stream);
+            if (frame.Size != first.Size || RoundEnemyReader.Inspect(frame, true) is not { Title.IsEmpty: true } layout ||
+                layout.Button != first.Button || InformationControl(frame, true) != null) return null;
+            var pixels = BmpPixels.TryRead(bytes) ?? BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+            return SameConfirmedLabel(original, pixels, probe) && boards.Recognize(pixels) != null ? pixels : null;
+        }
+        if (_captureScreen() is not { } fresh || MainScreen(fresh) is not { } before) return false;
+        var (hud, badge, phase) = await economy.ReadPreparationEvidenceAsync(fresh, first.Size.Width, first.Size.Height);
+        var bounds = new Rectangle(Point.Empty, first.Size);
+        if (hud.Round != round || !hud.IsPreparation || badge.IsEmpty || phase.IsEmpty ||
+            !bounds.Contains(badge) || !bounds.Contains(phase)) return false;
+        return _captureScreen() is { } final && MainScreen(final) is { } after &&
+            SameConfirmedLabel(before, after, badge) && SameConfirmedLabel(before, after, phase);
+    }
+
     private static BmpPixels ReadPanelPixels(byte[] image)
     {
         if (BmpPixels.TryRead(image) is { } pixels) return pixels;
@@ -1323,8 +1460,27 @@ public partial class OcrScannerService
         if (prior.Title != current.Title || prior.Names != current.Names ||
             prior.ThumbTop != current.ThumbTop || prior.ThumbBottom != current.ThumbBottom) return false;
         var reference = ReadPanelPixels(image);
-        return reference.Width == bitmap.Width && reference.Height == bitmap.Height &&
-            SameRosterInk(reference, BmpPixels.TryRead(fresh) ?? BmpPixels.TryRead(ImageBytes.Encode(bitmap))!, current);
+        if (reference.Width != bitmap.Width || reference.Height != bitmap.Height) return false;
+        var latest = BmpPixels.TryRead(fresh) ?? BmpPixels.TryRead(ImageBytes.Encode(bitmap))!;
+        if (!SameRosterInk(reference, latest, current)) return false;
+        if (current.ThumbBottom > 0) return true;
+        // A clipped portrait can enter the viewport before its name does.
+        var portraits = Rectangle.FromLTRB(current.Title.Left, current.Names.Top, current.Names.Left, current.Names.Bottom);
+        return SameConfirmedLabel(reference, latest, portraits);
+    }
+
+    // The translucent bottom rim can move by one sampled pixel at 1600x900.
+    // The title, text origin and width, scroll thumb and all page flags must still agree.
+    internal static bool SameReturnLayout(RoundEnemyReader.Layout prior, RoundEnemyReader.Layout current, Size size,
+        int? readBottom = null)
+    {
+        int tolerance = Math.Max(1, (int)Math.Round(Math.Min(size.Width / 1600d, size.Height / 900d)));
+        var names = current.Names;
+        // Successive checks cannot accumulate several pixels of drift from the page read.
+        if (Math.Abs(names.Bottom - prior.Names.Bottom) > tolerance ||
+            readBottom.HasValue && Math.Abs(names.Bottom - readBottom.Value) > tolerance) return false;
+        names.Height = prior.Names.Height;
+        return current with { Button = prior.Button, Names = names } == prior;
     }
 
     private static bool SameRosterInk(BmpPixels reference, BmpPixels latest, RoundEnemyReader.Layout layout)
@@ -1399,19 +1555,31 @@ internal sealed record PendingEnemyWheel(
     internal RoundEnemyScrollStability? Settlement { get; set; }
 
     private (byte[] Image, RoundEnemyReader.Layout Layout, ulong Stamp)? _anchor;
+    internal bool AtBottom { get; private set; }
+
+    // After an observed downward move, even a hidden thumb must not restart the roster.
+    internal RoundEnemyReader.Layout ReadLayout(RoundEnemyReader.Layout layout) =>
+        !Up && layout.ThumbBottom == 0 ? layout with { Scrolled = true, BottomUnknown = true } : layout;
 
     internal bool ObservePosition(byte[] image, Bitmap frame, RoundEnemyReader.Layout layout, ulong stamp, long tick)
     {
-        // A fixed thumb cannot prove movement. With a hidden thumb the row positions
-        // must also confirm the direction after the new viewport settles.
-        if (Layout.ThumbBottom > 0 && layout.ThumbBottom > 0 &&
-            (Up ? layout.ThumbTop >= Layout.ThumbTop : layout.ThumbTop <= Layout.ThumbTop) ||
-            (Layout.ThumbBottom == 0 || layout.ThumbBottom == 0) &&
-            OcrScannerService.SameWheelPage(Image, Layout, image, frame, layout))
+        AtBottom = false;
+        if (Layout.ThumbBottom > 0 && layout.ThumbBottom > 0)
+        {
+            if (Up ? layout.ThumbTop >= Layout.ThumbTop : layout.ThumbTop <= Layout.ThumbTop)
+            {
+                _anchor = null;
+                Settlement!.ResetAnchor();
+                return false;
+            }
+        }
+        else if (OcrScannerService.SameWheelPage(Image, Layout, image, frame, layout))
         {
             _anchor = null;
-            Settlement!.ResetAnchor();
-            return false;
+            AtBottom = !Up && Page is { HasUnreadRows: false, Rows.Length: > 0 } &&
+                Page.Rows.All(row => !row.Clipped && row.Name != null && row.Kind != null) &&
+                Settlement!.ObserveStationary(tick);
+            return AtBottom;
         }
         if (_anchor is { } anchor && anchor.Stamp != stamp &&
             OcrScannerService.SameWheelPage(anchor.Image, anchor.Layout, image, frame, layout))
@@ -1433,13 +1601,17 @@ internal sealed record PendingEnemyWheel(
     }
 }
 
+internal sealed record ManualEnemyOpen(IntPtr Window, int DialogEpoch, Point Button, Size Size, byte[] Image);
+
 internal sealed class RoundEnemyState
 {
     internal RoundEnemyInfo? Info { get; private set; }
     internal bool AutoAttempted { get; private set; }
+    internal bool Cleared { get; private set; }
     internal bool AutoSkipLogged { get; set; }
     private bool _manualOpenAttempted;
     internal (GameConnectionService Connection, long Capture)? OpenedPanel { get; set; }
+    internal ManualEnemyOpen? ManualOpen { get; set; }
     internal bool PanelRead { get; set; }
     internal RoundEnemyReadResult? CoveredPage => _coveredPage;
     internal bool HasConnectedPage => _connectedPage != null;
@@ -1468,7 +1640,14 @@ internal sealed class RoundEnemyState
     internal void SetReturnHint(string hint) => Info = Info! with { IsReading = false, Hint = hint };
 
     internal bool NeedsPanelFrame(int round) => Info is not { } info || info.Round != round ||
-        (!info.HasCompleteList && (!info.IsPartial || info.IsReading) && !PanelRead);
+        (!Cleared && !info.HasCompleteList && (!info.IsPartial || info.IsReading) && !PanelRead);
+
+    internal void ClearCurrent(int round)
+    {
+        Reset();
+        Info = new(round, []);
+        Cleared = AutoAttempted = true;
+    }
 
     internal bool Observe(int round)
     {
@@ -1503,7 +1682,8 @@ internal sealed class RoundEnemyState
     {
         if (Info is not { IsReading: false } info || info.HasCompleteList && PendingReturn is null) return false;
         if (EmptyReadTick.HasValue) EndConfirmation();
-        PanelRead = _manualOpenAttempted = false;
+        Cleared = PanelRead = _manualOpenAttempted = false;
+        ManualOpen = null;
         Wheel = null;
         ReturnWatch = null;
         ManualStartTick = Environment.TickCount64;
@@ -1522,11 +1702,12 @@ internal sealed class RoundEnemyState
     internal bool CancelManualOnCaptureLoss()
     {
         if (Info?.IsReading != true && !ManualContinuation) return false;
+        bool waitingForLatePanel = ManualContinuation && Info is { IsReading: false, IsPartial: false };
         ManualVersion++;
         OpenedPanel = null;
         AutoAttempted = true;
         EndConfirmation();
-        Fail("未取得游戏画面，恢复连接后可重新识别。");
+        if (!waitingForLatePanel) Fail("未取得游戏画面，恢复连接后可重新识别。");
         return true;
     }
 
@@ -1539,6 +1720,7 @@ internal sealed class RoundEnemyState
 
     internal void PauseConfirmationClock(bool captureLost = false)
     {
+        ManualOpen = null;
         // The player may have opened the panel while capture was unavailable.
         if (captureLost)
         {
@@ -1560,6 +1742,7 @@ internal sealed class RoundEnemyState
 
     internal void EndConfirmation()
     {
+        ManualOpen = null;
         EmptyReadTick = null;
         PanelContext = null;
         AwaitingPanel = CanClosePanel = ManualContinuation = false;
@@ -1593,7 +1776,7 @@ internal sealed class RoundEnemyState
         PanelRead = false;
         if (!AwaitingPanel && !OpenedPanel.HasValue) CanClosePanel = ManualContinuation = false;
     }
-    internal void ApplyRead(RoundEnemyReadResult read)
+    internal void ApplyRead(RoundEnemyReadResult read, RoundEnemyReader? reader = null, string? mode = null)
     {
         var previous = Info!;
         _coveredPage = read;
@@ -1606,6 +1789,7 @@ internal sealed class RoundEnemyState
             {
                 int shared = read.OverlapStart(last);
                 if (shared >= 0) offset = _pageStart + shared;
+                else if (read.FollowsLeader(last)) offset = _entries.Count;
             }
             if (read.StartsAtTop) { _entries.Clear(); offset = 0; }
             else if (offset < 0 && read.LeaderContinuation &&
@@ -1625,7 +1809,8 @@ internal sealed class RoundEnemyState
                     else
                     {
                         var prior = _entries[index];
-                        _entries[index] = row with { Name = row.Name ?? prior.Name, Kind = row.Kind ?? prior.Kind,
+                        bool keepKind = !row.HasHeading && row.Kind == "敌人" && prior.Kind is "悬赏" or "领袖";
+                        _entries[index] = row with { Name = row.Name ?? prior.Name, Kind = keepKind ? prior.Kind : row.Kind ?? prior.Kind,
                             Clipped = row.Clipped && prior.Clipped };
                     }
                 }
@@ -1664,6 +1849,14 @@ internal sealed class RoundEnemyState
             bounties = previous.Bounties.Union(read.Bounties, StringComparer.Ordinal).ToArray();
             leaders = replace ? read.Leaders : previous.Leaders.Union(read.Leaders, StringComparer.Ordinal).ToArray();
         }
+        if (leaders.Length > 0 && bounties.Length > 0)
+            bounties = bounties.Where(name => !leaders.Contains(name)).ToArray();
+        if (complete && !read.StartsAtTop && leaders.Length == 0 &&
+            reader?.FindMergedBounty(mode, previous.Round, names) is { } bounty && !previous.Leaders.Contains(bounty))
+        {
+            names = names.Where(name => name != bounty).ToArray();
+            bounties = [.. bounties, bounty];
+        }
         if (covered) _connectedPage = read;
         Info = new(previous.Round, Array.AsReadOnly(names))
         {
@@ -1698,7 +1891,7 @@ internal sealed class RoundEnemyState
     {
         OpenedPanel = null;
         Info = null;
-        AutoAttempted = AutoSkipLogged = _manualOpenAttempted = PanelRead = false;
+        Cleared = AutoAttempted = AutoSkipLogged = _manualOpenAttempted = PanelRead = false;
         PendingReturn = null;
         ReturnWatch = null;
         Wheel = null;

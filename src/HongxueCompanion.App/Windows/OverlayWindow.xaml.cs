@@ -30,6 +30,7 @@ public partial class OverlayWindow : Window
     // The full-screen instruction layer shown at the start of ban detection.
     private FrameworkElement? _banInstructionLayer;
     private FrameworkElement? _banInputBlockLayer;
+    private int _clickThroughBypassDepth;
     private FrameworkElement? _banTimedMessageLayer;
 
     // Debug card border overlays, keyed by ShopItem.Id.
@@ -91,7 +92,8 @@ public partial class OverlayWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         var exStyle = User32.GetWindowLong(hwnd, User32.GWL_EXSTYLE);
         User32.SetWindowLong(hwnd, User32.GWL_EXSTYLE,
-            exStyle | User32.WS_EX_TRANSPARENT | User32.WS_EX_TOOLWINDOW | User32.WS_EX_NOACTIVATE);
+            exStyle | User32.WS_EX_TOOLWINDOW | User32.WS_EX_NOACTIVATE);
+        UpdateClickThroughMode();
     }
 
     // ── Deployment board ─────────────────────────────────────────────────────
@@ -854,11 +856,17 @@ public partial class OverlayWindow : Window
                 exStyle & ~User32.WS_EX_TRANSPARENT);
     }
 
+    internal void SetClickThroughBypass(bool bypass)
+    {
+        _clickThroughBypassDepth += bypass ? 1 : -1;
+        UpdateClickThroughMode();
+    }
+
     private void UpdateClickThroughMode()
     {
         bool shouldBlockInput = _banInstructionLayer != null
             || _banInputBlockLayer != null
             || _banTimedMessageLayer != null;
-        SetClickThrough(!shouldBlockInput);
+        SetClickThrough(_clickThroughBypassDepth > 0 || !shouldBlockInput);
     }
 }

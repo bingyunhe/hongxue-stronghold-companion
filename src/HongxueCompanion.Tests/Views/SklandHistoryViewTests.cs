@@ -559,6 +559,14 @@ internal static class SklandHistoryViewTests
         fixture.OpenHistory();
         var view = fixture.Panel.HistoryView;
         Assert.Equal("同步战绩", view.AccountAction.Content);
+        WaitFor(() => web.IsSuspended);
+        var cancelled = session.LoginAsync();
+        WaitFor(() => session.IsVisible);
+        Assert.False(web.IsSuspended);
+        session.Close();
+        Complete(cancelled);
+        Assert.False(cancelled.Result);
+        WaitFor(() => web.IsSuspended);
         Click(view.AccountAction);
         WaitFor(() => session.IsVisible);
         Assert.False(view.AccountAction.IsEnabled);
@@ -568,6 +576,10 @@ internal static class SklandHistoryViewTests
         Assert.Contains("同步完成", view.Status.Text);
         Assert.Equal(1, fixture.HistoryRequests);
         Assert.Contains(fixture.Cache.Read("fixture"), row => row.Id == "synced");
+        WaitFor(() => web.IsSuspended);
+        Complete(session.LoadHistoryAsync("fixture"));
+        Assert.Equal(2, fixture.HistoryRequests);
+        WaitFor(() => web.IsSuspended);
     }
 
     internal static void VerifyPublishLogin()

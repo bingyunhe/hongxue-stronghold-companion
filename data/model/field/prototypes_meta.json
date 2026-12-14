@@ -7012,8 +7012,8 @@
   77
  ],
  "tile_px": 56,
- "bundle_id": "1e9233a5afab5f728117674cf89ea80c744527524ffc2a0dc07a3ab6991bdf27",
- "best_epoch": 22,
+ "bundle_id": "e90872123e939d140c8c6975f12b230befdfe007ed2d9d8e0ad0fe29b4939661",
+ "best_epoch": 19,
  "backbone": "convnext_atto.d2_in1k",
  "tiles_per_class": 10,
  "wide_foot": [

@@ -61,25 +61,44 @@ public sealed class MaaOcrEngine : IOcrEngine, IDisposable
     /// </summary>
     public float GlyphUpscaleFactor { get; init; } = 2.0f;
 
-    private readonly MaaTasker _tasker;
-    private readonly NullController _nullController;
+    private readonly object _recognitionLock = new();
+    private MaaTasker? _tasker;
+    private bool _disposed;
+    private readonly string _resourcePath;
+    private readonly bool _useCpu;
+    private readonly NullController _nullController = new();
 
     /// <param name="resourcePath">
     /// Directory that contains the <c>model/ocr/</c> folder with PaddleOCR ONNX files.
     /// Typically this is the application's <c>data/</c> directory.
     /// </param>
-    public MaaOcrEngine(string resourcePath)
+    public MaaOcrEngine(string resourcePath) : this(resourcePath, useCpu: true) { }
+
+    internal MaaOcrEngine(string resourcePath, bool useCpu)
     {
-        _nullController = new NullController();
+        _resourcePath = resourcePath;
+        _useCpu = useCpu;
+    }
 
+    private MaaTasker LoadTasker()
+    {
+        MaaRecognitionOptions.Initialize();
         var controller = new MaaCustomController(_nullController);
-        controller.LinkStart().Wait();
-
-        var ocrModelPath = Path.Combine(resourcePath, "model", "ocr");
         var resource = new MaaResource();
-        resource.AppendOcrModel(ocrModelPath).Wait();
-
-        _tasker = new MaaTasker(controller, resource, DisposeOptions.All);
+        try
+        {
+            if (controller.LinkStart().Wait() != MaaJobStatus.Succeeded ||
+                (_useCpu && !resource.SetInference_UseCpu()) ||
+                resource.AppendOcrModel(Path.Combine(_resourcePath, "model", "ocr")).Wait() != MaaJobStatus.Succeeded)
+                throw new InvalidOperationException("Could not initialize Maa OCR.");
+            return new MaaTasker(controller, resource, DisposeOptions.All);
+        }
+        catch
+        {
+            resource.Dispose();
+            controller.Dispose();
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -172,36 +191,48 @@ public sealed class MaaOcrEngine : IOcrEngine, IDisposable
     {
         try
         {
-            using var imgBuf = new MaaImageBuffer();
-            if (!ImageBytes.TrySetRecognitionImage(imgBuf, pngBytes, new Rectangle(x, y, width, height),
-                    out var roi, out var offset))
+            lock (_recognitionLock)
             {
-                AppLogger.RecognitionFailure("MaaOcr", "decode", $"Invalid encoded image; roi={x},{y},{width},{height}");
-                return [];
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                using var imgBuf = new MaaImageBuffer();
+                if (!ImageBytes.TrySetRecognitionImage(imgBuf, pngBytes, new Rectangle(x, y, width, height),
+                        out var roi, out var offset))
+                {
+                    AppLogger.RecognitionFailure("MaaOcr", "decode", $"Invalid encoded image; roi={x},{y},{width},{height}");
+                    return [];
+                }
+
+                var paramJson = BuildOcrParamJson(roi.X, roi.Y, roi.Width, roi.Height, textFilter, onlyRecognition);
+
+                _tasker ??= LoadTasker();
+                try
+                {
+                    var job = _tasker.AppendRecognition("OCR", paramJson, imgBuf);
+                    var status = job.Wait();
+                    if (status != MaaJobStatus.Succeeded)
+                    {
+                        AppLogger.RecognitionFailure("MaaOcr", "job", $"status={status}; roi={x},{y},{width},{height}");
+                        return [];
+                    }
+
+                    _tasker.GetTaskDetail(job.Id, out _, out long[]? nodeIds, out _);
+                    if (nodeIds is not { Length: > 0 })
+                    {
+                        AppLogger.RecognitionFailure("MaaOcr", "detail", $"Missing node details; roi={x},{y},{width},{height}");
+                        return [];
+                    }
+
+                    _tasker.GetNodeDetail(nodeIds[0], out _, out long recoId, out _, out _);
+                    _tasker.GetRecognitionDetail(recoId, out _, out _, out _,
+                        null, out string detailJson, null, null);
+
+                    return ParseOcrDetail(detailJson, offset);
+                }
+                finally
+                {
+                    if (!_tasker.ClearCache()) AppLogger.Warn("MaaOcrEngine", "Failed to clear recognition cache.");
+                }
             }
-
-            var paramJson = BuildOcrParamJson(roi.X, roi.Y, roi.Width, roi.Height, textFilter, onlyRecognition);
-
-            var job = _tasker.AppendRecognition("OCR", paramJson, imgBuf);
-            var status = job.Wait();
-            if (status != MaaJobStatus.Succeeded)
-            {
-                AppLogger.RecognitionFailure("MaaOcr", "job", $"status={status}; roi={x},{y},{width},{height}");
-                return [];
-            }
-
-            _tasker.GetTaskDetail(job.Id, out _, out long[]? nodeIds, out _);
-            if (nodeIds is not { Length: > 0 })
-            {
-                AppLogger.RecognitionFailure("MaaOcr", "detail", $"Missing node details; roi={x},{y},{width},{height}");
-                return [];
-            }
-
-            _tasker.GetNodeDetail(nodeIds[0], out _, out long recoId, out _, out _);
-            _tasker.GetRecognitionDetail(recoId, out _, out _, out _,
-                null, out string detailJson, null, null);
-
-            return ParseOcrDetail(detailJson, offset);
         }
         catch (Exception ex)
         {
@@ -300,8 +331,12 @@ public sealed class MaaOcrEngine : IOcrEngine, IDisposable
 
     public void Dispose()
     {
-        _tasker.Dispose();
-        _nullController.Dispose();
+        lock (_recognitionLock)
+        {
+            _disposed = true;
+            _tasker?.Dispose();
+            _nullController.Dispose();
+        }
     }
 
     private sealed class NullController : IMaaCustomController
@@ -331,4 +366,16 @@ public sealed class MaaOcrEngine : IOcrEngine, IDisposable
 
         public void Dispose() { }
     }
+}
+
+internal static class MaaRecognitionOptions
+{
+    // The CLR runs this once, even if both recognition engines are constructed concurrently.
+    static MaaRecognitionOptions()
+    {
+        if (!MaaGlobal.Shared.SetOption_SaveDraw(false) || !MaaGlobal.Shared.SetOption_DebugMode(false))
+            throw new InvalidOperationException("Could not configure Maa recognition options.");
+    }
+
+    internal static void Initialize() { }
 }

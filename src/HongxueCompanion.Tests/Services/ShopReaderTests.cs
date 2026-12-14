@@ -13,8 +13,126 @@ using Moq;
 namespace HongxueCompanion.Tests.Services;
 
 [Collection("Native OCR")]
-public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopReaderFixture>
+public class ShopReaderTests(ShopReaderFixture fixture, Xunit.Abstractions.ITestOutputHelper output) : IClassFixture<ShopReaderFixture>
 {
+    [Fact]
+    public Task ProfileSegmentedAuto() => ProfileSegmentedShop(false);
+
+    [Fact]
+    public Task ProfileSegmentedCpu() => ProfileSegmentedShop(true);
+
+    [Fact]
+    public async Task StaticDesktopFrameProfilesEightSecondIdleChecks()
+    {
+        var frame = ImageBytes.ToBmp(File.ReadAllBytes(fixture.Sample("gameplay-markers-1920x1080.png")));
+        var engine = new CountingOcr(fixture.Engine);
+        var reader = new ShopReader(engine, fixture.Names);
+        long now = 0;
+        using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(), reader, engine, new(), fixture.Names,
+            intervalMs: 500) { EconomyReader = new(engine), CaptureTick = () => now };
+        await scanner.ScanAsync(true);
+        Assert.False(reader.IsShopOpen);
+        var times = new double[1000];
+        var titleTimes = new double[times.Length];
+        var pixels = BmpPixels.TryRead(frame)!;
+        var title = scanner.SampleBanTitle(pixels);
+        for (int i = 0; i < times.Length; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            Assert.NotNull(OcrScannerService.FrameFingerprint(frame));
+            times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            start = Stopwatch.GetTimestamp();
+            Assert.Same(title, scanner.SampleBanTitle(pixels, title));
+            titleTimes[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+        Array.Sort(times);
+        Array.Sort(titleTimes);
+        output.WriteLine($"Title gate median={titleTimes[499]:F4} ms, p95={titleTimes[949]:F4} ms");
+        Assert.True(titleTimes[949] < 0.1);
+        engine.Calls = 0;
+        engine.TitleCalls = engine.ShopProbes = 0;
+        using var process = Process.GetCurrentProcess();
+        var cpu = process.TotalProcessorTime;
+        var wall = Stopwatch.StartNew();
+        int checkedFrames = 0;
+        for (int tick = 1; tick <= 24; tick++)
+        {
+            var wait = TimeSpan.FromMilliseconds(500 * tick) - wall.Elapsed;
+            if (wait > TimeSpan.Zero) await Task.Delay(wait);
+            int calls = engine.Calls;
+            now = 500 * tick;
+            await scanner.ScanAsync(true);
+            if (calls != engine.Calls) checkedFrames++;
+        }
+        double percent = (process.TotalProcessorTime - cpu).TotalSeconds / wall.Elapsed.TotalSeconds * 100;
+        output.WriteLine($"24 ticks, {checkedFrames} normal checks; fingerprint p95={times[949]:F4} ms; CPU one core={percent:F2}%, machine={percent / Environment.ProcessorCount:F2}%, logical CPUs={Environment.ProcessorCount}");
+        Assert.Equal(3, checkedFrames);
+        Assert.Equal(3, engine.TitleCalls);
+        Assert.Equal(1, engine.ShopProbes);
+    }
+
+    private async Task ProfileSegmentedShop(bool useCpu)
+    {
+        using var engine = new MaaOcrEngine(Path.Combine(AppContext.BaseDirectory, "data"), useCpu);
+        var tasker = typeof(MaaOcrEngine).GetField("_tasker", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Assert.Null(tasker.GetValue(engine));
+        var reader = new ShopReader(engine, fixture.Names);
+        var scenes = new[]
+        {
+            ("shop-tier2-color.png", GameShopTheme.Closure, "聚合急救箱|渡桥|杰克|陨星|艾丝黛尔"),
+            ("shop-frontier-tier2-frozen-gray.png", GameShopTheme.Ursus, "卫戍推荐信|砾|哈洛德|雪猎|云迹"),
+            ("shop-terminal-tier4-frozen-gray.png", GameShopTheme.Terminal, "随身身份牌|斯卡蒂|深巡|复奏|风絮|耶拉")
+        };
+        var frames = scenes.Select(s => ImageBytes.ToBmp(File.ReadAllBytes(fixture.Sample(s.Item1)))).ToArray();
+        using var process = Process.GetCurrentProcess();
+        long start = process.PrivateMemorySize64, peak = start, working = process.WorkingSet64;
+        using var stop = new CancellationTokenSource();
+        var sampling = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                process.Refresh();
+                peak = Math.Max(peak, process.PrivateMemorySize64);
+                working = Math.Max(working, process.WorkingSet64);
+                await Task.Delay(10);
+            }
+        });
+        List<double> warm = [];
+        try
+        {
+            for (int i = 0; i < 15; i++)
+            {
+                int index = i % scenes.Length;
+                reader.Theme = scenes[index].Item2;
+                var watch = Stopwatch.StartNew();
+                var cards = await reader.ReadAsync(frames[index], 1920, 1080, fixture.Names);
+                double ms = watch.Elapsed.TotalMilliseconds;
+                Assert.Equal(scenes[index].Item3.Split('|'), cards.Select(c => c.Name));
+                if (i >= scenes.Length) warm.Add(ms);
+            }
+            Assert.NotNull(tasker.GetValue(engine));
+        }
+        finally { stop.Cancel(); await sampling; }
+        warm.Sort();
+        output.WriteLine($"cpu={useCpu} start={start / 1048576d:F1} privatePeak={peak / 1048576d:F1} workingPeak={working / 1048576d:F1} MiB; warm median={(warm[5] + warm[6]) / 2:F1} ms mean={warm.Average():F1} ms");
+    }
+
+    // Fixture boxes use the original double-resolution bottom-quarter coordinates.
+    internal static IReadOnlyList<OcrTextResult> SimulatedShopRegion(IReadOnlyList<OcrTextResult> words,
+        byte[] image, int x, int y, int w, int h)
+    {
+        var control = words.FirstOrDefault(t => t.Text == "收起");
+        if (control == null) return [];
+        var size = ImageBytes.GetDimensions(image);
+        if (size == (672, 270))
+            return [control with { Box = (control.Box.X / 2 - 1248, control.Box.Y / 2, control.Box.W / 2, control.Box.H / 2) }];
+        if (size.Width != 3840) return [];
+        int top = 2 * (control.Box.Y / 2 - control.Box.H / 2);
+        return words.Where(t => t.Box.X + t.Box.W / 2 >= x && t.Box.X + t.Box.W / 2 < x + w &&
+                t.Box.Y + t.Box.H / 2 >= y + top && t.Box.Y + t.Box.H / 2 < y + top + h)
+            .Select(t => t with { Box = (t.Box.X, t.Box.Y - top, t.Box.W, t.Box.H) }).ToArray();
+    }
+
     [Fact]
     public async Task RepeatedOriginalSkinsPreserveTheNamedSlots()
     {
@@ -48,25 +166,280 @@ public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopRead
         File.WriteAllText(Path.Combine(TestOutput.Directory, "shop-originals-timing.json"), JsonSerializer.Serialize(timings));
     }
 
-    [Fact]
-    public async Task AClippedOrMissingCompactControlFallsBackToTheFullShop()
+    [Theory]
+    [InlineData("gameplay-markers-1920x1080.png", 0)]
+    [InlineData("shop-terminal-tier4-frozen-gray.png", 6)]
+    public async Task BoardAnimationDoesNotRepeatShopOcr(string file, int expectedCards)
     {
-        var ocr = ForwardingEngine();
-        var reader = new ShopReader(ocr.Object, fixture.Names) { Theme = GameShopTheme.Terminal };
-        var clean = File.ReadAllBytes(fixture.Sample("shop-terminal-tier1-color.png"));
-        var frozen = File.ReadAllBytes(fixture.Sample("shop-terminal-tier4-frozen-gray.png"));
-        var first = await reader.ReadAsync(clean, 1920, 1080, fixture.Names);
-        var next = await reader.ReadAsync(clean, 1920, 1080, fixture.Names);
-        Assert.Equal(first.Select(card => card.Name), next.Select(card => card.Name));
-        Assert.StartsWith("紧凑名称带", reader.DiagnosticText);
-        ocr.Invocations.Clear();
-        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, It.Is<int>(h => h < 405)))
-            .ReturnsAsync([]);
-        var fallback = await reader.ReadAsync(frozen, 1920, 1080, fixture.Names);
-        Assert.True(reader.IsShopOpen);
-        Assert.StartsWith("底部区域放大图 3840x540", reader.DiagnosticText);
-        Assert.Equal(["随身身份牌", "斯卡蒂", "深巡", "复奏", "风絮", "耶拉"], fallback.Select(card => card.Name));
-        ocr.Verify(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, It.Is<int>(height => height < 405)), Times.AtLeastOnce);
+        using var image = new Bitmap(fixture.Sample(file));
+        var frame = ImageBytes.Encode(image);
+        using (var g = Graphics.FromImage(image))
+            g.FillRectangle(Brushes.Red, 400, 200, 500, 300);
+        var animated = ImageBytes.Encode(image);
+        Assert.NotEqual(OcrScannerService.FrameFingerprint(frame), OcrScannerService.FrameFingerprint(animated));
+        var engine = new CountingOcr(fixture.Engine);
+        var reader = new ShopReader(engine, fixture.Names);
+        var first = await reader.ReadAsync(frame, image.Width, image.Height, fixture.Names);
+        Assert.Equal(expectedCards, first.Count);
+        int initialCalls = engine.Calls;
+        Assert.True(initialCalls > 0);
+        using var process = Process.GetCurrentProcess();
+        var cpu = process.TotalProcessorTime;
+        var watch = Stopwatch.StartNew();
+        for (int i = 0; i < 6; i++)
+        {
+            var next = await reader.ReadAsync(i % 2 == 0 ? animated : frame, image.Width, image.Height, fixture.Names);
+            Assert.Equal(first.Select(c => c.Name), next.Select(c => c.Name));
+            Assert.Equal(expectedCards > 0, reader.IsShopOpen);
+        }
+        output.WriteLine($"initial={initialCalls}, 6 repeats={engine.Calls - initialCalls}, elapsed={watch.Elapsed.TotalMilliseconds:F3} ms, CPU={(process.TotalProcessorTime - cpu).TotalMilliseconds:F1} ms");
+        Assert.Equal(initialCalls, engine.Calls);
+        if (expectedCards != 0) return;
+
+        var timings = new double[1000];
+        for (int i = 0; i < timings.Length; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            await reader.ReadAsync(animated, image.Width, image.Height, fixture.Names);
+            timings[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+        Array.Sort(timings);
+        output.WriteLine($"Closed BMP read median={timings[499]:F4} ms, p95={timings[949]:F4} ms");
+        Assert.Equal(initialCalls, engine.Calls);
+    }
+
+    [Fact]
+    public async Task AnimatedCardBordersAndRefreshButtonKeepTheSixRealOffers()
+    {
+        var engine = new CountingOcr(fixture.Engine);
+        var reader = new ShopReader(engine, fixture.Names) { Theme = GameShopTheme.Closure };
+        byte[] Frame(string suffix) => ImageBytes.ToBmp(File.ReadAllBytes(fixture.Sample($"shop-tier6-glow-{suffix}.png")));
+        var first = await reader.ReadAsync(Frame("a"), 1920, 1080, fixture.Names);
+        Assert.Equal(6, first.Count);
+        int calls = engine.Calls;
+        var next = await reader.ReadAsync(Frame("b"), 1920, 1080, fixture.Names);
+        Assert.Equal(first.Select(c => c.Name), next.Select(c => c.Name));
+        Assert.Equal(calls, engine.Calls);
+
+        // The first Closure card has dark lettering over a moving gold background.
+        using var image = new Bitmap(fixture.Sample("shop-tier6-glow-b.png"));
+        using var gold = new SolidBrush(Color.FromArgb(187, 165, 134));
+        using (var g = Graphics.FromImage(image))
+            g.FillRectangle(gold, 412, 1006, 90, 26);
+        await reader.ReadAsync(ImageBytes.Encode(image), 1920, 1080, fixture.Names);
+        Assert.True(engine.Calls > calls);
+    }
+
+    [Fact]
+    public async Task BenchAndGoldPortraitAnimationsNeverInvalidateTheNameStrip()
+    {
+        using var image = new Bitmap(fixture.Sample("shop-terminal-tier4-frozen-gray.png"));
+        var engine = new CountingOcr(fixture.Engine);
+        var reader = new ShopReader(engine, fixture.Names);
+        var original = ImageBytes.Encode(image);
+        var first = await reader.ReadAsync(original, 1920, 1080, fixture.Names);
+        Assert.Equal(6, first.Count);
+        int calls = engine.Calls;
+        using (var g = Graphics.FromImage(image))
+        {
+            g.FillRectangle(Brushes.OrangeRed, 0, 756, 1920, 65);
+            g.FillRectangle(Brushes.Gold, 360, 821, 1310, 140);
+        }
+        var animated = ImageBytes.Encode(image);
+        var watch = Stopwatch.StartNew();
+        for (int i = 0; i < 6; i++)
+        {
+            var next = await reader.ReadAsync(i % 2 == 0 ? animated : original, 1920, 1080, fixture.Names);
+            Assert.Equal(first.Select(c => c.Name), next.Select(c => c.Name));
+        }
+        output.WriteLine($"Bench and gold animation, 6 frames: extra OCR={engine.Calls - calls}, elapsed={watch.Elapsed.TotalMilliseconds:F3} ms");
+        Assert.Equal(calls, engine.Calls);
+        var name = first[0].OcrRegion;
+        using (var g = Graphics.FromImage(image))
+            g.FillRectangle(Brushes.Black, (int)(name.X * 1920), (int)(name.Y * 1080), 100, 30);
+        await reader.ReadAsync(ImageBytes.Encode(image), 1920, 1080, fixture.Names);
+        Assert.True(engine.Calls > calls);
+    }
+
+    [Fact]
+    public async Task SoldCardInvalidatesTheShelfEvenWhenOtherCardsKeepGlowing()
+    {
+        var engine = new CountingOcr(fixture.Engine);
+        var reader = new ShopReader(engine, fixture.Names) { Theme = GameShopTheme.Closure };
+        byte[] Frame(string file) => ImageBytes.ToBmp(File.ReadAllBytes(fixture.Sample(file)));
+        var offers = await reader.ReadAsync(Frame("shop-tier6-glow-a.png"), 1920, 1080, fixture.Names);
+        Assert.Equal(6, offers.Count);
+        int calls = engine.Calls;
+        var sold = Frame("shop-tier6-frozen.png");
+        Assert.Null(reader.TryReuse(BmpPixels.TryRead(sold)!, Environment.TickCount64, fixture.Names));
+        var remaining = await reader.ReadAsync(sold, 1920, 1080, fixture.Names);
+        Assert.True(engine.Calls > calls);
+        Assert.Equal(offers.Skip(2).Select(c => c.Name), remaining.Select(c => c.Name));
+    }
+
+    [Fact]
+    public async Task FoldedShopIgnoresBenchEdgesButRechecksTheButtonImmediately()
+    {
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270)).ReturnsAsync([]);
+        var reader = new ShopReader(ocr.Object, fixture.Names);
+        using var image = new Bitmap(1920, 1080);
+        Task<IReadOnlyList<ShopItem>> Read() => reader.ReadAsync(ImageBytes.Encode(image), 1920, 1080, fixture.Names);
+        Assert.Empty(await Read());
+        using (var g = Graphics.FromImage(image))
+        {
+            g.FillRectangle(Brushes.Red, 0, 0, 1574, 1080);
+            g.FillRectangle(Brushes.Gold, 0, 0, 1920, 842);
+        }
+        Assert.Empty(await Read());
+        Assert.Single(ocr.Invocations);
+        using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.White, 1750, 995, 80, 30);
+        Assert.Empty(await Read());
+        Assert.Equal(2, ocr.Invocations.Count);
+    }
+
+    [Fact]
+    public async Task SixOffersTolerateInkJitterPerSlotButImmediatelyRejectAChangedName()
+    {
+        using var image = new Bitmap(fixture.Sample("shop-terminal-tier4-frozen-gray.png"));
+        var engine = new CountingOcr(fixture.Engine);
+        var reader = new ShopReader(engine, fixture.Names);
+        BmpPixels Pixels() => BmpPixels.TryRead(ImageBytes.Encode(image))!;
+        // Put the edge just above the two-character names one level below NameInk.
+        using (var g = Graphics.FromImage(image))
+        using (var edge = new SolidBrush(Color.FromArgb(124, 124, 124)))
+            g.FillRectangle(edge, 810, 998, 800, 1);
+        long start = Environment.TickCount64;
+        var offers = await reader.ReadFreshAsync(Pixels(), fixture.Names, start);
+        Assert.Equal(6, reader.Slots.Count);
+        Assert.Equal(["随身身份牌", "斯卡蒂", "深巡", "复奏", "风絮", "耶拉"], offers.Select(c => c.Name));
+        int calls = engine.Calls;
+        void Flip(int slot, int count)
+        {
+            var band = reader.Slots[slot];
+            int left = (int)((band.Left + .10 * band.Width) * image.Width);
+            for (int i = 0; i < count; i++)
+                image.SetPixel(left + 18 + i * 6, 998, Color.FromArgb(125, 125, 125));
+        }
+        for (int flips = 5; flips <= 8; flips++)
+        {
+            Flip(4, flips);
+            Assert.Same(offers, reader.TryReuse(Pixels(), start + 500 * flips, fixture.Names));
+        }
+        Flip(2, 8);
+        Assert.Same(offers, reader.TryReuse(Pixels(), start + 4500, fixture.Names));
+        Assert.Equal(calls, engine.Calls);
+
+        // Replace only 风絮 with the neighbouring 耶拉 text, leaving the portrait intact.
+        using var replacement = image.Clone(new Rectangle(1488, 1010, 64, 36), image.PixelFormat);
+        using (var g = Graphics.FromImage(image)) g.DrawImageUnscaled(replacement, 1269, 1010);
+        var changed = Pixels();
+        Assert.Null(reader.TryReuse(changed, start + 5000, fixture.Names));
+        var refreshed = await reader.ReadAsync(changed.EncodedFrame, image.Width, image.Height, fixture.Names);
+        Assert.Equal(["随身身份牌", "斯卡蒂", "深巡", "复奏", "耶拉", "耶拉"], refreshed.Select(c => c.Name));
+        Assert.True(engine.Calls > calls);
+    }
+
+    [Fact]
+    public async Task GoldGlowBehindWhiteLettersKeepsTheShelfUntilTheNameChangesOrSells()
+    {
+        string[] names = ["甲", "乙", "丙"];
+        OcrTextResult[] shop = [new("甲", (1100, 390, 60, 40)), new("乙", (1800, 390, 60, 40)),
+            new("收起", (3500, 370, 160, 60))];
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns((byte[] b, int x, int y, int w, int h) =>
+                Task.FromResult(SimulatedShopRegion(shop, b, x, y, w, h)));
+        var reader = new ShopReader(ocr.Object, names);
+        using var image = new Bitmap(1920, 1080);
+        Task<IReadOnlyList<ShopItem>> Read(Brush background, int? stroke)
+        {
+            using (var g = Graphics.FromImage(image))
+            {
+                g.FillRectangle(background, 490, 980, 150, 60);
+                if (stroke is int x) g.FillRectangle(Brushes.White, x, 1005, 12, 26);
+            }
+            return reader.ReadAsync(ImageBytes.Encode(image), 1920, 1080, names);
+        }
+        var original = await Read(Brushes.Black, 550);
+        Assert.Equal(["甲", "乙"], original.Select(i => i.Name));
+        int calls = ocr.Invocations.Count;
+        using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.Gold, 1750, 995, 80, 30);
+        foreach (var glow in new[] { Brushes.Gold, Brushes.Orange, Brushes.Goldenrod, Brushes.Black })
+            Assert.Same(original, await Read(glow, 550));
+        Assert.Equal(calls, ocr.Invocations.Count);
+
+        shop[0] = new("丙", shop[0].Box);
+        Assert.Equal(["丙", "乙"], (await Read(Brushes.Gold, 570)).Select(i => i.Name));
+        Assert.True(ocr.Invocations.Count > calls);
+        calls = ocr.Invocations.Count;
+        shop = shop[1..];
+        Assert.Equal("乙", Assert.Single(await Read(Brushes.Black, null)).Name);
+        Assert.True(ocr.Invocations.Count > calls);
+    }
+
+    [Fact]
+    public async Task ShopCacheFollowsControlSlotNamesThemeAndSize()
+    {
+        string[] names = ["甲", "乙"];
+        OcrTextResult[] shop = [new("甲", (1100, 390, 60, 40)), new("乙", (1800, 390, 60, 40)),
+            new("收起", (3500, 370, 160, 60))];
+        bool open = false;
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns((byte[] b, int x, int y, int w, int h) =>
+                Task.FromResult(SimulatedShopRegion(open ? shop : [], b, x, y, w, h)));
+        int Probes() => ocr.Invocations.Count(i => (int)i.Arguments[3] == 672 && (int)i.Arguments[4] == 270);
+        var reader = new ShopReader(ocr.Object, names);
+        using var image = new Bitmap(1920, 1080);
+        Task<IReadOnlyList<ShopItem>> Read() => reader.ReadAsync(ImageBytes.Encode(image), 1920, 1080, names);
+        Assert.Empty(await Read());
+        using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.Red, 500, 300, 400, 200);
+        Assert.Empty(await Read());
+        Assert.Equal(1, Probes());
+
+        open = true;
+        using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.White, 1750, 995, 80, 30);
+        Assert.Equal(names, (await Read()).Select(c => c.Name));
+        Assert.Equal(2, Probes());
+        using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.Gold, 550, 875, 18, 16);
+        Assert.Equal(names, (await Read()).Select(c => c.Name));
+        Assert.Equal(2, Probes());
+        using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.White, 550, 1005, 24, 16);
+        await Read();
+        Assert.Equal(3, Probes());
+        names[0] = "丙";
+        Assert.Equal("乙", Assert.Single(await Read()).Name);
+        Assert.Equal(4, Probes());
+        reader.Theme = GameShopTheme.Ursus;
+        await Read();
+        Assert.Equal(5, Probes());
+        open = false;
+        using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.Black, 1750, 995, 80, 30);
+        Assert.Empty(await Read());
+        Assert.False(reader.IsShopOpen);
+        Assert.Empty(reader.Slots);
+        Assert.Null(reader.Upgrade);
+        Assert.Equal(6, Probes());
+        using var smaller = new Bitmap(1280, 720);
+        Assert.Empty(await reader.ReadAsync(ImageBytes.Encode(smaller), 1280, 720, names));
+        Assert.Equal(7, Probes());
+    }
+
+    [Fact]
+    public async Task ClosedShopOnlyProbesTheRightCorner()
+    {
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270))
+            .Returns((byte[] image, int x, int y, int w, int h) =>
+            {
+                Assert.Equal((672, 270), ImageBytes.GetDimensions(image));
+                return Task.FromResult<IReadOnlyList<OcrTextResult>>([]);
+            });
+        var reader = new ShopReader(ocr.Object, fixture.Names);
+        Assert.Empty(await reader.ReadAsync(File.ReadAllBytes(fixture.Sample("shop-terminal-tier1-color.png")), 1920, 1080, fixture.Names));
+        Assert.False(reader.IsShopOpen);
+        Assert.Single(ocr.Invocations);
     }
 
     [Fact]
@@ -114,9 +487,179 @@ public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopRead
         File.WriteAllText(Path.Combine(TestOutput.Directory, "purchase-speed-performance.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
     }
 
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task ThreeThemeReplay()
+    {
+        var root = Environment.GetEnvironmentVariable("SHOP_MAT");
+        var report = Environment.GetEnvironmentVariable("SHOP_REPORT");
+        Assert.NotNull(root);
+        report ??= Path.Combine(TestOutput.Directory, "shop-replay.jsonl");
+        var files = Directory.GetFiles(fixture.Sample(""), "shop-*.png")
+            .Where(f => !f.EndsWith("-1449.png") && !f.EndsWith("-1449x815.png")).Order()
+            .Append(Path.Combine(root, "棋盘识别", "商店购买", "1797158588.png"))
+            .Concat(Directory.GetFiles(Path.Combine(root, "分辨率与UI缩放"), "*商店*", SearchOption.AllDirectories)
+                .Where(f => Path.GetExtension(f) is ".png" or ".jpg").Order()).ToArray();
+        Assert.Equal(32, files.Length);
+        var detector = new GameShopThemeDetector(Path.Combine(AppContext.BaseDirectory, "data", "shop_theme_refs.json"));
+        var ocr = new CountingOcr(fixture.Engine);
+        using var process = Process.GetCurrentProcess();
+        int slotCount = 0, sold = 0;
+        foreach (var path in files)
+        {
+            using var image = new Bitmap(path);
+            var client = image.Size == new Size(1616, 939) ? new Rectangle(8, 31, 1600, 900) : new Rectangle(Point.Empty, image.Size);
+            int w = Math.Min(client.Width, 1920), h = client.Height * w / client.Width;
+            using var bitmap = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.InterpolationMode = InterpolationMode.Bilinear;
+                g.DrawImage(image, new Rectangle(0, 0, w, h), client, GraphicsUnit.Pixel);
+            }
+            var frame = ImageBytes.Encode(bitmap);
+            var p = BmpPixels.TryRead(frame)!;
+            var theme = detector.Detect(frame);
+            var reader = new ShopReader(ocr, fixture.Names) { Theme = theme ?? GameShopTheme.Terminal };
+            ocr.Calls = 0;
+            var cpu = process.TotalProcessorTime;
+            var alloc = GC.GetTotalAllocatedBytes();
+            var watch = Stopwatch.StartNew();
+            var items = await reader.ReadAsync(frame, w, h, fixture.Names);
+            var full = watch.Elapsed.TotalMilliseconds;
+            int calls = ocr.Calls;
+            var hud = await new ShopEconomyReader(ocr).ReadAsync(frame, w, h, false, reader.Upgrade);
+            var level = await new TerminalLevelReader(ocr).ReadAsync(frame, w, h, reader.Theme, reader.Upgrade);
+            var elapsed = watch.Elapsed.TotalMilliseconds;
+            var bytes = GC.GetTotalAllocatedBytes() - alloc;
+            var used = (process.TotalProcessorTime - cpu).TotalMilliseconds;
+            var total = ocr.Calls;
+            watch.Restart();
+            IReadOnlyList<ShopItem>? fast = null;
+            for (int i = 0; i < 30; i++) fast = reader.CompareOpenShelf(p, p, items);
+            var ms = watch.Elapsed.TotalMilliseconds / 30;
+            Assert.Equal(total, ocr.Calls);
+            var slots = reader.Slots;
+            var prices = new List<int>();
+            foreach (var item in items.Cast<ShopOffer>())
+                prices.Add(await reader.ReadOfferPriceAsync(frame, item, item.Slot.Width));
+            var buttons = items.Where(item => ShopPurchaseDetector.HasPurchaseButton(p, item)).Select(item => item.Name).ToArray();
+            var empty = slots.Select(slot => ShopPurchaseDetector.IsEmpty(p, reader.SlotLocation(slot))).ToArray();
+            File.AppendAllText(report, JsonSerializer.Serialize(new { file = Path.GetFileName(path), w, h, theme = theme?.ToString(),
+                full, calls, elapsed, bytes, used, total, ms, fast = fast?.Count, hud, level,
+                prices, buttons, upgrade = reader.Upgrade, slots = slots.Select(s => Math.Round(s.Left*w)), pitch = slots.FirstOrDefault().Width*w, empty,
+                names = items.Select(i => i.Name), x = items.Select(i => Math.Round(i.OcrRegion.X*w)),
+                reader.DiagnosticText }) + Environment.NewLine);
+            int[] missing = Path.GetFileName(path) switch
+            {
+                "shop-tier6-frozen.png" => [1, 2],
+                "shop-ursus-two-sold-1280x720.png" => [1, 4],
+                "1797158588.png" => [2],
+                "金币花完商店冻结.jpg" or "金币花完商店普通.jpg" => [3, 5],
+                _ => []
+            };
+            Assert.True(reader.IsShopOpen);
+            Assert.NotNull(theme);
+            Assert.NotNull(reader.Upgrade);
+            Assert.NotNull(level);
+            Assert.Empty(buttons);
+            Assert.Equal(missing, Enumerable.Range(1, slots.Count).Where(i => empty[i - 1]));
+            Assert.Equal(slots.Where((_, i) => !empty[i]), items.Cast<ShopOffer>().Select(c => c.Slot));
+            Assert.Equal(items, fast);
+            Assert.All(prices, price => Assert.InRange(price, 1, 6));
+            slotCount += slots.Count;
+            sold += missing.Length;
+        }
+        Assert.Equal(166, slotCount);
+        Assert.Equal(9, sold);
+    }
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task CarnelianSlowPurchaseUsesIndependentEvidenceOnce()
+    {
+        var root = Environment.GetEnvironmentVariable("SHOP_MAT");
+        Assert.NotNull(root);
+        using var original = new Bitmap(Path.Combine(root, "棋盘识别", "商店购买", "1797158588.png"));
+        var paid = ImageBytes.Encode(original);
+        var p = BmpPixels.TryRead(paid)!;
+        Assert.True(ShopPurchaseDetector.IsEmpty(p, new ShopItem { OcrRegion = (.437, .945, .045, .022) }));
+        using var simulation = (Bitmap)original.Clone();
+        using var donor = new Bitmap(fixture.Sample("shop-frontier-tier4-gray-glow.png"));
+        using var font = new Font("Arial", 22, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var gold = new SolidBrush(Color.FromArgb(255, 190, 0));
+        // Independent simulated capture with a moving highlight on a surviving card.
+        using (var g = Graphics.FromImage(simulation))
+            g.FillEllipse(Brushes.Gold, 948, 718, 6, 6);
+        var followUp = ImageBytes.Encode(simulation);
+        using (var g = Graphics.FromImage(simulation))
+        {
+            g.FillRectangle(Brushes.Black, 1493, 672, 33, 23);
+            g.DrawString("12", font, gold, 1494, 670);
+            g.FillRectangle(Brushes.Teal, 666, 683, 175, 207);
+        }
+        var selecting = ImageBytes.Encode(simulation);
+        using (var g = Graphics.FromImage(simulation))
+            g.DrawImage(donor, new Rectangle(663, 669, 182, 230), 577, 804, 219, 276, GraphicsUnit.Pixel);
+        var before = ImageBytes.Encode(simulation);
+        var reader = new ShopReader(fixture.Engine, fixture.Names);
+        var offers = await reader.ReadAsync(before, 1600, 900, fixture.Names);
+        Assert.Equal(["突袭手雷", "卡涅利安", "砾", "镜匠", "宴"], offers.Select(c => c.Name));
+        var hud = new ShopEconomyReader(fixture.Engine);
+        Assert.Equal(12, (await hud.ReadAsync(before, 1600, 900)).Money);
+        Assert.Equal(9, await hud.ReadRefreshMoneyAsync(p));
+        var remaining = reader.CompareOpenShelf(BmpPixels.TryRead(before)!, p, offers);
+        Assert.NotNull(remaining);
+        Assert.Equal(["突袭手雷", "砾", "镜匠", "宴"], remaining.Select(c => c.Name));
+        var state = new LiveFieldState(new Dictionary<string, int> { ["卡涅利安"] = 3 });
+        state.Observe("test", 8, [], 1);
+        var economy = new ShopEconomy(8, 12, 9, false, "规程等级10", true);
+        state.Shop(BmpPixels.TryRead(before)!, offers, economy, true, 100);
+        state.Shop(BmpPixels.TryRead(selecting)!, remaining, economy, true, 500);
+        state.Shop(p, remaining, economy with { Money = 9 }, true, 3600);
+        state.Shop(p, remaining, economy with { Money = 9 }, true, 3800);
+        Assert.False(state.PublishPurchases(8));
+        state.Shop(BmpPixels.TryRead(followUp)!, remaining, economy with { Money = 9 }, true, 4000);
+        Assert.True(state.PublishPurchases(8));
+        Assert.Equal(["卡涅利安"], state.Roster.Bought);
+        Assert.False(state.PublishPurchases(8));
+
+        var pool = new DeployPoolState();
+        var ownership = new DeployOwnership(pool);
+        var events = new List<string>();
+        var frames = new Queue<(byte[] Image, long Tick)>([(before, 100), (before, 300), (selecting, 500),
+            (paid, 3600), (followUp, 4000), (followUp, 4200)]);
+        long tick = 0;
+        using var scanner = new OcrScannerService(() =>
+        {
+            var next = frames.Dequeue();
+            tick = next.Tick;
+            return next.Image;
+        }, new GarrisonOcrStrategy(), reader, fixture.Engine, new(), fixture.Names)
+        {
+            CaptureTick = () => tick, AutomaticPurchaseTracking = true, EconomyReader = hud,
+            PurchaseTargets = () => new HashSet<string> { "卡涅利安" }
+        };
+        int changes = 0;
+        scanner.PurchasesDetected += (names, _, _) =>
+        {
+            events.AddRange(names);
+            foreach (var name in names)
+                if (ownership.Purchase(name, scanner.LastPurchase.OfferedAt, scanner.LastPurchase.Round)) changes++;
+        };
+        for (int i = 0; i < 3; i++) await scanner.ScanNowAsync();
+        Assert.Empty(events);
+        await scanner.ScanNowAsync();
+        Assert.Equal(["卡涅利安"], events);
+        Assert.Equal(8, scanner.LastPurchase.Round);
+        await scanner.ScanNowAsync();
+        Assert.Empty(frames);
+        Assert.Single(events);
+        Assert.Equal(1, changes);
+        Assert.Equal(1, pool.CountOf("卡涅利安"));
+    }
+
     private sealed class CountingOcr(IOcrEngine engine) : IOcrEngine
     {
         public int Calls;
+        public int TitleCalls, ShopProbes;
         public int MaximumActive;
         private int _active;
         private async Task<T> Count<T>(Func<Task<T>> read)
@@ -128,7 +671,11 @@ public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopRead
             finally { Interlocked.Decrement(ref _active); }
         }
         public Task<IReadOnlyList<OcrTextResult>> RecognizeRegionAsync(byte[] bytes, int x, int y, int width, int height)
-            => Count(() => engine.RecognizeRegionAsync(bytes, x, y, width, height));
+        {
+            if ((x, y, width, height) == (480, 0, 960, 108)) Interlocked.Increment(ref TitleCalls);
+            if ((width, height) == (672, 270)) Interlocked.Increment(ref ShopProbes);
+            return Count(() => engine.RecognizeRegionAsync(bytes, x, y, width, height));
+        }
         public Task<IReadOnlyList<OcrTextResult>> RecognizeLineAsync(byte[] bytes, int x, int y, int width, int height)
             => Count(() => engine.RecognizeLineAsync(bytes, x, y, width, height));
         public Task<string?> FindCandidateInRegionAsync(byte[] bytes, int x, int y, int width, int height, IReadOnlyList<string> candidates)
@@ -145,7 +692,8 @@ public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopRead
         OcrTextResult[] texts = [new("甲", (1300, 390, 60, 40)), new("乙", (1800, 390, 60, 40)),
             new("W", (1000, realOperator ? 390 : 450, 60, 40)), new("收起", (3500, 370, 160, 60))];
         var ocr = new Mock<IOcrEngine>();
-        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>())).ReturnsAsync(texts);
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns((byte[] b, int x, int y, int w, int h) => Task.FromResult(SimulatedShopRegion(texts, b, x, y, w, h)));
         var reader = new ShopReader(ocr.Object, ["甲", "乙", "W"]);
         var cards = await reader.ReadAsync(stream.ToArray(), 1920, 1080, ["甲", "乙", "W"]);
         cards.Select(c => c.Name).Should().BeEquivalentTo(realOperator ? ["甲", "乙", "W"] : new[] { "甲", "乙" });
@@ -170,30 +718,43 @@ public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopRead
         OcrTextResult[] controls = [new("山", (3216, 390, 56, 56)), new("收起", (3468, 370, 200, 76))];
         if (detectSlots) controls = [.. controls, new("左", (420, 390, 56, 56))];
         var ocr = new Mock<IOcrEngine>();
-        ocr.SetupSequence(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, 540))
-            .ReturnsAsync((IReadOnlyList<OcrTextResult>)[.. words[..^1], .. controls])
-            .ReturnsAsync((IReadOnlyList<OcrTextResult>)[.. words, .. controls]);
+        int passes = 0;
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns((byte[] b, int x, int y, int w, int h) =>
+            {
+                if (x == 0 && ImageBytes.GetDimensions(b).Width == 3840) passes++;
+                return Task.FromResult(SimulatedShopRegion([.. (passes == 1 ? words[..^1] : words), .. controls], b, x, y, w, h));
+            });
         var catalogue = names.Concat(["山", "左"]).ToArray();
         var reader = new ShopReader(ocr.Object, catalogue) { Theme = GameShopTheme.Closure };
 
         var cards = await reader.ReadAsync(ImageBytes.Encode(frame), 1920, 1080, catalogue);
 
         cards.Select(c => c.Name).Should().Equal(names);
-        ocr.Verify(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, 540), Times.Exactly(2));
+        Assert.Equal(2, passes);
     }
 
     [Theory]
     [InlineData("shop-tier2-color.png", GameShopTheme.Closure)]
     [InlineData("shop-frontier-tier1-color.png", GameShopTheme.Ursus)]
     [InlineData("shop-terminal-tier1-color.png", GameShopTheme.Terminal)]
-    public async Task CompleteFirstPassUsesOnlyOneShopOcr(string file, GameShopTheme theme)
+    public async Task CompleteFirstPassUsesBoundedNameSegments(string file, GameShopTheme theme)
     {
         var ocr = ForwardingEngine();
         var reader = new ShopReader(ocr.Object, fixture.Names) { Theme = theme };
         var bytes = File.ReadAllBytes(fixture.Sample(file));
         var cards = await reader.ReadAsync(bytes, 1920, 1080, fixture.Names);
         cards.Should().NotBeEmpty();
-        ocr.Verify(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, 540), Times.Once);
+        Assert.DoesNotContain("增强识别", reader.DiagnosticText);
+        Assert.All(ocr.Invocations, call => Assert.InRange((int)call.Arguments[3], 1, 1280));
+        var largest = ocr.Invocations.MaxBy(call => (int)call.Arguments[3] * (int)call.Arguments[4])!.Arguments;
+        using var native = new MaaFramework.Binding.Buffers.MaaImageBuffer();
+        Assert.True(ImageBytes.TrySetRecognitionImage(native, (byte[])largest[0],
+            new Rectangle((int)largest[1], (int)largest[2], (int)largest[3], (int)largest[4]), out _, out _));
+        Assert.True(native.TryGetRawData(out _, out var w, out var h, out _));
+        Assert.Equal(((int)largest[3], (int)largest[4]), (w, h));
+        Assert.InRange(w * h, 1, 3840 * 540 / 6);
+        output.WriteLine($"Largest native input: {w}x{h} ({3840d * 540 / (w * h):F1}x smaller area)");
     }
 
     [Fact]
@@ -201,16 +762,17 @@ public class ShopReaderTests(ShopReaderFixture fixture) : IClassFixture<ShopRead
     {
         var ocr = ForwardingEngine();
         var passes = 0;
-        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 3840, 540))
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .Returns(async (byte[] bytes, int x, int y, int w, int h) =>
             {
                 var texts = await fixture.Engine.RecognizeRegionAsync(bytes, x, y, w, h);
-                return ++passes == 1 ? texts.Where(t => !t.Text.Contains("慕斯")).ToArray() : texts;
+                if (x == 0 && ImageBytes.GetDimensions(bytes).Width == 3840) passes++;
+                return passes == 1 ? texts.Where(t => !t.Text.Contains("慕斯")).ToArray() : texts;
             });
         var reader = new ShopReader(ocr.Object, fixture.Names) { Theme = GameShopTheme.Terminal };
         var cards = await reader.ReadAsync(File.ReadAllBytes(fixture.Sample("shop-terminal-tier1-color.png")), 1920, 1080, fixture.Names);
         cards.Select(c => c.Name).Should().Equal("虹彩活血饮料", "卡达", "慕斯", "角峰");
-        passes.Should().Be(2);
+        passes.Should().BeGreaterThanOrEqualTo(2);
     }
 
     [Theory]

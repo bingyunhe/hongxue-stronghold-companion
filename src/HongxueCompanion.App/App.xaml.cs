@@ -50,6 +50,37 @@ public partial class App : Application
     internal static bool CanCaptureInformation(IntPtr game, bool manualFocus, Func<IntPtr> foreground, Func<IntPtr, bool> activate) =>
         game != IntPtr.Zero && (foreground() == game || manualFocus && activate(game));
 
+    internal static bool CanShowGameOverlay(IntPtr game, Core.Interop.RECT viewport, IntPtr foreground,
+        IntPtr panel, IntPtr overlay, bool isAdb) =>
+        (foreground == game || foreground == panel) &&
+        (isAdb || ScreenCaptureService.IsUncoveredGameClient(game, viewport, overlay, panel));
+
+    internal static void DrawGameOverlay(OverlayWindow overlay, OcrScannerService scanner,
+        Core.Models.GarrisonBoardData? boardData, bool showPlan, bool showBoard, bool showRoutes)
+    {
+        scanner.ShowPlacementOverlay = showPlan || showRoutes || showBoard;
+        var match = scanner.ShowPlacementOverlay && !scanner.BoardMarkersHidden ? scanner.CurrentBoard : null;
+        overlay.UpdateBoard(match?.Map, match == null ? null : match.OverlayProjection ?? boardData?.Cameras[match.Camera],
+            showBoard, showRoutes);
+    }
+
+    internal static (System.Drawing.Point Point, int Delta) InformationScrollTarget(int width, int height, int direction) =>
+        (new(width * 35 / 100, height * 55 / 100), direction > 0 ? 360 : -240);
+
+    internal static bool WithInformationScrollBypass(OverlayWindow? overlay, Func<bool> scroll)
+    {
+        if (overlay is null) return scroll();
+        overlay.Dispatcher.Invoke(() => overlay.SetClickThroughBypass(true));
+        try
+        {
+            return scroll();
+        }
+        finally
+        {
+            overlay.Dispatcher.Invoke(() => overlay.SetClickThroughBypass(false));
+        }
+    }
+
     public App()
     {
         // Catches exceptions before the WPF Dispatcher is running (e.g. DllNotFoundException
@@ -445,12 +476,20 @@ public partial class App : Application
             var initialFrame = await ReadGameFrame();
             if (initialFrame == null || !Active()) return (null, false);
             if (scrollDirection == 0) return (initialFrame, true);
-            if (!await Task.Run(() => Active() && informationScroll.TryScrollAtWindowCenter(game, scrollDirection > 0 ? 360 : -120)))
+            string? coverOwner = null;
+            bool ScrollPanel()
             {
-                var (width, height) = ImageBytes.GetDimensions(initialFrame);
-                if (Active() && OcrScannerService.DesktopCoverAt(connection, new(width / 2, height / 2),
-                        new(width, height), revision) is { } owner)
-                    recordScrollCover?.Invoke($"对局信息的滚动位置被{owner}遮挡，请移开窗口后重新录入。");
+                if (!Active() || Core.Interop.User32.GetClientRectScreen(game) is not { } bounds) return false;
+                var (point, delta) = InformationScrollTarget(bounds.Width, bounds.Height, scrollDirection);
+                if (informationScroll.TryScrollAtPoint(game, delta, point)) return true;
+                if (Active()) coverOwner = OcrScannerService.DesktopCoverAt(connection, point,
+                    new(bounds.Width, bounds.Height), revision);
+                return false;
+            }
+            if (!await Task.Run(() => WithInformationScrollBypass(_overlay, ScrollPanel)))
+            {
+                if (coverOwner != null)
+                    recordScrollCover?.Invoke($"对局信息的滚动位置被{coverOwner}遮挡，请移开窗口后重新录入。");
                 return (null, false);
             }
             var result = await BanScreenAnalyzer.WaitForScrolledFrameAsync(initialFrame, ReadGameFrame, Active);
@@ -514,7 +553,8 @@ public partial class App : Application
             var panelHandle = new System.Windows.Interop.WindowInteropHelper(sidePanel).Handle;
             var viewport = _windowTracker.CurrentViewport;
             if (sidePanel.SuppressGameOverlay || viewport is null || _windowTracker.IsGameMinimized
-                || foreground != _windowTracker.CurrentGameWindowHandle && foreground != panelHandle)
+                || !CanShowGameOverlay(_windowTracker.CurrentGameWindowHandle, viewport.Value, foreground,
+                    panelHandle, new System.Windows.Interop.WindowInteropHelper(overlay).Handle, captureService.Connection.IsAdb))
             {
                 overlay.Hide();
                 return;
@@ -650,35 +690,34 @@ public partial class App : Application
         _ocrScanner.PurchasesDetected += (names, captureRevision, runRevision) => Dispatcher.Invoke(() =>
         {
             if (captureRevision != captureService.Connection.CaptureRevision || runRevision != _ocrScanner.RunRevision) return;
-            deploy.ApplyRecognizedPurchases(names, _ocrScanner.LastPurchase.OfferedAt, _ocrScanner.LastPurchase.Round);
+            var purchase = _ocrScanner.LastPurchase;
+            deploy.ApplyRecognizedPurchases(names, purchase.OfferedAt, purchase.Round, purchase.Cards);
         });
-        void DrawGameOverlay(BoardMatch? match)
-        {
-            _ocrScanner.ShowPlacementOverlay = deploy.ShowInGame || showRoutes || showBoard;
-            bool draw = _ocrScanner.ShowPlacementOverlay && !_ocrScanner.PlacementOverlayPaused;
-            overlay.UpdateBoard(draw ? match?.Map : null,
-                draw && match is not null ? match.OverlayProjection ?? boardData?.Cameras[match.Camera] : null, showBoard, showRoutes);
-        }
+        void RefreshGameOverlay() => DrawGameOverlay(overlay, _ocrScanner, boardData, deploy.ShowInGame, showBoard, showRoutes);
         deploy.PlanChanged += plan => overlay.UpdatePlacements(plan);
-        DrawGameOverlay(_ocrScanner.CurrentBoard);
-        deploy.ShowInGameChanged += _ => DrawGameOverlay(_ocrScanner.CurrentBoard);
+        RefreshGameOverlay();
+        deploy.ShowInGameChanged += _ => RefreshGameOverlay();
         _ocrScanner.BoardChanged += match => Dispatcher.Invoke(() =>
         {
             if (!ReferenceEquals(_ocrScanner.CurrentBoard, match)) return;
             sidePanel.SetBoardStatus(match?.Map.Name, match?.Camera == Core.Models.BoardCamera.Expanded, _ocrScanner.RunEnded);
             deploy.SetRecognizedBoard(match);
-            DrawGameOverlay(match);
+            RefreshGameOverlay();
         });
-        _ocrScanner.PlacementOverlayPauseChanged += () => Dispatcher.Invoke(() => DrawGameOverlay(_ocrScanner.CurrentBoard));
+        _ocrScanner.BoardMarkerVisibilityChanged += () => Dispatcher.Invoke(() =>
+        {
+            RefreshGameOverlay();
+            deploy.UpdateInGameHint();
+        });
         sidePanel.EnemyRouteOverlayToggled += enabled =>
         {
             showRoutes = enabled;
-            DrawGameOverlay(_ocrScanner.CurrentBoard);
+            RefreshGameOverlay();
         };
         sidePanel.BoardOverlayToggled += enabled =>
         {
             showBoard = enabled;
-            DrawGameOverlay(_ocrScanner.CurrentBoard);
+            RefreshGameOverlay();
         };
 
         // Enemy recognition result → update enemy tab (include boss + enemy-type data).
@@ -805,7 +844,11 @@ public partial class App : Application
             }
         }
         _ocrScanner.RecordStartupInformationAsync = () => RecordInformationAsync(showGameResult: false);
-        _ocrScanner.BanScreenDetected += async () => await RecordInformationAsync();
+        _ocrScanner.BanScreenDetected += async () =>
+        {
+            using var markers = _ocrScanner.HideBoardMarkers();
+            await RecordInformationAsync();
+        };
         _ocrScanner.RegulationLevelChanged += () =>
             Dispatcher.Invoke(() => enemyVm.RegulationLevel = _ocrScanner.RegulationLevel);
         _ocrScanner.RoundEnemiesChanged += () => Dispatcher.Invoke(() =>
@@ -813,6 +856,7 @@ public partial class App : Application
             enemyVm.RoundEnemies = _ocrScanner.CurrentRoundEnemies;
             deploy.SetRoundRouteContext(_ocrScanner.CurrentEconomy, enemyVm.RoundEnemies);
         });
+        enemyVm.RoundEnemyClearRequested += _ocrScanner.ClearRoundEnemies;
         enemyVm.RoundEnemyReadRequested += async () =>
         {
             if (await _ocrScanner.RequestRoundEnemyReadAsync() is { } hint)
