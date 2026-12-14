@@ -6,6 +6,15 @@ using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.Core.Services;
 
+internal readonly record struct ShopUpgrade(int Center, double Pitch, bool Maxed);
+
+// Marker bounds may scroll inside the slot. Keep the measured card geometry separately.
+internal sealed class ShopOffer : ShopItem
+{
+    internal (double Left, double Width) Slot { get; set; }
+    internal GameShopTheme? Theme { get; set; }
+}
+
 /// <summary>
 /// Reads the shop's bottom name strip, independently of card colour and slot count.
 /// Uses the selected game's name band and colour preprocessing.
@@ -20,123 +29,249 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
     public string DiagnosticText { get; private set; } = "";
     private (double X, double Y, double Width, double Height) _controlRegion;
     private (double Left, double Width)[] _cardSlots = [];
-    private readonly Dictionary<(int Width, int Height, GameShopTheme Theme), (int Top, int Bottom)> _nameBands = [];
+    internal IReadOnlyList<(double Left, double Width)> Slots => _cardSlots;
+    internal ShopUpgrade? Upgrade { get; private set; }
 
-    public async Task<IReadOnlyList<ShopItem>> ReadAsync(
-        byte[] screenshot, int width, int height, IReadOnlyList<string> trackedNames)
+    // Keep samples from the actual OCR frame. A hit must never move the baseline or its deadline.
+    private sealed record ShopSample(int Width, int Height, GameShopTheme Theme, string[] Names,
+        long Tick, Rectangle[] Bands, int[] Colors, IReadOnlyList<ShopItem> Items);
+    private ShopSample? _sample;
+    internal const int RefreshIntervalMs = 8000;
+
+    internal bool HasFreshRead(long tick, IReadOnlyList<string> names) =>
+        _sample is { } last && tick >= last.Tick && tick - last.Tick < RefreshIntervalMs &&
+        last.Theme == Theme && last.Names.SequenceEqual(names);
+
+    internal IReadOnlyList<ShopItem>? TryReuse(BmpPixels pixels, long tick, IReadOnlyList<string> names)
     {
-        IsShopOpen = false;
-        DiagnosticText = "";
-        if (trackedNames.Count == 0)
-            return [];
-        var key = (width, height, Theme);
-
-        using var stream = new MemoryStream(screenshot);
-        using var source = new Bitmap(stream);
-        // Small captures lose thin strokes in the frozen white labels. Normalize
-        // their working height before cropping; output coordinates remain ratios.
-        using var enlarged = height < 1080 ? new Bitmap((int)Math.Round(width * 1080.0 / height), 1080) : null;
-        if (enlarged != null)
-        {
-            using var graphics = Graphics.FromImage(enlarged);
-            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            graphics.DrawImage(source, 0, 0, enlarged.Width, enlarged.Height);
-            width = enlarged.Width;
-            height = enlarged.Height;
-        }
-        var workingImage = enlarged ?? source;
-        BmpPixels? sampled = null;
-        BmpPixels Pixels() => sampled ??= BmpPixels.TryRead(screenshot) ?? BmpPixels.TryRead(ImageBytes.Encode(source))!;
-        if (_nameBands.TryGetValue(key, out var band))
-        {
-            var quick = await ReadStripAsync(workingImage, Pixels, band.Top, band.Bottom, key, trackedNames, compact: true);
-            if (quick is not null) return quick;
-            _nameBands.Remove(key);
-        }
-        // UI scaling can move both anchors. Reacquire the full bottom quarter before running frozen-name recovery.
-        return await ReadStripAsync(workingImage, Pixels, height * 3 / 4, height, key, trackedNames, compact: false) ?? [];
+        if (!HasFreshRead(tick, names) || _sample is not { } last ||
+            pixels.Width != last.Width || pixels.Height != last.Height ||
+            SampleShop(pixels, last.Bands, last.Colors) == null) return null;
+        // A sale can reveal an empty slot before the name has finished fading.
+        foreach (var item in last.Items)
+            if (item is ShopOffer { Slot.Width: > 0 } && ShopPurchaseDetector.IsEmpty(pixels, item))
+                return null;
+        return last.Items;
     }
 
-    private async Task<IReadOnlyList<ShopItem>?> ReadStripAsync(Bitmap source, Func<BmpPixels> readPixels, int canvasTop, int canvasBottom,
-        (int Width, int Height, GameShopTheme Theme) key, IReadOnlyList<string> trackedNames, bool compact)
+    private Rectangle[] SampleBands(int w, int h)
     {
-        int width = source.Width, height = source.Height;
-        var theme = key.Theme;
-        using var strip = new Bitmap(width * 2, (canvasBottom - canvasTop) * 2, PixelFormat.Format32bppArgb);
-        using (var graphics = Graphics.FromImage(strip))
-        {
-            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            graphics.DrawImage(source, new Rectangle(0, 0, strip.Width, strip.Height),
-                0, canvasTop, width, canvasBottom - canvasTop, GraphicsUnit.Pixel);
-        }
-        // 24-bit BMP: no PNG encode/decode on every scan tick (see ImageBytes)
-        var encoded = ImageBytes.Encode(strip);
-        var texts = (await engine.RecognizeRegionAsync(encoded, 0, 0, strip.Width, strip.Height)).ToList();
-        DiagnosticText = $"{(compact ? "紧凑名称带" : "底部区域放大图")} {strip.Width}x{strip.Height}；坐标相对于放大图；原图底部起点 y={canvasTop}：\n" +
-            string.Join("\n", texts.Select(t => $"{t.Text} @ {t.Box}"));
-        var control = texts.FirstOrDefault(t => t.Text.Contains("收起", StringComparison.Ordinal)
-            && t.Box.X + t.Box.W > width * 1.6);
-        if (control is null && compact) return null;
-        if (control is null)
-        {
-            // Side padding on ultrawide captures can put the control left of 80%.
-            int controlLeft = Math.Max((int)(strip.Width * .65), strip.Width - height);
-            var controls = await engine.RecognizeRegionAsync(encoded, controlLeft, 0,
-                strip.Width - controlLeft, strip.Height);
-            DiagnosticText += "\n控件复查：" + string.Join("; ", controls.Select(t => $"{t.Text} @ {t.Box}"));
-            control = controls.FirstOrDefault(t => t.Text.Contains("收起", StringComparison.Ordinal));
-        }
-        if (control is null)
-            return [];
-        _controlRegion = (control.Box.X / (2.0 * width), (canvasTop + control.Box.Y / 2.0) / height,
-            control.Box.W / (2.0 * width), control.Box.H / (2.0 * height));
+        if (!IsShopOpen)
+            return [Rectangle.FromLTRB((int)(w * .84), (int)(h * .87), w, (int)(h * .98))];
 
-        // Repeated vertical card edges provide the pitch at the current UI size.
-        // Portrait details vary by row; a card border persists across most rows.
-        var edges = new List<double>();
-        var pixels = readPixels();
-        int edgeStart = -1, edgeLast = -1;
-        int edgeTop = (int)(pixels.Height * .77), edgeBottom = (int)(pixels.Height * .87);
-        for (int x = (int)(pixels.Width * .15); x < pixels.Width * .90; x++)
+        // The bench, portraits, glowing card borders and refresh icon move independently.
+        // Include empty slots too so a new offer in a sold slot wakes the reader.
+        int top = (int)Math.Ceiling(h * .89), bottom = (int)(h * .97);
+        var bands = new List<Rectangle>();
+        foreach (var slot in _cardSlots)
         {
-            int votes = 0;
-            for (int y = edgeTop; y < edgeBottom; y++)
-            {
-                int a = pixels.Color(x - 1, y), b = pixels.Color(x, y);
-                if (Math.Abs((a >> 16) - (b >> 16)) + Math.Abs((a >> 8 & 255) - (b >> 8 & 255))
-                    + Math.Abs((a & 255) - (b & 255)) > 100)
-                    votes++;
-            }
-            if (votes <= (edgeBottom - edgeTop) * .45)
-                continue;
-            if (edgeStart >= 0 && x - edgeLast > pixels.Height * .014)
-            {
-                edges.Add((edgeStart + edgeLast) / 2.0);
-                edgeStart = -1;
-            }
-            if (edgeStart < 0) edgeStart = x;
-            edgeLast = x;
+            // The animated emblem below the name scales with the measured slot pitch.
+            int nameBottom = Math.Min(bottom, (int)(h - slot.Width * w * .22));
+            bands.Add(Rectangle.FromLTRB((int)((slot.Left + .10 * slot.Width) * w), top,
+                (int)((slot.Left + .90 * slot.Width) * w), nameBottom));
         }
-        if (edgeStart >= 0) edges.Add((edgeStart + edgeLast) / 2.0);
-        var pitches = edges.Zip(edges.Skip(1), (a, b) => b - a)
-            .Where(gap => gap > pixels.Height * .15 && gap < pixels.Height * .25).Order().ToArray();
-        var cardLefts = new List<int>();
-        double pitch = 0;
-        if (pitches.Length >= 2)
+        if (_cardSlots.Length == 0)
+            bands.Add(Rectangle.FromLTRB(0, top, (int)(w * .84), bottom));
+        var button = _controlRegion;
+        bands.Add(Rectangle.FromLTRB((int)(button.X * w), (int)(button.Y * h),
+            (int)((button.X + button.Width) * w), (int)((button.Y + button.Height) * h)));
+        var frame = new Rectangle(0, 0, w, h);
+        return bands.Select(band => Rectangle.Intersect(band, frame)).ToArray();
+    }
+
+    private int[]? SampleShop(BmpPixels pixels, Rectangle[] bands, int[]? previous = null)
+    {
+        // Sample short names densely enough to distinguish a replacement from edge jitter.
+        bool open = IsShopOpen;
+        int step = Math.Max(1, pixels.Height / (open ? 360 : 180));
+        var colors = previous ?? new int[bands.Sum(b => ((b.Width + step - 1) / step) * ((b.Height + step - 1) / step))];
+        int i = 0, difference = 0, changed = 0;
+        for (int bandIndex = 0; bandIndex < bands.Length; bandIndex++)
         {
-            pitch = pitches[pitches.Length / 2];
-            var aligned = edges.Select(anchor => edges.Where(edge => Math.Abs((edge - anchor) / pitch
-                - Math.Round((edge - anchor) / pitch)) < .08).ToArray()).OrderByDescending(row => row.Length).First();
-            if (aligned.Length >= 4)
+            var band = bands[bandIndex];
+            int flips = 0, oldInk = 0, newInk = 0;
+            bool darkLetters = bandIndex < bands.Length - 1 && Theme == GameShopTheme.Closure;
+            for (int y = band.Top; y < band.Bottom; y += step)
+                for (int x = band.Left; x < band.Right; x += step)
+                {
+                    int color = pixels.Color(x, y);
+                    if (open)
+                    {
+                        // Closure also has dark lettering on light cards. Gold changes red
+                        // and green, but the local blue contrast still outlines those strokes.
+                        bool dark = darkLetters && (color & 255) < 70 &&
+                            x >= band.Left + step && x + step < band.Right &&
+                            (pixels.Color(x - step, y) & 255) >= 100 && (pixels.Color(x + step, y) & 255) >= 100;
+                        int ink = dark || NameInk(color) ? 1 : 0;
+                        if (previous == null) colors[i++] = ink;
+                        else
+                        {
+                            int prior = previous[i++];
+                            oldInk += prior;
+                            newInk += ink;
+                            if (prior != ink) flips++;
+                        }
+                        continue;
+                    }
+                    // A folded shop keeps the strict RGB probe for immediate reopening.
+                    if (previous == null)
+                    {
+                        colors[i++] = color;
+                        continue;
+                    }
+                    int old = previous[i++];
+                    if (color == old) continue;
+                    int delta = Math.Abs((color >> 16) - (old >> 16)) +
+                        Math.Abs((color >> 8 & 255) - (old >> 8 & 255)) + Math.Abs((color & 255) - (old & 255));
+                    difference += delta;
+                    if (delta >= 96) changed += delta >= 240 ? 2 : 1;
+                    if (changed >= 6) return null;
+                }
+            // Each slot and the collapse button have independent noise budgets.
+            if (open && flips > Math.Max(8, Math.Max(oldInk, newInk) / 5)) return null;
+        }
+        return open || difference <= colors.Length * 15 ? colors : null;
+    }
+
+    private static bool NameInk(int color)
+    {
+        int r = color >> 16, g = color >> 8 & 255, b = color & 255;
+        int low = Math.Min(r, Math.Min(g, b)), high = Math.Max(r, Math.Max(g, b));
+        // White and dim grey lettering, plus the blue tint of frozen offers.
+        return low >= 175 && high - low <= 48 || low >= 125 && high - low <= 24 ||
+            r >= 108 && g - r >= 25 && b - r >= 38;
+    }
+
+    public Task<IReadOnlyList<ShopItem>> ReadAsync(
+        byte[] screenshot, int width, int height, IReadOnlyList<string> trackedNames)
+    {
+        if (trackedNames.Count == 0)
+        {
+            ClearRead();
+            return Task.FromResult<IReadOnlyList<ShopItem>>([]);
+        }
+        var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(screenshot))!;
+        long tick = Environment.TickCount64;
+        return TryReuse(pixels, tick, trackedNames) is { } cached ? Task.FromResult(cached) :
+            ReadFreshAsync(pixels, trackedNames, tick);
+    }
+
+    private void ClearRead()
+    {
+        _sample = null;
+        IsShopOpen = false;
+        Upgrade = null;
+        _cardSlots = [];
+        DiagnosticText = "";
+    }
+
+    internal async Task<IReadOnlyList<ShopItem>> ReadFreshAsync(
+        BmpPixels pixels, IReadOnlyList<string> trackedNames, long tick)
+    {
+        ClearRead();
+        if (trackedNames.Count == 0) return [];
+        var theme = Theme;
+        int width = pixels.Width, height = pixels.Height;
+        IReadOnlyList<ShopItem> Remember(IReadOnlyList<ShopItem> cards)
+        {
+            if (!IsShopOpen || cards.Count > 0)
             {
-                for (double left = aligned[0]; left < aligned[^1] - pitch * .5; left += pitch)
-                    cardLefts.Add((int)Math.Round(left * width / pixels.Width));
+                var bands = SampleBands(pixels.Width, pixels.Height);
+                _sample = new(pixels.Width, pixels.Height, theme, trackedNames.ToArray(), tick,
+                    bands, SampleShop(pixels, bands)!, cards);
             }
-            pitch *= width / (double)pixels.Width;
+            return cards;
+        }
+        using var stream = new MemoryStream(pixels.EncodedFrame);
+        using var source = new Bitmap(stream);
+        int probeLeft = (int)(width * .65), probeTop = height * 3 / 4;
+        int probeWidth = width - probeLeft, probeHeight = height - probeTop;
+        double scale = Math.Min(900d / probeWidth, 1080d / height);
+        using var probe = new Bitmap(Math.Max(1, (int)Math.Round(probeWidth * scale)),
+            Math.Max(1, (int)Math.Round(probeHeight * scale)));
+        using (var g = Graphics.FromImage(probe))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(source, new Rectangle(Point.Empty, probe.Size),
+                new Rectangle(probeLeft, probeTop, probeWidth, probeHeight), GraphicsUnit.Pixel);
+        }
+        var controls = await engine.RecognizeRegionAsync(ImageBytes.Encode(probe), 0, 0, probe.Width, probe.Height);
+        var hit = controls.FirstOrDefault(t => t.Text.Contains("收起", StringComparison.Ordinal));
+        DiagnosticText = $"右下角探测 {probe.Width}x{probe.Height}：" + string.Join("; ", controls.Select(t => t.Text));
+        if (hit == null) return Remember([]);
+        _controlRegion = ((probeLeft + hit.Box.X * (double)probeWidth / probe.Width) / width,
+            (probeTop + hit.Box.Y * (double)probeHeight / probe.Height) / height,
+            hit.Box.W * (double)probeWidth / probe.Width / width,
+            hit.Box.H * (double)probeHeight / probe.Height / height);
+
+        // Work in the original 2x name coordinates, enlarging only the control-anchored name band.
+        int frameHeight = height;
+        height = Math.Max(1080, height);
+        width = (int)Math.Round(width * (double)height / frameHeight);
+        int canvasTop = Math.Max(height * 3 / 4, (int)Math.Floor((_controlRegion.Y - _controlRegion.Height) * height));
+        int canvasBottom = Math.Min(height, (int)Math.Ceiling((_controlRegion.Y + 2.6 * _controlRegion.Height) * height));
+        var control = new OcrTextResult(hit.Text, ((int)Math.Round(_controlRegion.X * width * 2),
+            (int)Math.Round((_controlRegion.Y * height - canvasTop) * 2),
+            (int)Math.Round(_controlRegion.Width * width * 2), (int)Math.Round(_controlRegion.Height * height * 2)));
+        using var strip = new Bitmap(width * 2, (canvasBottom - canvasTop) * 2, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(strip))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(source, new Rectangle(Point.Empty, strip.Size), 0f, canvasTop * (float)frameHeight / height,
+                source.Width, (canvasBottom - canvasTop) * (float)frameHeight / height, GraphicsUnit.Pixel);
+        }
+
+        var (cardLefts, pitch) = DetectSlots(pixels, width);
+
+        var encoded = ImageBytes.Encode(strip);
+        // BMP ROIs are copied to tightly packed native BGR buffers by TrySetRecognitionImage.
+        // Cut at card boundaries where possible; overlapping tiles also cover unaligned layouts.
+        async Task<List<OcrTextResult>> ReadSegments(byte[] band, int y, int h)
+        {
+            List<OcrTextResult> results = [];
+            int end = Math.Min(strip.Width, control.Box.X + control.Box.W);
+            for (int x = 0; x < end;)
+            {
+                int right = Math.Min(x + 1280, end);
+                int next = right;
+                if (right < end)
+                {
+                    int edge = cardLefts.LastOrDefault(left => left * 2 > x + 480 && left * 2 <= right);
+                    if (edge > 0) next = right = edge * 2;
+                    else next -= 320;
+                }
+                var segment = await engine.RecognizeRegionAsync(band, x, y, right - x, h);
+                foreach (var text in segment)
+                {
+                    if (results.Any(t => t.Text == text.Text && Math.Min(t.Box.X + t.Box.W, text.Box.X + text.Box.W)
+                        - Math.Max(t.Box.X, text.Box.X) > Math.Min(t.Box.W, text.Box.W) / 2)) continue;
+                    results.Add(text);
+                }
+                x = next;
+            }
+            return results;
+        }
+        var texts = await ReadSegments(encoded, 0, strip.Height);
+        // The upgrade button and right panel span an extra 0.38 and 1.14 pitches.
+        // Correct a missing outside border only when the measured edges agree.
+        var upgrade = texts.FirstOrDefault(t => t.Text is "升级" or "已满级" && t.Box.X < width);
+        if (upgrade != null && cardLefts.Count >= 3)
+        {
+            double center = (upgrade.Box.X + upgrade.Box.W / 2d) / 2;
+            int count = (int)Math.Round((width - center) / pitch - 1.52);
+            double measured = (width - center) / (count + 1.52);
+            double first = center + .38 * measured;
+            if (count is >= 3 and <= 6 && Math.Abs(measured - pitch) < pitch * .07 &&
+                cardLefts.All(x => Math.Abs((x - first) / measured - Math.Round((x - first) / measured)) < .16))
+            {
+                pitch = measured;
+                cardLefts = Enumerable.Range(0, count).Select(i => (int)Math.Round(first + pitch * i)).ToList();
+                Upgrade = new((int)Math.Round(center * pixels.Width / width), pitch * pixels.Width / width, upgrade.Text == "已满级");
+            }
         }
         _cardSlots = cardLefts.Select(left => (left / (double)width, pitch / width)).ToArray();
+        DiagnosticText += "\n分段名称带：" + string.Join("; ", texts.Select(t => $"{t.Text} @ {t.Box}"));
 
         // Refresh and collapse share the space to the right of the cards. OCR can merge
         // a card name and the button label, so locate the label within its text box.
@@ -174,7 +309,7 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
                 && (i.OcrRegion.X + i.OcrRegion.Width / 2) * width < left + pitch);
             covered += count;
             if (count > 1 || count == 0 && !ShopPurchaseDetector.IsEmpty(pixels,
-                new ShopItem { OcrRegion = ((left + pitch * .14) / width, 0, 0, 0) }))
+                SlotLocation((left / (double)width, pitch / width))))
             {
                 complete = false;
                 break;
@@ -182,21 +317,9 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         }
         if (complete && covered == items.Count)
         {
-            if (items.Count > 0)
-            {
-                double first = Math.Min(canvasTop + control.Box.Y / 2d, items.Min(item => item.OcrRegion.Y * height));
-                double last = Math.Max(canvasTop + (control.Box.Y + control.Box.H) / 2d,
-                    items.Max(item => (item.OcrRegion.Y + item.OcrRegion.Height) * height));
-                if (compact && (first <= canvasTop + 2 || last >= canvasBottom - 2)) return null;
-                int padding = (int)Math.Ceiling(Math.Max(control.Box.H, textHeight) * .55);
-                int top = Math.Max(height * 3 / 4, (int)Math.Floor(first) - padding);
-                int bottom = Math.Min(height, (int)Math.Ceiling(last) + padding);
-                if (bottom - top < (height - height * 3 / 4) * .75) _nameBands[key] = (top, bottom);
-            }
             IsShopOpen = true;
-            return FinishItems(items, trackedNames);
+            return Remember(FinishItems(items, trackedNames));
         }
-        if (compact) return null;
         IsShopOpen = true;
         if (items.Count == 0 && cardLefts.Count > 0 && theme != GameShopTheme.Closure)
         {
@@ -208,37 +331,11 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
             nameCenter = nameTop + nameHeight / 2.0;
             textHeight = nameHeight;
         }
-        using (var original = (Bitmap)strip.Clone())
-        using (var graphics = Graphics.FromImage(strip))
-        {
-            graphics.Clear(Color.Black);
-            graphics.DrawImage(original, new Rectangle(0, nameTop, strip.Width, nameHeight),
-                0, nameTop, strip.Width, nameHeight, GraphicsUnit.Pixel);
-            if (theme != GameShopTheme.Closure)
-            {
-                // Red-channel contrast removes the blue freezing veil without
-                // discarding the original dark lettering used by other skins.
-                using var attributes = new ImageAttributes();
-                float offset = theme == GameShopTheme.Terminal ? -1.3f : -1.72f;
-                attributes.SetColorMatrix(new ColorMatrix([
-                    [5, 5, 5, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0],
-                    [0, 0, 0, 1, 0], [offset, offset, offset, 0, 1]]));
-                for (int i = 0; i < cardLefts.Count; i++)
-                {
-                    int left = cardLefts[i] * 2;
-                    int cardWidth = (int)Math.Round(pitch * 2);
-                    graphics.DrawImage(original, new Rectangle(left, i % 2 == 0 ? 60 : 200, cardWidth, nameHeight),
-                        left, nameTop, cardWidth, nameHeight, GraphicsUnit.Pixel, attributes);
-                }
-            }
-        }
-        encoded = ImageBytes.Encode(strip);
-        var recovered = await engine.RecognizeRegionAsync(encoded, 0, 0, strip.Width, strip.Height);
+        nameTop = Math.Clamp(nameTop, 0, strip.Height - 1);
+        nameHeight = Math.Clamp(nameHeight, 1, strip.Height - nameTop);
+        var recovered = await ReadSegments(encoded, nameTop, nameHeight);
         DiagnosticText += "\n增强识别：" + string.Join("; ", recovered.Select(t => $"{t.Text} @ {t.Box}"));
-        var mapped = recovered.Select(t => t.Box.Y + t.Box.H / 2.0 < nameTop
-            ? t with { Box = (t.Box.X, t.Box.Y + nameTop
-                - (t.Box.Y + t.Box.H / 2.0 < 170 ? 60 : 200), t.Box.W, t.Box.H) } : t).ToList();
-        foreach (var item in MatchNames(mapped, width, height, canvasTop, _names).Where(i => IsOnNameRow(i) && IsMerchandise(i)))
+        foreach (var item in MatchNames(recovered, width, height, canvasTop, _names).Where(i => IsOnNameRow(i) && IsMerchandise(i)))
         {
             // The two OCR passes can leave a few pixels between boxes for the same label.
             if (items.Any(i => i.Name == item.Name
@@ -248,7 +345,7 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
                 continue;
             items.Add(item);
         }
-        if (theme != GameShopTheme.Closure)
+        if (cardLefts.Count > 0)
         {
             for (int slot = 0; slot < cardLefts.Count; slot++)
             {
@@ -256,6 +353,23 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
                 if (items.Any(i => (i.OcrRegion.X + i.OcrRegion.Width / 2) * width >= left
                     && (i.OcrRegion.X + i.OcrRegion.Width / 2) * width < left + pitch))
                     continue;
+                if (ShopPurchaseDetector.IsEmpty(pixels, SlotLocation(_cardSlots[slot]))) continue;
+                // Keep contrast local to this label. A sweep on a neighbour or
+                // the snowflake below a frozen name must not set its black point.
+                var bounds = new Rectangle((int)((left + pitch * .16) * 2), nameTop,
+                    (int)(pitch * 1.55), nameHeight);
+                bounds.Intersect(new Rectangle(Point.Empty, strip.Size));
+                if (bounds.Width <= 0 || bounds.Height <= 0) continue;
+                using var patch = NamePatch(strip, bounds, theme);
+                var enhanced = await engine.RecognizeLineAsync(ImageBytes.Encode(patch), 0, 0, patch.Width, patch.Height);
+                var local = MatchNames(enhanced.Select(t => t with { Box = (bounds.X, bounds.Y, bounds.Width, bounds.Height) })
+                    .ToList(), width, height, canvasTop, _names);
+                if (local.Count == 1 && IsMerchandise(local[0]))
+                {
+                    items.Add(local[0]);
+                    continue;
+                }
+                if (theme == GameShopTheme.Closure) continue;
                 foreach (double fraction in new[] { .82, .50 })
                 {
                     int lineLeft = (int)Math.Round((left + pitch * .14) * 2);
@@ -267,13 +381,94 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
                         t.Text.Replace("斯卡菜", "斯卡蒂").Replace("复泰", "复奏"),
                         (lineLeft, nameTop, lineWidth, nameHeight))).ToList(), width, height, canvasTop, _names)
                         .Where(i => IsOnNameRow(i) && IsMerchandise(i)).ToList();
-                    if (matches.Count == 0) continue;
+                    if (matches.Count != 1) continue;
                     items.AddRange(matches);
                     break;
                 }
             }
         }
-        return FinishItems(items, trackedNames);
+        var result = FinishItems(items, trackedNames);
+        // A missed name on an occupied slot needs another chance on the next scan.
+        return UnnamedSlotsAreEmpty(pixels, items) ? Remember(result) : result;
+    }
+
+    private static Bitmap NamePatch(Bitmap strip, Rectangle bounds, GameShopTheme theme)
+    {
+        var samples = new List<int>();
+        for (int y = bounds.Top; y < bounds.Bottom; y += 3)
+            for (int x = bounds.Left; x < bounds.Right; x += 4)
+            {
+                var c = strip.GetPixel(x, y);
+                samples.Add((c.R + 2 * c.G + c.B) / 4);
+            }
+        samples.Sort();
+        int low = samples[samples.Count / 20], high = samples[samples.Count * 19 / 20];
+        // Ice washes out blue and green first. Retain the red channel fallback
+        // for low-contrast lettering in the two light-on-dark skins.
+        bool frozen = high - low < 45 && theme != GameShopTheme.Closure;
+        float gain = Math.Min(6, 255f / Math.Max(1, high - low));
+        float red = frozen ? 5 : gain / 4, green = frozen ? 0 : gain / 2, blue = frozen ? 0 : gain / 4;
+        float offset = frozen ? (theme == GameShopTheme.Terminal ? -1.3f : -1.72f) : -low * gain / 255;
+        using var attributes = new ImageAttributes();
+        attributes.SetColorMatrix(new ColorMatrix([
+            [red, red, red, 0, 0], [green, green, green, 0, 0], [blue, blue, blue, 0, 0],
+            [0, 0, 0, 1, 0], [offset, offset, offset, 0, 1]]));
+        var patch = new Bitmap(bounds.Width, bounds.Height);
+        using var graphics = Graphics.FromImage(patch);
+        graphics.DrawImage(strip, new Rectangle(Point.Empty, patch.Size), bounds.X, bounds.Y,
+            bounds.Width, bounds.Height, GraphicsUnit.Pixel, attributes);
+        return patch;
+    }
+
+    internal static (List<int> Lefts, double Pitch) DetectSlots(BmpPixels pixels, int width)
+    {
+        // Repeated vertical card edges provide the pitch at the current UI size.
+        // Portrait details vary by row; a card border persists across most rows.
+        var edges = new List<double>();
+        int edgeStart = -1, edgeLast = -1;
+        int edgeTop = (int)(pixels.Height * .77), edgeBottom = (int)(pixels.Height * .87);
+        for (int x = (int)(pixels.Width * .15); x < pixels.Width * .90; x++)
+        {
+            int votes = 0;
+            for (int y = edgeTop; y < edgeBottom; y++)
+            {
+                int a = pixels.Color(x - 1, y), b = pixels.Color(x, y);
+                if (Math.Abs((a >> 16) - (b >> 16)) + Math.Abs((a >> 8 & 255) - (b >> 8 & 255))
+                    + Math.Abs((a & 255) - (b & 255)) > 70)
+                    votes++;
+            }
+            if (votes <= (edgeBottom - edgeTop) * .40)
+                continue;
+            if (edgeStart >= 0 && x - edgeLast > pixels.Height * .014)
+            {
+                edges.Add((edgeStart + edgeLast) / 2.0);
+                edgeStart = -1;
+            }
+            if (edgeStart < 0) edgeStart = x;
+            edgeLast = x;
+        }
+        if (edgeStart >= 0) edges.Add((edgeStart + edgeLast) / 2.0);
+        // Exclude portrait strokes that are closer than even the smallest
+        // UI scale. The vertical reference is the client area, not any padding.
+        double scaleHeight = Math.Min(pixels.Height, pixels.Width * 9d / 16);
+        var pitches = edges.Zip(edges.Skip(1), (a, b) => b - a)
+            .Where(gap => gap > scaleHeight * .18 && gap < scaleHeight * .25).Order().ToArray();
+        var cardLefts = new List<int>();
+        double pitch = 0;
+        if (pitches.Length >= 2)
+        {
+            pitch = pitches[pitches.Length / 2];
+            var aligned = edges.Select(anchor => edges.Where(edge => Math.Abs((edge - anchor) / pitch
+                - Math.Round((edge - anchor) / pitch)) < .08).ToArray()).OrderByDescending(row => row.Length).First();
+            if (aligned.Length >= 4)
+            {
+                pitch = (aligned[^1] - aligned[0]) / Math.Round((aligned[^1] - aligned[0]) / pitch);
+                for (double left = aligned[0]; left < aligned[^1] - pitch * .5; left += pitch)
+                    cardLefts.Add((int)Math.Round(left * width / pixels.Width));
+            }
+            pitch *= width / (double)pixels.Width;
+        }
+        return (cardLefts, pitch);
     }
 
     // Locate every changed slot against a recently named shelf. A changed occupied
@@ -291,13 +486,16 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         var remaining = new List<ShopItem>(cards.Count);
         foreach (var card in cards)
         {
-            // Long names scroll within a fixed card. Locate its portrait from the card border.
-            var center = card.OcrRegion.X + card.OcrRegion.Width / 2;
-            var slot = _cardSlots.FirstOrDefault(s => center >= s.Left && center < s.Left + s.Width);
-            if (slot.Width == 0) return null;
-            if (ShopPurchaseDetector.IsEmpty(current, card)) continue;
-            if (!Similar((int)((slot.Left + .18 * slot.Width) * w), (int)(h * .77),
-                (int)(slot.Width * w * .58), (int)(h * .09), 4, .96) &&
+            if (card is not ShopOffer { Slot.Width: > 0 } offer) return null;
+            var slot = offer.Slot;
+            if (ShopPurchaseDetector.IsEmpty(current, card))
+            {
+                if (ShopPurchaseDetector.IsEmpty(previous, card)) return null;
+                continue;
+            }
+            int pitch = (int)Math.Round(slot.Width * w);
+            if (!Similar((int)((slot.Left + .18 * slot.Width) * w), h - (int)(pitch * 1.10),
+                (int)(pitch * .58), (int)(pitch * .45), 4, .96) &&
                 !SameGlyphs(previous, current, card.OcrRegion, card.OcrRegion.Height * h)) return null;
             remaining.Add(card);
         }
@@ -324,7 +522,7 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         {
             if (cards.Any(c => c.OcrRegion.X + c.OcrRegion.Width / 2 >= slot.Left &&
                 c.OcrRegion.X + c.OcrRegion.Width / 2 < slot.Left + slot.Width)) continue;
-            var location = new ShopItem { OcrRegion = (slot.Left + slot.Width * .14, 0, 0, 0) };
+            var location = SlotLocation(slot);
             if (!ShopPurchaseDetector.IsEmpty(frame, location)) return false;
         }
         return true;
@@ -389,21 +587,32 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
     {
         var (width, height) = ImageBytes.GetDimensions(frame);
         double pitch = width * pitchRatio;
-        // Price is printed in the coin above the portrait; position it relative to this card's name.
-        int x = (int)Math.Round(card.OcrRegion.X * width + pitch * .44);
-        int y = (int)Math.Round(card.OcrRegion.Y * height - pitch * .88);
+        var offer = card as ShopOffer;
+        bool measured = offer is { Slot.Width: > 0 };
+        int x = (int)Math.Round(measured ? offer!.Slot.Left * width + pitch * ((offer.Theme ?? Theme) == GameShopTheme.Terminal ? .44 : .66)
+            : card.OcrRegion.X * width + pitch * .44);
+        int y = (int)Math.Round(measured ? height - pitch * 1.22 : card.OcrRegion.Y * height - pitch * .88);
         int size = (int)Math.Round(pitch * .12);
         if (size < 1 || x < 0 || y < 0 || x + size > width || y + size > height) return 0;
         var line = await engine.RecognizeLineAsync(frame, x, y, size, size);
         return line.Count == 1 && int.TryParse(line[0].Text.Trim(), out int price) && price > 0 ? price : 0;
     }
 
-    private static IReadOnlyList<ShopItem> FinishItems(List<ShopItem> items, IReadOnlyList<string> trackedNames)
+    internal ShopOffer SlotLocation((double Left, double Width) slot) =>
+        new() { Slot = slot, Theme = Upgrade != null ? Theme : null, OcrRegion = (slot.Left + slot.Width * .18, 0, 0, 0) };
+
+    private IReadOnlyList<ShopItem> FinishItems(List<ShopItem> items, IReadOnlyList<string> trackedNames)
     {
         var occurrences = new Dictionary<string, int>();
         items.Sort((a, b) => a.OcrRegion.X.CompareTo(b.OcrRegion.X));
         foreach (var item in items)
         {
+            if (item is ShopOffer offer)
+            {
+                double center = item.OcrRegion.X + item.OcrRegion.Width / 2;
+                offer.Slot = _cardSlots.FirstOrDefault(s => center >= s.Left && center < s.Left + s.Width);
+                if (Upgrade != null) offer.Theme = Theme;
+            }
             occurrences.TryGetValue(item.Name, out int occurrence);
             item.Id = $"{item.Name}@{occurrence}";
             occurrences[item.Name] = occurrence + 1;
@@ -421,6 +630,7 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         using var afterStream = new MemoryStream(after);
         using var current = new Bitmap(afterStream);
         if (previous.Size != current.Size) return false;
+        if (_cardSlots.Length > 0 && !UnnamedSlotsAreEmpty(BmpPixels.TryRead(ImageBytes.ToBmp(after))!, remaining)) return false;
         var changed = new List<ShopItem>();
         foreach (var card in remaining)
         {
@@ -444,9 +654,8 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         if (!control.Any(t => t.Text.Contains("收起", StringComparison.Ordinal))) return false;
         foreach (var card in changed)
         {
-            var center = card.OcrRegion.X + card.OcrRegion.Width / 2;
-            var slot = _cardSlots.FirstOrDefault(s => center >= s.Left && center < s.Left + s.Width);
-            if (slot.Width == 0) return false;
+            if (card is not ShopOffer { Slot.Width: > 0 } offer) return false;
+            var slot = offer.Slot;
             var nameBounds = Rectangle.FromLTRB(Math.Max((int)((slot.Left + slot.Width * .1) * current.Width),
                     (int)(card.OcrRegion.X * current.Width) - 3),
                 Math.Max(0, (int)(card.OcrRegion.Y * current.Height) - 3),
@@ -526,15 +735,20 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
                 if (text.Box.X + text.Box.W * (match.Start + match.Length / 2.0) / value.Length
                     > width + height * 1440 / 1080.0)
                     continue;
+                // Overlapping OCR tiles may spell the same glyph differently
+                // before catalogue normalization. Keep adjacent duplicates distinct.
+                double x = (text.Box.X + text.Box.W * match.Start / (double)value.Length) / (2 * width);
+                double w = text.Box.W * match.Length / (double)value.Length / (2 * width);
+                if (items.Any(i => i.Name == match.Name &&
+                    Math.Min(i.OcrRegion.X + i.OcrRegion.Width, x + w) - Math.Max(i.OcrRegion.X, x) > .5 * Math.Min(w, i.OcrRegion.Width)))
+                    continue;
                 occurrences.TryGetValue(match.Name, out int occurrence);
                 occurrences[match.Name] = occurrence + 1;
-                items.Add(new ShopItem
+                items.Add(new ShopOffer
                 {
                     Id = $"{match.Name}@{occurrence}",
                     Name = match.Name,
-                    OcrRegion = ((text.Box.X + text.Box.W * match.Start / (double)value.Length) / (2 * width),
-                        (stripTop + text.Box.Y / 2.0) / height,
-                        text.Box.W * match.Length / (double)value.Length / (2 * width), text.Box.H / (2.0 * height)),
+                    OcrRegion = (x, (stripTop + text.Box.Y / 2.0) / height, w, text.Box.H / (2.0 * height)),
                 });
             }
         }

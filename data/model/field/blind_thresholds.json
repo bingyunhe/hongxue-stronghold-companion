@@ -33,36 +33,36 @@
  ],
  "blind_threshold": {
   "single/visual": {
-   "cosine_min": 0.4986444711685181,
-   "gap_min": 0.12599977850914001,
-   "correct": 1958,
+   "cosine_min": 0.6810776591300965,
+   "gap_min": 0.1793854832649231,
+   "correct": 1727,
    "total": 2666,
    "wrong": 0,
-   "abstain": 708
+   "abstain": 939
   },
   "tta/visual": {
-   "cosine_min": 0.5997698903083802,
-   "gap_min": 0.12599977850914001,
-   "correct": 1924,
+   "cosine_min": 0.6810776591300965,
+   "gap_min": 0.1793854832649231,
+   "correct": 1727,
    "total": 2666,
    "wrong": 0,
-   "abstain": 742
+   "abstain": 939
   },
   "single/tier_soft": {
-   "cosine_min": -1.0,
-   "gap_min": 0.12599977850914001,
-   "correct": 1966,
+   "cosine_min": 0.6810776591300965,
+   "gap_min": 0.1793854832649231,
+   "correct": 1727,
    "total": 2666,
    "wrong": 0,
-   "abstain": 700
+   "abstain": 939
   },
   "tta/tier_soft": {
-   "cosine_min": -1.0,
-   "gap_min": 0.18034387469291685,
-   "correct": 1937,
+   "cosine_min": 0.6810776591300965,
+   "gap_min": 0.2188771367073059,
+   "correct": 1721,
    "total": 2666,
    "wrong": 0,
-   "abstain": 729
+   "abstain": 945
   }
  }
 }

@@ -14,6 +14,7 @@ using System.Windows.Threading;
 using HongxueCompanion.App;
 using HongxueCompanion.App.Views;
 using HongxueCompanion.App.Controls;
+using HongxueCompanion.App.Converters;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
@@ -559,6 +560,14 @@ internal static class SklandHistoryViewTests
         fixture.OpenHistory();
         var view = fixture.Panel.HistoryView;
         Assert.Equal("同步战绩", view.AccountAction.Content);
+        WaitFor(() => web.IsSuspended);
+        var cancelled = session.LoginAsync();
+        WaitFor(() => session.IsVisible);
+        Assert.False(web.IsSuspended);
+        session.Close();
+        Complete(cancelled);
+        Assert.False(cancelled.Result);
+        WaitFor(() => web.IsSuspended);
         Click(view.AccountAction);
         WaitFor(() => session.IsVisible);
         Assert.False(view.AccountAction.IsEnabled);
@@ -568,6 +577,10 @@ internal static class SklandHistoryViewTests
         Assert.Contains("同步完成", view.Status.Text);
         Assert.Equal(1, fixture.HistoryRequests);
         Assert.Contains(fixture.Cache.Read("fixture"), row => row.Id == "synced");
+        WaitFor(() => web.IsSuspended);
+        Complete(session.LoadHistoryAsync("fixture"));
+        Assert.Equal(2, fixture.HistoryRequests);
+        WaitFor(() => web.IsSuspended);
     }
 
     internal static void VerifyPublishLogin()
@@ -630,9 +643,12 @@ internal static class SklandHistoryViewTests
     private static void Hover(FrameworkElement target, RoutedEvent routedEvent) =>
         target.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = routedEvent });
 
-    private static void AssertIcon(DependencyObject root, string path) =>
-        Assert.Contains(Descendants<Image>(root), image => image.Source is BitmapImage bitmap &&
-            bitmap.UriSource.LocalPath.EndsWith(path.Replace('/', Path.DirectorySeparatorChar), StringComparison.Ordinal));
+    private static void AssertIcon(DependencyObject root, string path)
+    {
+        var expected = LocalPathToImageConverter.LoadCached(path);
+        Assert.NotNull(expected);
+        Assert.Contains(Descendants<Image>(root), image => ReferenceEquals(image.Source, expected));
+    }
 
     private static Button CardAction(SklandHistoryView view, string name)
     {
@@ -700,8 +716,15 @@ internal static class SklandHistoryViewTests
                 }
             }
             Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-tip-{template}-{(root == firstCard ? "card" : "detail")}.png"));
-            tip.IsOpen = false;
-            Pump(view);
+            bool closed = false;
+            void OnClosed(object sender, RoutedEventArgs e) => closed = true;
+            tip.Closed += OnClosed;
+            try
+            {
+                tip.IsOpen = false;
+                WaitFor(() => closed);
+            }
+            finally { tip.Closed -= OnClosed; }
             Assert.Null(tip.Content);
             Assert.Null(tip.DataContext);
             tip.PlacementTarget = null;

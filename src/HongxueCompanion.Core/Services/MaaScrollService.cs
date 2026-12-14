@@ -8,7 +8,7 @@ public sealed class MaaScrollService
 {
     public bool TryScrollAtWindowCenter(IntPtr hwnd, int dy) => TryScrollAtPoint(hwnd, dy, null);
 
-    internal bool TryScrollAtPoint(IntPtr hwnd, int dy, Point? client, int pulses = 1)
+    public bool TryScrollAtPoint(IntPtr hwnd, int dy, Point? client, int pulses = 1)
     {
         bool Reject(string reason)
         {
@@ -21,8 +21,9 @@ public sealed class MaaScrollService
         if (point.X < 0 || point.Y < 0 || point.X >= rect.Width || point.Y >= rect.Height) return Reject("OutsideClient");
         var target = new Point(rect.Left + point.X, rect.Top + point.Y);
         var timer = System.Diagnostics.Stopwatch.StartNew();
+        IntPtr hit = IntPtr.Zero;
         var result = Dispatch(hwnd, target, dy, pulses,
-            User32.CheckClickTarget,
+            (window, x, y) => User32.CheckClickTarget(window, x, y, out hit),
             () => User32.GetCursorPos(out var p) ? new Point(p.X, p.Y) : null,
             p => User32.SetCursorPos(p.X, p.Y),
             (delta, count) =>
@@ -32,7 +33,15 @@ public sealed class MaaScrollService
                 Thread.Sleep(35);
                 return true;
             });
-        AppLogger.Info("InformationScroll", $"PC wheel dy={dy}, pulses={pulses}, result={result}, elapsed={timer.ElapsedMilliseconds}ms");
+        string cover = "";
+        if (result == ClickResult.Covered)
+        {
+            var windowClass = new System.Text.StringBuilder(256);
+            User32.GetClassName(hit, windowClass, windowClass.Capacity);
+            User32.GetWindowThreadProcessId(hit, out var pid);
+            cover = $", hit=0x{hit:X}, class={windowClass}, pid={pid}";
+        }
+        AppLogger.Info("InformationScroll", $"PC wheel dy={dy}, pulses={pulses}, result={result}{cover}, elapsed={timer.ElapsedMilliseconds}ms");
         return result == ClickResult.Sent;
     }
 

@@ -152,7 +152,7 @@ public sealed class RoundEnemyReaderTests
     [InlineData(250, true)]
     [InlineData(420, false)]
     [InlineData(250, false, true)]
-    public async Task OrdinaryRosterNeedsIndependentTopEvidence(int panelBottom, bool startsAtTop, bool singleColumn = false)
+    public async Task OrdinaryRosterNeedsIndependentBottomEvidence(int panelBottom, bool complete, bool singleColumn = false)
     {
         using var panel = new Bitmap(1280, 720);
         using (var g = Graphics.FromImage(panel))
@@ -175,13 +175,13 @@ public sealed class RoundEnemyReaderTests
         var read = await new RoundEnemyReader(ocr.Object, routes).ReadAsync(ImageBytes.Encode(panel), panel, layout, mode: "规程等级10", round: 3);
         Assert.Equal(panelBottom == 0 || singleColumn, layout.BottomUnknown);
         if (singleColumn) Assert.True(layout.Names.Bottom > panelBottom);
-        Assert.Equal(panelBottom != 0 && !singleColumn, read!.EndsAtBottom);
-        Assert.Equal(startsAtTop, read.StartsAtTop);
+        Assert.Equal(complete, read!.EndsAtBottom);
+        Assert.True(read.StartsAtTop);
         var state = new RoundEnemyState();
         state.Observe(3);
         state.ApplyRead(read);
         Assert.Equal(["Dor-1号失败品", "莱茵生命防卫科高级成员"], state.Info!.Names);
-        Assert.Equal(startsAtTop, state.Info.HasCompleteList);
+        Assert.Equal(complete, state.Info.HasCompleteList);
     }
 
     [Fact]
@@ -218,6 +218,35 @@ public sealed class RoundEnemyReaderTests
         Assert.False(read.HasUnreadRows);
         Assert.Equal(0, read.Retries);
         Assert.Equal(GarrisonRouteStatus.Confirmed, routes.Find("city", "规程等级15", 4, read.Names).Status);
+    }
+
+    [Fact]
+    public async Task ClippedRedLeaderAboveEnemyHeadingIsNotABounty()
+    {
+        using var frame = new Bitmap(1280, 720);
+        using (var graphics = Graphics.FromImage(frame))
+        {
+            graphics.FillRectangle(Brushes.Red, 798, 70, 32, 9);
+            graphics.FillRectangle(Brushes.White, 862, 106, 54, 18);
+        }
+        var layout = RoundEnemyReader.Inspect(frame, false);
+        Assert.True(layout.HasLeaderHeading);
+        var image = ImageBytes.Encode(frame);
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(image, 769, 62, 82, 442))
+            .ReturnsAsync([new("敌人", (798, 370, 36, 25))]);
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 263, 442))
+            .ReturnsAsync([new("矩兽", (14, 44, 54, 18))]);
+        var reader = new RoundEnemyReader(ocr.Object, null, new HashSet<string> { "矩兽" });
+        var read = await reader.ReadAsync(image, frame, layout with
+        {
+            Title = new(769, 62, 82, 44), Names = new(833, 108, 277, 396), Scrolled = true
+        }, new(["访问团新兵"], [], false, true, false, "敌人", 0));
+        Assert.NotNull(read);
+        Assert.Equal(["矩兽"], read.Leaders);
+        Assert.Empty(read.Bounties);
+        Assert.Empty(read.Names);
+        Assert.True(read.HasUnreadRows);
     }
 
     [Theory]
@@ -262,6 +291,77 @@ public sealed class RoundEnemyReaderTests
         var routes = (await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
         var route = routes.Find("snow", "规程等级13", 14, state.Info.RouteNames);
         Assert.Contains(route.Routes.SelectMany(line => line.Sources), source => source.Level == "level_act3autochess_h07_01_s");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DesertTankAboveEnemyHeadingStaysBountyAcrossDesktopScrolls(bool readEnemyHeadingOnFirstPage)
+    {
+        const string mode = "规程等级10", tank = "尖端萨卡兹枯朽战车";
+        string[] ordinary = ["萨卡兹子裔工匠组长", "萨卡兹子裔改装补给车", "萨卡兹子裔链术师组长"];
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        Assert.Contains(tank, routes.PossibleEnemies(mode, 11)!);
+        var ocr = new Mock<IOcrEngine>();
+        var reader = new RoundEnemyReader(ocr.Object, routes, CodexBounty.Load().Select(b => b.Title).ToHashSet());
+        var state = new RoundEnemyState();
+        state.Observe(11);
+        RoundEnemyReadResult? previous = null;
+        foreach (int thumb in new[] { 84, 106, 196, 209 })
+        {
+            using var panel = new Bitmap(1600, 900);
+            int shift = (int)Math.Round((thumb - 84) * 457d / 315);
+            int top = thumb == 84 ? 135 : 78;
+            var words = new List<OcrTextResult>();
+            using (var graphics = Graphics.FromImage(panel))
+            {
+                if (thumb == 84) graphics.FillRectangle(Brushes.Gold, 990, 94, 40, 14);
+                foreach (var (name, y) in new[] { (tank, 160), (ordinary[0], 300), (ordinary[1], 425), (ordinary[2], 570) })
+                {
+                    if (y - shift < top || y - shift + 20 > 535) continue;
+                    graphics.FillRectangle(Brushes.White, 1100, y - shift, 100, 20);
+                    words.Add(new(name, (15, y - shift - top, 100, 20)));
+                }
+            }
+            var gold = RoundEnemyReader.Inspect(panel, false).HasBountyHeading;
+            Assert.Equal(thumb == 84, gold);
+            var layout = new RoundEnemyReader.Layout(new(961, 78, 103, 55), new(1041, 135, 346, thumb == 209 ? 399 : 400),
+                null, gold, thumb != 84, thumb != 209) { ThumbTop = thumb, ThumbBottom = thumb + 315 };
+            OcrTextResult[] headings = thumb == 106 || thumb == 84 && readEnemyHeadingOnFirstPage
+                ? [new("敌人", (975, 235 - shift, 50, 22))] : [];
+            ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 961, 78, 103, It.IsAny<int>())).ReturnsAsync(headings);
+            ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, It.IsAny<int>(), It.IsAny<int>())).ReturnsAsync(words);
+            ocr.Setup(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), 0, 0, It.IsAny<int>(), It.IsAny<int>())).ReturnsAsync([]);
+            var read = await reader.ReadAsync(ImageBytes.Encode(panel), panel, layout, previous, mode, 11);
+            Assert.NotNull(read);
+            if (thumb <= 106) Assert.Equal([tank], read.Bounties);
+            state.ApplyRead(read, reader, mode);
+            previous = read;
+        }
+        var info = state.Info!;
+        Assert.True(info.HasCompleteList);
+        Assert.Equal(ordinary, info.Names);
+        Assert.Equal([tank], info.Bounties);
+        Assert.True(routes.Find("desert_steel", mode, 11, info.RouteNames).Status is GarrisonRouteStatus.Confirmed or GarrisonRouteStatus.Candidates);
+    }
+
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task DesertRoundElevenMuMuFirstPageSeparatesTank()
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_ROUND11_MUMU") is not { } file) return;
+        using var archive = System.IO.Compression.ZipFile.OpenRead(file);
+        using var input = archive.GetEntry("frame-3")!.Open();
+        using var bytes = new MemoryStream();
+        await input.CopyToAsync(bytes);
+        bytes.Position = 0;
+        using var panel = new Bitmap(bytes);
+        using var ocr = new MaaOcrEngine(Path.Combine(AppContext.BaseDirectory, "data"));
+        var routes = await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory);
+        var reader = new RoundEnemyReader(ocr, routes, CodexBounty.Load().Select(b => b.Title).ToHashSet());
+        var read = await reader.ReadAsync(bytes.ToArray(), panel, RoundEnemyReader.Inspect(panel, false), mode: "规程等级10", round: 11);
+        Assert.NotNull(read);
+        Assert.Equal(["尖端萨卡兹枯朽战车"], read.Bounties);
+        Assert.Equal(["萨卡兹子裔工匠组长", "萨卡兹子裔改装补给车"], read.Names);
     }
 
     [Fact]

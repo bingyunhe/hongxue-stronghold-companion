@@ -110,9 +110,11 @@ public partial class DeployView : UserControl
         _planCts?.Cancel();
         _pins.Clear();
         _recognized = null;
+        _automaticMap = null;
         _recognizedBossSide = null;
         _state.MapLineupId = null;
         _state.ManualMap = null;
+        _liveScanner?.SetManualMap(null);
         _pickingMap = false;
         _lastSeen = null;
         _roster = new(null, null, []);
@@ -163,6 +165,21 @@ public partial class DeployView : UserControl
         string? before = CurrentMap?.Id;
         string? previousMatch = _recognized?.Map.Id;
         var sideBefore = RecognizedBossSideFor(DisplayMap);
+        if (_state.ManualMap != null && _liveScanner is { BoardRecognizer: not null, ManualMap: null })
+        {
+            // The scanner reset the run or switched capture source.
+            _state.ManualMap = null;
+            _lastSeen = null;
+            _recognizedBossSide = null;
+            SaveState();
+        }
+        var confirmed = _liveScanner?.ConfirmedMap;
+        if (_automaticMap != null && confirmed == null)
+        {
+            _lastSeen = null;
+            _recognizedBossSide = null;
+        }
+        _automaticMap = confirmed;
         _recognized = match;
         if (match?.Side is { } side)
         {
@@ -170,7 +187,7 @@ public partial class DeployView : UserControl
             _recognizedBossMap = match.Map.Id;
         }
         UpdateInGameHint();
-        if (match is not null) _lastSeen = match.Map;
+        if (match is not null && _state.ManualMap == null) _lastSeen = match.Map;
         if (match != null && previousMatch != match.Map.Id)
             HongxueCompanion.Core.AppLogger.Info("Board", $"地图模拟收到 {match.Map.Id}，显示 {DisplayMap?.Id}，手选 {_state.ManualMap ?? "无"}");
         if (CurrentMap?.Id != before) OnMapChanged();
@@ -232,10 +249,10 @@ public partial class DeployView : UserControl
         else ScheduleReplan();
     }
 
-    private GarrisonMap? _lastSeen;
+    private GarrisonMap? _lastSeen, _automaticMap;
 
     private GarrisonMap? BaseMap =>
-        _state.ManualMap is { } id && _board?.Find(id) is { } manual ? manual : _recognized?.Map ?? (DisplayRoster.Map is { } liveMap ? _board?.Find(liveMap) : null) ?? _lastSeen;
+        _state.ManualMap is { } id && _board?.Find(id) is { } manual ? manual : _recognized?.Map ?? _automaticMap ?? (DisplayRoster.Map is { } liveMap ? _board?.Find(liveMap) : null) ?? _lastSeen;
 
     private GarrisonMap? CurrentMap => BaseMap is { } map ? BossMapFor(map) : null;
 
@@ -387,11 +404,12 @@ public partial class DeployView : UserControl
         PlanChanged?.Invoke(ShowInGame ? _plan : null);
     }
 
-    private void UpdateInGameHint()
+    internal void UpdateInGameHint()
     {
-        InGameHint.Text = !ShowInGame ? "格子 · 名字 · 朝向" : _recognized is null ? "等待己方棋盘"
+        var visible = _liveScanner == null ? _recognized : _liveScanner.CurrentBoard;
+        InGameHint.Text = !ShowInGame ? "格子 · 名字 · 朝向" : visible is null ? "等待己方棋盘"
             : _plan is null || _plan.Placed.Count == 0 ? "等待推荐站位"
-            : _plan.Map.Id != _recognized.Map.Id ? "等待方案对应的地图" : "格子 · 名字 · 朝向";
+            : _plan.Map.Id != visible.Map.Id ? "等待方案对应的地图" : "格子 · 名字 · 朝向";
     }
 
     private void SetStatus(string? text)
@@ -457,7 +475,7 @@ public partial class DeployView : UserControl
         var map = DisplayMap;
         MapName.Text = map?.Name ?? "未识别地图";
         bool manual = _state.ManualMap is not null;
-        bool stale = !manual && _recognized is null && DisplayRoster.Map is null && _lastSeen is not null;
+        bool stale = !manual && _recognized is null && _automaticMap is null && DisplayRoster.Map is null && _lastSeen is not null;
         MapSourceText.Text = manual ? "手动" : stale ? "上次识别" : "自动识别地图";
         MapSourceDot.Fill = (Brush)FindResource(manual ? "TextSecondaryBrush" : stale ? "WarningBrush" : "SuccessBrush");
         MapThumb.Source = map is null ? null : Thumbnail(map.Id);
@@ -470,10 +488,10 @@ public partial class DeployView : UserControl
             : _recognized is not null ? " · 商店收起"
             : stale ? " · 暂时没看到棋盘" : "";
         MapSubline.Text = $"{level}{camera}" + (finals.Count > 0 ? " · " + string.Join(" + ", covs) : " · 还没有追踪阵容");
+        RefreshOperatorSync();
         if (ShowingLive) { SetLiveSummary(); return; }
         LastFieldRead.Visibility = Visibility.Collapsed;
         SyncReadFieldButton.Visibility = Visibility.Collapsed;
-        SyncOperatorStatusButton.Visibility = Visibility.Collapsed;
         PoolMeta.ToolTip = null;
         int owned = Candidates().Count;
         PoolSummary.Text = _plan is null ? "整备区" : $"整备区 · {_plan.Bench.Count} 人";
@@ -986,7 +1004,6 @@ public partial class DeployView : UserControl
         bool show = _plan is not null && _selected is null;
         PlanPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         ChecksBorder.Visibility = _plan is null ? Visibility.Collapsed : Visibility.Visible;
-        BenchCard.Visibility = _selected is null ? Visibility.Visible : Visibility.Collapsed;
         if (_plan is null)
         {
             if (StatusText.Visibility != Visibility.Visible)
@@ -1399,9 +1416,17 @@ public partial class DeployView : UserControl
         RefreshAll();
     }
 
-    private void OnFollowRecognition(object sender, RoutedEventArgs e)
+    private void OnFollowRecognition(object sender, RoutedEventArgs e) => SelectMap(null);
+
+    private void SelectMap(GarrisonMap? map)
     {
-        _state.ManualMap = null;
+        if (_liveScanner?.BoardRecognizer != null && _state.ManualMap != map?.Id)
+        {
+            _recognized = null;
+            _recognizedBossSide = null;
+        }
+        _state.ManualMap = map?.Id;
+        _liveScanner?.SetManualMap(map);
         _pickingMap = false;
         SaveState();
         OnMapChanged();
@@ -1436,13 +1461,7 @@ public partial class DeployView : UserControl
                 Tag = m.Id,
                 ToolTip = m.Name,
             };
-            button.Click += (_, _) =>
-            {
-                _state.ManualMap = m.Id;
-                _pickingMap = false;
-                SaveState();
-                OnMapChanged();
-            };
+            button.Click += (_, _) => SelectMap(m);
             MapChoices.Children.Add(button);
         }
     }
@@ -1818,16 +1837,19 @@ public partial class DeployView : UserControl
         ScheduleReplan();
     }
 
-    public void ApplyRecognizedPurchases(IReadOnlyList<string> names, DateTimeOffset? lastOffer = null, int? round = null)
+    public void ApplyRecognizedPurchases(IReadOnlyList<string> names, DateTimeOffset? lastOffer = null, int? round = null,
+        IReadOnlyList<ShopPurchase>? cards = null)
     {
         bool changed = false, acquired = false;
         bool freeze = !ShowingLive && IsVisible && _shownPage == Page.Main && _plan != null;
         var previous = freeze ? Candidates() : null;
-        foreach (var name in names)
+        for (int i = 0; i < names.Count; i++)
         {
+            var name = names[i];
             if (!_operators.ContainsKey(name)) { _tracking!.RecordEquipmentPurchase(name); continue; }
             int before = _state.CountOf(name);
-            changed |= _ownership.Purchase(name, lastOffer ?? DateTimeOffset.UtcNow, round, _liveScanner?.OwnershipContext.Game ?? default);
+            changed |= _ownership.Purchase(name, lastOffer ?? DateTimeOffset.UtcNow, round,
+                _liveScanner?.OwnershipContext.Game ?? default, cards?[i]);
             acquired |= before != _state.CountOf(name);
         }
         if (!changed) return;
@@ -1836,14 +1858,23 @@ public partial class DeployView : UserControl
         RefreshOwnership(previous);
     }
 
-    private void RefreshOwnership(List<PlacementCandidate>? frozenCandidates)
+    private void SyncTrackingPool()
     {
-        if (frozenCandidates != null) _frozenCandidates = frozenCandidates;
         _applyingField = true;
         try { _tracking!.SyncDeployPool(); }
         finally { _applyingField = false; }
+    }
+
+    private void RefreshOwnership(List<PlacementCandidate>? frozenCandidates)
+    {
+        if (frozenCandidates != null) _frozenCandidates = frozenCandidates;
+        SyncTrackingPool();
         if (_shownPage == Page.Pool) RefreshPool();
-        else if (_shownPage == Page.Main && ShowingLive) SetLiveSummary();
+        else if (_shownPage == Page.Main)
+        {
+            RefreshOperatorSync();
+            if (ShowingLive) SetLiveSummary();
+        }
         if (frozenCandidates == null) ScheduleReplan();
     }
 

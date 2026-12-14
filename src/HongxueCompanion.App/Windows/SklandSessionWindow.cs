@@ -4,8 +4,10 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using HongxueCompanion.Core;
 using HongxueCompanion.Core.Services;
 
 namespace HongxueCompanion.App.Windows;
@@ -34,6 +36,9 @@ internal sealed class SklandSessionWindow : Window
     private TaskCompletionSource<bool>? login;
     private Task? initializing;
     private readonly SemaphoreSlim pageAccess = new(1);
+    private readonly DispatcherTimer idle = new() { Interval = TimeSpan.FromSeconds(1) };
+    private Task suspending = Task.CompletedTask;
+    private int pageUsers;
     private bool disposed;
     private static readonly string Bridge = ReadBridge();
     internal string? AccountId { get; private set; }
@@ -85,7 +90,40 @@ internal sealed class SklandSessionWindow : Window
             if (disposed || !Owner.IsVisible && login == null) return;
             e.Cancel = true; Hide(); login?.TrySetResult(false);
         };
-        owner.Closed += (_, _) => { disposed = true; login?.TrySetResult(false); browser.Dispose(); Close(); };
+        idle.Tick += (_, _) =>
+        {
+            idle.Stop();
+            if (!disposed && !IsVisible && pageUsers == 0) suspending = SuspendAsync();
+        };
+        owner.Closed += (_, _) => { disposed = true; idle.Stop(); login?.TrySetResult(false); browser.Dispose(); Close(); };
+    }
+
+    private async Task SuspendAsync()
+    {
+        try { await browser.CoreWebView2.TrySuspendAsync(); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or NotImplementedException)
+        { if (!disposed) AppLogger.Warn("Skland", $"Browser suspension unavailable ({ex.HResult:X8})."); }
+    }
+
+    // All callers run on the window dispatcher. Count overlapping requests, including navigation.
+    private async Task EnterPageAsync()
+    {
+        pageUsers++;
+        idle.Stop();
+        await suspending;
+        if (disposed) throw new ObjectDisposedException(nameof(SklandSessionWindow));
+        try
+        {
+            if (browser.CoreWebView2.IsSuspended) browser.CoreWebView2.Resume();
+        }
+        catch (NotImplementedException) { /* Older runtimes cannot suspend the page. */ }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        { throw new IOException("无法恢复森空岛页面，请重试。", ex); }
+    }
+
+    private void LeavePage()
+    {
+        if (--pageUsers == 0 && !disposed && !IsVisible) idle.Start();
     }
 
     internal async Task InitializeAsync()
@@ -138,10 +176,11 @@ internal sealed class SklandSessionWindow : Window
         web.NavigationCompleted += Navigated;
         try
         {
+            await EnterPageAsync();
             web.Navigate(url);
             if (!await ready.Task.WaitAsync(TimeSpan.FromSeconds(35))) throw new IOException("森空岛官网加载失败。");
         }
-        finally { web.NavigationCompleted -= Navigated; }
+        finally { web.NavigationCompleted -= Navigated; LeavePage(); }
     }
 
     internal async Task<bool> LoginAsync()
@@ -149,26 +188,30 @@ internal sealed class SklandSessionWindow : Window
         await InitializeAsync();
         if (login != null) { Activate(); return await login.Task; }
         if (await ReadAccountAsync()) return true;
-        login = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Show(); Activate();
+        if (login != null) { Activate(); return await login.Task; }
+        var pending = login = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
+            await EnterPageAsync();
+            Show(); Activate();
             // Let the player interact with the first-party dialog, including if they cancel it.
-            _ = CallLoginAsync();
-            return await login.Task;
+            _ = CallLoginAsync(pending);
+            return await pending.Task;
         }
-        finally { login = null; }
+        finally { pending.TrySetResult(false); login = null; LeavePage(); }
     }
 
-    private async Task CallLoginAsync()
+    private async Task CallLoginAsync(TaskCompletionSource<bool> pending)
     {
         try
         {
-            await CallAsync("login", new { }, TimeSpan.FromMinutes(5));
-            if (login is { } pending && await ReadAccountAsync()) { Hide(); pending.TrySetResult(true); }
+            // LoginAsync owns the page until the dialog completes or is cancelled.
+            await CallOnPageAsync("login", new { }, TimeSpan.FromMinutes(5), pending.Task);
+            if (!pending.Task.IsCompleted && await ReadAccountAsync() && !pending.Task.IsCompleted)
+            { Hide(); pending.TrySetResult(true); }
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException)
-        { hint.Text = "请在官网点「未登录」，登录后点「完成登录」。"; }
+        { if (!pending.Task.IsCompleted) hint.Text = "请在官网点「未登录」，登录后点「完成登录」。"; }
     }
 
     internal async Task<bool> ReadAccountAsync()
@@ -199,23 +242,26 @@ internal sealed class SklandSessionWindow : Window
         await pageAccess.WaitAsync();
         try
         {
+            await EnterPageAsync();
             await browser.CoreWebView2.Profile.ClearBrowsingDataAsync();
             AccountId = Nickname = AvatarUrl = null;
             initializing = null;
         }
-        finally { pageAccess.Release(); }
+        finally { LeavePage(); pageAccess.Release(); }
     }
 
     internal async Task<JsonElement> CallAsync(string command, object args, TimeSpan? timeout = null)
     {
-        // The login dialog must allow an account read while its interactive command is pending.
-        if (command == "login") return await CallOnPageAsync(command, args, timeout);
         await pageAccess.WaitAsync();
-        try { return await CallOnPageAsync(command, args, timeout); }
-        finally { pageAccess.Release(); }
+        try
+        {
+            await EnterPageAsync();
+            return await CallOnPageAsync(command, args, timeout);
+        }
+        finally { LeavePage(); pageAccess.Release(); }
     }
 
-    private async Task<JsonElement> CallOnPageAsync(string command, object args, TimeSpan? timeout = null)
+    private async Task<JsonElement> CallOnPageAsync(string command, object args, TimeSpan? timeout = null, Task? dialogClosed = null)
     {
         var web = browser.CoreWebView2;
         if (!Uri.TryCreate(web.Source, UriKind.Absolute, out var location) || location.GetLeftPart(UriPartial.Authority) != "https://game.skland.com")
@@ -245,7 +291,11 @@ internal sealed class SklandSessionWindow : Window
         {
             var input = JsonSerializer.Serialize(args);
             await web.ExecuteScriptAsync($"void (async()=>{{if(location.origin!=='https://game.skland.com')return; const requestId='{id}'; {Bridge}; try{{const value=await runGuideCommand('{command}',{input});chrome.webview.postMessage({{requestId,value}})}}catch(e){{chrome.webview.postMessage({{requestId,changed:e.name==='GuideAccountChanged',error:String(e.message || '官网操作失败。').slice(0,240)}})}}}})()");
-            return await completion.Task.WaitAsync(timeout ?? TimeSpan.FromSeconds(30));
+            var limit = timeout ?? TimeSpan.FromSeconds(30);
+            if (dialogClosed == null) return await completion.Task.WaitAsync(limit);
+            if (await Task.WhenAny(completion.Task, dialogClosed).WaitAsync(limit) == dialogClosed)
+                return default;
+            return await completion.Task;
         }
         finally { web.WebMessageReceived -= Received; }
     }
@@ -262,6 +312,7 @@ internal sealed class SklandSessionWindow : Window
         await pageAccess.WaitAsync();
         try
         {
+            await EnterPageAsync();
             if (AccountId != accountId) throw new IOException("当前账号已变化，请重新同步。");
             await CallOnPageAsync("history-role", new { accountId });
             var raw = await CaptureHistoryAsync("history", accountId);
@@ -323,7 +374,7 @@ internal sealed class SklandSessionWindow : Window
                 return records;
             }
         }
-        finally { pageAccess.Release(); }
+        finally { LeavePage(); pageAccess.Release(); }
     }
 
     private async Task<JsonElement?> CaptureHistoryAsync(string command, string accountId)

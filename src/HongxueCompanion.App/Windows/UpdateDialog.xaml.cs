@@ -76,7 +76,7 @@ public partial class UpdateDialog : Window
 
     private void ShowProgress(double fraction, bool indeterminate)
     {
-        DownloadButton.Visibility = Visibility.Collapsed;
+        DownloadActions.Visibility = Visibility.Collapsed;
         DialogProgress.Visibility = Visibility.Visible;
         DialogProgress.IsIndeterminate = indeterminate;
         ProgressPercentText.Visibility = indeterminate ? Visibility.Collapsed : Visibility.Visible;
@@ -89,7 +89,7 @@ public partial class UpdateDialog : Window
     {
         DownloadButton.Content = canResume ? "继续下载" : "重试下载";
         DownloadHintText.Text = $"下载失败：{reason}。可点击“{DownloadButton.Content}”。";
-        DownloadButton.Visibility = Visibility.Visible;
+        DownloadActions.Visibility = Visibility.Visible;
         DialogProgress.Visibility = Visibility.Collapsed;
         DialogProgress.IsIndeterminate = false;
         ProgressPercentText.Visibility = Visibility.Collapsed;

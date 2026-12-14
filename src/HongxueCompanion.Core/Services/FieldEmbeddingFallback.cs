@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.Intrinsics;
 using System.Security.Cryptography;
@@ -35,29 +34,6 @@ internal sealed class FieldEmbeddingFallback(string directory) : IDisposable
     }
 
     internal readonly record struct Prediction(string? First, string? Second, double Cosine, double Gap, bool Accepted, bool Tta);
-
-    internal void Fill(BmpPixels frame, List<FieldMark> marks, IReadOnlySet<string>? excluded,
-        CancellationToken token, Dictionary<FieldSlot, SlotReading>? readings)
-    {
-        var pending = marks.Select((mark, index) => (mark, index)).Where(p => p.mark.StandaloneName == null).ToArray();
-        if (pending.Length == 0) return;
-        var clock = Stopwatch.StartNew();
-        var predictions = Predict(frame, pending.Select(p => Sample.From(p.mark)).ToArray(), excluded, token);
-        token.ThrowIfCancellationRequested();
-        var hits = new List<string>();
-        for (int i = 0; i < predictions.Length; i++)
-        {
-            if (!predictions[i].Accepted) continue;
-            var (mark, index) = pending[i];
-            string name = predictions[i].First!;
-            marks[index] = mark with { StandaloneName = name };
-            hits.Add($"{mark.Slot}={name}");
-            if (readings != null && readings.TryGetValue(mark.Slot, out var reading) && reading.Decision != SlotReading.Uncertain)
-                readings[mark.Slot] = reading with { Decision = $"{reading.Decision} · 二阶段补全 {name}" };
-        }
-        AppLogger.Info("FieldFallback", $"pending={pending.Length} hits={hits.Count} slots=[{string.Join(",", hits)}] " +
-            $"tta={predictions.Count(p => p.Tta)} elapsedMs={clock.Elapsed.TotalMilliseconds:F1}");
-    }
 
     internal Prediction[] Predict(BmpPixels frame, Sample[] samples, IReadOnlySet<string>? excluded, CancellationToken token)
     {
@@ -105,25 +81,25 @@ internal sealed class FieldEmbeddingFallback(string directory) : IDisposable
             {
                 var bytes = File.ReadAllBytes(Path.Combine(directory, file));
                 if (Convert.ToHexString(SHA256.HashData(bytes)) != sha256)
-                    throw new InvalidDataException($"mvp-v3 checksum mismatch: {file}");
+                    throw new InvalidDataException($"mvp-v4 checksum mismatch: {file}");
                 return bytes;
             }
-            using var meta = JsonDocument.Parse(Read("prototypes_meta.json", "34AC1FEC606C6AAC215123D96EBD115728061ECE3D539684FAF7C2FF1CF11ABE"));
+            using var meta = JsonDocument.Parse(Read("prototypes_meta.json", "4023A4BF93666B07297BE630797BDCA41C164545DDB7C65D3BBF225200BF56AC"));
             _classes = meta.RootElement.GetProperty("classes").EnumerateArray().Select(p =>
                 (p.GetProperty("operator_name").GetString()!, p.GetProperty("tier").GetInt32())).ToArray();
-            var bank = Read("prototypes.bin", "7C4C83767C9BA7ED15FD53498EC4C76D198F46ED4E04DA17A7E229A622EB2F91");
+            var bank = Read("prototypes.bin", "0D6F8479136657B8B4C3152007A947BAE5CFD8BFCB0C60E68CB34ED86F1B10A7");
             _bank = new float[_classes.Length * Dimensions];
             Buffer.BlockCopy(bank, 0, _bank, 0, bank.Length);
-            using var thresholds = JsonDocument.Parse(Read("blind_thresholds.json", "7A4307786E19D2E4A4891A8568D222567AD99916883C34C53E85542D3043F2EC"));
+            using var thresholds = JsonDocument.Parse(Read("blind_thresholds.json", "F12DE4206731A07D970AB13F9E18F3C7E5F14FD5B3DBF8FF93A415F7405DBC77"));
             var config = thresholds.RootElement;
             _gate = config.GetProperty("tta_gate").GetDouble();
             _views = config.GetProperty("views").Deserialize<double[][]>()!;
             var point = config.GetProperty("blind_threshold").GetProperty("tta/tier_soft");
             _cosineMin = point.GetProperty("cosine_min").GetDouble();
             _gapMin = point.GetProperty("gap_min").GetDouble();
-            using var options = new SessionOptions { IntraOpNumThreads = 4, InterOpNumThreads = 1 };
+            using var options = new SessionOptions { EnableCpuMemArena = false, IntraOpNumThreads = 4, InterOpNumThreads = 1 };
             options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
-            Session = new(Read("chibi_embed.onnx", "09539D7BF7ABBDDDF668054412154F94390ABFC42320057C44B3130004D9101E"), options);
+            Session = new(Read("chibi_embed.onnx", "184DA5C07867ED746017F09D3EA6CA3BBC1A372CDC004B6264A89D6059D721AE"), options);
         }
 
         internal Prediction[] Predict(BmpPixels frame, Sample[] samples, IReadOnlySet<string>? excluded, CancellationToken token)

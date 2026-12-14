@@ -9,6 +9,34 @@ namespace HongxueCompanion.Tests.Services;
 
 public sealed class RunEndScreenTests
 {
+    [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task ResultButtonChecksOnlyConfirmedMapThenEndsItsLifetime()
+    {
+        var maps = (await HongxueCompanion.Core.Data.GarrisonBoardStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        var probe = new OcrScannerServiceTests.BoardSearchProbe(maps);
+        var board = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "Board", "desert_camo_expanded.bmp"));
+        var result = Frame(true);
+        var current = board;
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(board, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync([]);
+        ocr.Setup(e => e.RecognizeRegionAsync(result, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync((byte[] _, int x, int y, int w, int h) => x == 985
+                ? [new("返回主页", (1050, 637, 103, 25))] : [new("模拟完成", (180, 230, 220, 43))]);
+        using var scanner = new OcrScannerService(() => current, new GarrisonOcrStrategy(),
+            new ShopReader(ocr.Object, []), ocr.Object, new(), []) { BoardRecognizer = probe.Reader() };
+        await scanner.ScanNowAsync();
+        await scanner.ScanNowAsync();
+        Assert.Equal("desert_camo", scanner.ConfirmedMap?.Id);
+        int searches = probe.Searches;
+        current = result;
+        await scanner.ScanNowAsync();
+        Assert.True(scanner.RunEnded);
+        Assert.Null(scanner.ConfirmedMap);
+        Assert.Null(scanner.CurrentBoard);
+        Assert.Equal(searches, probe.Searches);
+    }
+
     [Fact]
     public async Task ResultsPauseScansUntilAnOpeningPage()
     {

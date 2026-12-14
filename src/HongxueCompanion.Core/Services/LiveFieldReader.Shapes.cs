@@ -7,7 +7,8 @@ public sealed partial class LiveFieldReader
 {
     private void InspectShapes(BmpPixels frame, BoardMatch board, List<FieldMark> marks,
         List<(double X,double Y)> anchors, HashSet<FieldSlot> summons, HashSet<FieldSlot> shields, bool identify,
-        IReadOnlyDictionary<FieldSlot, FieldMark>? cached, bool force, bool desertBoss, bool androidBoss, CancellationToken cancellation,
+        IReadOnlyDictionary<FieldSlot, FieldMark>? cached, HashSet<FieldSlot> resolved, Dictionary<FieldSlot, Action> fallback,
+        bool desertBoss, bool androidBoss, CancellationToken cancellation,
         Dictionary<FieldSlot,SlotReading>? readings, IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? known = null)
     {
         var projection=board.FieldProjection??_maps.Cameras[board.Camera];
@@ -17,21 +18,83 @@ public sealed partial class LiveFieldReader
             dx=anchors.Select(p=>p.X).Order().ElementAt(anchors.Count/2);
             dy=anchors.Select(p=>p.Y).Order().ElementAt(anchors.Count/2);
         }
+        // Locate the body first. The model and the fallback must use the same projected foot.
+        var cells = new List<(FieldSlot Slot, double X, double Floor, double Tile, bool Body, bool Arrow)>();
+        var candidates = new List<FieldMark>();
         foreach (var (cell,type) in board.Map.AllCells().OrderByDescending(c=>c.Cell.Row))
         {
             if (cell.Row>=4 || !GarrisonMap.CanDeploy(type,false)) continue;
             var slot=new FieldSlot(cell.Col,cell.Row);
-            if (summons.Contains(slot)) continue;
-            int index=marks.FindIndex(m=>m.Slot==slot);
-            FieldMark? mark=index<0?null:marks[index];
-            if (force && mark != null && cached?.TryGetValue(slot, out var verified) == true && ReferenceEquals(mark, verified)) continue;
-            if (mark?.StandaloneName!=null && mark.Scores?.Count==1 || mark?.ShapeCandidates.Length>0 || !identify && mark!=null) continue;
+            if (summons.Contains(slot) || resolved.Contains(slot)) continue;
+            var mark = marks.Find(m => m.Slot == slot);
+            if (mark != null && !identify) continue;
             cancellation.ThrowIfCancellationRequested();
             var center=projection.Project(cell.Col+.5,cell.Row+.5);
             double tile=Math.Abs(projection.Project(cell.Col+1.5,cell.Row+.5).X-center.X)*frame.Width;
             double x=center.X*frame.Width+dx*tile, y=center.Y*frame.Height+dy*tile;
             bool high=type==BoardCellType.High;
             double floor=y-(high?.18:0)*tile;
+            bool arrow = false;
+            // MatchSprite can discard an obscured badge. Keep the independent body evidence.
+            bool body = (mark == null || fallback.ContainsKey(slot)) && FieldBody(frame,x,floor,tile,out arrow) &&
+                (board.Camera != BoardCamera.Expanded || board.Map.Id != "city" ||
+                 ChangedFromEmpty(frame,center.X*frame.Width,center.Y*frame.Height,tile,high,cell.Row==0,_cityField.Empty[slot.ToString()],out _));
+            cells.Add((slot,x,floor,tile,body,arrow));
+            if (!identify) continue;
+            if (mark == null)
+            {
+                if (!body && !HasLowPoseColours(frame,x,floor,tile)) continue;
+                var foot = new Point((int)Math.Round(x-.085*tile),(int)Math.Round(floor-.11*tile));
+                var look = BodySample(frame,foot,tile,false);
+                if (cached != null && cached.TryGetValue(slot,out var previous) && previous.Camera == board.Camera &&
+                    LiveFieldState.Difference(look,previous.Appearance) < 5)
+                {
+                    marks.Add(previous with { Foot=foot, Tile=tile, Appearance=look });
+                    resolved.Add(slot);
+                    if (readings != null) readings[slot] = readings[slot] with { Decision="本格人物外观稳定" };
+                    continue;
+                }
+                mark = new(slot,0,foot,look,null) { Tile=tile, Portrait=BodySample(frame,foot,tile,true) };
+            }
+            candidates.Add(mark with { ShapeCenter=(x+.02*tile,floor+.16*tile) });
+        }
+        if (identify)
+        {
+            candidates.AddRange(marks.Where(m => m.Slot.Bench && !resolved.Contains(m.Slot)));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var predictions = Embedding.Predict(frame, candidates.Select(FieldEmbeddingFallback.Sample.From).ToArray(), excluded, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            if (predictions.Length > 0)
+                AppLogger.Info("LiveField", $"mvp-v4 batch={predictions.Length} hits={predictions.Count(p => p.Accepted)} " +
+                    $"tta={predictions.Count(p => p.Tta)} elapsedMs={clock.Elapsed.TotalMilliseconds:F1}");
+            for (int i = 0; i < predictions.Length; i++)
+            {
+                var mark = candidates[i];
+                if (!predictions[i].Accepted) continue;
+                var slot = mark.Slot;
+                resolved.Add(slot);
+                int index = marks.FindIndex(m => m.Slot == slot);
+                mark = mark with { StandaloneName=predictions[i].First, SpriteName=null, Scores=null };
+                if (index < 0) marks.Add(mark); else marks[index] = mark;
+                if (readings != null) readings[slot] = readings[slot] with { Decision=$"mvp-v4 主识别 {mark.StandaloneName}" };
+            }
+            // A failed model returns no predictions. Keep all legacy occupancy checks in that case.
+            if (predictions.Length > 0 || candidates.Count == 0)
+                cells.RemoveAll(c => !candidates.Exists(m => m.Slot == c.Slot));
+            foreach (var (slot, match) in fallback)
+            {
+                if (resolved.Contains(slot) || marks.RemoveAll(m => m.Slot == slot) == 0) continue;
+                cancellation.ThrowIfCancellationRequested();
+                match();
+            }
+        }
+        foreach (var (slot,x,floor,tile,body,arrow) in cells)
+        {
+            if (resolved.Contains(slot)) continue;
+            int index=marks.FindIndex(m=>m.Slot==slot);
+            FieldMark? mark=index<0?null:marks[index];
+            if (mark?.StandaloneName!=null && mark.Scores?.Count==1 || mark?.ShapeCandidates.Length>0) continue;
+            cancellation.ThrowIfCancellationRequested();
             bool crowded=marks.Exists(m=>m.Slot==new FieldSlot(slot.Col,slot.Row+1));
             if (mark?.StandaloneName==null && _shapes.Value.MatchLowPose(frame,x,floor,tile,mark?.Tier??0,crowded,excluded) is { } low)
             {
@@ -44,27 +107,11 @@ public sealed partial class LiveFieldReader
                 if (readings!=null) readings[slot]=readings[slot] with { Decision="矮小模型轮廓与两处局部配色相符" };
                 continue;
             }
-            if (mark==null && board.Camera==BoardCamera.Expanded && board.Map.Id=="city" &&
-                !ChangedFromEmpty(frame,center.X*frame.Width,center.Y*frame.Height,tile,high,cell.Row==0,_cityField.Empty[slot.ToString()],out _)) continue;
-            bool body=FieldBody(frame,x,floor,tile,out bool arrow);
             if (mark==null && !body) continue;
             // When the next row covers the base, the upper and middle bands must
             // independently contain a body. A neighbour's head alone fails this test.
             bool occupied=mark!=null || body && (arrow || crowded);
             var foot=new Point((int)Math.Round(x-.085*tile),(int)Math.Round(floor-.11*tile));
-            if (mark==null && occupied && identify && cached != null && _map==board.Map.Id &&
-                cached.TryGetValue(slot,out var previous) && previous.Camera==board.Camera &&
-                (!force || previous.Foot==foot && previous.Tile==tile && previous.ShapeCenter==(x+.02*tile,floor+.16*tile)) &&
-                previous.ShapeCandidates.Length>0)
-            {
-                var look=BodySample(frame,foot,tile,false);
-                if (LiveFieldState.Difference(look,previous.Appearance)<5)
-                {
-                    marks.Add(previous with { Foot=foot, Tile=tile, Appearance=look });
-                    if (readings!=null) readings[slot]=readings[slot] with { Decision="本格人物外观稳定" };
-                    continue;
-                }
-            }
             int tier = mark?.Tier ?? 0;
             var ranked=identify || !occupied ? _shapes.Value.Match(frame,x+.02*tile,floor+.16*tile,tile,tier,cancellation,known:known,excluded:excluded,
                 shortlistSize: androidBoss && tier == 0 ? 36 : 24) : [];
@@ -230,7 +277,7 @@ public sealed partial class LiveFieldReader
     internal string[] ReviewVisibleParts(BmpPixels frame,FieldMark mark,IReadOnlySet<string> known)
     {
         var center=mark.Slot.Bench ? (mark.Foot.X+.05*mark.Tile,mark.Foot.Y+.039*mark.Tile) : mark.ShapeCenter;
-        if (center is not {} at || mark.ShapeCandidates.Length<2) return [];
+        if (center is not {} at) return [];
         int cut=BodyMidline(mark);
         var supported=new List<FieldShapeLibrary.Candidate>();
         foreach (var (from,until) in new[]{(cut,int.MaxValue),(int.MinValue,cut)})
@@ -270,6 +317,23 @@ public sealed partial class LiveFieldReader
         (ranked[0].Score >= .70 && ranked[0].Score - ranked[1].Score >= .065 ||
          ranked[0].Score - ranked[1].Score >= .11)
             ? ranked[0] : null;
+
+    // A low body can sit below the normal head band. Look for its contrasting
+    // accents before considering an otherwise empty cell for a full silhouette match.
+    private static bool HasLowPoseColours(BmpPixels frame, double x, double floor, double tile)
+    {
+        int cool = 0, warm = 0;
+        int step = Math.Max(1, (int)(tile * .025));
+        for (int y = (int)(floor - .4 * tile); y < floor + .1 * tile; y += step)
+        for (int col = (int)(x - .32 * tile); col < x + .32 * tile; col += step)
+        {
+            int rgb = frame.Color(col,y), r = rgb >> 16, g = (rgb >> 8) & 255, b = rgb & 255;
+            if (Math.Min(g,b) - r > 50) cool++;
+            if (r - Math.Max(g,b) > 75) warm++;
+            if (cool >= 2 && warm >= 4) return true;
+        }
+        return false;
+    }
 
     private static bool FieldBody(BmpPixels frame,double cx,double cy,double tile,out bool arrow)
     {

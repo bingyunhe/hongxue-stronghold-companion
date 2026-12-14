@@ -51,7 +51,15 @@ internal static class OperatorPickerTests
             deploy.ConnectLiveField(scanner);
             var owner = new Window { Content = deploy, Width = 400, Height = 550, Left = -20000, Top = -20000,
                 WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false, ShowInTaskbar = false };
-            var target=scanner.LiveRoster.Units.Single(u=>u.Mark.Slot.ToString()=="D7");
+            LiveUnit PendingSnake()
+            {
+                // The field model now identifies D7. Withdraw the automatic name to exercise manual review.
+                Assert.Equal("蛇屠箱", scanner.LiveRoster.Units.Single(u => u.Mark.Slot.ToString() == "D7").Name);
+                scanner.SetReviewExclusions(null, new HashSet<string> { "蛇屠箱" });
+                scanner.SetReviewExclusions(null);
+                return scanner.LiveRoster.Units.Single(u => u.Mark.Slot.ToString() == "D7");
+            }
+            var target = PendingSnake();
             var timer=System.Diagnostics.Stopwatch.StartNew();
             var first=scanner.GetLiveReviewCandidates(target);
             var firstMs=timer.Elapsed.TotalMilliseconds;
@@ -66,7 +74,7 @@ internal static class OperatorPickerTests
             Assert.Equal(1,captures);
             Task.Run(() => scanner.ReadLiveFieldAsync()).GetAwaiter().GetResult();
             Assert.False(scanner.ConfirmLiveReviewName(target,"蛇屠箱"));
-            target=scanner.LiveRoster.Units.Single(u=>u.Mark.Slot.ToString()=="D7");
+            target = PendingSnake();
             var tile=(Border)typeof(DeployView).GetMethod("LiveTile",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(deploy,[target])!;
             var menu=tile.ContextMenu;
             try

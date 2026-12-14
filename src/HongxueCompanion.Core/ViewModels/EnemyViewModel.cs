@@ -14,6 +14,7 @@ public partial class EnemyViewModel : BossHealthViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RoundEnemySummary))]
     [NotifyCanExecuteChangedFor(nameof(RequestRoundEnemyReadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearRoundEnemiesCommand))]
     private RoundEnemyInfo? _roundEnemies;
 
     public string RoundEnemySummary
@@ -36,12 +37,21 @@ public partial class EnemyViewModel : BossHealthViewModel
         }
     }
 
-    public event Action? RoundEnemyReadRequested;
+    public event Func<Task>? RoundEnemyReadRequested;
+    public event Action<int>? RoundEnemyClearRequested;
+
+    private bool CanClearRoundEnemies() => RoundEnemies is { IsReading: false };
+
+    [RelayCommand(CanExecute = nameof(CanClearRoundEnemies))]
+    private void ClearRoundEnemies()
+    {
+        if (RoundEnemies is { IsReading: false } info) RoundEnemyClearRequested?.Invoke(info.Round);
+    }
 
     private bool CanRequestRoundEnemyRead() => RoundEnemies?.IsReading != true;
 
     [RelayCommand(CanExecute = nameof(CanRequestRoundEnemyRead))]
-    private void RequestRoundEnemyRead() => RoundEnemyReadRequested?.Invoke();
+    private Task RequestRoundEnemyReadAsync() => RoundEnemyReadRequested?.Invoke() ?? Task.CompletedTask;
 
     [ObservableProperty]
     private bool _isRecognizing;

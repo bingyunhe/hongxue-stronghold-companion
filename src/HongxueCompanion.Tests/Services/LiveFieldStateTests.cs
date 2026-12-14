@@ -87,12 +87,14 @@ public class LiveFieldStateTests
     [InlineData(false,false)]
     [InlineData(true,false)]
     [InlineData(true,true)]
-    public async Task ConfirmedBenchUnitOffersReviewBeforeFollowingAnUnreadBadge(bool accept,bool repeat)
+    public async Task ConfirmedBenchUnitOffersReviewUntilModelRecognizesTheMovedUnit(bool accept,bool repeat)
     {
         const string name="艾雅法拉";
         var data=Path.Combine(AppContext.BaseDirectory,"data");
         var maps=(await HongxueCompanion.Core.Data.GarrisonBoardStore.LoadAsync(data))!;
-        var reader=new LiveFieldReader(data,maps);
+        using var reader=new LiveFieldReader(data,maps);
+        using var dataWithoutModel=new FieldRulesData();
+        using var rules=new LiveFieldReader(dataWithoutModel.DirectoryPath,maps);
         var board=new BoardRecognizer(maps);
         var state=new LiveFieldState(new Dictionary<string,int>{{name,4}});
         FieldSlot source=new(8,-1),dest=new(2,2); // 整备区右起第 2 席、C5
@@ -108,9 +110,10 @@ public class LiveFieldStateTests
         if (repeat) Scan("9-repeat",9,428000);
         Scan("10",10,600000);
         var later=Assert.Single(state.Roster.Units,u=>u.Mark.Slot==dest);
-        Assert.Equal(0,later.Mark.Tier);
-        Assert.Equal(accept?name:null,later.Name);
-        Assert.Equal(accept?(long?)member:null,later.MemberId);
+        Assert.Equal(4,later.Mark.Tier);
+        Assert.Equal(name,later.Name);
+        if (!accept) Assert.Equal(name,later.Mark.StandaloneName);
+        Assert.Equal(member,later.MemberId);
         Assert.Null(later.Suggestion);
         if (accept) Assert.Equal(unit.Id,later.Id);
         Assert.DoesNotContain(state.Roster.Units,u=>u.MemberId==member && u.Mark.Slot!=dest);
@@ -120,7 +123,11 @@ public class LiveFieldStateTests
             var file=Path.Combine(AppContext.BaseDirectory,"TestData","Board",$"short-field-r{sample}.png");
             var pixels=BmpPixels.TryRead(ImageBytes.ToBmp(File.ReadAllBytes(file)))!;
             var match=board.Recognize(pixels)!;
-            state.Observe(match.Map.Id,round,reader.Read(pixels,match,true,true),now);
+            var marks=reader.Read(pixels,match,true,true);
+            if (round>=9) Assert.Equal(name, marks.Single(m=>m.Slot==dest).StandaloneName);
+            // Without the model, the unread badge still needs the cross-zone review path.
+            if (round==9) marks=rules.Read(pixels,match,true,true);
+            state.Observe(match.Map.Id,round,marks,now);
         }
     }
 

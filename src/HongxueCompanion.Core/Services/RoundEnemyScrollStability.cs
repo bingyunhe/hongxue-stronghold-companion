@@ -8,6 +8,17 @@ internal sealed class RoundEnemyScrollStability(ulong previous, int previousTop,
 
     internal void ResetAnchor() => _anchor = null;
 
+    internal bool ObserveStationary(long tick)
+    {
+        _titleMissing = false;
+        var original = (previous, previousTop, previousBottom);
+        // Allow more time for delayed wheel delivery than for settling after motion.
+        if (_anchor == original) return tick - _anchorTick >= 480;
+        _anchor = original;
+        _anchorTick = tick;
+        return false;
+    }
+
     internal bool TolerateMissingTitle()
     {
         _anchor = null;

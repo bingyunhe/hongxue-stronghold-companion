@@ -594,23 +594,38 @@ internal static class RoundRoutesViewTests
         var cards = new[] { (View: (FrameworkElement)deploy, Card: mapCard, Name: "map"),
             (View: (FrameworkElement)info, Card: infoCard, Name: "run") };
         var clicks = 0;
+        var clears = 0;
+        model.RoundEnemyClearRequested += round =>
+        {
+            clears++;
+            model.RoundEnemies = new(round, []);
+        };
+        TaskCompletionSource? pending = null;
         model.RoundEnemyReadRequested += () =>
         {
             clicks++;
-            model.RoundEnemies = new RoundEnemyInfo(2, []) { IsReading = true, Hint = "正在识别小怪，请保持游戏窗口可见。" };
+            pending = new TaskCompletionSource();
+            return pending.Task;
         };
         foreach (var (view, card, name) in cards)
         {
             window.Content = view;
             var button = (Button)card.FindName("ReadButton");
+            var clear = (Button)card.FindName("ClearButton");
+            Assert.Equal("清除本回合敌人录入", clear.ToolTip);
             var text = (TextBlock)card.FindName("SummaryText");
             model.RoundEnemies = new(2, []);
             window.UpdateLayout();
             Assert.True(button.IsEnabled);
             button.Command.Execute(null);
             window.UpdateLayout();
+            Assert.False(clear.IsEnabled);
+            model.RoundEnemies = new RoundEnemyInfo(2, []) { IsReading = true, Hint = "正在识别小怪，请保持游戏窗口可见。" };
+            pending!.SetResult();
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Assert.Contains("正在识别", text.Text);
             Assert.False(button.IsEnabled);
+            Assert.False(clear.IsEnabled);
             model.RoundEnemies = new(2, ["猎狗pro"]);
             Assert.Equal("第 2 回合 · 猎狗pro", text.Text);
             model.RoundEnemies = new(14, ["宿主重装士兵", "堂皇", "“余音”"]) { Leaders = ["假想敌：管"] };
@@ -629,6 +644,11 @@ internal static class RoundRoutesViewTests
                 Assert.True(button.IsVisible);
                 var bounds = button.TransformToAncestor(card).TransformBounds(new Rect(button.RenderSize));
                 Assert.True(bounds.Right <= card.ActualWidth + 1);
+                var clearBounds = clear.TransformToAncestor(card).TransformBounds(new Rect(clear.RenderSize));
+                Assert.True(clear.IsEnabled && clear.IsVisible);
+                Assert.Equal(new Size(24, 24), clearBounds.Size);
+                Assert.InRange(clearBounds.Left - bounds.Right, 3, 5);
+                Assert.True(clearBounds.Right <= card.ActualWidth + 1);
                 if (ReferenceEquals(card, mapCard))
                 {
                     var header = (Border)deploy.FindName("MapHeaderCard");
@@ -652,8 +672,14 @@ internal static class RoundRoutesViewTests
                 using var stream = File.Create(Path.Combine(TestOutput.Directory, $"round-enemy-{name}-Closure-{night}-{scale}.png"));
                 encoder.Save(stream);
             }
+            clear.Command.Execute(null);
+            window.UpdateLayout();
+            Assert.Equal("第 3 回合 · 待确认，可点击「识别小怪」", text.Text);
+            Assert.Equal(((TextBlock)mapCard.FindName("SummaryText")).Text, ((TextBlock)infoCard.FindName("SummaryText")).Text);
+            Assert.True(button.IsEnabled);
         }
         Assert.Equal(2, clicks);
+        Assert.Equal(2, clears);
         window.Close();
     }
 
@@ -707,6 +733,12 @@ internal static class RoundRoutesViewTests
         deploy.SetRoundRouteContext(hud with { Money = 3 }, new RoundEnemyInfo(1, roster.Names.ToArray()));
         Assert.Same(rendered, Assert.Single(canvas.Children.OfType<Polyline>()));
         Save("confirmed");
+
+        deploy.SetRoundRouteContext(hud, new RoundEnemyInfo(1, []));
+        Assert.Contains("等待敌人名单", status.Text);
+        Assert.All(Lines(), line => Assert.True(line.Candidate));
+        deploy.SetRoundRouteContext(hud, roster);
+        Assert.False(Assert.Single(Lines()).Candidate);
 
         deploy.SetRoundRouteContext(hud with { Round = 2 }, roster);
         Assert.Contains("等待敌人名单", status.Text);

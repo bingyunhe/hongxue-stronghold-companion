@@ -42,6 +42,47 @@ public class DeployOwnershipTests
     }
 
     [Fact]
+    public void ExplicitSyncSupersedesEditsAndPurchasesBetweenCaptureAndClick()
+    {
+        var pool = new DeployPoolState { Owned = ["蛇屠箱"] };
+        var sync = new DeployOwnership(pool);
+        var board = Board(Unit(1, "蛇屠箱", 2), Unit(2, "维伊", 3, -1));
+        var captured = DateTimeOffset.UtcNow.AddMinutes(-1);
+        board = board with { Frame = board.Frame with { Frame = board.Frame.Frame with { Time = captured } } };
+        sync.SetManualCount("蛇屠箱", 0, 8, _game);
+        sync.SetManualCount("维伊", 2, 8, _game);
+        Assert.Equal(0, pool.ManualLimits["蛇屠箱"].Count);
+        var paid = DateTimeOffset.UtcNow.AddSeconds(1);
+        Assert.True(sync.Purchase("杰克", paid, 8, _game));
+        Assert.Equal((0, 0, 0), sync.ReconcileFromField(board));
+        var click = paid.AddSeconds(1);
+        Assert.Equal((1, 2, 0), sync.ReconcileFromField(board with { ActionAt = click }));
+        Assert.False(sync.HasFieldDifference(board.Units));
+        Assert.False(pool.ManualLimits.ContainsKey("蛇屠箱"));
+        Assert.Equal((1, click), (pool.ManualLimits["维伊"].Count, pool.ManualLimits["维伊"].ChangedAt));
+        Assert.Equal((0, click), (pool.ManualLimits["杰克"].Count, pool.ManualLimits["杰克"].ChangedAt));
+        Assert.False(sync.Purchase("杰克", paid, 8, _game));
+        Assert.True(sync.Purchase("杰克", click.AddSeconds(1), 8, _game));
+        Assert.Equal((0, 0, 0), sync.ReconcileFromField(board with { ActionAt = click }));
+        Assert.Equal(1, pool.CountOf("杰克"));
+    }
+
+    [Fact]
+    public void ExplicitSyncRefreshesAnOutdatedLimitEvenWhenTheCountAlreadyMatches()
+    {
+        var pool = new DeployPoolState { Owned = ["蛇屠箱"] };
+        var sync = new DeployOwnership(pool);
+        var board = Board(Unit(1, "蛇屠箱", 2));
+        var click = board.Frame.Frame.Time.AddSeconds(2);
+        pool.ManualLimits["蛇屠箱"] = new(2, click.AddSeconds(-1));
+        Assert.Equal((0, 0, 0), sync.ReconcileFromField(board with { ActionAt = click }));
+        Assert.Equal(new PoolLimit(1, click), pool.ManualLimits["蛇屠箱"]);
+        var old = board with { Units = [.. board.Units, Unit(2, "蛇屠箱", 3)] };
+        Assert.False(sync.Observe(old));
+        Assert.False(sync.HasFieldDifference(board.Units));
+    }
+
+    [Fact]
     public void ReconcilePendingBoardOnlyAddsKnownCopiesUpToNine()
     {
         var pool = new DeployPoolState();
@@ -103,9 +144,119 @@ public class DeployOwnershipTests
         Assert.False(sync.Observe(Board(field)));
         Assert.False(sync.Observe(Board()));
         sync.Purchase("维伊", DateTimeOffset.UtcNow, 9);
-        Assert.Equal(1, pool.CountOf("维伊"));
-        Assert.True(sync.Observe(Board(field, bench with { Id = 13 })));
         Assert.Equal(2, pool.CountOf("维伊"));
+        Assert.False(sync.Observe(Board(field, bench with { Id = 13 })));
+        Assert.Equal(2, pool.CountOf("维伊"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BlackKeyPurchasesMatchOneFieldIncreaseInEitherOrder(bool fieldFirst)
+    {
+        var pool = new DeployPoolState { Owned = ["黑键"], FieldCopies = { ["黑键"] = 1 } };
+        var sync = new DeployOwnership(pool);
+        var board = Board(Unit(1, "黑键", 1), Unit(2, "黑键", 2));
+        var time = board.Frame.Frame.Time;
+        var card = new ShopPurchase(Guid.NewGuid(), .436, time.AddSeconds(-1), time.AddMilliseconds(-100));
+        bool Buy(ShopPurchase item) => sync.Purchase("黑键", item.OfferedAt, 8, _game, item);
+        if (fieldFirst) Assert.True(sync.Observe(board));
+        Assert.True(Buy(card));
+        Assert.False(Buy(card with { PaidAt = time.AddSeconds(1) }));
+        Assert.False(sync.Observe(board));
+        Assert.Equal(2, pool.CountOf("黑键"));
+        Assert.Equal(1, pool.FieldCopies["黑键"]);
+        Assert.True(Buy(card with { Slot = .549 }));
+        Assert.True(Buy(card with { Batch = Guid.NewGuid() }));
+        Assert.Equal(4, pool.CountOf("黑键"));
+        for (int i = 0; i < 10; i++) Buy(card with { Batch = Guid.NewGuid() });
+        Assert.Equal(9, pool.CountOf("黑键"));
+    }
+
+    [Fact]
+    public void FieldIncreasesAreMatchedOnceAndCannotCrossRuns()
+    {
+        var pool = new DeployPoolState();
+        var sync = new DeployOwnership(pool);
+        var board = Board(Unit(1, "黑键", 1));
+        var offer = board.Frame.Frame.Time.AddSeconds(-1);
+        Assert.True(sync.Observe(board with { SyncReviewedNames = true }));
+        Assert.True(sync.Purchase("黑键", offer, 8, _game));
+        Assert.Equal(1, pool.CountOf("黑键"));
+        Assert.Empty(pool.FieldCopies);
+        Assert.True(sync.Observe(Board(Unit(1, "黑键", 1), Unit(2, "黑键", 2))));
+        Assert.True(sync.Purchase("黑键", offer, 8, Guid.NewGuid()));
+        Assert.Equal(3, pool.CountOf("黑键"));
+    }
+
+    [Fact]
+    public void ACopyAlreadyOnTheOfferFrameIsHistoricalEvenInThisRound()
+    {
+        var pool = new DeployPoolState();
+        var sync = new DeployOwnership(pool);
+        var board = Board(Unit(1, "黑键", 1));
+        var offer = board.Frame.Frame.Time;
+        var purchase = new ShopPurchase(Guid.NewGuid(), .436, offer, offer.AddSeconds(1));
+        Assert.True(sync.Observe(board));
+        Assert.True(sync.Purchase("黑键", offer, 8, _game, purchase));
+        Assert.Equal(2, pool.CountOf("黑键"));
+        Assert.Equal(1, pool.FieldCopies["黑键"]);
+        Assert.False(sync.Purchase("黑键", offer, 8, _game, purchase));
+        Assert.Equal((0, 0, 0), sync.ReconcileFromField(board));
+    }
+
+    [Fact]
+    public void PreviousBoardDoesNotCoverNewPurchaseOrReduceItOnSync()
+    {
+        var pool = new DeployPoolState();
+        var sync = new DeployOwnership(pool);
+        var old = Board(Unit(1, "黑键", 1));
+        Assert.True(sync.Observe(old));
+        var paid = old.Frame.Frame.Time.AddSeconds(1);
+        Assert.True(sync.Purchase("黑键", paid, 8, _game));
+        Assert.True(sync.Purchase("卡涅利安", paid, 8, _game));
+        Assert.Equal((0, 0, 0), sync.ReconcileFromField(old));
+        Assert.Equal(2, pool.CountOf("黑键"));
+        Assert.Equal(1, pool.CountOf("卡涅利安"));
+        var fresh = old.Frame with { Frame = old.Frame.Frame with { Time = paid.AddSeconds(1) } };
+        Assert.Equal((0, 0, 1), sync.ReconcileFromField(old with { Frame = fresh with { UncertainSlots = [new(4, 2)] } }));
+        Assert.Equal((0, 0, 1), sync.ReconcileFromField(old with { Frame = fresh, Units = [Unit(1, "黑键", 1) with { NeedsReview = true }] }));
+        Assert.Equal((0, 2, 0), sync.ReconcileFromField(old with { Frame = fresh }));
+        Assert.Equal(1, pool.CountOf("黑键"));
+        Assert.False(pool.IsOwned("卡涅利安"));
+    }
+
+    [Theory]
+    [InlineData("increase", 2)]
+    [InlineData("decrease", 0)]
+    [InlineData("review", 1)]
+    [InlineData("sale", 0)]
+    [InlineData("clear", 0)]
+    public void DelayedEvidenceCannotUndoEditsEvenAfterNextPurchase(string edit, int count)
+    {
+        var pool = new DeployPoolState();
+        var sync = new DeployOwnership(pool);
+        var unit = Unit(1, "黑键", 1);
+        var stale = Board(unit, Unit(2, "黑键", 2), Unit(3, "黑键", 3), Unit(4, "黑键", 4));
+        var time = stale.Frame.Frame.Time;
+        var current = Board(unit);
+        Assert.True(sync.Observe(current));
+        switch (edit)
+        {
+            case "review": sync.Observe(current with { ConfirmedTrack = 1, ActionAt = DateTimeOffset.UtcNow }); break;
+            case "sale": Assert.True(sync.Observe(current with { Sold = "黑键", ConfirmedTrack = 1 })); break;
+            case "clear": sync.Clear(DateTimeOffset.UtcNow); break;
+            default: sync.SetManualCount("黑键", count, 8, _game); break;
+        }
+        Assert.False(sync.Purchase("黑键", time, 8, _game));
+        Assert.False(sync.Observe(stale));
+        sync.ReconcileFromField(stale);
+        Assert.Equal(count, pool.CountOf("黑键"));
+        Assert.True(sync.Purchase("黑键", time.AddSeconds(2), 8, _game));
+        Assert.False(sync.Purchase("黑键", time, 8, _game));
+        Assert.False(sync.Observe(stale));
+        sync.ReconcileFromField(stale);
+        Assert.Equal(count + 1, pool.CountOf("黑键"));
     }
 
     [Theory]
@@ -249,7 +400,7 @@ public class DeployOwnershipTests
         Assert.True(sync.Observe(frame with { Sold = "烈夏" }));
         Assert.False(sync.Observe(frame));
         Assert.Equal(1, pool.CountOf("烈夏"));
-        Assert.True(sync.Observe(frame with { ConfirmedTrack = 2 }));
+        Assert.True(sync.Observe(frame with { ConfirmedTrack = 2, ActionAt = frame.Frame.Frame.Time.AddSeconds(1) }));
         Assert.Equal(2, pool.CountOf("烈夏"));
     }
 

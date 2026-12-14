@@ -5,6 +5,16 @@ namespace HongxueCompanion.Tests.Services;
 
 public class InformationScreenStateTests
 {
+    [Theory]
+    [InlineData(1280, 720, 1, 448, 396, 360)]
+    [InlineData(1280, 720, -1, 448, 396, -240)]
+    [InlineData(1537, 961, -1, 537, 528, -240)]
+    public void InformationScrollTargetsLeftCovenantPanel(int width, int height, int direction, int x, int y, int delta)
+    {
+        Assert.Equal((new System.Drawing.Point(x, y), delta),
+            HongxueCompanion.App.App.InformationScrollTarget(width, height, direction));
+    }
+
     [Fact]
     public void MissingScrollTargetsDoNotSendInput()
     {

@@ -151,20 +151,16 @@ public sealed partial class LiveFieldReader : IDisposable
     }
     public List<FieldMark> Read(BmpPixels frame, BoardMatch board, bool identify, bool force = false, CancellationToken cancellation = default,
         IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? knownOperators = null, bool android = false)
-    {
-        var marks = ReadWithTrace(frame, board, identify, force, cancellation, null, null, excluded, knownOperators, android);
-        if (identify) Embedding.Fill(frame, marks, excluded, cancellation, null);
-        return marks;
-    }
+        => ReadWithTrace(frame, board, identify, force, cancellation, null, excluded, knownOperators, android);
 
     internal List<FieldMark> ReadWithTrace(BmpPixels frame, BoardMatch board, bool identify, bool force,
         CancellationToken cancellation, Dictionary<FieldSlot, SlotReading>? readings,
-        IReadOnlyDictionary<FieldSlot, FieldMark>? unchanged = null,
         IReadOnlySet<string>? excluded = null, IReadOnlySet<string>? knownOperators = null, bool android = false)
     {
-        var cached = SameExcluded(_previousExcluded, excluded)
-            ? force ? unchanged : SameExcluded(_previousKnown, knownOperators) ? _previous : null
-            : null;
+        var cached = !force && _map == board.Map.Id && SameExcluded(_previousExcluded, excluded)
+            && SameExcluded(_previousKnown, knownOperators) ? _previous : null;
+        var fallback = new Dictionary<FieldSlot, Action>();
+        var resolved = new HashSet<FieldSlot>();
         var marks = new List<FieldMark>();
         var unanchored = new HashSet<FieldSlot>();
         var summons = new HashSet<FieldSlot>();
@@ -201,7 +197,7 @@ public sealed partial class LiveFieldReader : IDisposable
         for (int col = 0; col < 10; col++)
             Inspect(new(col, -1), (expanded ? 254 + col * 121.2 : 170 + col * 149.5) * scale + benchPan,
                 (expanded ? 609 : 798) * frame.Height / 1080d, (expanded ? 121.2 : 149.5) * scale, high: false);
-        InspectShapes(frame,board,marks,anchors,summons,shields,identify,cached,force,desertBoss,androidBoss,cancellation,readings,excluded,knownOperators);
+        InspectShapes(frame,board,marks,anchors,summons,shields,identify,cached,resolved,fallback,desertBoss,androidBoss,cancellation,readings,excluded,knownOperators);
         cancellation.ThrowIfCancellationRequested();
         for (int i=0;i<marks.Count;i++)
             if (marks[i].MemoryPatch.Length==0 && marks[i].Portrait.Length!=0)
@@ -261,18 +257,18 @@ public sealed partial class LiveFieldReader : IDisposable
                 Trace("机动盾牌过滤");
                 return;
             }
-            if (force && identify && cached != null && cached.TryGetValue(slot, out var verified) &&
-                verified.Tier == tier && (boardLook == null || verified.StandaloneName == boardLook.Name))
-            {
-                marks.Add(verified);
-                Trace("本格人物外观稳定");
-                return;
-            }
             bool obscured = boardLook == null && badge != null && (!HasUnitEvidence(frame, badge, frame.Width, frame.Height, !slot.Bench)
                 || !slot.Bench && tier == 4 && badge!.Score < .73);
             if (obscured && !anchored && tier != 1 && (slot.Bench || tier != 4) && !(androidBoss && slot.Bench && tier == 4))
             {
-                if (!TryBenchShape()) Trace(city ? SlotReading.Uncertain : "身体特征不足");
+                if (identify && slot.Bench && badge is { Score: >= .76 })
+                {
+                    marks.Add(new(slot,tier,foot,BodySample(frame,foot,tile,false),null)
+                        { Tile=tile, Portrait=BodySample(frame,foot,tile,true) });
+                    Trace("整备席角标待确认");
+                    fallback.Add(slot, () => { if (!TryBenchShape()) Trace("身体特征不足"); });
+                }
+                else if (!TryBenchShape()) Trace(city ? SlotReading.Uncertain : "身体特征不足");
                 return;
             }
             if (!slot.Bench && tier == 4 && IsPhantom(frame, foot, tile)) { summons.Add(slot); Trace("幻影过滤"); return; }
@@ -292,11 +288,12 @@ public sealed partial class LiveFieldReader : IDisposable
             if (foreground && !anchored && boardLook == null && badge == null) unanchored.Add(slot);
             Trace(foreground ? "与空城区的脚下、身体区域均不同" : "检测到占用");
             var appearance = BodySample(frame,foot,tile,false);
-            if (!force && identify && cached != null && _map == board.Map.Id && cached.TryGetValue(slot, out var prior) &&
+            if (identify && cached != null && cached.TryGetValue(slot, out var prior) &&
                 prior.Camera == board.Camera && prior.Tier == tier && (boardLook == null || prior.StandaloneName == boardLook.Name) && LiveFieldState.Difference(prior.Appearance, appearance) < 5 &&
                 (!obscured || prior.SpriteName is string known && prior.Scores![known] <= 23))
             {
                 marks.Add(prior with { Foot=foot, Appearance=appearance, Tile=tile });
+                resolved.Add(slot);
                 return;
             }
             // Sample the center of the head and torso, away from neighboring weapons and floor edges.
@@ -317,54 +314,64 @@ public sealed partial class LiveFieldReader : IDisposable
                 marks.Add(new(slot, tier, foot, appearance, null) { Tile = tile, Portrait = portrait });
                 return;
             }
-            var name = _sprites.Value.Match(frame,foot,tile,tier,slot.Bench,out var scores,out var patch,excluded);
-            if (obscured && (name == null || scores[name] > 23) && !(androidBoss && slot.Bench && tier == 4))
-            {
-                if (anchored)
-                {
-                    Trace("本格脚下及身体有独立前景，身份待复核");
-                    marks.Add(new(slot,tier,foot,appearance,null) { Tile=tile, Portrait=portrait });
-                }
-                else if (!TryBenchShape()) Trace(city ? SlotReading.Uncertain : "遮挡且身份匹配不足");
-                return;
-            }
-            if (!identify)
+            if (identify)
             {
                 marks.Add(new(slot,tier,foot,appearance,null) { Tile=tile, Portrait=portrait });
-                return;
+                fallback.Add(slot, MatchSprite);
             }
-            var mark = new FieldMark(slot,tier,foot,appearance,name) { Scores=scores, Tile=tile, Portrait=portrait };
-            var poses = _purchasePoses.Value;
-            var shortlist = poses.Keys.Where(scores.ContainsKey)
-                .OrderBy(n=>PoseError(patch,slot.Bench,poses[n],25)).Take(5);
-            foreach (var candidate in shortlist)
-                (mark.PurchasePoseScores ??= [])[candidate]=PoseError(patch,slot.Bench,poses[candidate],5);
-            var ranked = scores.Select(p => (p.Key, Error:Math.Min(p.Value,mark.PurchasePoseScores?.GetValueOrDefault(p.Key,double.MaxValue) ?? double.MaxValue)))
-                .OrderBy(p=>p.Error).Take(2).ToArray();
-            string? independent=null;
-            if (ranked.Length==2)
+            else MatchSprite();
+
+            void MatchSprite()
             {
-                var best=ranked[0];
-                bool dense = mark.PurchasePoseScores?.GetValueOrDefault(best.Key,double.MaxValue) == best.Error;
-                // Dense, foot-aligned poses have more independent image samples than the legacy sparse sprites.
-                if (best.Error < (dense ? 30 : 25) && ranked[1].Error-best.Error >= (dense ? 3 : 5))
-                    independent=best.Key;
+                var name = _sprites.Value.Match(frame,foot,tile,tier,slot.Bench,out var scores,out var patch,excluded);
+                if (obscured && (name == null || scores[name] > 23) && !(androidBoss && slot.Bench && tier == 4))
+                {
+                    if (anchored)
+                    {
+                        Trace("本格脚下及身体有独立前景，身份待复核");
+                        marks.Add(new(slot,tier,foot,appearance,null) { Tile=tile, Portrait=portrait });
+                    }
+                    else if (!TryBenchShape()) Trace(city ? SlotReading.Uncertain : "遮挡且身份匹配不足");
+                    return;
+                }
+                if (!identify)
+                {
+                    marks.Add(new(slot,tier,foot,appearance,null) { Tile=tile, Portrait=portrait });
+                    return;
+                }
+                var mark = new FieldMark(slot,tier,foot,appearance,name) { Scores=scores, Tile=tile, Portrait=portrait };
+                var poses = _purchasePoses.Value;
+                var shortlist = poses.Keys.Where(scores.ContainsKey)
+                    .OrderBy(n=>PoseError(patch,slot.Bench,poses[n],25)).Take(5);
+                foreach (var candidate in shortlist)
+                    (mark.PurchasePoseScores ??= [])[candidate]=PoseError(patch,slot.Bench,poses[candidate],5);
+                var ranked = scores.Select(p => (p.Key, Error:Math.Min(p.Value,mark.PurchasePoseScores?.GetValueOrDefault(p.Key,double.MaxValue) ?? double.MaxValue)))
+                    .OrderBy(p=>p.Error).Take(2).ToArray();
+                string? independent=null;
+                if (ranked.Length==2)
+                {
+                    var best=ranked[0];
+                    bool dense = mark.PurchasePoseScores?.GetValueOrDefault(best.Key,double.MaxValue) == best.Error;
+                    // Dense, foot-aligned poses have more independent image samples than the legacy sparse sprites.
+                    if (best.Error < (dense ? 30 : 25) && ranked[1].Error-best.Error >= (dense ? 3 : 5))
+                        independent=best.Key;
+                }
+                if (mark.PurchasePoseScores is { Count: >=2 } measured)
+                {
+                    var dense=measured.OrderBy(v=>v.Value).Take(2).ToArray();
+                    var best=dense[0];
+                    double margin=dense[1].Value-best.Value;
+                    bool agrees=best.Value<=34 && (name==best.Key && margin>=3 ||
+                        margin>=4 && scores[best.Key]<=32 && scores[best.Key]==scores.Values.Min());
+                    bool distinctive=best.Value<=32 && margin>=10 && (name==null || name==best.Key || scores[name]>=25);
+                    bool sparseAndDense = name==best.Key && scores[best.Key]<=28 && margin>=3;
+                    if (agrees || distinctive || sparseAndDense) independent=best.Key;
+                }
+                // With an IV badge recovered from its ink, a few pixels of anchor shift can
+                // change the sparse colour winner. Let the bench silhouette identify it.
+                marks.Add(slot.Bench && tier == 4 && badge!.Score < .73
+                    ? mark with { SpriteName = null } : mark with { StandaloneName = independent });
             }
-            if (mark.PurchasePoseScores is { Count: >=2 } measured)
-            {
-                var dense=measured.OrderBy(v=>v.Value).Take(2).ToArray();
-                var best=dense[0];
-                double margin=dense[1].Value-best.Value;
-                bool agrees=best.Value<=34 && (name==best.Key && margin>=3 ||
-                    margin>=4 && scores[best.Key]<=32 && scores[best.Key]==scores.Values.Min());
-                bool distinctive=best.Value<=32 && margin>=10 && (name==null || name==best.Key || scores[name]>=25);
-                bool sparseAndDense = name==best.Key && scores[best.Key]<=28 && margin>=3;
-                if (agrees || distinctive || sparseAndDense) independent=best.Key;
-            }
-            // With an IV badge recovered from its ink, a few pixels of anchor shift can
-            // change the sparse colour winner. Let the bench silhouette identify it.
-            marks.Add(slot.Bench && tier == 4 && badge!.Score < .73
-                ? mark with { SpriteName = null } : mark with { StandaloneName = independent });
 
             bool TryBenchShape()
             {

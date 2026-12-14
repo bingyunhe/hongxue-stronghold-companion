@@ -78,17 +78,18 @@ public sealed class UiScaleGeometryTests
         using var stream = new MemoryStream();
         bitmap.Save(stream, ImageFormat.Png);
         var ocr = new Mock<IOcrEngine>();
-        ocr.SetupSequence(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync([
-                new("山", (1100, 30, 70, 50)),
-                new("源石溶剂", (1400, nameY, 200, 60)),
-                new("野鬃", (1800, nameY, 100, 60)),
-                new("野鬃", (2240, nameY, 100, 60)),
-                new("拉普兰德", (2700, nameY, 200, 60)),
-                new("收起", (3500, nameY - 20, 140, 60)),
-            ])
-            // A second pass can include the class icon in the same name box.
-            .ReturnsAsync([new("野鬃", (1600, nameY, 350, 60)), new("野鬃", (2200, nameY, 200, 60))]);
+        OcrTextResult[] words =
+        [
+            new("山", (1100, 30, 70, 50)), new("源石溶剂", (1400, nameY, 200, 60)),
+            new("野鬃", (1800, nameY, 100, 60)), new("野鬃", (2240, nameY, 100, 60)),
+            new("拉普兰德", (2700, nameY, 200, 60)), new("收起", (3500, nameY - 20, 140, 60))
+        ];
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns((byte[] b, int x, int y, int w, int h) =>
+            {
+                var texts = y == 0 ? words : [new("野鬃", (1600, nameY, 350, 60)), new("野鬃", (2200, nameY, 200, 60)), words[^1]];
+                return Task.FromResult(ShopReaderTests.SimulatedShopRegion(texts, b, x, y, w, h));
+            });
         var reader = new ShopReader(ocr.Object, ["山", "源石溶剂", "野鬃", "拉普兰德"])
         {
             Theme = GameShopTheme.Closure,

@@ -28,7 +28,15 @@
             </Border>
 
             <!-- Content -->
-            <StackPanel DockPanel.Dock="Bottom" Margin="16">
+            <Grid Margin="16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <!-- Version info -->
                 <Grid Margin="0,0,0,12">
                     <Grid.ColumnDefinitions>
@@ -47,9 +55,9 @@
                 </Grid>
 
                 <!-- Release notes -->
-                <TextBlock Text="更新内容" Foreground="{DynamicResource TextSecondaryBrush}"
+                <TextBlock Grid.Row="1" Text="更新内容" Foreground="{DynamicResource TextSecondaryBrush}"
                            FontSize="11" Margin="0,0,0,4" />
-                <Border Background="{DynamicResource CardBackgroundBrush}"
+                <Border Grid.Row="2" Background="{DynamicResource CardBackgroundBrush}"
                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                         CornerRadius="{DynamicResource RowCornerRadius}" Padding="8" Margin="0,0,0,14">
                     <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
@@ -60,13 +68,13 @@
                 </Border>
 
                 <!-- Hint: download is running in background -->
-                <TextBlock x:Name="DownloadHintText"
+                <TextBlock x:Name="DownloadHintText" Grid.Row="3"
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            FontSize="11" TextWrapping="Wrap"
                            Margin="0,0,0,6" />
 
                 <!-- Download progress -->
-                <DockPanel Margin="0,0,0,14">
+                <DockPanel Grid.Row="4">
                     <TextBlock x:Name="ProgressPercentText" DockPanel.Dock="Right"
                                Visibility="Collapsed" Text="0%" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource SuccessTextBrush}" />
@@ -79,11 +87,10 @@
                 </DockPanel>
 
                 <!-- Buttons -->
-                <DockPanel HorizontalAlignment="Right">
-                    <Button Content="关闭" Click="OnClose" Style="{StaticResource DialogSecondaryButton}" Margin="0,0,8,0" />
+                <DockPanel x:Name="DownloadActions" Grid.Row="5" HorizontalAlignment="Right" Margin="0,14,0,0">
                     <Button x:Name="DownloadButton" Content="下载更新" Click="OnDownload" Style="{StaticResource DialogPrimaryButton}" />
                 </DockPanel>
-            </StackPanel>
+            </Grid>
         </DockPanel>
     </Border>
 </Window>

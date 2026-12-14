@@ -41,26 +41,31 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
 
     public Task<ShopEconomy> ReadAsync(byte[] png, int width, int height) => ReadAsync(png, width, height, false);
 
-    internal async Task<ShopEconomy> ReadAsync(byte[] png, int width, int height, bool reuseIdleFunds)
+    internal async Task<ShopEconomy> ReadAsync(byte[] png, int width, int height, bool reuseIdleFunds, ShopUpgrade? upgrade = null)
     {
         double s = Math.Min(width / 1920.0, height / 1080.0);
         var (round, mode, preparation, _, _) = await ReadTopAsync(png, width, height, s);
 
-        // Upgrade card: find 升级 / 已满级 in the lower-left band, then derive the HUD scale from its height above the bottom.
-        var bottom = await ocr.RecognizeRegionAsync(png, 0, (int)(height - 160 * s * 1.15), (int)(width * 0.6), (int)(160 * s * 1.15));
-        var button = bottom.FirstOrDefault(t => t.Text.Contains("满级", StringComparison.Ordinal))
-                     ?? bottom.FirstOrDefault(t => t.Text.Contains("升级", StringComparison.Ordinal))
-                     ?? await ProbeButtonAsync(png, width, s);
-        // UI size 90 → 1.0, 100 → 10/9. OCR boxes wobble by a few pixels, so small deviations count as 90.
-        double ratio = button is null ? 1 : (height - button.Box.Y) / (ButtonFromBottom * s);
-        double k = s * (ratio < 1.04 ? 1 : Math.Min(ratio, 10.0 / 9));
-        _hudScale = k;
-        bool maxed = button?.Text.Contains("满级", StringComparison.Ordinal) == true;
-
-        int? cost = null;
-        if (button is not null && !maxed)
+        int? buttonCenter = upgrade?.Center;
+        bool maxed = upgrade?.Maxed == true;
+        double k;
+        if (upgrade is { } anchor)
+            k = Math.Abs(anchor.Pitch - 218.5 * s) < 3 * s ? s : anchor.Pitch / 218.5;
+        else
         {
-            int center = button.Box.X + button.Box.W / 2;
+            var bottom = await ocr.RecognizeRegionAsync(png, 0, (int)(height - 160 * s * 1.15), (int)(width * 0.6), (int)(160 * s * 1.15));
+            var button = bottom.FirstOrDefault(t => t.Text.Contains("满级", StringComparison.Ordinal))
+                         ?? bottom.FirstOrDefault(t => t.Text.Contains("升级", StringComparison.Ordinal))
+                         ?? await ProbeButtonAsync(png, width, height, s);
+            double ratio = button is null ? 1 : (height - button.Box.Y) / (ButtonFromBottom * s);
+            k = s * (ratio < 1.04 ? 1 : Math.Min(ratio, 10.0 / 9));
+            if (button != null) buttonCenter = button.Box.X + button.Box.W / 2;
+            maxed = button?.Text.Contains("满级", StringComparison.Ordinal) == true;
+        }
+        _hudScale = k;
+        int? cost = null;
+        if (buttonCenter is int center && !maxed)
+        {
             // Only the upgrade price is reusable. Compare all five OCR crop areas;
             // the balance is still read from this observation on every funds check.
             var badge = BmpPixels.TryRead(png)?.RegionDigest(
@@ -76,14 +81,28 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
             }
         }
         // Skip the coin icon at the badge's left; it pulls the recogniser towards letters.
-        var money = preparation ? await ReadWalletAsync(png, width, height, round, mode, reuseIdleFunds)
+        var money = preparation || upgrade != null ? await ReadWalletAsync(png, width, height, round, mode, reuseIdleFunds)
             : await ReadBadgeAsync(png, width - (int)(120 * k), height, k, (int)(48 * k));
         return new(round, money, cost, maxed, mode, preparation);
     }
 
     // The gold funds badge can be located independently of the upgrade label, whose
     // animated OCR box sometimes puts the funds crop below the top of the digit.
-    private static System.Drawing.Rectangle MoneyDigits(BmpPixels pixels)
+    // Capture sampling and the HUD reader may share one immutable BMP. Cache only
+    // its measured rectangle, never the balance or a strong reference to the frame.
+    private sealed record WalletAnchor(WeakReference<byte[]> Image, Rectangle Digits);
+    private volatile WalletAnchor? _walletAnchor;
+
+    private Rectangle MoneyDigits(BmpPixels pixels)
+    {
+        if (_walletAnchor is { } last && last.Image.TryGetTarget(out var frame) && frame == pixels.EncodedFrame)
+            return last.Digits;
+        var digits = LocateMoneyDigits(pixels);
+        _walletAnchor = new(new(pixels.EncodedFrame), digits);
+        return digits;
+    }
+
+    private static Rectangle LocateMoneyDigits(BmpPixels pixels)
     {
         double scale = Math.Min(pixels.Width / 1920d, pixels.Height / 1080d);
         int left = pixels.Width - (int)(245 * scale), right = pixels.Width - (int)(25 * scale);
@@ -141,6 +160,35 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     public Task<int?> ReadMoneyAsync(byte[] png, int width, int height) =>
         ReadMoneyAsync(png, width, height, BmpPixels.TryRead(png), null);
 
+    // Only for a newly named shelf when normal crops failed. Remove the moving
+    // background and enlarge the gold digits inside the measured wallet.
+    internal async Task<int?> ReadRefreshMoneyAsync(BmpPixels pixels)
+    {
+        var box = MoneyDigits(pixels);
+        if (box.IsEmpty && _lastMoneySize == (pixels.Width, pixels.Height)) box = _lastMoneyDigits;
+        if (box.IsEmpty) return null;
+        using var digits = new Bitmap(box.Width, box.Height);
+        int top = box.Height, bottom = 0;
+        for (int y = 0; y < box.Height; y++)
+            for (int x = 0; x < box.Width; x++)
+            {
+                var rgb = pixels.Color(box.X + x, box.Y + y);
+                int r = rgb >> 16, g = (rgb >> 8) & 255, b = rgb & 255;
+                if (r < 145 || g < 95 || r - b < 90 || g - b < 55) continue;
+                top = Math.Min(top, y);
+                bottom = y;
+                digits.SetPixel(x, y, Color.White);
+            }
+        if (bottom - top < box.Height * .4) return null;
+        using var enlarged = new Bitmap(box.Width * 3, box.Height * 3);
+        using (var graphics = Graphics.FromImage(enlarged))
+        {
+            graphics.Clear(Color.Black);
+            graphics.DrawImage(digits, 0, 0, enlarged.Width, enlarged.Height);
+        }
+        return Number(await ocr.RecognizeLineAsync(ImageBytes.Encode(enlarged), 0, 0, enlarged.Width, enlarged.Height));
+    }
+
     private async Task<int?> ReadMoneyAsync(byte[] png, int width, int height, BmpPixels? pixels, Rectangle? anchoredDigits)
     {
         if (pixels is not null)
@@ -180,6 +228,8 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         return Number(inner) ?? await ReadBadgeAsync(png, x, height, scale, w);
     }
 
+    private static int? ValidRound(int? number) => number is >= 1 and <= 25 ? number : null;
+
     internal async Task<ShopEconomy> ReadPreparationAsync(byte[] png, int width, int height) =>
         (await ReadPreparationEvidenceAsync(png, width, height)).Hud;
 
@@ -187,13 +237,6 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     {
         double scale = Math.Min(width / 1920d, height / 1080d);
         var (round, mode, preparation, roundBox, phaseBox) = await ReadTopAsync(png, width, height, scale);
-        if (preparation && round is null)
-        {
-            // The compact round badge can be omitted by the wide HUD text detector.
-            roundBox = new(width / 2 - (int)(211 * scale), (int)(33 * scale), (int)(36 * scale), (int)(24 * scale));
-            var line = await ocr.RecognizeLineAsync(png, roundBox.X, roundBox.Y, roundBox.Width, roundBox.Height);
-            if (Number(line) is > 0 and <= 15 and var inferred) round = inferred;
-        }
         return (new(round, null, null, false, mode, preparation), roundBox, phaseBox);
     }
 
@@ -221,7 +264,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
                     var roundLabel = RoundInline.Match(text);
                     int? current = HiddenRound(text, png, box) ? 15 :
                         roundLabel.Success ? int.Parse(roundLabel.Groups[1].Value) : Number(line);
-                    if (current is > 0 and < 100) header = (current, anchor.Mode, true);
+                    if (ValidRound(current) is int turn) header = (turn, anchor.Mode, true);
                 }
             }
         }
@@ -246,7 +289,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
         if (HiddenRound(text, frame, box)) return 15;
         if (text.StartsWith("回合", StringComparison.Ordinal)) text = text[2..].Trim();
         return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
-            out var round) && round is > 0 and <= 15 ? round : null;
+            out var round) ? ValidRound(round) : null;
     }
 
     internal async Task<bool?> ReadActionPhaseAsync(byte[] frame, Rectangle box)
@@ -360,12 +403,12 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
     /// The greyed 升级 of some skins is missed by text detection; read the few spots the card can occupy
     /// (left of 6 / 5 / 4 / 3 shop slots, 218 px apart at UI size 90), as <see cref="TerminalLevelReader"/> does.
     /// </summary>
-    private async Task<OcrTextResult?> ProbeButtonAsync(byte[] png, int width, double s)
+    private async Task<OcrTextResult?> ProbeButtonAsync(byte[] png, int width, int height, double s)
     {
         for (int slots = 6; slots >= 3; slots--)
         {
             int c = (int)Math.Round(width / 2.0 + (-685 + 218 * (6 - slots)) * s);
-            int x = c - (int)(55 * s), y = (int)(962 * s);
+            int x = c - (int)(55 * s), y = height - (int)(118 * s);
             if (x < 0) continue;
             var line = await ocr.RecognizeLineAsync(png, x, y, (int)(110 * s), (int)(40 * s));
             if (line.FirstOrDefault(t => t.Text.Contains("升级", StringComparison.Ordinal) || t.Text.Contains("满级", StringComparison.Ordinal)) is { } hit)
@@ -396,7 +439,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
             }
             if (RoundInline.Match(text) is { Success: true } m)
             {
-                round = int.Parse(m.Groups[1].Value);
+                round = ValidRound(int.Parse(m.Groups[1].Value));
                 roundBounds = Bounds(t);
                 roundBounds.Width += (int)Math.Ceiling(18 * s);
             }
@@ -416,17 +459,25 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
             {
                 var line = await ocr.RecognizeLineAsync(png, roundBounds.X, roundBounds.Y, roundBounds.Width, roundBounds.Height);
                 round = HiddenRound(string.Concat(line.Select(t => t.Text)), png, roundBounds) ? 15 :
-                    Number(line) ?? (adjacent is null ? null : Number([adjacent]));
+                    ValidRound(Number(line)) ?? (adjacent is null ? null : ValidRound(Number([adjacent])));
             }
         }
-        if (!preparation && round is > 0 and < 100 && mode is not null)
+        if (preparation && round is null)
+        {
+            // The wide label can include the decoration after the digit (7 → 71).
+            // Re-read the badge itself before publishing a round or caching its bounds.
+            roundBounds = new(width / 2 - (int)(211 * s), (int)(33 * s), (int)(36 * s), (int)(24 * s));
+            var line = await ocr.RecognizeLineAsync(png, roundBounds.X, roundBounds.Y, roundBounds.Width, roundBounds.Height);
+            round = ValidRound(Number(line));
+        }
+        if (!preparation && round.HasValue && mode is not null)
         {
             // During co-op the wide HUD detector can omit the text beside the skull.
             phaseBounds = PreparationPhraseBox(width, s);
             var phase = await ocr.RecognizeLineAsync(png, phaseBounds.X, phaseBounds.Y, phaseBounds.Width, phaseBounds.Height);
             preparation = phase.Any(IsPreparation);
         }
-        if (preparation && round is > 0 and < 100 && mode is not null && BmpPixels.TryRead(png) is { } pixels &&
+        if (preparation && round.HasValue && mode is not null && BmpPixels.TryRead(png) is { } pixels &&
             roundBounds.Width > 0 && roundBounds.Height > 0 && phaseBounds.Width > 0 && phaseBounds.Height > 0)
         {
             var modeBounds = Bounds(modeText.Text!);
@@ -444,7 +495,7 @@ public sealed class ShopEconomyReader(IOcrEngine ocr)
                     _purchaseHeader = (pixels, modeBounds, phaseBounds, roundBounds, round.Value, mode);
             }
         }
-        return (round is > 0 and < 100 ? round : null, mode, preparation, roundBounds, phaseBounds);
+        return (round, mode, preparation, roundBounds, phaseBounds);
     }
 
     internal static Rectangle PreparationPhraseBox(int width, double scale) =>

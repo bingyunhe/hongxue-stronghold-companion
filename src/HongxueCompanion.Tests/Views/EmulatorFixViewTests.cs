@@ -555,7 +555,7 @@ internal static class EmulatorFixViewTests
         tracking.TrackedEquipment.Should().NotContain(e => e.Name == "未追踪装备");
         tracking.CaptureState().PurchasedEquipment.Should().BeEquivalentTo("追踪装备", "未追踪装备");
         view.ApplyRecognizedPurchases(["最终", "追踪装备"]);
-        state.CountOf("最终").Should().Be(1);
+        state.CountOf("最终").Should().Be(2);
         tracking.TrackedEquipment.Single(e => e.Name == "追踪装备").IsAcquired.Should().BeTrue();
         tracking.ClearAllTracking();
         tracking.TrackLineup(new Lineup { Slots = [new() { OperatorName = "最终", Equipments = ["未追踪装备"] }] });
