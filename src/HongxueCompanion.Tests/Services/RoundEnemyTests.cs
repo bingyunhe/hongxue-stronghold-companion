@@ -212,7 +212,7 @@ public sealed partial class RoundEnemyTests
         DrawEnemyButton(frame, 255);
         using (var graphics = Graphics.FromImage(frame))
         {
-            graphics.FillRectangle(Brushes.Cyan, 483, 21, 32, 20);
+            ShopEconomyReaderTests.DrawBadge(graphics, new(483, 21, 32, 20), Brushes.Cyan, Brushes.Black);
         }
         var bytes = ImageBytes.Encode(frame);
         var ocr = new Mock<IOcrEngine>();

@@ -760,7 +760,7 @@ public class BoardRecognizerTests
             (new(3,0),"烈夏"), (new(2,1),"地灵"), (new(4,1),"奥尔佳"),
             (new(1,2),"陨星"), (new(2,2),"卡达"), (new(4,2),"“暴躁铁皮”") })
             Assert.Equal(name, topRow[slot].StandaloneName);
-        Assert.Equal("烈夏", topRow[new(5, -1)].StandaloneName);
+        Assert.Equal("灰喉", topRow[new(5, -1)].StandaloneName);
         Assert.DoesNotContain(new FieldSlot(2, 0), topRow.Keys);
         Assert.DoesNotContain(new FieldSlot(4, 0), topRow.Keys);
         var cleared = Read(empty);

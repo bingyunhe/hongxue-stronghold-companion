@@ -95,7 +95,7 @@ public class ShopEconomyReaderTests(ShopReaderFixture fixture) : IClassFixture<S
         Assert.Equal(expected, hud.Round);
     }
 
-    private static void DrawBadge(Graphics graphics, Rectangle box, Brush background, Brush ink)
+    internal static void DrawBadge(Graphics graphics, Rectangle box, Brush background, Brush ink)
     {
         graphics.FillRectangle(background, box);
         using var font = new Font("Arial", box.Height * .92f, FontStyle.Bold, GraphicsUnit.Pixel);
