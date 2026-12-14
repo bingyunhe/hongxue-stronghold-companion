@@ -212,12 +212,12 @@ public sealed partial class RoundEnemyTests
         DrawEnemyButton(frame, 255);
         using (var graphics = Graphics.FromImage(frame))
         {
-            ShopEconomyReaderTests.DrawBadge(graphics, new(483, 21, 32, 20), Brushes.Cyan, Brushes.Black);
+            ShopEconomyReaderTests.DrawBadge(graphics, new(485, 22, 32, 18), Brushes.Cyan, Brushes.Black);
         }
         var bytes = ImageBytes.Encode(frame);
         var ocr = new Mock<IOcrEngine>();
         ocr.Setup(engine => engine.RecognizeRegionAsync(bytes, 0, 0, 768, 64))
-            .ReturnsAsync([new("回合", (445, 21, 31, 21)), new("??", (488, 23, 22, 16)),
+            .ReturnsAsync([new("回合", (445, 21, 31, 21)), new("??", (485, 22, 32, 18)),
                 new("休息一下", (623, 21, 70, 21))]);
         using var connection = new GameConnectionService();
         var clicks = new List<Point>();
