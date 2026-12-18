@@ -1457,24 +1457,30 @@ public partial class OcrScannerService
     internal static bool SameWheelPage(byte[] image, RoundEnemyReader.Layout prior, byte[] fresh, Bitmap bitmap, RoundEnemyReader.Layout current)
     {
         // The retained preview may locate the button or carry an inferred lower edge.
-        if (prior.Title != current.Title || prior.Names != current.Names ||
+        var names = current.Names;
+        if (prior.Title != current.Title || prior.Names.Location != names.Location || prior.Names.Width != names.Width ||
+            Math.Abs(prior.Names.Bottom - names.Bottom) > PanelBottomTolerance(bitmap.Size) ||
             prior.ThumbTop != current.ThumbTop || prior.ThumbBottom != current.ThumbBottom) return false;
         var reference = ReadPanelPixels(image);
         if (reference.Width != bitmap.Width || reference.Height != bitmap.Height) return false;
         var latest = BmpPixels.TryRead(fresh) ?? BmpPixels.TryRead(ImageBytes.Encode(bitmap))!;
-        if (!SameRosterInk(reference, latest, current)) return false;
+        names.Height = Math.Min(prior.Names.Height, names.Height);
+        if (!SameRosterInk(reference, latest, current with { Names = names })) return false;
         if (current.ThumbBottom > 0) return true;
         // A clipped portrait can enter the viewport before its name does.
-        var portraits = Rectangle.FromLTRB(current.Title.Left, current.Names.Top, current.Names.Left, current.Names.Bottom);
+        var portraits = Rectangle.FromLTRB(current.Title.Left, names.Top, names.Left, names.Bottom);
         return SameConfirmedLabel(reference, latest, portraits);
     }
 
     // The translucent bottom rim can move by one sampled pixel at 1600x900.
+    private static int PanelBottomTolerance(Size size) =>
+        Math.Max(1, (int)Math.Round(Math.Min(size.Width / 1600d, size.Height / 900d)));
+
     // The title, text origin and width, scroll thumb and all page flags must still agree.
     internal static bool SameReturnLayout(RoundEnemyReader.Layout prior, RoundEnemyReader.Layout current, Size size,
         int? readBottom = null)
     {
-        int tolerance = Math.Max(1, (int)Math.Round(Math.Min(size.Width / 1600d, size.Height / 900d)));
+        int tolerance = PanelBottomTolerance(size);
         var names = current.Names;
         // Successive checks cannot accumulate several pixels of drift from the page read.
         if (Math.Abs(names.Bottom - prior.Names.Bottom) > tolerance ||

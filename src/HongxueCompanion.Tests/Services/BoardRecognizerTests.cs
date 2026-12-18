@@ -637,6 +637,20 @@ public class BoardRecognizerTests
     }
 
     [Fact, Trait("Category", "LocalScreenshot")]
+    public async Task CollapsedBenchReadsDarkTierFourBadgeAndKeepsEmptySeats()
+    {
+        var maps = await LoadAsync();
+        using var reader = new LiveFieldReader(Path.Combine(AppContext.BaseDirectory, "data"), maps);
+        var image = File.ReadAllBytes(Path.Combine(FrameDir, "redfloor-memory-r9.png"));
+        var frame = BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
+        var board = new BoardRecognizer(maps).Recognize(frame)!;
+        Assert.Equal(BoardCamera.Collapsed, board.Camera);
+        var marks = reader.Read(frame, board, identify: false);
+        Assert.Equal(4, Assert.Single(marks, mark => mark.Slot == new FieldSlot(7, -1)).Tier);
+        Assert.DoesNotContain(marks, mark => mark.Slot.Bench && mark.Slot.Col < 4);
+    }
+
+    [Fact, Trait("Category", "LocalScreenshot")]
     public async Task CollapsedBossBadgeSearchRejectsEmptyBenchAndShopEdge()
     {
         var maps = await LoadAsync();
