@@ -83,10 +83,16 @@ public partial class OperatorBrowseView : UserControl
     private void OnViewDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (e.OldValue is OperatorBrowseViewModel old)
+        {
             PropertyChangedEventManager.RemoveHandler(old, OnFiltered, nameof(old.MatchedCount));
+            PropertyChangedEventManager.RemoveHandler(old, OnFiltered, nameof(old.SelectedOperatorSource));
+            PropertyChangedEventManager.RemoveHandler(old, OnFiltered, nameof(old.MergeCustomOperators));
+        }
         if (e.NewValue is OperatorBrowseViewModel vm)
         {
             PropertyChangedEventManager.AddHandler(vm, OnFiltered, nameof(vm.MatchedCount));
+            PropertyChangedEventManager.AddHandler(vm, OnFiltered, nameof(vm.SelectedOperatorSource));
+            PropertyChangedEventManager.AddHandler(vm, OnFiltered, nameof(vm.MergeCustomOperators));
             AvailabilityFilterList.SelectedIndex = vm.SelectedAvailabilityFilter switch
             {
                 AvailabilityFilter.Available => 1,
@@ -108,13 +114,22 @@ public partial class OperatorBrowseView : UserControl
 
         var rows = new List<object>();
         if (DataContext is OperatorBrowseViewModel vm)
-            foreach (var tier in vm.FilteredOperators.GroupBy(op => op.Tier).OrderBy(group => group.Key))
+        {
+            if (vm.SelectedOperatorSource == OperatorSourceFilter.Custom && vm.IncludeUnselectedCustom)
             {
-                if (vm.SelectedOperatorSource != OperatorSourceFilter.Custom)
-                    rows.Add(new CatalogTier(tier.Key, tier.Count()));
-                foreach (var operators in tier.Chunk(_columns))
+                var ordered = vm.FilteredOperators.OrderByDescending(op => op.IsSelectedCustom).ThenBy(op => op.Tier);
+                foreach (var operators in ordered.Chunk(_columns))
                     rows.Add(new CatalogRow(_columns, operators));
             }
+            else
+                foreach (var tier in vm.FilteredOperators.GroupBy(op => op.Tier).OrderBy(group => group.Key))
+                {
+                    if (vm.SelectedOperatorSource != OperatorSourceFilter.Custom)
+                        rows.Add(new CatalogTier(tier.Key, tier.Count()));
+                    foreach (var operators in tier.Chunk(_columns))
+                        rows.Add(new CatalogRow(_columns, operators));
+                }
+        }
         OperatorListControl.ItemsSource = rows;
     }
 

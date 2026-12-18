@@ -32,6 +32,13 @@ public sealed class SidebarAppearance
     [JsonPropertyName("night")]
     public Dictionary<GameShopTheme, bool> Night { get; set; } = [];
 
+    /// <summary>Merge default and custom operators under a single search bar in the codex.</summary>
+    [JsonPropertyName("mergeCustomOperatorsInCatalogue")]
+    public bool MergeCustomOperatorsInCatalogue { get; set; }
+
+    [JsonPropertyName("defaultOperatorSkills")]
+    public Dictionary<string, string> DefaultOperatorSkills { get; set; } = [];
+
     /// <summary>Every theme starts in its day palette.</summary>
     public static bool DefaultNight(GameShopTheme theme) => false;
 

@@ -1,0 +1,264 @@
+<UserControl x:Class="HongxueCompanion.App.Controls.OperatorDetailCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
+             Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" FontWeight="Normal" Focusable="True">
+    <UserControl.Resources>
+        <Style x:Key="LoadoutBox" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource NeutralTintBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+            <Setter Property="Padding" Value="9,7" />
+        </Style>
+        <Style x:Key="LoadoutLabel" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style x:Key="LoadoutImage" TargetType="Image">
+            <Setter Property="Margin" Value="0,0,7,0" />
+            <Style.Triggers>
+                <Trigger Property="Source" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DetailHeading" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        </Style>
+        <Style x:Key="ComparisonLabel" TargetType="Border">
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Margin" Value="0,2,6,0"/>
+            <Setter Property="Padding" Value="4,0"/>
+            <Setter Property="CornerRadius" Value="3"/>
+            <Setter Property="Background" Value="{DynamicResource NeutralTintBrush}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="Elite">
+                    <Setter Property="Background" Value="{DynamicResource EliteTintBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource EliteBrush}"/>
+                    <Setter Property="BorderThickness" Value="1"/>
+                    <Setter Property="Padding" Value="3,0"/>
+                    <Setter Property="Margin" Value="0,1.4,6,0"/>
+                    <Setter Property="TextElement.Foreground" Value="{DynamicResource EliteBrush}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DetailMode" TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
+            <Setter Property="Padding" Value="5,2" />
+            <Setter Property="FontSize" Value="10.5" />
+        </Style>
+        <Style x:Key="DetailChoice" TargetType="ListBoxItem" BasedOn="{StaticResource ClickableListBoxItemBase}">
+            <Setter Property="Margin" Value="2,0" />
+            <Setter Property="Padding" Value="4,2" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Background" Value="{DynamicResource NeutralTintBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="4"
+                                BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                </Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource EliteBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource EliteTintBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DetailTab" TargetType="ListBoxItem" BasedOn="{StaticResource DetailChoice}">
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Padding" Value="0,4" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource TextPrimaryBrush}" />
+                    <Setter Property="Background" Value="{DynamicResource TextPrimaryBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource CardBackgroundBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DetailPicker" TargetType="ListBox">
+            <Setter Property="ItemContainerStyle" Value="{StaticResource DetailChoice}" />
+            <Setter Property="Margin" Value="-2,8,-2,0" />
+            <Setter Property="Template">
+                <Setter.Value><ControlTemplate TargetType="ListBox"><ItemsPresenter /></ControlTemplate></Setter.Value>
+            </Setter>
+        </Style>
+        <ItemsPanelTemplate x:Key="DetailWrap"><WrapPanel /></ItemsPanelTemplate>
+    </UserControl.Resources>
+    <Border x:Name="Frame" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
+            CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="1" Padding="13,11">
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Top">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" x:Name="PinActions" Orientation="Horizontal" VerticalAlignment="Top">
+                        <Viewbox Width="16" Height="16" Margin="4,0">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconPin}" Stroke="{DynamicResource EliteBrush}" StrokeThickness="2"
+                                      Fill="{DynamicResource EliteTintBrush}" StrokeLineJoin="Round" />
+                            </Canvas>
+                        </Viewbox>
+                        <Button x:Name="CloseButton" Width="20" Height="20" Tag="{StaticResource IconClose}"
+                                Style="{StaticResource RowIconButton}" AutomationProperties.Name="关闭干员详情" />
+                    </StackPanel>
+                    <controls:Avatar DockPanel.Dock="Left" Width="44" Height="44" Text="{Binding Name}"
+                                     Source="{Binding IconPath}" Margin="0,0,9,0" VerticalAlignment="Top" />
+                    <StackPanel>
+                        <WrapPanel>
+                            <TextBlock Text="{Binding Name}" FontSize="14.5" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,4,0" />
+                            <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource TrackingTierBadge}" VerticalAlignment="Center" />
+                            <Border x:Name="PricePill" Background="{DynamicResource EliteTintBrush}" CornerRadius="10" Padding="3,0,5,0"
+                                    VerticalAlignment="Center" BorderBrush="{DynamicResource EliteBrush}" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <Grid Width="11" Height="11" Margin="0,0,3,0">
+                                        <Ellipse Fill="{DynamicResource EliteBrush}" />
+                                        <Ellipse Margin="2" Stroke="{DynamicResource CardBackgroundBrush}" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding RecruitmentPrice, StringFormat={}{0} 资金}" FontSize="10.5"
+                                               FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" />
+                                </StackPanel>
+                            </Border>
+                            <Border Background="{DynamicResource TextPrimaryBrush}" CornerRadius="3"
+                                    Visibility="{Binding IsCustom, Converter={StaticResource DetailsBoolToVis}}"
+                                    VerticalAlignment="Center" Padding="4,1" Margin="4,0,0,0">
+                                <TextBlock Text="自选" FontSize="10" Foreground="{DynamicResource CardBackgroundBrush}" />
+                            </Border>
+                        </WrapPanel>
+                        <TextBlock x:Name="ClassLine" TextWrapping="Wrap" FontSize="11" Margin="0,2,0,0"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock x:Name="RoleLine" Text="{Binding Profile.RoleText}" TextWrapping="Wrap" Margin="0,1,0,0"
+                                   FontSize="11" FontWeight="SemiBold" />
+                    </StackPanel>
+                </DockPanel>
+                <DockPanel Margin="0,8,0,0">
+                    <TextBlock x:Name="Legend" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11"
+                               Foreground="{DynamicResource TextSecondaryBrush}">普通 <Run Foreground="{DynamicResource EliteBrush}" FontWeight="Bold">(精锐)</Run></TextBlock>
+                    <ListBox x:Name="Mode" DockPanel.Dock="Right" Style="{StaticResource SegmentedListBox}"
+                             ItemContainerStyle="{StaticResource DetailMode}" VerticalAlignment="Center">
+                        <ListBoxItem Content="对照" /><ListBoxItem Content="普通" /><ListBoxItem Content="精锐" />
+                    </ListBox>
+                    <WrapPanel VerticalAlignment="Center" Margin="0,3,4,0">
+                        <ItemsControl ItemsSource="{Binding CoreCovenants}" ItemsPanel="{StaticResource DetailWrap}"
+                                      ItemTemplate="{StaticResource OperatorDetailsCovenantChip}" />
+                        <ItemsControl ItemsSource="{Binding AdditionalCovenants}" ItemsPanel="{StaticResource DetailWrap}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource NeutralSurfaceBrush}" CornerRadius="{DynamicResource RowCornerRadius}" Padding="5,2" Margin="0,0,4,4">
+                                        <TextBlock Text="{Binding}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </WrapPanel>
+                </DockPanel>
+                <Border x:Name="TraitBand" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}"
+                        BorderThickness="1" CornerRadius="6" Margin="0,9,0,0" Padding="10,8">
+                    <StackPanel x:Name="TraitSections" />
+                </Border>
+                <ListBox x:Name="Tabs" Style="{StaticResource DetailPicker}" ItemContainerStyle="{StaticResource DetailTab}">
+                    <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                    <ListBoxItem Content="天赋" />
+                    <ListBoxItem Content="技能" /><ListBoxItem Content="模组" />
+                </ListBox>
+            </StackPanel>
+            <Border x:Name="HintRow" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0"
+                    Margin="0,9,0,0" Padding="0,6,0,0">
+                <TextBlock x:Name="Hint" Text="单击固定，查看天赋 / 模组 / 切换技能" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10.5" />
+            </Border>
+            <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,7,0,0">
+                <ScrollViewer x:Name="BodyScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <StackPanel x:Name="TextSections" />
+                        <StackPanel x:Name="SkillSection">
+                            <ListBox x:Name="SkillPicker" Style="{StaticResource DetailPicker}" ItemsPanel="{StaticResource DetailWrap}" />
+                            <DockPanel Margin="0,8,0,4">
+                                <Button x:Name="SetDefault" DockPanel.Dock="Right" VerticalAlignment="Top" FontSize="10"
+                                        Height="20" Padding="7,0" Margin="5,0,0,0" Click="OnSetDefault">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
+                                            <Style.Triggers>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border Padding="7,0" Background="{DynamicResource EliteTintBrush}"
+                                                                        BorderBrush="{DynamicResource EliteBrush}" BorderThickness="1" CornerRadius="4">
+                                                                    <ContentPresenter VerticalAlignment="Center" TextElement.Foreground="{DynamicResource WarningTextBrush}" />
+                                                                </Border>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Image x:Name="SkillIcon" DockPanel.Dock="Left" Width="28" Height="28" Margin="0,0,7,0" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <WrapPanel>
+                                        <TextBlock x:Name="SkillName" Style="{StaticResource DetailHeading}" />
+                                        <Border x:Name="SkillBadge" Visibility="Collapsed" Margin="5,0,0,0" Padding="4,1"
+                                                CornerRadius="3" Background="{DynamicResource AccentTintBrush}">
+                                            <TextBlock x:Name="SkillBadgeText" Foreground="{DynamicResource AccentBrush}"
+                                                       FontSize="10.5" FontWeight="SemiBold" />
+                                        </Border>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="SkillCost" TextWrapping="Wrap" Margin="0,2,0,0" FontSize="10.5"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock x:Name="SkillText" TextWrapping="Wrap" LineHeight="18" />
+                        </StackPanel>
+                        <Border x:Name="ModuleSection" Visibility="Collapsed">
+                            <StackPanel>
+                                <ListBox x:Name="ModulePicker" Style="{StaticResource DetailPicker}" ItemsPanel="{StaticResource DetailWrap}"
+                                         Margin="-2,0,-2,8" Visibility="Collapsed" />
+                                <DockPanel x:Name="ModuleBadge" Visibility="Collapsed" Margin="0,0,0,5">
+                                    <TextBlock x:Name="ModuleCode" DockPanel.Dock="Right" Style="{StaticResource LoadoutLabel}" />
+                                    <TextBlock x:Name="ModuleBadgeText" Style="{StaticResource LoadoutLabel}" />
+                                </DockPanel>
+                                <DockPanel>
+                                    <Image x:Name="ModuleIcon" Style="{StaticResource LoadoutImage}" Width="26" Height="26" />
+                                    <TextBlock x:Name="ModuleName" Style="{StaticResource DetailHeading}" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock x:Name="ModuleText" Margin="0,4,0,0" TextWrapping="Wrap" LineHeight="18" />
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="EquipmentSection" Style="{StaticResource LoadoutBox}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="EquipmentLabel" Style="{StaticResource LoadoutLabel}" />
+                                <ItemsControl x:Name="EquipmentList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="0,5,0,0">
+                                                <Image Width="22" Height="22" Style="{StaticResource LoadoutImage}"
+                                                       Source="{Binding IconPath, Converter={StaticResource DetailsLocalImage}}" />
+                                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </DockPanel>
+    </Border>
+</UserControl>

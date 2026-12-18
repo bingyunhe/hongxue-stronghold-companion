@@ -14,7 +14,7 @@ namespace HongxueCompanion.App.Windows;
 
 internal sealed class SklandSessionWindow : Window
 {
-    private const string Home = "https://game.skland.com/arknights/stronghold-guide";
+    internal const string Home = "https://game.skland.com/arknights/stronghold-guide";
     private const string HistoryPath = "/web/v1/game/garrison/guide/history-log";
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     private static extern void SHGetKnownFolderPath(in Guid folder, uint flags, IntPtr token,

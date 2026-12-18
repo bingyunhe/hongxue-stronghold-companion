@@ -29,7 +29,21 @@ public partial class OperatorBrowseViewModel : ObservableObject
     public string CarrySummary => $"本局携带 {_allOperators.Count(o => o.CarriedThisRun == true)} 人　·　V 阶 {_allOperators.Count(o => o.CarriedThisRun == true && o.Tier == 5)}/2　 VI 阶 {_allOperators.Count(o => o.CarriedThisRun == true && o.Tier == 6)}/2";
     public int CustomSelectionCount => _allOperators.Count(o => o.IsCustom && o.IsSelectedCustom);
 
-    private bool MatchesSource(Operator op) => SelectedOperatorSource == OperatorSourceFilter.CustomCandidates ? op.IsCustom : op.IsAvailableForSelection
+    /// <summary>Show all non-rotated custom candidates in the codex (without affecting planner/pool availability).</summary>
+    public bool IncludeUnselectedCustom { get; init; }
+
+    [ObservableProperty]
+    private bool _mergeCustomOperators;
+
+    partial void OnMergeCustomOperatorsChanged(bool value)
+    {
+        var target = value ? OperatorSourceFilter.All : OperatorSourceFilter.Default;
+        if (SelectedOperatorSource == target) ApplyFilters();
+        else SelectedOperatorSource = target;
+    }
+
+    private bool MatchesSource(Operator op) => SelectedOperatorSource == OperatorSourceFilter.CustomCandidates ? op.IsCustom
+        : (IncludeUnselectedCustom ? !op.IsRotatedOut : op.IsAvailableForSelection)
         && (SelectedOperatorSource == OperatorSourceFilter.All || op.IsCustom == (SelectedOperatorSource == OperatorSourceFilter.Custom));
 
     partial void OnSelectedOperatorSourceChanged(OperatorSourceFilter value)
@@ -125,7 +139,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
     private bool _onlyCurrentRun;
 
     public bool HasRunInfo => HighlightedCovenants.Count > 0 ||
-        SelectedOperatorSource == OperatorSourceFilter.Custom && _allOperators.Any(o => o.CarriedThisRun.HasValue);
+        SelectedOperatorSource is OperatorSourceFilter.Custom or OperatorSourceFilter.All && _allOperators.Any(o => o.CarriedThisRun.HasValue);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasTraitFilter))]
@@ -450,7 +464,9 @@ public partial class OperatorBrowseViewModel : ObservableObject
     {
         var filtered = _allOperators.Where(MatchesSource);
         if (OnlyCurrentRun && SelectedOperatorSource == OperatorSourceFilter.Custom)
-            filtered = filtered.Where(o => o.CarriedThisRun != false);
+            filtered = filtered.Where(o => o.CarriedThisRun != false && (!IncludeUnselectedCustom || o.IsAvailableForSelection));
+        else if (OnlyCurrentRun && SelectedOperatorSource == OperatorSourceFilter.All && IncludeUnselectedCustom)
+            filtered = filtered.Where(o => !o.IsCustom || (o.IsAvailableForSelection && o.CarriedThisRun != false));
         if (OnlyCurrentRun && _missingCovenants.Count > 0)
             filtered = filtered.Where(o => !CovenantBanRules.HasMissingCovenant(o, _missingCovenants));
 
@@ -498,6 +514,8 @@ public partial class OperatorBrowseViewModel : ObservableObject
         }
         _missing.Core.Count = noCore;
         _missing.Additional.Count = noAdditional;
+        if (IncludeUnselectedCustom && SelectedOperatorSource == OperatorSourceFilter.Custom)
+            matches = [.. matches.OrderByDescending(o => o.IsSelectedCustom)];
         SyncList(FilteredOperators, matches);
         SyncChips();
         OnPropertyChanged(nameof(ActiveChips));
@@ -531,7 +549,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
     }
 
     /// <summary>提示文案：勾选「同时选中」而结果为空时，说明是“同时满足”导致的。</summary>
-    public string EmptyListMessage => SelectedOperatorSource == OperatorSourceFilter.Custom && CustomSelectionCount == 0
+    public string EmptyListMessage => !IncludeUnselectedCustom && SelectedOperatorSource == OperatorSourceFilter.Custom && CustomSelectionCount == 0
         ? "还未选择自选干员"
         : CoreCovenantMatchAll || OtherCovenantMatchAll
             ? "没有同时满足所选条件的干员"

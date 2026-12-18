@@ -20,6 +20,20 @@ namespace HongxueCompanion.App.Views;
 public sealed record CodexBounty(string Id, string Title, string Subtitle, string Text, string Tag,
     int Amount, int Rounds, string Condition, string Icon, string Mechanism)
 {
+    public string? RewardText => TooltipTextFormatter.BountyReward(Amount, Text) is int reward ? $"+{reward} 资金" : null;
+
+    public (List<string> Tags, List<string> Descriptions) SplitMechanisms()
+    {
+        var tags = new List<string>();
+        var descriptions = new List<string>();
+        foreach (var line in Mechanism.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (line.Length <= 10 && line.IndexOfAny(['，', '。', '：']) < 0) tags.Add(line);
+            else descriptions.Add(line);
+        }
+        return (tags, descriptions);
+    }
+
     public string DurationLabel => Rounds switch { 1 => "下场", 2 => "两场", _ => "每场" };
     public string RewardLabel => Condition switch { "击杀" => "击倒得", "完美" => "完美得", _ => "无奖励" };
 
@@ -81,8 +95,8 @@ public partial class ReferenceCatalogueView : UserControl
     public ReferenceCatalogueView()
     {
         InitializeComponent();
-        DetailsPopup.CustomPopupPlacementCallback = (size, _, _) =>
-            PanelToolTip.Sides(_popupOwner!, _popupOwner!.PointToScreen(DetailsPopup.PlacementRectangle.TopLeft), size);
+        CatalogueBody.Children.Remove(DetailsBody);
+        _hover.Closed += (_, _) => ResetDetails();
         IsVisibleChanged += (_, _) => { if (!IsVisible) CloseDetails(); };
         Unloaded += (_, _) => CloseDetails();
     }
@@ -92,7 +106,9 @@ public partial class ReferenceCatalogueView : UserControl
     private string? _conditionFilter;
     private bool _pinned;
     private EnemyViewModel? _runEnemy;
-    private Window? _popupOwner;
+    private readonly HoverDetails _hover = new();
+    private PinnedDetails? _fixedWindow;
+    internal bool DetailsOpen => _hover.IsOpen || _fixedWindow?.IsVisible == true;
 
     internal async Task SetStrategiesAsync(IReadOnlyList<Strategy> strategies)
     {
@@ -121,112 +137,94 @@ public partial class ReferenceCatalogueView : UserControl
         if (PanelToolTip.Enabled && !_pinned) ShowDetails((Button)sender);
     }
 
-    private void OnPortraitLeave(object sender, MouseEventArgs e)
-    {
-        if (!_pinned && ReferenceEquals(((Button)sender).DataContext, Entries.Tag)) CloseDetails();
-    }
-
     private void OnPortraitClick(object sender, RoutedEventArgs e)
     {
         if (!PanelToolTip.Enabled) return;
-        _pinned = !_pinned || !ReferenceEquals(((Button)sender).DataContext, Entries.Tag);
-        ShowDetails((Button)sender);
+        var portrait = (Button)sender;
+        if (_pinned && ReferenceEquals(portrait.DataContext, Entries.Tag))
+        {
+            CloseDetails();
+            return;
+        }
+        ShowDetails(portrait, true);
     }
 
-    private void ShowDetails(Button portrait)
+    private void ShowDetails(Button portrait, bool pin = false)
     {
-        if (_popupOwner is null)
+        if (!pin && _hover.PlacementTarget == portrait) return;
+        CloseDetails();
+        _pinned = pin;
+        DetailsBody.ScrollToTop();
+        DetailsScroll.ScrollToTop();
+        if (portrait.DataContext is Entry { Bounty: { } bounty })
         {
-            _popupOwner = Window.GetWindow(this);
-            DetailsPopup.PlacementTarget = _popupOwner;
-            _popupOwner.LocationChanged += OnOwnerMoved;
-            _popupOwner.StateChanged += OnOwnerStateChanged;
+            BountyVariants.Tag = bounty;
+            BountyVariants.ItemsSource = _bountiesByName![bounty.Title];
+            var (tags, descriptions) = bounty.SplitMechanisms();
+            MechanismTags.ItemsSource = tags;
+            MechanismDescriptions.ItemsSource = descriptions;
+            MechanismSection.Visibility = tags.Count + descriptions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BountyCount.Text = $"共 {BountyVariants.Items.Count} 条悬赏变体";
         }
-        if (!ReferenceEquals(Entries.Tag, portrait.DataContext))
+        if (portrait.DataContext is Entry { BossDetails: { } boss })
         {
-            if (StrategyMetadata.Content is Strategy && VisualTreeHelper.GetChildrenCount(StrategyMetadata) > 0)
-                ((ScrollViewer)StrategyMetadata.ContentTemplate.FindName("StrategyScroll", StrategyMetadata)).ScrollToTop();
-            else
-                DetailsScroll.ScrollToTop();
-            if (portrait.DataContext is Entry { Bounty: { } bounty })
-            {
-                BountyVariants.Tag = bounty;
-                BountyVariants.ItemsSource = _bountiesByName![bounty.Title]
-                    .OrderByDescending(b => b.Id == bounty.Id)
-                    .ThenByDescending(b => b.Condition == "击杀").ToArray();
-            }
-            if (portrait.DataContext is Entry { BossDetails: { } boss })
-            {
-                if (VisualTreeHelper.GetChildrenCount(BossDetailsHost) > 0)
-                    ((ScrollViewer)BossDetailsHost.ContentTemplate.FindName("BossDetailsScroll", BossDetailsHost)).ScrollToTop();
-                boss.Health.RegulationLevel = _runEnemy!.RegulationLevel;
-                boss.Health.OtherBossHpExpanded = !boss.Health.HasCurrentBossHp;
-                BossDetailsHost.Content = boss;
-            }
+            if (VisualTreeHelper.GetChildrenCount(BossDetailsHost) > 0)
+                ((ScrollViewer)BossDetailsHost.ContentTemplate.FindName("BossDetailsScroll", BossDetailsHost)).ScrollToTop();
+            boss.Health.RegulationLevel = _runEnemy!.RegulationLevel;
+            boss.Health.OtherBossHpExpanded = !boss.Health.HasCurrentBossHp;
+            BossDetailsHost.Content = boss;
         }
         Entries.Tag = DetailsCard.DataContext = portrait.DataContext;
+        PinBadge.Tag = _runEnemy != null ? "Boss" : pin ? "Pinned" : null;
         PinnedLabel.Text = _pinned ? "已固定" : "单击固定";
-        PinnedLabel.Visibility = _pinned || _runEnemy is not null || _bountiesByName is not null ? Visibility.Visible : Visibility.Collapsed;
-        PinnedSpace.Visibility = PinnedLabel.Visibility;
-        var transform = portrait.TransformToAncestor(_popupOwner);
+        PinnedLabel.Visibility = Visibility.Visible;
+        if (pin)
+        {
+            _fixedWindow = PinnedDetails.Open(portrait, DetailsBody);
+            if (_fixedWindow != null) _fixedWindow.Closed += (_, _) => ResetDetails();
+            else ResetDetails();
+        }
+        else _hover.Open(portrait, DetailsBody);
 
-        DetailsPopup.PlacementRectangle = new Rect(0, transform.Transform(new Point()).Y, _popupOwner.ActualWidth, 0);
-        DetailsPopup.IsOpen = true;
-    }
-
-    private void OnOwnerMoved(object? sender, EventArgs e)
-    {
-        // WPF does not reposition an open Popup when its owner moves.
-        DetailsPopup.HorizontalOffset += 1;
-        DetailsPopup.HorizontalOffset -= 1;
-    }
-
-    private void OnOwnerStateChanged(object? sender, EventArgs e)
-    {
-        if (_popupOwner?.WindowState == WindowState.Minimized) CloseDetails();
+        if (StrategyMetadata.Content is Strategy && VisualTreeHelper.GetChildrenCount(StrategyMetadata) > 0)
+            ((ScrollViewer)StrategyMetadata.ContentTemplate.FindName("StrategyScroll", StrategyMetadata)).ScrollToTop();
     }
 
     internal void CloseDetails()
     {
-        DetailsPopup.IsOpen = false;
+        _hover.Close();
+        _fixedWindow?.Close();
+    }
+
+    private void ResetDetails()
+    {
+        _fixedWindow = null;
         _pinned = false;
         DetailsCard.DataContext = Entries.Tag = null;
         BossDetailsHost.Content = null;
         PinnedLabel.Visibility = Visibility.Collapsed;
-        if (_popupOwner is null) return;
-        _popupOwner.LocationChanged -= OnOwnerMoved;
-        _popupOwner.StateChanged -= OnOwnerStateChanged;
-        _popupOwner = null;
-        DetailsPopup.PlacementTarget = null;
     }
 
     internal void SetBounties(IReadOnlyList<CodexBounty> bounties)
     {
-        _bountiesByName = bounties.ToLookup(b => b.Title);
+        _bountiesByName = bounties.OrderByDescending(b => b.Tag == "普通悬赏")
+            .ThenByDescending(b => b.Condition == "击杀")
+            .ThenBy(b => b.Id, StringComparer.Ordinal)
+            .ToLookup(b => b.Title);
         Entries.ItemTemplate = (DataTemplate)FindResource("BountyTile");
         BountyFilters.Visibility = BountyDetails.Visibility = Visibility.Visible;
-        SetEnemyPopupLayout();
+        StrategyMetadata.Visibility = Visibility.Collapsed;
         SetEntries("搜索目标、悬赏或奖励", bounties.Select(b =>
             new Entry(b.Title, b.Subtitle, b.Text, b.Icon, "敌人机制", b.Mechanism) { Bounty = b }));
-    }
-
-    private void SetEnemyPopupLayout()
-    {
-        EnemyDivider.Visibility = DetailsScroll.Visibility = Visibility.Visible;
-        DetailsScroll.MaxHeight = 360;
-        DetailsCard.Width = 280;
-        StrategyMetadata.Visibility = DetailDescription.Visibility = Visibility.Collapsed;
-        EnemyHeader.Visibility = BossPortrait.Visibility = Visibility.Visible;
-        PinnedLabel.VerticalAlignment = VerticalAlignment.Top;
     }
 
     internal void SetBosses(IReadOnlyList<BossInfo> bosses, EnemyViewModel runEnemy)
     {
         _runEnemy = runEnemy;
         PropertyChangedEventManager.AddHandler(runEnemy, OnRunModeChanged, nameof(EnemyViewModel.CurrentMode));
-        SetEnemyPopupLayout();
+        DetailsCard.Style = (Style)FindResource("ReferenceDetailsFrame");
         Entries.ItemTemplate = (DataTemplate)FindResource("BossTile");
-        StandardDetails.Visibility = Visibility.Collapsed;
+        StrategyMetadata.Visibility = Visibility.Collapsed;
         BossDetailsHost.Visibility = Visibility.Visible;
         SetEntries("搜索首领、能力或难度", bosses.Select(b =>
         {

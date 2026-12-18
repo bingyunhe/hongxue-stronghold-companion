@@ -273,6 +273,17 @@ public class RegulationDataTests
     }
 
     [Fact]
+    public async Task Equipment_HasIndividualShopPrices()
+    {
+        var (equipment, _) = await _store.LoadEquipmentAsync();
+        equipment.Should().HaveCount(70);
+        equipment.Should().OnlyContain(e => e.Price > 0);
+        equipment.Single(e => e.Name == "奥术法阵").Price.Should().Be(1);
+        equipment.Single(e => e.Name == "定期存折").Price.Should().Be(2);
+        equipment.Single(e => e.Name == "驮兽储蓄罐").Price.Should().Be(3);
+    }
+
+    [Fact]
     public async Task Equipment_NewHammerCanBeFoundByJobChangeFilter()
     {
         var operators = await _store.LoadOperatorsAsync();

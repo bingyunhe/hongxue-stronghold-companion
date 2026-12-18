@@ -7,15 +7,9 @@
     <UserControl.Resources>
         <c:NameToIconConverter x:Key="Icon"/>
         <ItemsPanelTemplate x:Key="Flow"><WrapPanel/></ItemsPanelTemplate>
-        <ToolTip x:Key="GuideDetailsTip" Placement="Left" Background="Transparent" BorderThickness="0" Padding="0"
-                 HasDropShadow="False" MaxHeight="700"/>
+        <controls:HoverDetails x:Key="GuideDetailsTip"/>
         <DataTemplate x:Key="GuideOperatorDetails">
-            <Border Background="{DynamicResource PanelBackgroundBrush}" CornerRadius="{DynamicResource CardCornerRadius}" Padding="6"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource OperatorDetailsTemplate}"/>
-                </ScrollViewer>
-            </Border>
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource OperatorDetailsTemplate}"/>
         </DataTemplate>
         <DataTemplate x:Key="GuideStrategyDetails">
             <Border Style="{StaticResource StrategyDetailsFrame}"><StackPanel>
@@ -23,22 +17,15 @@
             </StackPanel></Border>
         </DataTemplate>
         <DataTemplate x:Key="GuideEquipmentDetails">
-            <Border Width="310" Background="{DynamicResource PanelBackgroundBrush}" CornerRadius="{DynamicResource CardCornerRadius}" Padding="6"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
-                    <controls:EquipmentCard ShowTrackingButton="False"/>
-                    <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=ToolTip}}" TextWrapping="Wrap"
-                               Margin="5,2" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                </StackPanel></ScrollViewer>
-            </Border>
+            <controls:EquipmentCard ShowTrackingButton="False"/>
         </DataTemplate>
         <DataTemplate x:Key="GuideNameOnly">
             <Border Style="{StaticResource SettingsCard}"><TextBlock Text="{Binding}" Foreground="{DynamicResource TextPrimaryBrush}"/></Border>
         </DataTemplate>
         <DataTemplate x:Key="Portrait">
             <StackPanel Width="55" Background="Transparent" Margin="0,2,2,5" Tag="Operator" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
-                <Image Width="32" Height="32" Source="{Binding Converter={StaticResource Icon}, ConverterParameter=operators}"/>
-                <TextBlock Text="{Binding}" TextAlignment="Center" FontSize="11" TextWrapping="Wrap"/>
+                <Image Width="32" Height="32" Source="{Binding Name, Converter={StaticResource Icon}, ConverterParameter=operators}"/>
+                <TextBlock Text="{Binding Name}" TextAlignment="Center" FontSize="11" TextWrapping="Wrap"/>
             </StackPanel>
         </DataTemplate>
         <Style x:Key="GuideChip" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
@@ -220,7 +207,7 @@
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource SettingsCard}"><StackPanel x:Name="StagePanel">
-                    <TextBlock Text="阶段推荐干员" FontWeight="Bold"/><ItemsControl ItemsSource="{Binding Operators}" ItemsPanel="{StaticResource Flow}" ItemTemplate="{StaticResource Portrait}"/>
+                    <TextBlock Text="阶段推荐干员" FontWeight="Bold"/><ItemsControl ItemsSource="{Binding Portraits}" ItemsPanel="{StaticResource Flow}" ItemTemplate="{StaticResource Portrait}"/>
                     <TextBlock Text="攻略达成的盟约" Style="{StaticResource SettingsCaption}"/><ItemsControl ItemsSource="{Binding Bonds}" ItemsPanel="{StaticResource Flow}" ItemTemplate="{StaticResource Bond}"/>
                     <TextBlock x:Name="BondStatus" Foreground="{DynamicResource TextSecondaryBrush}"/>
                     <TextBlock Text="阶段推荐装备" Style="{StaticResource SettingsCaption}"/><ItemsControl ItemsSource="{Binding Equipment}" ItemsPanel="{StaticResource Flow}" ItemTemplate="{StaticResource Gear}"/>

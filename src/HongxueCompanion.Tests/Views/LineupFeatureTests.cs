@@ -306,7 +306,9 @@ internal static class LineupFeatureTests
     public static void VerifyCustomCarry()
     {
         var folder = Directory.CreateTempSubdirectory("custom-carry-ui-").FullName;
-        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var directory = Path.Combine(AppContext.BaseDirectory, "data");
+        var data = new JsonDataStore(directory);
+        var icons = LoadoutIconIndex.LoadAsync(directory).GetAwaiter().GetResult();
         var customs = data.LoadCustomOperatorsAsync().GetAwaiter().GetResult();
         string[] names = ["予愿安洁莉娜","假日威龙陈","电弧","阿","丰川祥子"];
         var ops = names.Select(n => customs.Single(op => op.Name == n)).ToList();
@@ -421,15 +423,18 @@ internal static class LineupFeatureTests
                 finally { dialog.Close(); }
                 var first = Descendants<OperatorCard>(browse).First(c => c.IsVisible);
                 var op = (Operator)first.DataContext;
-                var tooltip = (ToolTip)first.FindName("DetailsToolTip");
-                tooltip.PlacementTarget = first;
-                ((ContentControl)first.FindName("DetailsHost")).Content = op;
-                tooltip.IsOpen = true;
+                // The active loadout is independent of the hover default. Inspect its normal skill on the pinned tab.
+                var detail = new OperatorDetailCard(op, true, icons, null, null);
+                detail.Tabs.SelectedIndex.Should().Be(1);
+                detail.SkillPicker.SelectedIndex = op.SkillOptions.ToList().FindIndex(s => s.Id == (op.RunEntry ?? op.RosterEntry)!.SkillId);
+                detail.Mode.SelectedIndex = 1;
+                var pinned = PinnedDetails.Open(first.CardBorder, detail)!;
                 Pump();
-                var contents = (FrameworkElement)tooltip.Content;
+                var contents = (FrameworkElement)pinned.Content;
+                detail.SkillName.Text.Should().Be(op.Normal.Skill!.Name);
                 Descendants<TextBlock>(contents).Should().Contain(t => t.Text == op.Normal.Skill!.Description);
                 Save(contents, $"roster-{theme}-{night}-skill");
-                tooltip.IsOpen = false;
+                pinned.Close();
                 tabs.SelectedIndex = 1;
                 Pump();
                 var transition = System.Diagnostics.Stopwatch.StartNew();

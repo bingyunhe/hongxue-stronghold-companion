@@ -248,6 +248,7 @@ public partial class App : Application
         AppLogger.Info("App", "Loading operators...");
         var operators = await dataStore.LoadOperatorsAsync();
         var customOperators = await dataStore.LoadCustomOperatorsAsync();
+        var loadoutIcons = await LoadoutIconIndex.LoadAsync(dataDir);
         var selectedCustom = (await _settingsManager.LoadCustomRosterAsync()).ToDictionary(e => e.Name, StringComparer.Ordinal);
         foreach (var op in customOperators) op.SetRosterEntry(selectedCustom.GetValueOrDefault(op.Name));
         operators.AddRange(customOperators);
@@ -280,7 +281,11 @@ public partial class App : Application
         var banVm   = new BanViewModel();
         var enemyVm = new EnemyViewModel();
 
-        var operatorVm = new OperatorBrowseViewModel { SelectedOperatorSource = OperatorSourceFilter.Default };
+        var operatorVm = new OperatorBrowseViewModel
+        {
+            IncludeUnselectedCustom = true,
+            SelectedOperatorSource = OperatorSourceFilter.Default
+        };
         operatorVm.LoadOperators(operators);
         operatorVm.SetBanChecker(banVm.IsBanned);
         operatorVm.SetCovenantBanChecker(banVm.IsCovenantBanned);
@@ -388,7 +393,10 @@ public partial class App : Application
             lineupVm, lineupShareService,
             operators, equipment, strategies, _settingsManager, gameTheme, sidePanelPosition,
             new LineupPlanner(operators, covenantInfos), covenantInfos, appearance: appearance,
-            closeBehavior: await _settingsManager.LoadMainWindowCloseBehaviorAsync());
+            closeBehavior: await _settingsManager.LoadMainWindowCloseBehaviorAsync())
+        {
+            LoadoutIcons = loadoutIcons
+        };
         sidePanel.InitOperatorFilterSections(await _settingsManager.LoadOperatorFilterSectionsAsync());
         sidePanel.EnableSklandStartup();
         sidePanel.SetCodexBosses(bossDataService.Bosses);

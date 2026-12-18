@@ -7,6 +7,7 @@ namespace HongxueCompanion.Core.Data;
 public class JsonDataStore
 {
     private readonly string _dataDirectory;
+    private readonly Lazy<Task<Dictionary<string, OperatorDetails>>> _details;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -16,6 +17,12 @@ public class JsonDataStore
     public JsonDataStore(string dataDirectory)
     {
         _dataDirectory = dataDirectory;
+        _details = new(async () =>
+        {
+            await using var file = File.OpenRead(Path.Combine(_dataDirectory, "operator_details.json"));
+            return await JsonSerializer.DeserializeAsync<Dictionary<string, OperatorDetails>>(file, JsonOptions)
+                ?? throw new JsonException("干员详情不能为空");
+        });
     }
 
     public async Task<List<Operator>> LoadOperatorsAsync()
@@ -71,9 +78,11 @@ public class JsonDataStore
             }
         }
 
+        var details = await _details.Value;
         foreach (var op in operators)
         {
             if (!profiles.TryGetValue(op.Name, out var profile)) continue;
+            profile.Details = details[op.Name];
             op.Profile = profile;
             op.Normal.Skill = profile.NormalSkill;
             op.Elite.Skill = profile.EliteSkill ?? profile.NormalSkill;

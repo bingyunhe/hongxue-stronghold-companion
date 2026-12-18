@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using HongxueCompanion.App;
+using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
@@ -459,7 +460,8 @@ internal static class SklandImportViewTests
         var getStrategies = data.LoadStrategiesAsync();
         var getCovenants = data.LoadCovenantsAsync();
         var getEquipment = data.LoadEquipmentAsync();
-        Complete(Task.WhenAll(getOps, getStrategies, getCovenants, getEquipment));
+        var icons = LoadoutIconIndex.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data"));
+        Complete(Task.WhenAll(getOps, getStrategies, getCovenants, getEquipment, icons));
         var operators = getOps.Result.ToList();
         var strategies = getStrategies.Result.ToList();
         var calculator = new CovenantCalculator(operators, getCovenants.Result.Covenants, getCovenants.Result.JobChangeEquipmentToCovenant);
@@ -490,7 +492,8 @@ internal static class SklandImportViewTests
         var panel = new SidePanelWindow(ops, new EquipmentBrowseViewModel(), new TrackingViewModel(), new GameStateViewModel { CurrentRound = 9 },
             new BanViewModel(), new EnemyViewModel(), vm, new LineupShareService(calculator.EquipmentRules, dir, http), operators, getEquipment.Result.Equipment, strategies,
             new SettingsManager(dir), GameShopTheme.Closure, new SidePanelPositionSettings { FreeMovement = true }, covenants: getCovenants.Result.Covenants)
-        { Width = 450, Height = 900, Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
+        { Width = 450, Height = 900, Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000,
+            LoadoutIcons = icons.Result };
         try
         {
             panel.Show();
@@ -649,7 +652,7 @@ internal static class SklandImportViewTests
                 panel.Left = night ? SystemParameters.WorkArea.Left : SystemParameters.WorkArea.Right - panel.ActualWidth;
                 panel.Top = SystemParameters.WorkArea.Top;
                 panel.UpdateLayout();
-                ToolTip Hover(FrameworkElement owner, string sample)
+                HoverDetails Hover(FrameworkElement owner, string sample)
                 {
                     try
                     {
@@ -659,10 +662,10 @@ internal static class SklandImportViewTests
                         var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
                             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { true }, null)!;
                         owner.RaiseEvent(opening);
-                        opening.Handled.Should().BeFalse();
-                        var tip = (ToolTip)owner.ToolTip;
-                        tip.PlacementTarget = owner;
-                        tip.IsOpen = true;
+                        opening.Handled.Should().BeTrue();
+                        var tip = (HoverDetails)owner.ToolTip;
+                        tip.PlacementTarget.Should().BeSameAs(owner);
+                        tip.IsOpen.Should().BeTrue();
                         panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
                         tip.UpdateLayout();
                         tip.Content.Should().NotBeNull();
@@ -677,7 +680,7 @@ internal static class SklandImportViewTests
                         {
                             // Keep the screenshot independent of the tooltip's opening fade.
                             tip.BeginAnimation(UIElement.OpacityProperty, null);
-                            SaveVisual(tip, $"hover-{sample}-{night}");
+                            SaveVisual((FrameworkElement)PresentationSource.FromVisual(tip).RootVisual, $"hover-{sample}-{night}");
                         }
                         return tip;
                     }
@@ -690,16 +693,24 @@ internal static class SklandImportViewTests
                 var primary = Descendants<Image>(cards).First(i => Equals(i.Tag, "Strategy"));
                 panel.Appearance.UiScale = sidebarScale.ScaleX = sidebarScale.ScaleY = night ? 1 : 1.25;
                 panel.UpdateLayout();
-                Hover(primary, "").IsOpen = false;
+                Hover(primary, "").Close();
                 panel.Appearance.UiScale = sidebarScale.ScaleX = sidebarScale.ScaleY = night ? 1.25 : 1;
                 panel.UpdateLayout();
                 var hovering = Hover(primary, "strategy");
                 hovering.DataContext.Should().BeSameAs(strategies.Single(s => s.Id == guide.Primary!.Id));
-                hovering.IsOpen = false;
+                hovering.Close();
                 var portrait = Descendants<Grid>(cards).First(g => Equals(g.Tag, "Operator"));
-                Hover(portrait, "operator").DataContext.Should().BeSameAs(operators.Single(o => o.Name == ((SklandBrowsePortrait)portrait.DataContext).Name));
+                var context = Assert.IsType<OperatorHoverContext>(Hover(portrait, "operator").DataContext);
+                context.Operator.Should().BeSameAs(operators.Single(o => o.Name == ((SklandBrowsePortrait)portrait.DataContext).Name));
+                var detail = Descendants<OperatorDetailCard>(hovering).Single();
+                detail.SkillBadgeText.Text.Should().Be("攻略携带");
+                detail.SkillName.Text.Should().Be("二重射击·自动");
+                detail.ModuleBadgeText.Text.Should().Be("攻略模组");
+                detail.ModuleName.Text.Should().Be("标准比色卡");
+                detail.ModuleIcon.IsVisible.Should().BeTrue();
+                detail.EquipmentSection.IsVisible.Should().BeFalse();
                 SavePlacement(panel, hovering, $"operator-docked-{night}");
-                hovering.IsOpen = false;
+                hovering.Close();
                 Save(panel, "catalogue-" + night);
                 view.FilterButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var precision = view.Extra.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Single(b => Equals(b.Content, "精准"));
@@ -715,7 +726,7 @@ internal static class SklandImportViewTests
                 Hover(special, "elite-count").DataContext.Should().BeSameAs(panel.PlannerVm.CovenantDetails.Single(c => c.Name == "绝技"));
                 Descendants<TextBlock>(hovering).Should().Contain(t => t.IsVisible && t.Text.Contains("在场5名精锐"));
                 panel.PlannerVm.AllCovenants.Should().NotContain(c => c.Name == "绝技");
-                hovering.IsOpen = false;
+                hovering.Close();
                 Hover(precision, "").DataContext.Should().BeSameAs(panel.PlannerVm.CovenantDetails.Single(c => c.Name == "精准"));
                 var covenant = (PlannerCovenantItem)hovering.DataContext;
                 if (!night)
@@ -728,7 +739,7 @@ internal static class SklandImportViewTests
                     covenant.ShowBannedBadge.Should().BeTrue();
                     panel.BanVm.SetCovenantBans([]);
                 }
-                hovering.IsOpen = false;
+                hovering.Close();
                 SelectChip(view.Extra, "精准");
                 SelectChip(view.Extra, "聚合");
                 view.StrategyToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -744,13 +755,16 @@ internal static class SklandImportViewTests
                     filterModel.Description = string.Join("\n", Enumerable.Repeat(description, 20));
                     Hover(strategyFilter, "").DataContext.Should().BeSameAs(filterModel);
                     var longScroll = Descendants<ScrollViewer>(hovering).Single();
-                    longScroll.ScrollToBottom();
+                    var wheel = new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
+                        { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent };
+                    longScroll.RaiseEvent(wheel);
+                    wheel.Handled.Should().BeTrue();
                     hovering.UpdateLayout();
                     longScroll.VerticalOffset.Should().BeGreaterThan(0);
                     filterModel.Description = description;
                     Hover(strategyFilter, "");
                     Descendants<ScrollViewer>(hovering).Single().VerticalOffset.Should().Be(0);
-                    hovering.IsOpen = false;
+                    hovering.Close();
                 }
                 if (night) view.ListScroll.ScrollToTop();
                 SelectChip(view.Strategy, "众志合一");
@@ -780,21 +794,31 @@ internal static class SklandImportViewTests
                 ((SklandBrowseStage)stages.SelectedItem).Start.Should().Be(8);
                 stages.SelectedIndex = 0;
                 ((SklandBrowseStage)stages.SelectedItem).Equipment.Should().Contain("盟约之币");
+                panel.UpdateLayout();
+                var member = Descendants<StackPanel>(view.StagePanel).First(p => Equals(p.Tag, "Operator"));
+                var stageTip = Hover(member, "stage-operator");
+                var stageCard = Descendants<OperatorDetailCard>(stageTip).Single();
+                stageCard.SkillName.Text.Should().Be("积微成著");
+                stageCard.ModuleName.Text.Should().Be("地上巡旅纪念灯");
+                stageCard.EquipmentSection.IsVisible.Should().BeFalse();
                 stages.SelectedIndex = 2;
+                stageTip.IsOpen.Should().BeFalse();
                 ((SklandBrowseStage)stages.SelectedItem).Equipment.Length.Should().Be(20);
                 ((SklandBrowseStage)stages.SelectedItem).Bonds.Should().Contain("精准");
                 panel.UpdateLayout();
                 var alternate = Descendants<StackPanel>(view.AlternatePanel).First(p => Equals(p.Tag, "Strategy"));
                 Hover(alternate, "").DataContext.Should().BeSameAs(strategies.Single(s => s.Id == "band_amiya"));
-                hovering.IsOpen = false;
+                hovering.Close();
                 var bond = Descendants<Border>(view.StagePanel).First(b => Equals(b.Tag, "Covenant") && Equals(b.DataContext, "精准"));
                 Hover(bond, "covenant").DataContext.Should().BeSameAs(covenant);
-                hovering.IsOpen = false;
+                Descendants<TextBlock>(hovering).Should().Contain(t => t.IsVisible && t.Text == "本阶段攻略标注的盟约");
+                hovering.Close();
                 var gear = Descendants<StackPanel>(view.StagePanel).First(p => Equals(p.Tag, "Equipment") && Equals(p.DataContext, "盟约之币"));
                 view.StageScroll.ScrollableHeight.Should().BeGreaterThan(0);
                 Hover(gear, "equipment").Tag.Should().Be("此装备会销毁，导入时跳过。");
                 hovering.DataContext.Should().BeOfType<Equipment>();
-                hovering.IsOpen = false;
+                Descendants<TextBlock>(hovering).Should().Contain(t => t.IsVisible && t.Text == "此装备会销毁，导入时跳过。");
+                hovering.Close();
                 if (!night)
                 {
                     gear.DataContext = "新赛季装备";
@@ -957,7 +981,7 @@ internal static class SklandImportViewTests
         SaveImage(image, name);
     }
 
-    private static void SavePlacement(Window window, ToolTip tip, string name)
+    private static void SavePlacement(Window window, HoverDetails tip, string name)
     {
         static Rect Bounds(FrameworkElement element) => new(element.PointToScreen(new Point()),
             element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight)));

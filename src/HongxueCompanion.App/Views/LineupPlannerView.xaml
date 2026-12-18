@@ -151,41 +151,29 @@
         </Style>
 
         <!-- ── Hover details ─────────────────────────────────────────────── -->
-        <!-- Operator details (same 普通 / 精锐 cards as the 干员 tab). Set Tag to the Operator on the hovered element. -->
-        <ToolTip x:Key="OperatorDetailsToolTip" x:Shared="False" Placement="Left" HorizontalOffset="-8"
-                 Background="Transparent" BorderThickness="0" Padding="0" HasDropShadow="False" MaxHeight="700"
-                 DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
-            <Border Background="{DynamicResource PanelBackgroundBrush}" CornerRadius="{DynamicResource CardCornerRadius}" Padding="6"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-                <StackPanel>
-                    <!-- Two 228-DIP variant cards and their 8-DIP gap. -->
-                    <Border CornerRadius="{DynamicResource RowCornerRadius}" Padding="8,4" Margin="0,0,0,6" Background="{DynamicResource EliteTintBrush}"
-                            MaxWidth="464"
-                            BorderBrush="{DynamicResource EliteBrush}" BorderThickness="1"
-                            Visibility="{Binding PlacementTarget.DataContext.HasExtraInfo, RelativeSource={RelativeSource AncestorType=ToolTip}, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
-                        <TextBlock Text="{Binding PlacementTarget.DataContext.ExtraInfo, RelativeSource={RelativeSource AncestorType=ToolTip}}"
-                                   FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource EliteBrush}" TextWrapping="Wrap" />
-                    </Border>
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource OperatorDetailsTemplate}" />
-                    </ScrollViewer>
-                </StackPanel>
-            </Border>
-        </ToolTip>
+        <!-- Set Tag to the Operator on the hovered element. -->
+        <controls:HoverDetails x:Key="OperatorDetailsToolTip"/>
+        <DataTemplate x:Key="PlannerOperatorDetails">
+            <DockPanel>
+                <Border DockPanel.Dock="Top" CornerRadius="{DynamicResource RowCornerRadius}" Padding="8,4" Margin="0,0,0,6"
+                        Background="{DynamicResource CardBackgroundBrush}" MaxWidth="288"
+                        BorderBrush="{DynamicResource EliteBrush}" BorderThickness="1"
+                        Visibility="{Binding PlacementTarget.DataContext.HasExtraInfo, RelativeSource={RelativeSource AncestorType=controls:HoverDetails}, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                    <TextBlock Text="{Binding PlacementTarget.DataContext.ExtraInfo, RelativeSource={RelativeSource AncestorType=controls:HoverDetails}}"
+                               FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" TextWrapping="Wrap" />
+                </Border>
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource OperatorDetailsTemplate}" />
+            </DockPanel>
+        </DataTemplate>
 
         <!-- Covenant details: requirements, ban note and every operator holding it -->
         <!-- One covenant tile -->
         <DataTemplate x:Key="CovenantTileTemplate" DataType="{x:Type vm:PlannerCovenantItem}">
             <Border x:Name="tile" Height="44" Margin="0,0,5,5" CornerRadius="{DynamicResource RowCornerRadius}" BorderThickness="1" Padding="9,0,6,0"
                     Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}"
+                    ToolTip="{StaticResource PanelCovenantTip}" ToolTipOpening="OnCovenantDetailsOpening"
                     ToolTipService.InitialShowDelay="{x:Static controls:PanelToolTip.CovenantInitialDelay}"
                     ToolTipService.BetweenShowDelay="{x:Static controls:PanelToolTip.CovenantSwitchInterval}" ToolTipService.ShowDuration="60000">
-                <Border.ToolTip>
-                    <ToolTip Placement="Left" HorizontalOffset="-8" Background="Transparent" BorderThickness="0" Padding="0"
-                             HasDropShadow="False" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CovenantDetailsTemplate}" />
-                    </ToolTip>
-                </Border.ToolTip>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -266,7 +254,7 @@
         <!-- Collapsed card: one small avatar per slot -->
         <DataTemplate x:Key="PlannedAvatarTemplate" DataType="{x:Type vm:PlannerOperatorItem}">
             <Grid Width="26" Height="26" HorizontalAlignment="Center" Margin="0,0,0,2" Background="Transparent" Tag="{Binding Operator}"
-                  ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipService.IsEnabled="{Binding HasDetails}"
+                  ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.IsEnabled="{Binding HasDetails}"
                   ToolTipService.InitialShowDelay="0" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
                 <controls:Avatar x:Name="av" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
                 <Border x:Name="badge" Style="{StaticResource PlannedBadge}">
@@ -306,7 +294,7 @@
         <!-- Expanded card: avatar, name and the covenants the member brings -->
         <DataTemplate x:Key="PlannedOperatorTemplate" DataType="{x:Type vm:PlannerOperatorItem}">
             <DockPanel Margin="0,0,8,7" Background="Transparent" Tag="{Binding Operator}"
-                       ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipService.IsEnabled="{Binding HasDetails}"
+                       ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.IsEnabled="{Binding HasDetails}"
                        ToolTipService.InitialShowDelay="0" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
                 <Grid DockPanel.Dock="Left" Width="30" Height="30" Margin="0,0,7,0" VerticalAlignment="Center">
                     <controls:Avatar x:Name="av" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
@@ -610,7 +598,7 @@
         <!-- One operator of an open stage: avatar ringed 最终 (solid green) / 过渡 (dashed orange); 新 / 三连 badges -->
         <DataTemplate x:Key="RouteOperatorTemplate" DataType="{x:Type vm:RouteOperatorItem}">
             <StackPanel Margin="0,0,0,8" Background="Transparent" Tag="{Binding Operator}"
-                        ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipService.IsEnabled="{Binding HasDetails}"
+                        ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.IsEnabled="{Binding HasDetails}"
                         ToolTipService.InitialShowDelay="0" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
                 <Grid Width="44" Height="44" HorizontalAlignment="Center">
                     <controls:Avatar x:Name="photo" Text="{Binding Name}" Source="{Binding IconPath}"
@@ -1190,7 +1178,7 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Button Margin="0,0,5,5" Padding="3,0,9,0"
-                                            Tag="{Binding}" ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipService.InitialShowDelay="300"
+                                            Tag="{Binding}" ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.InitialShowDelay="300"
                                             ToolTipService.ShowOnDisabled="True"
                                             Command="{Binding DataContext.LockOperatorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Name}">
                                         <Button.Style>
@@ -1234,7 +1222,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:PlannerLockedOperator}">
                                 <Border Height="26" CornerRadius="{DynamicResource RowCornerRadius}" Margin="0,0,5,5" Padding="3,0,2,0" BorderThickness="1"
-                                        Tag="{Binding Operator}" ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipService.InitialShowDelay="300"
+                                        Tag="{Binding Operator}" ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.InitialShowDelay="300"
                                         Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}">
                                     <Border.Style>
                                         <Style TargetType="Border">

@@ -4,10 +4,8 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using HongxueCompanion.App.Controls;
 using HongxueCompanion.Core.Data;
-using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.ViewModels;
@@ -327,7 +325,8 @@ public partial class SklandHistoryView : UserControl
         originScroll = SectionTabs.SelectedIndex == 0 ? SeasonScroll
             : (ScrollViewer)Cards.Template.FindName("PART_ScrollViewer", Cards);
         originOffset = originScroll.VerticalOffset;
-        DetailTip.IsOpen = false;
+        DetailTip.Close();
+        MemberDetails.IsExpanded = false;
         LayerPopup.IsOpen = false;
         DetailsCard.DataContext = card;
         Overview.Visibility = Visibility.Hidden;
@@ -341,7 +340,8 @@ public partial class SklandHistoryView : UserControl
     internal void CloseDetails()
     {
         LayerPopup.IsOpen = false;
-        DetailTip.IsOpen = false;
+        DetailTip.Close();
+        MemberDetails.IsExpanded = false;
         DetailsCard.Visibility = Visibility.Collapsed;
         Overview.Visibility = Visibility.Visible;
         DetailsCard.DataContext = null;
@@ -351,38 +351,26 @@ public partial class SklandHistoryView : UserControl
         originScroll = null;
     }
 
-    private ToolTip DetailTip => (ToolTip)FindResource("HistoryDetailTip");
+    private HoverDetails DetailTip => (HoverDetails)FindResource("HistoryDetailTip");
 
     private void OnDetailsOpening(object sender, ToolTipEventArgs e)
     {
+        e.Handled = true;
         var element = (ContentControl)sender;
-        if (element.Content is not IconEntry entry || entry.Name.Length == 0) { e.Handled = true; return; }
-        var tip = DetailTip;
-        var origin = element.PointToScreen(new Point());
-        var area = User32.GetMonitorGeometry((int)origin.X, (int)origin.Y).WorkArea;
-        var dpi = VisualTreeHelper.GetDpi(element);
-        tip.MaxWidth = area.Width / dpi.DpiScaleX;
-        tip.MaxHeight = Math.Min(700, area.Height / dpi.DpiScaleY);
-        tip.Content = tip.DataContext = entry.Details ?? entry.Name;
-        tip.ContentTemplate = (DataTemplate)FindResource(entry.Details switch
+        if (element.Content is not IconEntry entry || entry.Name.Length == 0) return;
+        DetailTip.Open(element, entry.Details ?? entry.Name, (DataTemplate)FindResource(entry.Details switch
         {
-            Operator => "HistoryOperatorDetails",
+            OperatorHoverContext => "HistoryOperatorDetails",
             Strategy => "HistoryStrategyDetails",
             Equipment => "HistoryEquipmentDetails",
             PlannerCovenantItem => "ScrollableCovenantDetails",
             BossDetails => "HistoryBossDetails",
             _ => "CovenantNameOnly"
-        });
-    }
-
-    private void OnDetailTipClosed(object sender, RoutedEventArgs e)
-    {
-        var tip = (ToolTip)sender;
-        tip.Content = tip.DataContext = null;
+        }));
     }
 
     private sealed record IconEntry(string Name, string? IconPath, object? Details = null, string Badge = "");
-    private sealed record Member(IconEntry Portrait, bool IsElite, IconEntry[] Equipment, IconEntry Skill, IconEntry Module);
+    private sealed record Member(IconEntry Portrait, bool IsElite, IconEntry?[] EquipmentSlots, IconEntry Skill, IconEntry Module);
 
     private sealed class HistoryCard
     {
@@ -403,10 +391,14 @@ public partial class SklandHistoryView : UserControl
                 var name = op?.Name ?? record.Names?.Operators.GetValueOrDefault(member.CharId) ?? member.CharId;
                 var skill = loadout.Skills.GetValueOrDefault(member.SkillId);
                 var module = loadout.Modules.GetValueOrDefault(member.ModuleId);
-                return new Member(new(name, op?.IconPath, op, TierBadge(op?.Tier)), member.IsElite,
-                    member.EquipmentIds.Select(Gear).ToArray(),
+                var equipment = new IconEntry?[Math.Max(2, member.EquipmentIds.Length)];
+                for (int i = 0; i < member.EquipmentIds.Length; i++) equipment[i] = Gear(member.EquipmentIds[i]);
+                var moduleName = record.Names?.Modules.GetValueOrDefault(member.ModuleId) ?? module?.Name;
+                var context = op == null ? null : new OperatorHoverContext(op, member.SkillId, member.ModuleId,
+                    moduleName, [], IsGuide: false);
+                return new Member(new(name, op?.IconPath, context, TierBadge(op?.Tier)), member.IsElite, equipment,
                     new(record.Names?.Skills.GetValueOrDefault(member.SkillId) ?? skill?.Name ?? member.SkillId, skill?.IconPath),
-                    new(record.Names?.Modules.GetValueOrDefault(member.ModuleId) ?? module?.Name ?? member.ModuleId, module?.IconPath));
+                    new(moduleName ?? member.ModuleId, module?.IconPath));
             }).ToArray();
             Slots = new Member?[10];
             Array.Copy(Members, Slots, Math.Min(Members.Length, Slots.Length));
@@ -434,6 +426,7 @@ public partial class SklandHistoryView : UserControl
         public SklandHistoryRecord Record { get; }
         public IconEntry Strategy { get; }
         public Member[] Members { get; }
+        public string MemberTitle => $"技能与模组明细（{Members.Length} 人）";
         public IconEntry[] CompactCovenants { get; }
         public Member?[] CompactSlots { get; }
         public Member?[] Slots { get; }

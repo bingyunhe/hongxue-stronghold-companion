@@ -1,15 +1,19 @@
 // Modified for ASP Assistant Arknights on 2026-11-12; see NOTICE.
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using HongxueCompanion.App.Views;
+using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.App.Controls;
 
 public partial class OperatorCard : UserControl
 {
+    private bool _pinOnRelease;
+
     public static readonly RoutedEvent TrackingToggledEvent =
         EventManager.RegisterRoutedEvent(
             "TrackingToggled", RoutingStrategy.Bubble,
@@ -100,24 +104,74 @@ public partial class OperatorCard : UserControl
         TrackButton.Width = BanButton.Width = columns == 1 ? 28 : 22;
         TrackButton.Height = BanButton.Height = compact ? 20 : 28;
         Grid.SetColumnSpan(ActionButtons, 1);
-        Grid.SetColumnSpan(Identity, 1);
         if (DataContext is Operator layoutOp) UpdateCustomLayout(layoutOp, columns);
     }
 
     public OperatorCard()
     {
         InitializeComponent();
-        HoverToolTipBehavior.Attach(CardBorder, DetailsToolTip);
-        // Details are built on demand and dropped when the pop-up closes.
-        CardBorder.ToolTipOpening += (_, _) => DetailsHost.Content = DataContext;
-        DetailsToolTip.Closed += (_, _) => DetailsHost.Content = null;
-        DataContextChanged += (_, _) => RefreshOperatorState();
+        CardBorder.MouseLeftButtonDown += OnBodyDown;
+        CardBorder.MouseLeftButtonUp += (_, _) =>
+        {
+            if (_pinOnRelease && DataContext is Operator op) Pin(op);
+            _pinOnRelease = false;
+        };
+        CardBorder.MouseLeave += (_, _) => _pinOnRelease = false;
+        IsVisibleChanged += (_, _) => { if (!IsVisible) CloseDetails(); };
+        DataContextChanged += (_, _) => { CloseDetails(); RefreshOperatorState(); };
         Loaded += (_, _) => RefreshOperatorState();
+    }
+
+    private void OnDetailsOpening(object sender, ToolTipEventArgs e)
+    {
+        e.Handled = true;
+        if (PinnedDetails.Current == null && CardBorder.IsVisible && DataContext is Operator op)
+            ((HoverDetails)CardBorder.ToolTip).Open(CardBorder, CreateDetail(op, false));
+    }
+
+    private OperatorDetailCard CreateDetail(Operator op, bool pinned)
+    {
+        var panel = Window.GetWindow(this) as SidePanelWindow;
+        var card = new OperatorDetailCard(op, pinned, panel?.LoadoutIcons,
+            panel?.DefaultOperatorSkill(op.Name),
+            panel is null ? null : (id, button) => panel.SetDefaultOperatorSkillAsync(op.Name, id, button))
+        {
+            ShowPinHint = !pinned
+        };
+        if (!pinned) card.FitToTarget(CardBorder, WindowUiScale.SourceScale(CardBorder));
+        return card;
+    }
+
+    private void OnBodyDown(object sender, MouseButtonEventArgs e)
+    {
+        _pinOnRelease = false;
+        for (var node = e.OriginalSource as DependencyObject; node != null && node != CardBorder;
+             node = node is FrameworkContentElement content ? content.Parent : VisualTreeHelper.GetParent(node))
+            if (node is ButtonBase) return;
+        _pinOnRelease = e.ClickCount == 1;
+    }
+
+    private void Pin(Operator op)
+    {
+        if (PinnedDetails.Current?.Target == CardBorder)
+        {
+            PinnedDetails.Current.Close();
+            return;
+        }
+        var card = CreateDetail(op, true);
+        if (PinnedDetails.Open(CardBorder, card) is { } details)
+            card.CloseButton.Click += (_, _) => details.Close();
+    }
+
+    private void CloseDetails()
+    {
+        _pinOnRelease = false;
+        if (HoverDetails.Current?.PlacementTarget == CardBorder) HoverDetails.Current.Close();
+        if (PinnedDetails.Current?.Target == CardBorder) PinnedDetails.Current.Close();
     }
 
     private void RefreshOperatorState()
     {
-        DetailsToolTip.IsOpen = false;
         if (DataContext is not Operator op) return;
 
         CovenantChips.ItemsSource = op.CoreCovenants.Select(c => new CovenantChipItem(c, true))
@@ -151,16 +205,34 @@ public partial class OperatorCard : UserControl
         CatalogTierBadge.Visibility = catalogue != null ? Visibility.Visible : Visibility.Collapsed;
         TierRail.Visibility = catalogue == null && columns != 3 ? Visibility.Visible : Visibility.Collapsed;
         Grid.SetRowSpan(CatalogTierBadge, columns == 3 ? 2 : 1);
-        bool showCarry = op.IsCustom && catalogue?.DataContext is Core.ViewModels.OperatorBrowseViewModel
-            { SelectedOperatorSource: Core.ViewModels.OperatorSourceFilter.Custom };
+        var vm = catalogue?.DataContext as Core.ViewModels.OperatorBrowseViewModel;
+        bool inCustomOrMerged = vm is not null && (vm.SelectedOperatorSource == Core.ViewModels.OperatorSourceFilter.Custom || vm.MergeCustomOperators);
+        bool showCarry = op.IsCustom && op.IsAvailableForSelection && inCustomOrMerged;
         CarryButton.Visibility = showCarry ? Visibility.Visible : Visibility.Collapsed;
-        if (showCarry && columns > 1)
+        bool showUnselected = op.IsCustom && vm?.IncludeUnselectedCustom == true && !op.IsSelectedCustom && op.CarriedThisRun != true;
+        bool showMergedCustom = op.IsCustom && vm?.MergeCustomOperators == true && !showUnselected;
+        bool showBadge = (showUnselected || showMergedCustom) && columns < 3;
+        if (showBadge)
+        {
+            CustomBadgeText.Text = showUnselected ? "未选" : "自选";
+            CustomBadge.Visibility = Visibility.Visible;
+        }
+        else
+            CustomBadge.Visibility = Visibility.Collapsed;
+        if (columns == 1 && showBadge)
+        {
+            TrackingPortrait.Margin = new Thickness(3, 0, 3, 0);
+            TrackButton.Width = BanButton.Width = 22;
+        }
+        bool compactMerged = columns == 3 && vm?.MergeCustomOperators == true;
+        bool pendingTier = compactMerged && op.IsTierPending;
+        CatalogTierBadge.Margin = new Thickness(pendingTier ? 0 : 4, 0, 0, 0);
+        if (compactMerged || (columns > 1 && (showCarry || showBadge)))
         {
             Grid.SetRowSpan(CatalogTierBadge, 1);
             Grid.SetRowSpan(TrackingPortrait, 1);
-            TrackingPortrait.Width = TrackingPortrait.Height = columns == 3 ? 19 : 24;
-            TrackingPortrait.Margin = new Thickness(1,0,3,0);
-            Grid.SetColumnSpan(Identity, 2);
+            TrackingPortrait.Width = TrackingPortrait.Height = pendingTier ? 16 : columns == 3 ? 19 : 24;
+            TrackingPortrait.Margin = pendingTier ? new Thickness(0, 0, 1, 0) : new Thickness(1, 0, 3, 0);
             Identity.VerticalAlignment = VerticalAlignment.Center;
             CovenantChips.Visibility = Visibility.Collapsed;
             Grid.SetRow(ActionButtons, 1);
@@ -169,14 +241,15 @@ public partial class OperatorCard : UserControl
             ActionButtons.HorizontalAlignment = HorizontalAlignment.Right;
             ActionButtons.Margin = new Thickness(0,0,2,1);
             TrackButton.Height = BanButton.Height = 18;
+        }
+        if (showCarry && columns > 1)
             CarryButton.Content = op.CarriedThisRun == true ? "✓" : "携";
-            CarryButton.Padding = new Thickness(3,0,3,0);
-        }
         else
-        {
             CarryButton.SetBinding(ContentControl.ContentProperty, new System.Windows.Data.Binding(nameof(Operator.CarryLabel)));
+        if (showCarry && (showBadge || columns > 1))
+            CarryButton.Padding = new Thickness(3, 0, 3, 0);
+        else
             CarryButton.ClearValue(Control.PaddingProperty);
-        }
     }
 
     private void OnCarryClick(object sender, RoutedEventArgs e)
@@ -197,7 +270,7 @@ public partial class OperatorCard : UserControl
 
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        DetailsToolTip.IsOpen = false;
+        if (HoverDetails.Current?.PlacementTarget == CardBorder) HoverDetails.Current.Close();
     }
 
     private void OnTrackClick(object sender, RoutedEventArgs e)

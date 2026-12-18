@@ -150,4 +150,56 @@ public class CustomOperatorTests
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
+
+    [Fact]
+    public void CatalogueIncludeUnselectedCustomShowsAllCandidatesSelectedFirstAndSupportsMergeToggle()
+    {
+        var fixedOp = new Operator { Name = "默认干员甲", Tier = 1, CoreCovenants = ["炎"] };
+        var unselected = new Operator { Name = "自选未选乙", IsCustom = true, Tier = 5, CoreCovenants = ["炎"] };
+        var selected = new Operator { Name = "自选已选丙", IsCustom = true, IsSelectedCustom = true, Tier = 5, CoreCovenants = ["炎"] };
+        var vm = new OperatorBrowseViewModel
+        {
+            IncludeUnselectedCustom = true,
+            SelectedOperatorSource = OperatorSourceFilter.Default
+        };
+        vm.LoadOperators([fixedOp, unselected, selected]);
+
+        // Default tab still only shows default operators.
+        vm.FilteredOperators.Should().Equal(fixedOp);
+
+        // Custom tab shows all custom candidates, with selected ones first; unselected stays unavailable for planning/pool.
+        vm.SelectedOperatorSource = OperatorSourceFilter.Custom;
+        vm.FilteredOperators.Should().Equal(selected, unselected);
+        unselected.IsAvailableForSelection.Should().BeFalse();
+
+        // OnlyCurrentRun hides unselected custom candidates.
+        vm.OnlyCurrentRun = true;
+        vm.FilteredOperators.Should().Equal(selected);
+        vm.OnlyCurrentRun = false;
+
+        // Merge toggle combines default and all custom candidates in one search bar.
+        vm.MergeCustomOperators = true;
+        vm.SelectedOperatorSource.Should().Be(OperatorSourceFilter.All);
+        vm.FilteredOperators.Should().Contain([fixedOp, selected, unselected]);
+        vm.SearchText = "未选乙";
+        vm.FilteredOperators.Should().Equal(unselected);
+        vm.SearchText = "";
+        vm.OnlyCurrentRun = true;
+        vm.FilteredOperators.Should().Contain([fixedOp, selected]).And.NotContain(unselected);
+        vm.OnlyCurrentRun = false;
+
+        // Turning merge off returns to Default tab.
+        vm.MergeCustomOperators = false;
+        vm.SelectedOperatorSource.Should().Be(OperatorSourceFilter.Default);
+        vm.FilteredOperators.Should().Equal(fixedOp);
+    }
+
+    [Fact]
+    public void SidebarAppearancePersistsMergeCustomOperatorsFlag()
+    {
+        var original = new SidebarAppearance { MergeCustomOperatorsInCatalogue = true };
+        var json = JsonSerializer.Serialize(original);
+        var restored = JsonSerializer.Deserialize<SidebarAppearance>(json)!;
+        restored.MergeCustomOperatorsInCatalogue.Should().BeTrue();
+    }
 }

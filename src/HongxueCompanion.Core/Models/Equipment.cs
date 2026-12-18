@@ -19,6 +19,9 @@ public class Equipment
     [JsonPropertyName("tier")]
     public int Tier { get; set; }
 
+    [JsonPropertyName("price")]
+    public int? Price { get; set; }
+
     [JsonPropertyName("normal")]
     public EquipmentVariant Normal { get; set; } = new();
 

@@ -2,6 +2,12 @@ using System.Text.Json.Serialization;
 
 namespace HongxueCompanion.Core.Models;
 
+public sealed record OperatorTalent(string Name, string Normal, string Elite);
+public sealed record OperatorModule(string Id, string Name, string TypeName, string Normal, string Elite,
+    Dictionary<int, string>? EliteByTier);
+public sealed record OperatorDetails(int Price, string? SkillId, List<OperatorTalent> Talents,
+    List<OperatorModule> Modules, Dictionary<int, int>? PriceByTier, List<OperatorSkillOption>? Skills);
+
 /// <summary>The skill a 卫戍协议 chess piece uses (default skill index, at the chess piece's own skill level).</summary>
 public class OperatorSkill
 {
@@ -95,6 +101,7 @@ public class OperatorProfile
     public const string TankRole = "盾位";
     public const string HealerRole = "奶位";
 
+    [JsonIgnore] public OperatorDetails? Details { get; set; }
     [JsonPropertyName("profession")] public string Profession { get; set; } = "";
     [JsonPropertyName("subProfession")] public string SubProfession { get; set; } = "";
     [JsonPropertyName("position")] public string Position { get; set; } = "";

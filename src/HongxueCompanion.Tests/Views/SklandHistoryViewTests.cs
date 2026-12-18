@@ -40,6 +40,7 @@ public partial class ThemeAndHighlightTests
         Assert.Equal(expected, PanelToolTip.ClampTop(trigger, height, top, bottom, workTop, workBottom));
 
     [Theory]
+    [InlineData(GameShopTheme.Ursus, false)]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     [InlineData(GameShopTheme.Closure, false)]
@@ -302,6 +303,36 @@ internal static class SklandHistoryViewTests
 
             Assert.All(Descendants<Button>(detail), button => AssertWithin(detail, button));
             AssertIcon(detail, "icons/equipment/人事部文档.png");
+            Assert.False(view.MemberDetails.IsExpanded);
+            Assert.Equal("技能与模组明细（2 人）", view.MemberDetails.Header);
+            var squad = Descendants<ItemsControl>(detail).Single(c => System.Windows.Automation.AutomationProperties.GetName(c) == "2×5 干员头像");
+            Assert.Equal(10, squad.Items.Count);
+            Assert.Contains(Descendants<TextBlock>(detail), t => t.Text == "金框为精锐");
+            Assert.DoesNotContain(Descendants<TextBlock>(squad), t => t.Text == "精");
+            var slots = Descendants<Border>(squad).Where(b => b.Name == "Slot").ToArray();
+            Assert.Equal(2, slots.Length);
+            Assert.All(slots, slot =>
+            {
+                Assert.Same(view.FindResource("EliteBrush"), slot.BorderBrush);
+                Assert.Equal(new Thickness(2), slot.BorderThickness);
+                Assert.InRange(Math.Abs(slot.ActualWidth - slot.ActualHeight), 0, 1);
+            });
+            var gearSlots = Descendants<ItemsControl>(squad).Where(c => c.Name == "GearSlots").ToArray();
+            Assert.Equal(2, gearSlots.Length);
+            Assert.All(gearSlots, row => Assert.Equal(2, row.Items.Count));
+            Assert.Single(gearSlots.SelectMany(row => row.Items.Cast<object?>()), item => item != null);
+            Assert.Equal(3, Descendants<System.Windows.Shapes.Rectangle>(squad).Count(r => r.Name == "Empty" && r.IsVisible));
+            Assert.All(gearSlots.SelectMany(row => Descendants<ContentControl>(row)).Where(c => c.IsVisible),
+                item => Assert.InRange(Math.Abs(item.ActualWidth - item.ActualHeight), 0, 1));
+            Assert.Equal(8, Descendants<System.Windows.Shapes.Rectangle>(squad).Count(r => r.IsVisible && r.Opacity == 0.45));
+            Save(Render(detail, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-collapsed.png"));
+            var toggle = Assert.Single(Descendants<ToggleButton>(view.MemberDetails));
+            toggle.IsChecked = true;
+            Pump(detail);
+            Assert.True(view.MemberDetails.IsExpanded);
+            Assert.Contains(Descendants<TextBlock>(view.MemberDetails), text => text.Text == "收起 ▴");
+            Assert.Equal(2, Descendants<Grid>(view.MemberDetails).Count(g => g.ColumnDefinitions.Count == 3));
+            Assert.DoesNotContain(Descendants<TextBlock>(view.MemberDetails), text => text.Text == "人事部文档");
             AssertIcon(detail, "icons/skills/skill_icon_skchr_yak_1.png");
             AssertIcon(detail, "icons/modules/uniequip_002_yak.png");
             var covenantIcon = Descendants<CovenantIcon>(detail).Single(icon => icon.Covenant == "乌萨斯");
@@ -329,6 +360,18 @@ internal static class SklandHistoryViewTests
             VerifyContrast(contrasts, $"{width}-covenant", scrolled, covenant, detail, covenant.Foreground, new Point(-1, 1));
             Save(scrolled, Path.Combine(output, $"{theme}-{night}-{width}-details-scrolled.png"));
             if (width == 380) VerifySecondaryTips(view, firstCard, output, $"{theme}-{night}");
+            Click(view.BackButton);
+            Pump(panel);
+            Assert.False(view.MemberDetails.IsExpanded);
+            Click(secondCard);
+            Pump(panel);
+            Assert.False(view.MemberDetails.IsExpanded);
+            Assert.Contains(Descendants<TextBlock>(detail), t => t.Text == "最终阵容");
+            var rows = Descendants<ItemsControl>(detail).Where(c => c.Name == "GearSlots").ToArray();
+            Assert.Contains(rows, row => row.Items.Count == 2 && row.Items.Cast<object?>().All(item => item != null));
+            Assert.Contains(Descendants<Border>(detail), slot => slot.Name == "Slot" && slot.BorderThickness == new Thickness(1)
+                && slot.BorderBrush == view.FindResource("BorderBrush"));
+            Save(Render(detail, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-squad.png"));
             Click(view.BackButton);
             Pump(panel);
             var bar = Descendants<ScrollBar>(view.Cards).Single(b => b.IsVisible && b.Orientation == Orientation.Vertical);
@@ -681,15 +724,15 @@ internal static class SklandHistoryViewTests
             if (root == view.DetailsCard && !view.DetailsCard.IsVisible) Click(firstCard);
             Pump(view);
             var target = Descendants<ContentControl>(root).First(control => System.Windows.Automation.AutomationProperties.GetName(control) == name);
-            var tip = Assert.IsType<ToolTip>(target.ToolTip);
+            var tip = Assert.IsType<HoverDetails>(target.ToolTip);
             var args = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs), BindingFlags.Instance | BindingFlags.NonPublic,
                 binder: null, args: [true], culture: null)!;
             target.RaiseEvent(args);
-            Assert.False(args.Handled);
+            Assert.True(args.Handled);
+            Assert.True(tip.IsOpen);
             Assert.Same(view.FindResource(template), tip.ContentTemplate);
             Assert.Equal(System.Windows.Controls.Primitives.PlacementMode.Custom, tip.Placement);
-            tip.PlacementTarget = target;
-            tip.IsOpen = true;
+            Assert.Same(target, tip.PlacementTarget);
             Pump(tip);
             Assert.True(tip.IsVisible);
             Assert.True(tip.ActualWidth > 0);
@@ -701,33 +744,82 @@ internal static class SklandHistoryViewTests
                 Assert.False(boss.Health.OtherBossHpExpanded);
                 Assert.Equal(0, Descendants<ScrollViewer>(tip).Single(s => s.Name == "BossDetailsScroll").ScrollableHeight);
             }
-            if (tip.DataContext is Operator op)
+            if (template == "HistoryOperatorDetails")
             {
+                var context = Assert.IsType<OperatorHoverContext>(tip.DataContext);
+                Assert.Empty(context.Equipment);
+                var op = context.Operator;
                 Assert.Equal(name, op.Name);
                 Assert.Equal(2, op.Tier);
-                var halves = Descendants<ContentControl>(tip).Where(c => c.Content is OperatorVariant).ToArray();
-                Assert.Equal(2, halves.Length);
-                foreach (var half in halves)
-                {
-                    AssertWithin(tip, half);
-                    Assert.Contains(Descendants<TextBlock>(half), t => t.Text == name);
-                    Assert.Contains(Descendants<TextBlock>(half), t => t.Text == "Ⅱ");
-                    AssertIcon(half, op.IconPath);
-                }
+                var card = Assert.Single(Descendants<OperatorDetailCard>(tip));
+                AssertWithin(tip, card);
+                Assert.False(card.IsPinned);
+                Assert.True(card.SkillBadge.IsVisible && card.ModuleSection.IsVisible);
+                Assert.Equal("本局携带", card.SkillBadgeText.Text);
+                Assert.Equal("体能强化", card.SkillName.Text);
+                Assert.Equal("本局模组", card.ModuleBadgeText.Text);
+                Assert.Equal("父亲的袍子", card.ModuleName.Text);
+                Assert.Contains("阻挡四个敌人", card.ModuleText.Text);
+                AssertIcon(card.ModuleSection, "icons/modules/uniequip_002_yak.png");
+                Assert.False(card.EquipmentSection.IsVisible);
+                Assert.Same(card.BodyScroll, Assert.Single(Descendants<ScrollViewer>(tip)));
+                Assert.Equal(Visibility.Collapsed, card.HintRow.Visibility);
+                Assert.Contains(Descendants<TextBlock>(card), t => t.Text == name);
+                Assert.Contains(Descendants<TextBlock>(card), t => t.Text == "Ⅱ");
+                var avatar = Assert.Single(Descendants<Avatar>(card));
+                var portrait = Assert.Single(Descendants<Border>(avatar), b => b.Background is ImageBrush);
+                Assert.Same(LocalPathToImageConverter.LoadCached(op.IconPath), ((ImageBrush)portrait.Background).ImageSource);
+                Assert.All(Descendants<ScrollViewer>(tip), s => Assert.Equal(ScrollBarVisibility.Disabled, s.HorizontalScrollBarVisibility));
             }
             Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-tip-{template}-{(root == firstCard ? "card" : "detail")}.png"));
-            bool closed = false;
-            void OnClosed(object sender, RoutedEventArgs e) => closed = true;
-            tip.Closed += OnClosed;
-            try
+            if (template == "HistoryOperatorDetails" && root == view.DetailsCard)
             {
-                tip.IsOpen = false;
-                WaitFor(() => closed);
+                var card = Assert.Single(Descendants<OperatorDetailCard>(tip));
+                card.ModuleText.Text = string.Concat(Enumerable.Repeat(card.ModuleText.Text, 25));
+                Pump(tip);
+                Assert.True(card.BodyScroll.ScrollableHeight > 0);
+                Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-long-hover.png"));
+                Hover(target, Mouse.MouseLeaveEvent);
+                Hover(tip, Mouse.MouseEnterEvent);
+                var clock = Stopwatch.StartNew();
+                WaitFor(() => clock.ElapsedMilliseconds >= 200);
+                Assert.True(tip.IsOpen);
+                Assert.NotNull(tip.InputHitTest(new Point(tip.ActualWidth / 2, tip.ActualHeight / 2)));
+                view.DetailsScroll.MaxHeight = 340;
+                Pump(view);
+                Assert.True(view.DetailsScroll.ScrollableHeight > 0);
+                var before = view.DetailsScroll.VerticalOffset;
+                var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+                card.ModuleText.RaiseEvent(wheel);
+                Pump(tip);
+                Assert.True(wheel.Handled);
+                Assert.True(card.BodyScroll.VerticalOffset > 0);
+                Assert.Equal(before, view.DetailsScroll.VerticalOffset);
+                Assert.True(tip.IsOpen);
+                view.DetailsScroll.ScrollToBottom();
+                Pump(view);
+                Assert.True(view.DetailsScroll.VerticalOffset > before);
+                Assert.False(tip.IsOpen);
+                view.DetailsScroll.ClearValue(FrameworkElement.MaxHeightProperty);
             }
-            finally { tip.Closed -= OnClosed; }
+            else if (template == "HistoryEquipmentDetails")
+            {
+                AssertIcon(tip, "icons/equipment/人事部文档.png");
+                Click(view.BackButton);
+                Assert.False(tip.IsOpen);
+                Assert.False(view.MemberDetails.IsExpanded);
+                Click(firstCard);
+                Pump(view);
+            }
+            else if (template == "HistoryOperatorDetails")
+            {
+                Hover(target, Mouse.MouseLeaveEvent);
+                WaitFor(() => !tip.IsOpen);
+            }
+            else tip.Close();
             Assert.Null(tip.Content);
             Assert.Null(tip.DataContext);
-            tip.PlacementTarget = null;
+            Assert.Null(tip.PlacementTarget);
         }
     }
 
@@ -746,7 +838,13 @@ internal static class SklandHistoryViewTests
         public SidebarFixture(string soloDifficulty = "FUNNY", int extraMatches = 0)
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-            Operator[] operators = [new() { Name = "角峰", Tier = 2, IconPath = "icons/operators/角峰.png", CoreCovenants = ["乌萨斯"] }];
+            var directory = Path.Combine(AppContext.BaseDirectory, "data");
+            var all = Task.Run(() => new JsonDataStore(directory).LoadOperatorsAsync()).GetAwaiter().GetResult();
+            var yak = all.Single(o => o.Name == "角峰");
+            Operator[] operators = [new() { Name = yak.Name, Tier = 2, IconPath = yak.IconPath, CoreCovenants = ["乌萨斯"],
+                Normal = yak.Normal, Elite = yak.Elite, Profile = yak.Profile }];
+            if (extraMatches > 0)
+                operators = [.. operators, .. all.Where(o => o.Name is "烛煌" or "引星棘刺" or "纯烬艾雅法拉" or "黍" or "黑键" or "艾雅法拉" or "蓝毒")];
             var calculator = new CovenantCalculator(operators,
                 [new() { Name = "乌萨斯", BondType = "SEASON", ActivateCount = 1 }], new Dictionary<string, string>());
             var lineups = new LineupViewModel(new LineupStore(Path.Combine(folder.FullName, "lineups"), calculator.EquipmentRules), calculator);
@@ -758,7 +856,8 @@ internal static class SklandHistoryViewTests
                 [new() { Id = "core", Name = "众志合一", IconPath = "icons/strategies/band_amiya.png" }],
                 new SettingsManager(folder.FullName), GameShopTheme.Terminal, new SidePanelPositionSettings { FreeMovement = true },
                 covenants: calculator.AllCovenants)
-            { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = 480, Top = 30, MaxWidth = 420, Width = 360 };
+            { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = 480, Top = 30, MaxWidth = 420, Width = 360,
+                LoadoutIcons = Task.Run(() => LoadoutIconIndex.LoadAsync(directory)).GetAwaiter().GetResult() };
             var bossData = new BossDataService();
             Task.Run(() => bossData.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data"))).GetAwaiter().GetResult();
             Panel.SetCodexBosses(bossData.Bosses);
@@ -773,6 +872,13 @@ internal static class SklandHistoryViewTests
             };
             var multi = solo with { Id = "multi", ModeType = "MULTI", Difficulty = "HARD", VersionId = SklandSeasonStatistics.CurrentVersion,
                 Success = false, StartTime = solo.StartTime!.Value.AddDays(-5), EndTime = solo.EndTime!.Value.AddDays(-5), PassRound = 9 };
+            if (extraMatches > 0)
+                multi = multi with
+                {
+                    Operators = [solo.Operators[0], .. operators.Skip(1).Select((op, index) =>
+                        new SklandHistoryOperator(op.Name, index % 3 == 1, op.Details?.SkillId ?? "", op.Details?.Modules.FirstOrDefault()?.Id ?? "")
+                        { EquipmentIds = index % 3 == 0 ? ["人事部文档", "人事部文档"] : [] })]
+                };
             Cache.MergeAndSave("fixture", [solo, multi, .. Enumerable.Range(0, extraMatches)
                 .Select(i => multi with { Id = $"older-{i}", EndTime = multi.EndTime!.Value.AddMinutes(-i - 1), Covenants = [new("ursus", 20 + i % 4 * 14)] })]);
             Panel.Show();

@@ -49,6 +49,14 @@ public partial class TrackingView : UserControl
         };
     }
 
+    private void OnOperatorDetailsOpening(object sender, ToolTipEventArgs e)
+    {
+        e.Handled = true;
+        var target = (FrameworkElement)sender;
+        if (target.DataContext is TrackedCell { Operator: { } op })
+            ((HoverDetails)target.ToolTip).Open(target, op, (DataTemplate)FindResource("OperatorDetailsTemplate"));
+    }
+
     public void SetOperators(IReadOnlyList<Operator> operators)
     {
         SetValue(OperatorDatabaseProperty, operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First()));

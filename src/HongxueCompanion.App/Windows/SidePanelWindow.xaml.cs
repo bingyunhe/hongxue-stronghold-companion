@@ -27,6 +27,8 @@ public partial class SidePanelWindow : Window
 {
     public OperatorBrowseViewModel OperatorBrowseVm { get; }
     public EquipmentBrowseViewModel EquipmentBrowseVm { get; }
+    internal EquipmentProviderIndex EquipmentProviderIndex { get; }
+    internal Func<string, bool> IsOperatorUnavailable { get; }
     public TrackingViewModel TrackingVm { get; }
     public GameStateViewModel GameStateVm { get; }
     public BanViewModel BanVm { get; }
@@ -234,6 +236,10 @@ public partial class SidePanelWindow : Window
         trackingVm.GameState = gameStateVm;
 
         OperatorView.DataContext = operatorVm;
+        MergeCustomOperatorsToggle.IsChecked = _appearance.MergeCustomOperatorsInCatalogue;
+        operatorVm.MergeCustomOperators = _appearance.MergeCustomOperatorsInCatalogue;
+        MergeCustomOperatorsToggle.Checked += OnMergeCustomOperatorsChanged;
+        MergeCustomOperatorsToggle.Unchecked += OnMergeCustomOperatorsChanged;
         OperatorView.FilterSectionsChanged += async (sections, button) =>
             await SavePreferenceAsync(() => _settingsManager.SaveOperatorFilterSectionsAsync(sections), button);
         EquipmentView.DataContext = equipmentVm;
@@ -256,6 +262,8 @@ public partial class SidePanelWindow : Window
         bool CovenantBlocked(string name) => allOperators.Any(op => op.Name == name &&
             (CovenantBanRules.HasMissingCovenant(op, banVm.MissingCovenants) || CovenantBanRules.IsExcluded(op, banVm.BannedCovenants)));
         bool Unavailable(string name) => banVm.IsBanned(name) || CovenantBlocked(name);
+        EquipmentProviderIndex = new(allOperators, allEquipment);
+        IsOperatorUnavailable = Unavailable;
         operatorVm.SetBanChecker(Unavailable);
         var guideOperators = allOperators.GroupBy(op => op.Name).ToDictionary(group => group.Key, group => group.First());
         SklandView.Configure(_lineupShareService.CreateGuideCatalogue(), () => GameStateVm.CurrentRound,
@@ -999,6 +1007,15 @@ public partial class SidePanelWindow : Window
     private UiScaleTarget? _scaleEditorTarget;
 
     internal SidebarAppearance Appearance => _appearance;
+    internal LoadoutIconIndex? LoadoutIcons { get; init; }
+    internal string? DefaultOperatorSkill(string name) => _appearance.DefaultOperatorSkills.GetValueOrDefault(name);
+
+    internal Task SetDefaultOperatorSkillAsync(string name, string skillId, Button button)
+    {
+        _appearance.DefaultOperatorSkills[name] = skillId;
+        return SaveAppearanceAsync(button);
+    }
+
     internal UiScaleTarget? ActiveScaleTarget => SettingsPanel.Visibility == Visibility.Visible ? null : (UiScaleTarget)MainTabs.SelectedIndex;
 
     private double EditedScale => _scaleEditorTarget is { } target ? _appearance.ScaleFor(target, _appearance.UiScale) : _appearance.UiScale;
@@ -1207,6 +1224,15 @@ public partial class SidePanelWindow : Window
         UiThemeSelector.Visibility = _appearance.FollowModeTheme ? Visibility.Collapsed : Visibility.Visible;
         ApplyAppearance();
         await SaveAppearanceAsync(FollowModeThemeToggle);
+    }
+
+    private async void OnMergeCustomOperatorsChanged(object sender, RoutedEventArgs e)
+    {
+        bool merged = MergeCustomOperatorsToggle.IsChecked == true;
+        _appearance.MergeCustomOperatorsInCatalogue = merged;
+        if (OperatorView.DataContext is OperatorBrowseViewModel vm)
+            vm.MergeCustomOperators = merged;
+        await SaveAppearanceAsync(MergeCustomOperatorsToggle);
     }
 
     private SidePanelPlacement CaptureSidePanelPlacement()

@@ -4,8 +4,14 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
              PreviewMouseWheel="OnPreviewMouseWheel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="EquipmentDetailsTemplate">
+            <controls:EquipmentCard ShowTrackingButton="False"/>
+        </DataTemplate>
+    </UserControl.Resources>
     <!-- Compact equipment cell (same size as operator / tracking cells); hovering shows the full effect card -->
     <Border x:Name="CardBorder" Height="53" BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}" Margin="0,0,5,5"
+            ToolTip="{StaticResource CatalogueDetailsTip}" ToolTipOpening="OnDetailsOpening"
             ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
         <Border.Style>
             <Style TargetType="Border">
@@ -13,19 +19,6 @@
                 <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
             </Style>
         </Border.Style>
-        <Border.ToolTip>
-            <ToolTip x:Name="DetailsToolTip" Placement="Left"
-                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
-                     Background="Transparent" BorderThickness="0" Padding="0" HasDropShadow="False" MaxHeight="700">
-                <Border Background="{DynamicResource PanelBackgroundBrush}" CornerRadius="{DynamicResource CardCornerRadius}" Padding="6"
-                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Width="310">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <!-- the full card is created when the pop-up opens (EquipmentCell.xaml.cs) -->
-                        <ContentControl x:Name="DetailsHost" Focusable="False" />
-                    </ScrollViewer>
-                </Border>
-            </ToolTip>
-        </Border.ToolTip>
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />

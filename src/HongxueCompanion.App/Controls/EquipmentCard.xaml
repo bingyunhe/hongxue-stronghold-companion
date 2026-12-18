@@ -2,61 +2,116 @@
 <UserControl x:Class="HongxueCompanion.App.Controls.EquipmentCard"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:converters="clr-namespace:HongxueCompanion.App.Converters">
+             xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
+             xmlns:converters="clr-namespace:HongxueCompanion.App.Converters"
+             Width="288" FontWeight="Normal" Foreground="{DynamicResource TextPrimaryBrush}">
     <UserControl.Resources>
         <converters:TierToRomanConverter x:Key="TierToRoman" />
+        <Style x:Key="Badge" TargetType="Border">
+            <Setter Property="Margin" Value="0,0,4,2"/>
+            <Setter Property="Padding" Value="5,0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+        </Style>
     </UserControl.Resources>
-
-    <Border Style="{StaticResource ItemCardBorder}">
-        <StackPanel>
-            <DockPanel Margin="0,0,0,6">
-                <TextBlock DockPanel.Dock="Left"
-                           Text="{Binding Tier, Converter={StaticResource TierToRoman}}"
-                           Foreground="{DynamicResource AccentBrush}"
-                           FontWeight="Bold" FontSize="13" Margin="0,0,5,0" />
-                <TextBlock x:Name="NameText" Text="{Binding Name}"
-                           Foreground="{DynamicResource TextPrimaryBrush}"
-                           FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" />
-            </DockPanel>
-            <!-- Function categories (攻击/防御/生存/技力/经济/盟约/其他) -->
-            <ItemsControl x:Name="CategoryChips" ItemsSource="{Binding Categories}" Margin="0,0,0,6">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <WrapPanel />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Background="{DynamicResource NeutralTintBrush}" CornerRadius="{DynamicResource RowCornerRadius}"
-                                Padding="5,1" Margin="0,0,4,0">
-                            <TextBlock Text="{Binding}" FontSize="10"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" />
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <DockPanel>
-                <Border DockPanel.Dock="Left" Width="56" Height="56" Margin="0,0,8,0"
-                        CornerRadius="{DynamicResource RowCornerRadius}" Background="{DynamicResource NeutralHoverBrush}" VerticalAlignment="Top"
-                        ClipToBounds="True">
-                    <Image x:Name="IconImage" Stretch="UniformToFill" />
+    <Border x:Name="Frame" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="1" CornerRadius="{DynamicResource CardCornerRadius}" Padding="12,11">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <DockPanel>
+                    <Border Style="{StaticResource DetailIcon}" Padding="3">
+                        <Image x:Name="IconImage" Stretch="Uniform"/>
+                    </Border>
+                    <StackPanel>
+                        <WrapPanel>
+                            <TextBlock x:Name="NameText" Text="{Binding Name}" FontWeight="Bold" FontSize="14.5"
+                                       Margin="0,0,4,0" TextWrapping="Wrap"/>
+                            <Border Style="{StaticResource Badge}" Background="{DynamicResource SectionBackgroundBrush}"
+                                    BorderBrush="{DynamicResource BorderBrush}" VerticalAlignment="Center" Margin="0,0,4,0">
+                                <TextBlock Text="{Binding Tier, Converter={StaticResource TierToRoman}}" LineHeight="16"
+                                           Foreground="{DynamicResource AccentBrush}" FontWeight="Bold" FontSize="10"/>
+                            </Border>
+                            <ContentControl x:Name="PricePill" Style="{StaticResource DetailPricePill}"/>
+                        </WrapPanel>
+                        <WrapPanel Margin="0,5,0,0">
+                            <ItemsControl x:Name="CategoryChips" ItemsSource="{Binding Categories}">
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <Border Style="{StaticResource Badge}" Background="{DynamicResource NeutralTintBrush}">
+                                        <TextBlock Text="{Binding}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    </Border>
+                                </DataTemplate></ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Border x:Name="JobChangeBadge" Style="{StaticResource Badge}" Background="{DynamicResource AccentSoftBrush}"
+                                    BorderBrush="{DynamicResource AccentBorderBrush}">
+                                <TextBlock Text="{Binding JobChangeCovenant, StringFormat=转职 · {0}}" FontSize="10.5"
+                                           FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                            </Border>
+                            <Border x:Name="DisposableBadge" Style="{StaticResource Badge}" Background="{DynamicResource DangerSoftBrush}"
+                                    BorderBrush="{DynamicResource DangerBorderBrush}">
+                                <TextBlock Text="一次性" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}"/>
+                            </Border>
+                            <Grid x:Name="NoEliteBadge" Margin="0,0,4,2">
+                                <Rectangle Stroke="{DynamicResource BorderBrush}" StrokeDashArray="3 2" RadiusX="4" RadiusY="4"/>
+                                <TextBlock x:Name="NoEliteText" Text="不可精锐" Margin="6,1" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </Grid>
+                        </WrapPanel>
+                    </StackPanel>
+                </DockPanel>
+                <TextBlock x:Name="Legend" HorizontalAlignment="Right" FontSize="10.5" Margin="0,4,0,0"
+                           Foreground="{DynamicResource TextSecondaryBrush}">普通 <Run Foreground="{DynamicResource EliteBrush}" FontWeight="Bold">(精锐)</Run></TextBlock>
+                <Border Height="1" Margin="0,8" Background="{DynamicResource LineBrush}"/>
+                <TextBlock x:Name="EffectText" FontSize="12" LineHeight="19" TextWrapping="Wrap"/>
+                <Border x:Name="RecipeBar" Style="{StaticResource DetailInfoBar}">
+                    <TextBlock FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"><Run Text="组合  " FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>与 <Run x:Name="Partner" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/> 同时持有 → <Run x:Name="Result" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}"/></TextBlock>
                 </Border>
-                <StackPanel VerticalAlignment="Top">
-                    <TextBlock x:Name="NoEliteText" Text="无精锐装备"
-                               Visibility="Collapsed" FontSize="12"
-                               Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBlock x:Name="JobChangeText" Visibility="Collapsed"
-                               FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
-                               Foreground="{DynamicResource AccentBrush}" />
-                    <Button x:Name="TrackButton" HorizontalAlignment="Right"
-                            Style="{StaticResource TrackingButton}"
-                            Margin="0,6,0,0" Click="OnTrackClick" />
-                </StackPanel>
-            </DockPanel>
-
-            <TextBlock x:Name="EffectText" Margin="0,4,0,0"
-                       FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}"
-                       TextWrapping="Wrap" />
-        </StackPanel>
+                <Border x:Name="ProviderBar" Style="{StaticResource DetailInfoBar}" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="可由干员提供" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
+                        <ItemsControl x:Name="Providers">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate><DataTemplate>
+                                <Border x:Name="Chip" Margin="0,5,5,0" Padding="2,2,6,2" CornerRadius="4" BorderThickness="1"
+                                        Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Image x:Name="Portrait" Width="18" Height="18" Stretch="UniformToFill" Margin="0,0,4,0"
+                                               Source="{Binding Provider.IconPath, Converter={StaticResource DetailsLocalImage}}"/>
+                                        <TextBlock x:Name="OperatorName" Text="{Binding Provider.OperatorName}" FontSize="11"
+                                                   VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock x:Name="EliteOnly" Text="精" FontSize="10" Foreground="{DynamicResource EliteBrush}"
+                                                   Margin="3,0,0,0" FontWeight="Bold" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                        <Border x:Name="BanMark" CornerRadius="3" BorderBrush="{DynamicResource DangerBorderBrush}"
+                                                BorderThickness="1" Padding="3,0" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                            <TextBlock Text="已禁" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Provider.IsEliteOnly}" Value="True">
+                                        <Setter TargetName="EliteOnly" Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsBanned}" Value="True">
+                                        <Setter TargetName="Chip" Property="Background" Value="{DynamicResource DangerSoftBrush}"/>
+                                        <Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource DangerBorderBrush}"/>
+                                        <Setter TargetName="Chip" Property="Opacity" Value="0.58"/>
+                                        <Setter TargetName="Portrait" Property="Opacity" Value="0.5"/>
+                                        <Setter TargetName="OperatorName" Property="TextDecorations" Value="Strikethrough"/>
+                                        <Setter TargetName="BanMark" Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="{Binding Path=(controls:PanelToolTip.Note), RelativeSource={RelativeSource Self}, TargetNullValue=''}"
+                           TextWrapping="Wrap" Margin="0,6,0,0" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
+                    <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+                        <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                    </Style.Triggers></Style></TextBlock.Style>
+                </TextBlock>
+                <Button x:Name="TrackButton" HorizontalAlignment="Right" Style="{StaticResource TrackingButton}"
+                        Margin="0,6,0,0" Click="OnTrackClick"/>
+            </StackPanel>
+        </ScrollViewer>
     </Border>
 </UserControl>

@@ -6,6 +6,7 @@
              PreviewMouseWheel="OnPreviewMouseWheel">
     <!-- Operator row: tier stripe · avatar · name / covenant pills · ☆ ⊘ -->
     <Border x:Name="CardBorder" Height="53" BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}" Margin="0,0,5,5"
+            ToolTip="{StaticResource CatalogueDetailsTip}" ToolTipOpening="OnDetailsOpening"
             ToolTipService.InitialShowDelay="250"
             ToolTipService.BetweenShowDelay="0"
             ToolTipService.ShowDuration="60000">
@@ -15,20 +16,6 @@
                 <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
             </Style>
         </Border.Style>
-        <Border.ToolTip>
-            <ToolTip x:Name="DetailsToolTip" Placement="Left"
-                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}"
-                     Background="Transparent" BorderThickness="0" Padding="0" HasDropShadow="False"
-                     MaxHeight="700">
-                <Border Background="{DynamicResource PanelBackgroundBrush}" CornerRadius="{DynamicResource CardCornerRadius}" Padding="6"
-                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <!-- filled only while open (see OperatorCard.xaml.cs): building every row's details up front made the list slow -->
-                        <ContentControl x:Name="DetailsHost" ContentTemplate="{StaticResource OperatorDetailsTemplate}" />
-                    </ScrollViewer>
-                </Border>
-            </ToolTip>
-        </Border.ToolTip>
         <Grid>
             <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
@@ -72,6 +59,11 @@
                 </ItemsControl>
             </StackPanel>
             <StackPanel x:Name="ActionButtons" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
+                <Border x:Name="CustomBadge" Visibility="Collapsed" VerticalAlignment="Center"
+                        CornerRadius="{DynamicResource PillCornerRadius}" Padding="4,0" Margin="0,0,4,0"
+                        Background="{DynamicResource NeutralTintBrush}">
+                    <TextBlock x:Name="CustomBadgeText" FontSize="9" LineHeight="14" Foreground="{DynamicResource TextSecondaryBrush}" />
+                </Border>
                 <Button x:Name="CarryButton" Content="{Binding CarryLabel}" Visibility="Collapsed" Margin="0,0,3,0"
                         Style="{StaticResource SmallActionButton}" Click="OnCarryClick" ToolTip="切换本局携带"/>
                 <Button x:Name="AcquiredButton" Visibility="Collapsed" Click="OnAcquiredClick" />

@@ -7,13 +7,14 @@ public sealed record SklandBrowseStage(string Name, int Type, int Start, int End
     string[] Equipment, string[] CoreBonds, string[] ExtraBonds, string Notes)
 {
     public IReadOnlySet<string> SkippedEquipment { get; init; } = new HashSet<string>();
+    public SklandBrowsePortrait[] Portraits { get; init; } = [];
     public IEnumerable<string> Bonds => CoreBonds.Concat(ExtraBonds);
     public bool MatchesBonds(string? core, IReadOnlyCollection<string> extra) =>
         (core == null || CoreBonds.Contains(core)) && extra.All(ExtraBonds.Contains);
 }
 
 public sealed record SklandBrowseStrategy(string Id, string Name);
-public sealed record SklandBrowsePortrait(string Name, int Tier);
+public sealed record SklandBrowsePortrait(string Name, int Tier, string? SkillId, string? ModuleId, string? ModuleName);
 
 public sealed record SklandBrowseGuide(string Title, string Author, string SeasonName, string Phase, string Published,
     string Collected, string Liked, string Scope, SklandBrowseStrategy[] Strategies, SklandBrowsePortrait[] Portraits,
@@ -136,25 +137,36 @@ public sealed class SklandGuideCatalogue(HttpClient http)
             var bonds = tab.GetProperty("activeBonds");
             string[] ReadBonds(string key) => bonds.ValueKind == JsonValueKind.Object && bonds.TryGetProperty(key, out var ids)
                 ? ids.EnumerateArray().Select(id => resource.GetProperty("bonds").GetProperty(id.GetString()!).GetProperty("name").GetString()!).ToArray() : [];
-            string[] Names(string field, string key, string group) => tab.GetProperty(field).EnumerateArray()
-                .Select(e => resource.GetProperty(group).GetProperty(e.GetProperty(key).GetString()!).GetProperty("name").GetString()!).ToArray();
+            var portraits = tab.GetProperty("recChars").EnumerateArray().Select(entry =>
+            {
+                var op = resource.GetProperty("chars").GetProperty(entry.GetProperty("charId").GetString()!);
+                var skillId = entry.TryGetProperty("skillId", out var skill) ? skill.GetString() : null;
+                var moduleId = entry.TryGetProperty("moduleId", out var module) ? module.GetString() : null;
+                string? moduleName = null;
+                if (!string.IsNullOrEmpty(moduleId) && op.TryGetProperty("modules", out var modules) && modules.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var choice in modules.EnumerateArray())
+                    {
+                        if (choice.GetProperty("moduleId").GetString() != moduleId) continue;
+                        if (choice.TryGetProperty("name", out var name)) moduleName = name.GetString();
+                        break;
+                    }
+                }
+                return new SklandBrowsePortrait(op.GetProperty("name").GetString()!, op.GetProperty("shopLevel").GetInt32(),
+                    skillId, moduleId, moduleName);
+            }).ToArray();
+            // recItems belong to the stage, with no assignment to individual recChars.
             var equipment = tab.GetProperty("recItems").EnumerateArray()
                 .Select(e => resource.GetProperty("items").GetProperty(e.GetProperty("itemId").GetString()!)).ToArray();
             stages.Add(new SklandBrowseStage(type switch { 1 => "成型阵容", 2 => $"{start}–{end} 回合", _ => "其他阶段" },
-                type, start, end, Names("recChars", "charId", "chars"), equipment.Select(e => e.GetProperty("name").GetString()!).ToArray(),
+                type, start, end, portraits.Select(p => p.Name).ToArray(), equipment.Select(e => e.GetProperty("name").GetString()!).ToArray(),
                 ReadBonds("seasonBondIds"), ReadBonds("regularBondIds"), tab.GetProperty("operationIdea").GetString()!)
             {
+                Portraits = portraits,
                 SkippedEquipment = equipment.Where(e => !SklandGuideImporter.KeepEquipmentOnImport(e))
                     .Select(e => e.GetProperty("name").GetString()!).ToHashSet()
             });
         }
-        var portraits = new List<SklandBrowsePortrait>();
-        foreach (var tab in guide.GetProperty("tabs").EnumerateArray().Where(t => t.GetProperty("tabType").GetInt32() == 1).Take(1))
-            foreach (var entry in tab.GetProperty("recChars").EnumerateArray())
-            {
-                var op = resource.GetProperty("chars").GetProperty(entry.GetProperty("charId").GetString()!);
-                portraits.Add(new(op.GetProperty("name").GetString()!, op.GetProperty("shopLevel").GetInt32()));
-            }
         var strategies = guide.GetProperty("strategyIds").EnumerateArray().Select(v => v.GetString()!)
             .Select(id => new SklandBrowseStrategy(id, resource.GetProperty("strategies").GetProperty(id).GetProperty("name").GetString()!)).ToArray();
         var seasonTag = item.GetProperty("seasonTag");
@@ -165,7 +177,7 @@ public sealed class SklandGuideCatalogue(HttpClient http)
         return new(guide.GetProperty("title").GetString()!, item.GetProperty("poster").GetProperty("nickname").GetString()!,
             seasonTag.GetProperty("name").GetString()!, seasonTag.GetProperty("phaseName").GetString()!, published,
             stats.GetProperty("collected").ToString(), stats.GetProperty("liked").ToString(), guide.GetProperty("applicableScope").GetString() ?? "",
-            strategies, portraits.ToArray(),
+            strategies, stages.FirstOrDefault(s => s.Type == 1)?.Portraits ?? [],
             stages.OrderBy(s => s.Type == 1).ThenBy(s => s.Start).ToArray(), item, resource);
     }
 }
