@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using HongxueCompanion.App;
+using HongxueCompanion.App.Controls;
 using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 
@@ -100,6 +101,31 @@ public sealed class WpfTestHost : IAsyncLifetime
         var dispatcher = await _ready.Task;
         await dispatcher.InvokeAsync(() => Application.Current.Shutdown()).Task.WaitAsync(TimeSpan.FromSeconds(10));
         await _stopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    internal static void WithPointerOutsideDetails(FrameworkElement target, Action verify)
+    {
+        var tip = Assert.IsType<HoverDetails>(HoverDetails.Current);
+        Assert.Same(target, tip.PlacementTarget);
+        // Raising MouseLeave does not update IsMouseOver. The popup has its own HWND.
+        var owner = Window.GetWindow(target);
+        var ownerHitTest = owner.IsHitTestVisible;
+        var tipHitTest = tip.IsHitTestVisible;
+        try
+        {
+            owner.SetCurrentValue(UIElement.IsHitTestVisibleProperty, false);
+            tip.SetCurrentValue(UIElement.IsHitTestVisibleProperty, false);
+            target.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Assert.False(target.IsMouseOver);
+            Assert.False(tip.IsMouseOver);
+            Assert.True(tip.IsOpen);
+            verify();
+        }
+        finally
+        {
+            tip.SetCurrentValue(UIElement.IsHitTestVisibleProperty, tipHitTest);
+            owner.SetCurrentValue(UIElement.IsHitTestVisibleProperty, ownerHitTest);
+        }
     }
 
     internal static void RecordFailure(Exception failure, Window window, FrameworkElement? target, string scenario)

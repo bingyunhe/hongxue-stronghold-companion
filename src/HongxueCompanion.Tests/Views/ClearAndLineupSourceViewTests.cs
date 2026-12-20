@@ -203,8 +203,7 @@ internal static class ClearAndLineupSourceViewTests
                 var bg = Luminance(background);
                 Assert.True((Math.Max(fg, bg) + .05) / (Math.Min(fg, bg) + .05) >= 4.5);
             }
-            found.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
-            Await(Task.Delay(200));
+            LeaveDetails(found);
             Assert.False(view.DetailsOpen);
         }
         finally { host.Close(); }
@@ -319,8 +318,7 @@ internal static class ClearAndLineupSourceViewTests
                         pinned.Text.Should().Be("单击固定");
                         Descendants<TextBlock>(card).Should().Contain(t => t.Text.Contains("歌利亚"));
                         card.PointToScreen(new Point(card.ActualWidth, 0)).X.Should().BeLessThan(panel.PointToScreen(new Point()).X);
-                        Hover(1, Mouse.MouseLeaveEvent);
-                        Await(Task.Delay(200));
+                        LeaveDetails(portraits[1]);
                         content.DetailsOpen.Should().BeFalse();
                         Click(1);
                         Hover(1, Mouse.MouseLeaveEvent);
@@ -494,8 +492,7 @@ internal static class ClearAndLineupSourceViewTests
                         health.OtherBossHpSingle.Should().Equal(boss.Hp.Where(h => h.Group == "single").Select(BossHpCell.From));
                         Descendants<TextBlock>(bossHost).Should().Contain(t => t.IsVisible && t.Text.Contains(boss.EnemyIndex));
                         health.OtherBossHpExpanded = false;
-                        Hover(row, Mouse.MouseLeaveEvent);
-                        Await(Task.Delay(200));
+                        LeaveDetails(row);
                         content.DetailsOpen.Should().BeFalse();
                         input.Clear();
                         panel.UpdateLayout();
@@ -570,8 +567,7 @@ internal static class ClearAndLineupSourceViewTests
                         Pump();
                         pinned.IsVisible.Should().BeTrue();
                         pinned.Text.Should().Be("单击固定");
-                        Hover(other, Mouse.MouseLeaveEvent);
-                        Await(Task.Delay(200));
+                        LeaveDetails(other);
                         content.DetailsOpen.Should().BeFalse();
                         Click(other);
                         segment.SelectedIndex = 4;
@@ -960,6 +956,17 @@ internal static class ClearAndLineupSourceViewTests
         command.CanExecute(null, input).Should().BeTrue();
         command.Execute(null, input);
     }
+    private static void LeaveDetails(Button target) => WpfTestHost.WithPointerOutsideDetails(target, () =>
+    {
+        target.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+        // Check after the popup's 150 ms dispatcher timer, even if rendering held up the UI thread.
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+    });
+
     private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
     private static void Await(Task task)
     {

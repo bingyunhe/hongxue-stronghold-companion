@@ -809,10 +809,13 @@ internal static class SklandHistoryViewTests
                 Assert.True(card.BodyScroll.VerticalOffset > 0);
                 Assert.Equal(before, view.DetailsScroll.VerticalOffset);
                 Assert.True(tip.IsOpen);
-                view.DetailsScroll.ScrollToBottom();
-                Pump(view);
-                Assert.True(view.DetailsScroll.VerticalOffset > before);
-                Assert.False(tip.IsOpen);
+                WpfTestHost.WithPointerOutsideDetails(target, () =>
+                {
+                    view.DetailsScroll.ScrollToBottom();
+                    Pump(view);
+                    Assert.True(view.DetailsScroll.VerticalOffset > before);
+                    Assert.False(tip.IsOpen);
+                });
                 view.DetailsScroll.ClearValue(FrameworkElement.MaxHeightProperty);
             }
             else if (template == "HistoryEquipmentDetails")
@@ -826,8 +829,11 @@ internal static class SklandHistoryViewTests
             }
             else if (template == "HistoryOperatorDetails")
             {
-                Hover(target, Mouse.MouseLeaveEvent);
-                WaitFor(() => !tip.IsOpen);
+                WpfTestHost.WithPointerOutsideDetails(target, () =>
+                {
+                    Hover(target, Mouse.MouseLeaveEvent);
+                    WaitFor(() => !tip.IsOpen);
+                });
             }
             else tip.Close();
             Assert.Null(tip.Content);
