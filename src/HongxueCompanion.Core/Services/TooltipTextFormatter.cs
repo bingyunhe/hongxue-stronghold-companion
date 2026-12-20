@@ -18,8 +18,32 @@ public sealed record StrategyEffect(string? Heading, string? Cost, string Text, 
 public sealed record StrategyBlocks(string? RunUnlock, IReadOnlyList<StrategyEffect> Effects,
     string? UpgradeCondition, string? UpgradeBody);
 
+public sealed record BossAbility(string? SkillName, string Body, bool IsHidden);
+
 public static partial class TooltipTextFormatter
 {
+    [GeneratedRegex(@"<[@$][^>]+>([^<>]+)</>")]
+    private static partial Regex GameTerm();
+
+    public static (List<BossAbility> Normal, List<BossAbility> Hidden) SplitBossAbilities(IEnumerable<string> lines)
+    {
+        var normal = new List<BossAbility>();
+        var hidden = new List<BossAbility>();
+        var section = normal;
+        foreach (string line in lines)
+        {
+            if (line == "隐秘核心")
+            {
+                section = hidden;
+                continue;
+            }
+            string text = GameTerm().Replace(line, "<$1>");
+            int end = text.StartsWith('【') ? text.IndexOf('】') : -1;
+            section.Add(new(end > 0 ? text[..(end + 1)] : null, text[(end + 1)..], section == hidden));
+        }
+        return (normal, hidden);
+    }
+
     [GeneratedRegex(@"【[^【】\r\n]+】|<[^<>\r\n]+>|装备时销毁|（[^（）\r\n]+）|(?<formula>[+-]?\([+-]?\d+(?:\.\d+)?[+-]\d+(?:\.\d+)?×层数\)%?)|(?<![A-Za-z0-9])[+-]?\d+(?:\.\d+)?(?:%|资金|倍|只|名|件|场|秒)?|击倒|完美作战|每场|下场|接下来两场")]
     private static partial Regex Highlights();
 

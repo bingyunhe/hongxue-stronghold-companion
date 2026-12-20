@@ -9,12 +9,12 @@ T = {
  ('Terminal','Light'): dict(dark=False, bg='EEF2F2', bar='E1E8E7', barText='132020', barMuted='4F5F5E', barChip='FFFFFF', barChipBorder='C7D3D1',
    tabBg='EEF2F2', tabActive='0E8C82', tabBar='14A396', line='DCE4E3', border='C5D2D0', surface='FFFFFF', raised='E9EFEE', hover='E2EBEA',
    text='132020', text2='45555A', accent='11998D', accentText='0B7A71', onAccent='FFFFFF', primary='0F7F76', primaryHover='0B6C64',
-   final='4C9A2A', finalText='3B7D1F', trans='D2721F', transText='A5560F', ban='D64545', banText='B83333', gold='B08514',
+   final='4C9A2A', finalText='3B7D1F', trans='D2721F', transText='A5560F', ban='D64545', banText='B83333', gold='B08514', goldText='805A00',
    decor='C5D2D0', decorW=1, radius=8, rowRadius=6, num='Barlow Semi Condensed', scroll='B5C4C2'),
  ('Ursus','Light'): dict(dark=False, bg='D8CFBE', bar='1C1B19', barText='EFE9DC', barMuted='ACA392', barChip='2A2825', barChipBorder='3D3A34',
    tabBg='24221F', tabActive='F3EDE0', tabBar='C8372A', tabText='B0A796', line='C9BEA9', border='B5A88F', surface='F2EDE3', raised='E6DECF', hover='E9E2D4',
    text='24211D', text2='544C40', accent='24211D', accentText='24211D', onAccent='F3EDE0', primary='24211D', primaryHover='3A352E',
-   final='2F7D4E', finalText='22633D', trans='C4580F', transText='9A440A', ban='B3261E', banText='A3231B', gold='A06F00',
+   final='2F7D4E', finalText='22633D', trans='C4580F', transText='9A440A', ban='B3261E', banText='A3231B', gold='A06F00', goldText='744D00',
    decor='C8372A', decorW=3, radius=3, rowRadius=2, num='Oswald', scroll='B5A88F'),
  ('Ursus','Dark'): dict(dark=True, bg='151412', bar='0E0D0C', barText='EDE6D6', barMuted='A39A89', barChip='1F1D1A', barChipBorder='34302A',
    tabBg='1A1916', tabActive='F1EADB', tabBar='C8372A', tabText='A39A89', line='2A2723', border='3A352E', surface='1F1D1A', raised='2A2723', hover='2F2C27',
@@ -24,7 +24,7 @@ T = {
  ('Closure','Light'): dict(dark=False, bg='F5F3FA', bar='251E3E', barText='F4F1FF', barMuted='B9B0D6', barChip='312951', barChipBorder='463D6B',
    tabBg='FFFFFF', tabActive='5B43C8', tabBar='7B61E0', tabText='5E5779', line='E9E5F3', border='D8D1EA', surface='FFFFFF', raised='F3F0FA', hover='F0ECFA',
    text='221C38', text2='4F4868', accent='6A52D9', accentText='5640BF', onAccent='FFFFFF', primary='6A52D9', primaryHover='5A43C4',
-   final='2A9A62', finalText='1B7549', trans='DD7230', transText='A95318', ban='D6454C', banText='B8333A', gold='BC8E1C',
+   final='2A9A62', finalText='1B7549', trans='DD7230', transText='A95318', ban='D6454C', banText='B8333A', gold='BC8E1C', goldText='805800',
    decor='E58AB8', decorW=2, radius=10, rowRadius=8, num='Silkscreen', scroll='CFC6E6'),
  ('Closure','Dark'): dict(dark=True, bg='16131F', bar='0F0C17', barText='EEEAFB', barMuted='A49DC0', barChip='1F1A2C', barChipBorder='332B48',
    tabBg='16131F', tabActive='B6A4FF', tabBar='9B84F5', line='241F33', border='332C47', surface='1D1929', raised='262136', hover='2B2540',
@@ -60,6 +60,7 @@ def gen(t):
     B['InputOverlayBrush'] = a(0x22,'000000') if d else '#FFFFFFFF'
     B['ScrollThumbBrush'] = '#FF'+t['scroll']
     B['EliteBrush'] = '#FF'+t['gold']; B['EliteTintBrush'] = a(0x1F, t['gold'])
+    B['EliteTextBrush'] = '#FF'+t.get('goldText', t['gold'])
     B['DangerBrush'] = '#FF'+t['banText']; B['DangerMutedBrush'] = a(0xCC, t['ban'])
     for k, al in [('DangerTint',0x33),('DangerSoft',0x1F),('DangerBorder',0x66),('DangerHover',0x88),('DangerPressed',0xAA)]:
         B[k+'Brush'] = a(al, t['ban'])

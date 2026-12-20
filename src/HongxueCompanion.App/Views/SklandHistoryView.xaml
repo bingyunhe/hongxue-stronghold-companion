@@ -38,8 +38,9 @@
             <controls:EquipmentCard ShowTrackingButton="False"/>
         </DataTemplate>
         <DataTemplate x:Key="HistoryBossDetails">
-            <Border Width="350" Style="{StaticResource ReferenceDetailsFrame}">
-                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource BossDetailsTemplate}"/>
+            <Border Width="340" MaxWidth="{Binding MaxWidth, RelativeSource={RelativeSource AncestorType=controls:HoverDetails}}"
+                    Style="{StaticResource ReferenceDetailsFrame}">
+                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource BossDetailsTemplate}"/>
             </Border>
         </DataTemplate>
         <Style x:Key="HistoryHover" TargetType="ContentControl">

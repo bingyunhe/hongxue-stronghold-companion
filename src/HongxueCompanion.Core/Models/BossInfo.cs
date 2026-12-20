@@ -43,10 +43,29 @@ public class BossInfo
     [JsonPropertyName("iconPath")]
     public string IconPath { get; set; } = "";
 
+    [JsonPropertyName("stats")]
+    public BossStats? Stats { get; set; }
+
+    [JsonPropertyName("hiddenStats")]
+    public BossStats? HiddenStats { get; set; }
+
     /// <summary>HP per mode, in the game's mode order; empty in data generated before 2026-11-13.</summary>
     [JsonPropertyName("hp")]
     public List<BossHpLevel> Hp { get; set; } = [];
 }
+
+public sealed record BossStats(
+    [property: JsonPropertyName("atk")] int Atk,
+    [property: JsonPropertyName("def")] int Def,
+    [property: JsonPropertyName("magicResistance")] double MagicResistance,
+    [property: JsonPropertyName("baseAttackTime")] double BaseAttackTime,
+    [property: JsonPropertyName("moveSpeed")] double MoveSpeed,
+    [property: JsonPropertyName("rangeRadius")] double RangeRadius,
+    [property: JsonPropertyName("massLevel")] int MassLevel,
+    [property: JsonPropertyName("hpRecoveryPerSec")] double HpRecoveryPerSec,
+    [property: JsonPropertyName("elementalResistance")] double ElementalResistance,
+    [property: JsonPropertyName("elementalDamageResistance")] double ElementalDamageResistance,
+    [property: JsonPropertyName("effectiveControls")] IReadOnlyList<string> EffectiveControls);
 
 /// <summary>One difficulty's HP from <c>bossInfoDict.bloodDataDict</c>.</summary>
 public class BossHpLevel

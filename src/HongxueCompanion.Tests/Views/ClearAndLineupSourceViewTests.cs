@@ -479,7 +479,7 @@ internal static class ClearAndLineupSourceViewTests
                         var avatar = Descendants<Image>(bossHost).Single();
                         avatar.Source.Should().BeSameAs(Descendants<Image>(row).Single().Source);
                         avatar.Source.Should().NotBeNull();
-                        var name = Descendants<TextBlock>(bossHost).Single(t => t.Text == boss.Name);
+                        var name = Descendants<TextBlock>(bossHost).Single(t => t.Text == boss.Name && t.FontSize == 14.5);
                         avatar.TranslatePoint(new Point(avatar.ActualWidth, 0), card).X.Should().BeLessThan(name.TranslatePoint(new Point(), card).X);
                         pinned.Text.Should().Be("单击固定");
                         pinned.IsVisible.Should().BeTrue();
@@ -503,10 +503,11 @@ internal static class ClearAndLineupSourceViewTests
                         pinned.IsVisible.Should().BeTrue();
                         pinned.Text.Should().Be("已固定");
                         health.OtherBossHpExpanded.Should().BeTrue();
-                        var flow = (StackPanel)scroll.Content;
-                        var abilities = Descendants<TextBlock>(flow).Single(t => t.Text.StartsWith("· "));
-                        var healthTop = healthHost.TranslatePoint(new Point(), flow).Y;
-                        healthTop.Should().BeGreaterThanOrEqualTo(abilities.TranslatePoint(new Point(0, abilities.ActualHeight), flow).Y);
+                        var abilities = Descendants<TextBlock>(healthHost).Where(t => TooltipText.GetAbility(t) != null).ToList();
+                        abilities.Should().HaveCount(boss.AbilityList.Count - 1);
+                        var hpTitle = Descendants<TextBlock>(healthHost).Single(t => t.Text == "首领血量");
+                        var healthTop = hpTitle.TranslatePoint(new Point(), healthHost).Y;
+                        healthTop.Should().BeGreaterThanOrEqualTo(abilities.Last().TranslatePoint(new Point(0, abilities.Last().ActualHeight), healthHost).Y);
                         scroll.ScrollToVerticalOffset(healthTop - 59);
                         Pump();
                         SavePinned(card, scale, "boss-all-levels");
@@ -519,7 +520,7 @@ internal static class ClearAndLineupSourceViewTests
                         var current = (Border)display.FindName("CurrentBossHpCard");
                         var expander = (Expander)display.FindName("OtherBossHpExpander");
                         Descendants<TextBlock>(current).Where(t => t.IsVisible).Select(t => t.Text)
-                            .Should().Equal("当前 · 规程等级13", expected.Hp, $"隐藏首领 {expected.HiddenHp}");
+                            .Should().Equal("当前 · 规程等级13 生命", expected.Hp, $" ({expected.HiddenHp})");
                         expander.IsExpanded.Should().BeFalse();
                         current.IsVisible.Should().BeTrue();
                         scroll.ScrollToBottom();
@@ -539,10 +540,12 @@ internal static class ClearAndLineupSourceViewTests
                         {
                             panel.EnemyVm.CurrentMode = unnumbered;
                             Pump();
-                            current.IsVisible.Should().BeFalse();
-                            expander.IsExpanded.Should().BeTrue();
-                            expander.Header.Should().Be("全部难度血量");
-                            health.OtherBossHpSingle.Should().HaveCount(21);
+                            current.IsVisible.Should().BeTrue();
+                            expander.IsExpanded.Should().BeFalse();
+                            expander.Header.Should().Be("其他难度血量");
+                            health.CurrentBossHp!.Name.Should().Be(unnumbered);
+                            health.OtherBossHpSingle.Concat(health.OtherBossHpMulti).Should().HaveCount(24)
+                                .And.NotContain(cell => cell.Name == unnumbered);
                         }
                         panel.EnemyVm.RegulationLevel = 13;
                         scroll.ScrollToBottom();

@@ -144,10 +144,14 @@ internal static class RunInfoViewTests
             {
                 enemy.CurrentMode = mode;
                 Pump();
-                singleHp.Visibility.Should().Be(Visibility.Collapsed);
+                hpExpander.IsExpanded.Should().BeFalse();
+                enemy.CurrentBossHp!.Name.Should().Be(mode);
+                hpExpander.Header.Should().Be("其他难度血量");
+                hpExpander.IsExpanded = true;
+                Pump();
+                singleHp.IsVisible.Should().BeTrue();
                 multiHp.IsVisible.Should().BeTrue();
-                multiHp.Items.Cast<BossHpCell>().Single(item => item.IsCurrent).Name.Should().Be(mode);
-                hpExpander.Header.Should().Be("多人难度血量");
+                multiHp.Items.Cast<BossHpCell>().Should().HaveCount(3).And.NotContain(item => item.Name == mode);
             }
             var viewTransform = enemyView.LayoutTransform;
             foreach (var scale in new[] { 1d, 1.25 })
@@ -155,12 +159,15 @@ internal static class RunInfoViewTests
                 enemyView.LayoutTransform = new ScaleTransform(scale, scale);
                 hpExpander.BringIntoView();
                 Pump();
-                singleHp.ActualHeight.Should().Be(0);
-                multiHp.Items.Count.Should().Be(4);
+                singleHp.ActualHeight.Should().BeGreaterThan(0);
+                multiHp.Items.Count.Should().Be(3);
                 var hiddenHp = Descendants<TextBlock>(multiHp).Where(text => text.IsVisible && text.Text.StartsWith("隐藏 ")).ToArray();
-                hiddenHp.Should().HaveCount(4);
-                if (scale > 1)
-                    hiddenHp.Should().Contain(text => text.ActualHeight >= text.FontSize * 2, "long hidden HP must wrap in a narrow panel");
+                hiddenHp.Should().HaveCount(3);
+                foreach (var text in hiddenHp)
+                {
+                    text.Measure(new Size(text.ActualWidth, double.PositiveInfinity));
+                    text.DesiredSize.Height.Should().BeLessThanOrEqualTo(text.ActualHeight + 1);
+                }
                 Save((FrameworkElement)tab.Content, $"{theme}-{night}-multiplayer-{scale}");
             }
             enemyView.LayoutTransform = viewTransform;

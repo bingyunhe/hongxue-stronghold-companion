@@ -44,6 +44,24 @@ public static class TooltipText
     public static string? GetTerms(TextBlock block) => (string?)block.GetValue(TermsProperty);
     public static void SetTerms(TextBlock block, string? value) => block.SetValue(TermsProperty, value);
 
+    public static readonly DependencyProperty AbilityProperty = DependencyProperty.RegisterAttached(
+        "Ability", typeof(BossAbility), typeof(TooltipText), new PropertyMetadata(null, (d, e) =>
+        {
+            var block = (TextBlock)d;
+            block.Inlines.Clear();
+            if (e.NewValue is not BossAbility ability) return;
+            if (ability.SkillName != null)
+            {
+                var skill = new Run(ability.SkillName) { FontWeight = FontWeights.Bold };
+                skill.SetResourceReference(TextElement.ForegroundProperty, ability.IsHidden ? "EliteTextBrush" : "AccentBrush");
+                block.Inlines.Add(skill);
+            }
+            AppendWithBadges(block, ability.Body, comparing: false, allTerms: true);
+        }));
+
+    public static BossAbility? GetAbility(TextBlock block) => (BossAbility?)block.GetValue(AbilityProperty);
+    public static void SetAbility(TextBlock block, BossAbility? value) => block.SetValue(AbilityProperty, value);
+
     internal static void Render(TextBlock block, string text, bool bounty = false)
     {
         block.Inlines.Clear();

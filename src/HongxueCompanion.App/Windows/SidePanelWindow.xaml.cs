@@ -176,7 +176,10 @@ public partial class SidePanelWindow : Window
         trackingVm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(TrackingViewModel.TerminalLevel) or nameof(TrackingViewModel.IsTerminalLevelRestored))
+            {
                 UpdateStatusChip();
+                RefreshAidPool();
+            }
             if (e.PropertyName == nameof(TrackingViewModel.OperatorProgress)) SklandView.RefreshRunFit();
         };
         UpdateStatusChip();
@@ -246,7 +249,6 @@ public partial class SidePanelWindow : Window
         ((ListBoxItem)CodexSegment.Items[0]).Tag = allOperators.Count(o => !o.IsRotatedOut);
         ((ListBoxItem)CodexSegment.Items[1]).Tag = allEquipment.Count;
         ((ListBoxItem)CodexSegment.Items[2]).Tag = allStrategies.Count;
-        CodexSegment.Loaded += (_, _) => ((ListBoxItem)CodexSegment.Items[4]).Tag = _codexBounties.Value.Length;
         TrackingView.SetOperators(allOperators);
         TrackingView.SetEquipment(allEquipment);
         TrackingView.SetCovenantCalculator(lineupVm.Calculator);
@@ -332,6 +334,7 @@ public partial class SidePanelWindow : Window
             {
                 OperatorView.RefreshBannedStates();
                 operatorVm.NotifyBansChanged();
+                RefreshAidPool();
                 UpdateBanSummary();
                 UpdateLineupRunInfo();
             });
@@ -1776,7 +1779,15 @@ public partial class SidePanelWindow : Window
 
     private readonly Dictionary<int, ReferenceCatalogueView> _referencePages = [];
     private IReadOnlyList<BossInfo> _codexBosses = [];
-    private readonly Lazy<CodexBounty[]> _codexBounties = new(CodexBounty.Load);
+    private IReadOnlyList<CodexTactic> _codexTactics = [];
+
+    public void SetCodexTactics(IReadOnlyList<CodexTactic> tactics)
+    {
+        _codexTactics = tactics;
+        ((ListBoxItem)CodexSegment.Items[4]).Tag = CodexBounty.Load().Length + tactics.Count;
+    }
+
+    private void RefreshAidPool() => _referencePages.GetValueOrDefault(4)?.RefreshAidPool();
 
     public void SetCodexBosses(IReadOnlyList<BossInfo> bosses)
     {
@@ -1806,7 +1817,7 @@ public partial class SidePanelWindow : Window
                 {
                     case 2: portraitsReady = page.SetStrategiesAsync(_allStrategies); break;
                     case 3: page.SetBosses(_codexBosses, EnemyVm); break;
-                    case 4: page.SetBounties(_codexBounties.Value); break;
+                    case 4: page.SetDecisions(CodexBounty.Load(), _codexTactics, TrackingVm, _allOperators, IsOperatorUnavailable); break;
                 }
             }
             ReferenceHost.Content = page;

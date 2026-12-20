@@ -459,6 +459,7 @@
             <Setter.Value>
                 <Style TargetType="ListBoxItem">
                     <Setter Property="Focusable" Value="False" />
+                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                     <Setter Property="Template">
                         <Setter.Value><ControlTemplate TargetType="ListBoxItem">
@@ -1066,6 +1067,8 @@
     <!-- ── Filter card (operators / equipment) ───────────────────────────── -->
     <!-- Covenant / trait / category chip: DataContext = FilterChip; dot = 本局可用, count in the number font -->
     <Style x:Key="FilterChipToggle" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
+        <Setter Property="Padding" Value="9,0" />
+        <Setter Property="Height" Value="26" />
         <Setter Property="controls:PanelToolTip.Covenant" Value="{Binding CovenantName}"/>
         <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
         <Setter Property="IsChecked" Value="{Binding IsSelected, Mode=TwoWay}" />
@@ -1077,7 +1080,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
-                    <Border x:Name="bg" Height="26" Padding="9,0" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1"
+                    <Border x:Name="bg" Padding="{TemplateBinding Padding}" CornerRadius="{DynamicResource PillCornerRadius}" BorderThickness="1"
                             Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Border x:Name="dot" Width="5" Height="5" Margin="0,0,5,0" VerticalAlignment="Center" Visibility="Collapsed"
@@ -1518,36 +1521,48 @@
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/><Setter Property="TextWrapping" Value="Wrap"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
+    <DataTemplate x:Key="BossHeaderTemplate">
+        <DockPanel Margin="0,0,0,8" TextElement.FontWeight="Normal">
+            <Border Style="{StaticResource DetailIcon}" Width="40" Height="40" Margin="0,0,8,0">
+                <Grid>
+                    <TextBlock Text="首" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}">
+                        <TextBlock.Style><Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers><DataTrigger Binding="{Binding Source, ElementName=Portrait}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger></Style.Triggers>
+                        </Style></TextBlock.Style>
+                    </TextBlock>
+                    <Image x:Name="Portrait" Source="{Binding Boss.IconPath, Converter={StaticResource DetailsLocalImage}}" Stretch="UniformToFill"/>
+                </Grid>
+            </Border>
+            <StackPanel>
+                <TextBlock Text="{Binding Boss.Name}" FontSize="14.5" Style="{StaticResource StrategyDetailsHeading}" Margin="0,0,56,0"/>
+                <ItemsControl ItemsSource="{Binding Tags}" Focusable="False">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate><DataTemplate>
+                        <Border CornerRadius="9" Padding="6,1" Margin="0,3,4,0" Background="{DynamicResource AccentSoftBrush}">
+                            <TextBlock Text="{Binding}" FontSize="10" Foreground="{DynamicResource AccentBrush}"/>
+                        </Border>
+                    </DataTemplate></ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </DockPanel>
+    </DataTemplate>
     <DataTemplate x:Key="BossDetailsTemplate">
-        <StackPanel>
-            <DockPanel Margin="0,0,49,0">
-                <Image DockPanel.Dock="Left" Width="32" Height="32" Margin="0,0,7,0" Source="{Binding Portrait}"/>
-                <TextBlock Text="{Binding Boss.Name}" Style="{StaticResource StrategyDetailsHeading}"/>
-            </DockPanel>
-            <TextBlock Margin="0,6,0,8" Text="{Binding Subtitle}" FontSize="11"
-                       Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-            <Border Height="1" Background="{DynamicResource LineBrush}"/>
-            <ScrollViewer x:Name="BossDetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Grid TextElement.FontWeight="Normal">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <ContentPresenter Content="{Binding Health.Panel}" ContentTemplate="{StaticResource BossHeaderTemplate}"/>
+            <ScrollViewer Grid.Row="1" x:Name="BossDetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <ScrollViewer.Style><Style TargetType="ScrollViewer">
                     <Setter Property="MaxHeight" Value="580"/>
                     <Style.Triggers><DataTrigger Binding="{Binding Health.HistoryBossHp.Count}" Value="0">
                         <Setter Property="MaxHeight" Value="360"/>
                     </DataTrigger></Style.Triggers>
                 </Style></ScrollViewer.Style>
-                <StackPanel>
-                    <TextBlock Margin="0,8,0,0" Text="{Binding Boss.Description}" FontSize="12" LineHeight="18"
-                               Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
-                    <StackPanel Margin="0,8,0,0">
-                        <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
-                            <DataTrigger Binding="{Binding Abilities}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                        </Style.Triggers></Style></StackPanel.Style>
-                        <TextBlock Text="能力" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                        <TextBlock Text="{Binding Abilities}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-                    </StackPanel>
-                    <views:BossHealthView DataContext="{Binding Health}" FitColumns="True" Margin="0,8,0,0"/>
-                </StackPanel>
+                <views:BossHealthView DataContext="{Binding Health}"/>
             </ScrollViewer>
-        </StackPanel>
+        </Grid>
     </DataTemplate>
     <controls:StrategyBlocksConverter x:Key="StrategyBlocks"/>
     <DataTemplate x:Key="StrategyDetailsBody">

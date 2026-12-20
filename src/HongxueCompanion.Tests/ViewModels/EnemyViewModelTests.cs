@@ -42,8 +42,8 @@ public class EnemyViewModelTests
         vm.BeginRecognition();
         vm.Update(new("", [], []), null, []);
         vm.RecognitionStatus.Should().Contain("保留上次录入结果");
-        vm.BossAbilities.Should().Equal("旧技能");
-        vm.BossDescription.Should().Be("旧资料");
+        vm.Panel!.Boss.AbilityList.Should().Equal("旧技能");
+        vm.Panel!.Boss.Description.Should().Be("旧资料");
         vm.EnemyTypeDetails.Should().ContainSingle();
         vm.UnmatchedEntries.Should().BeEmpty();
     }
@@ -73,7 +73,7 @@ public class EnemyViewModelTests
         vm.Update(new("新首领", ["特训敌人·隐匿"], ["新首领"]),
             new() { Name = "新首领", AbilityList = ["新技能"] }, [new() { TypeName = "隐匿" }]);
         vm.BossName.Should().Be("新首领");
-        vm.BossAbilities.Should().Equal("新技能");
+        vm.Panel!.Boss.AbilityList.Should().Equal("新技能");
         vm.EnemyTypeDetails.Should().ContainSingle().Which.TypeName.Should().Be("隐匿");
     }
 }

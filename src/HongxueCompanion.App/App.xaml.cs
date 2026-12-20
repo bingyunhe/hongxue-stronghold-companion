@@ -400,6 +400,7 @@ public partial class App : Application
         sidePanel.InitOperatorFilterSections(await _settingsManager.LoadOperatorFilterSectionsAsync());
         sidePanel.EnableSklandStartup();
         sidePanel.SetCodexBosses(bossDataService.Bosses);
+        sidePanel.SetCodexTactics(await dataStore.LoadTacticsAsync());
         sidePanel.InitGameStartSettings(await _settingsManager.LoadGameStartSettingsAsync());
         if (configurationImport is not null) sidePanel.ShowConfigurationImportResult(configurationImport);
         sidePanel.GameThemeChanged += theme => shopReader.Theme = theme;

@@ -198,7 +198,39 @@
           "hp": 6501000,
           "hiddenHp": 10773000
         }
-      ]
+      ],
+      "stats": {
+        "atk": 650,
+        "def": 1000,
+        "magicResistance": 25,
+        "baseAttackTime": 4,
+        "moveSpeed": 0.1,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 8,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "惊吓",
+          "麻痹"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 750,
+        "def": 1200,
+        "magicResistance": 30,
+        "baseAttackTime": 4,
+        "moveSpeed": 0.1,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 8,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "惊吓",
+          "麻痹"
+        ]
+      }
     },
     {
       "enemyId": "enemy_9017_achunt",
@@ -397,7 +429,37 @@
           "hp": 3037500,
           "hiddenHp": 8073000
         }
-      ]
+      ],
+      "stats": {
+        "atk": 750,
+        "def": 1100,
+        "magicResistance": 60,
+        "baseAttackTime": 4.5,
+        "moveSpeed": 0.4,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 2,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "吸引"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 750,
+        "def": 1100,
+        "magicResistance": 60,
+        "baseAttackTime": 4.5,
+        "moveSpeed": 0.4,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 2,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "吸引"
+        ]
+      }
     },
     {
       "enemyId": "enemy_9021_acduml",
@@ -593,7 +655,41 @@
           "hp": 6615000,
           "hiddenHp": 14079000
         }
-      ]
+      ],
+      "stats": {
+        "atk": 300,
+        "def": 700,
+        "magicResistance": 50,
+        "baseAttackTime": 3,
+        "moveSpeed": 1,
+        "massLevel": 7,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "惊吓",
+          "麻痹",
+          "吸引"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 300,
+        "def": 700,
+        "magicResistance": 50,
+        "baseAttackTime": 3,
+        "moveSpeed": 1,
+        "massLevel": 7,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "惊吓",
+          "麻痹",
+          "吸引"
+        ]
+      }
     },
     {
       "enemyId": "enemy_1521_dslily",
@@ -764,7 +860,23 @@
           "group": "multi",
           "hp": 6555000
         }
-      ]
+      ],
+      "stats": {
+        "atk": 380,
+        "def": 500,
+        "magicResistance": 50,
+        "baseAttackTime": 3.5,
+        "moveSpeed": 0.1,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 99,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "麻痹"
+        ]
+      },
+      "hiddenStats": null
     },
     {
       "enemyId": "enemy_9032_aclionk",
@@ -936,7 +1048,27 @@
           "group": "multi",
           "hp": 5827500
         }
-      ]
+      ],
+      "stats": {
+        "atk": 820,
+        "def": 1030,
+        "magicResistance": 20,
+        "baseAttackTime": 8.2,
+        "moveSpeed": 0,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 3.4,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "眩晕",
+          "冻结",
+          "惊吓",
+          "麻痹"
+        ]
+      },
+      "hiddenStats": null
     },
     {
       "enemyId": "enemy_9033_acdeer",
@@ -1107,7 +1239,23 @@
           "group": "multi",
           "hp": 6666000
         }
-      ]
+      ],
+      "stats": {
+        "atk": 800,
+        "def": 800,
+        "magicResistance": 40,
+        "baseAttackTime": 6,
+        "moveSpeed": 1,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "麻痹"
+        ]
+      },
+      "hiddenStats": null
     },
     {
       "enemyId": "enemy_9029_acfnc",
@@ -1305,7 +1453,39 @@
           "hp": 3990000,
           "hiddenHp": 8229375
         }
-      ]
+      ],
+      "stats": {
+        "atk": 650,
+        "def": 600,
+        "magicResistance": 30,
+        "baseAttackTime": 10,
+        "moveSpeed": 1,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "惊吓"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 750,
+        "def": 600,
+        "magicResistance": 30,
+        "baseAttackTime": 10,
+        "moveSpeed": 1,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "惊吓"
+        ]
+      }
     },
     {
       "enemyId": "enemy_9035_acspider",
@@ -1502,7 +1682,39 @@
           "hp": 6225000,
           "hiddenHp": 10644750
         }
-      ]
+      ],
+      "stats": {
+        "atk": 500,
+        "def": 800,
+        "magicResistance": 30,
+        "baseAttackTime": 2.5,
+        "moveSpeed": 1,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "惊吓"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 500,
+        "def": 800,
+        "magicResistance": 30,
+        "baseAttackTime": 2.5,
+        "moveSpeed": 1,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "惊吓"
+        ]
+      }
     },
     {
       "enemyId": "enemy_9037_aceel",
@@ -1700,7 +1912,41 @@
           "hp": 3465000,
           "hiddenHp": 8196875
         }
-      ]
+      ],
+      "stats": {
+        "atk": 750,
+        "def": 600,
+        "magicResistance": 30,
+        "baseAttackTime": 5,
+        "moveSpeed": 0.8,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "浮空",
+          "吸引"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 750,
+        "def": 600,
+        "magicResistance": 30,
+        "baseAttackTime": 5,
+        "moveSpeed": 0.8,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "浮空",
+          "吸引"
+        ]
+      }
     },
     {
       "enemyId": "enemy_2124_dyjsfg",
@@ -1870,7 +2116,26 @@
           "group": "multi",
           "hp": 2486250
         }
-      ]
+      ],
+      "stats": {
+        "atk": 1500,
+        "def": 1000,
+        "magicResistance": 10,
+        "baseAttackTime": 6,
+        "moveSpeed": 0.3,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "眩晕",
+          "冻结",
+          "睡眠",
+          "麻痹"
+        ]
+      },
+      "hiddenStats": null
     }
   ]
 }

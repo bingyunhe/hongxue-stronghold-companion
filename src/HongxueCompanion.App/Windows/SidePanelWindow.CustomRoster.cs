@@ -129,6 +129,7 @@ public partial class SidePanelWindow
 
     private void RefreshCustomViews()
     {
+        RefreshAidPool();
         OperatorBrowseVm.LoadOperators(_allOperators.ToList());
         PlannerVm.NotifyOperatorSelectionChanged();
         TrackingView.SetOperators(_allOperators);

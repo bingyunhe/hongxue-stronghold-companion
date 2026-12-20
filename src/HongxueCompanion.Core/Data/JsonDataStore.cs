@@ -95,6 +95,17 @@ public class JsonDataStore
         public Dictionary<string, int[][]> Ranges { get; set; } = [];
     }
 
+    public async Task<List<CodexTactic>> LoadTacticsAsync()
+    {
+        await using var file = File.OpenRead(Path.Combine(_dataDirectory, "tactics.json"));
+        var tactics = await JsonSerializer.DeserializeAsync<List<CodexTactic>>(file, JsonOptions);
+        if (tactics is not { Count: > 0 } || tactics.Any(t => string.IsNullOrEmpty(t.Id) || string.IsNullOrEmpty(t.Name)
+            || string.IsNullOrEmpty(t.Desc) || string.IsNullOrEmpty(t.Summary) || t.IsTeamShared != t.Desc.Contains("若存在其他队友则他们也获得"))
+            || tactics.DistinctBy(t => t.Id).Count() != tactics.Count)
+            throw new InvalidDataException("联合增益数据缺失、共享标记错误或 ID 重复");
+        return tactics;
+    }
+
     public async Task<List<Strategy>> LoadStrategiesAsync()
     {
         var json = await File.ReadAllTextAsync(Path.Combine(_dataDirectory, "strategies.json"));

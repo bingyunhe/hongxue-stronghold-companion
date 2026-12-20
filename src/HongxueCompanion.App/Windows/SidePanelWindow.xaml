@@ -218,13 +218,14 @@
                     <TabItem x:Name="CodexTab" Header="图鉴" Tag="{StaticResource IconCodex}" HorizontalContentAlignment="Stretch">
                         <DockPanel Background="{DynamicResource PanelBackgroundBrush}">
                             <Border DockPanel.Dock="Top" Padding="10,10,10,0">
-                                <ListBox x:Name="CodexSegment" Style="{StaticResource SegmentedListBox}" HorizontalAlignment="Stretch"
-                                         SelectedIndex="0" SelectionChanged="OnCodexSegmentChanged" SizeChanged="OnCodexWidthChanged">
+                                <ListBox x:Name="CodexSegment" Style="{StaticResource SegmentedListBox}" HorizontalAlignment="Stretch" FocusVisualStyle="{x:Null}"
+                                         SelectedIndex="0" FontWeight="Normal" SelectionChanged="OnCodexSegmentChanged" SizeChanged="OnCodexWidthChanged">
                                     <ListBox.ItemsPanel>
                                         <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
                                     </ListBox.ItemsPanel>
                                     <ListBox.ItemContainerStyle>
                                         <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
+                                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                                             <Setter Property="MinHeight" Value="26" />
                                             <Setter Property="FontSize" Value="12" />
                                             <Setter Property="Padding" Value="2,3" />
@@ -256,7 +257,7 @@
                                     <ListBoxItem Content="装备" />
                                     <ListBoxItem Content="策略" />
                                     <ListBoxItem Content="首领" />
-                                    <ListBoxItem Content="悬赏" />
+                                    <ListBoxItem Content="机变" />
                                 </ListBox>
                             </Border>
                             <Grid>

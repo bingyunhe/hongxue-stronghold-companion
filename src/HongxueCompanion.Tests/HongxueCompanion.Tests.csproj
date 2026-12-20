@@ -40,6 +40,7 @@
     <Content Include="TestData\**\*.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="..\..\data\tactics.json" Link="TestData\Regulation\tactics.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- 400×225 preparation-board frames used by BoardRecognizerTests. -->
     <Content Include="TestData\**\*.bmp">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
