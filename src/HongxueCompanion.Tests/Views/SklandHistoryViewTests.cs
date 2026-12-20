@@ -343,13 +343,26 @@ internal static class SklandHistoryViewTests
             Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "已击杀");
             Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "未击杀");
             Assert.Contains(Descendants<TextBlock>(detail), text => text.Text == "未知模组");
-            var detailImage = Render(detail, panel.Background);
             var skillName = Descendants<TextBlock>(detail).Single(text => text.Text == "体能强化");
             var moduleName = Descendants<TextBlock>(detail).Single(text => text.Text == "父亲的袍子");
             var squadTitle = Descendants<TextBlock>(detail).Single(text => text.Text == "通关干员");
-            foreach (var text in new[] { skillName, moduleName, squadTitle })
+            if (width == 380)
+            {
+                view.DetailsScroll.MaxHeight = 340;
+                Pump(detail);
+                Assert.True(view.DetailsScroll.ScrollableHeight > 0);
+            }
+            foreach (var text in new[] { squadTitle, skillName, moduleName })
+            {
+                text.BringIntoView();
+                Pump(detail);
+                Assert.InRange(text.TranslatePoint(new Point(), view.DetailsScroll).Y, -0.5,
+                    view.DetailsScroll.ViewportHeight - text.ActualHeight + 0.5);
+                var detailImage = Render(detail, panel.Background);
                 VerifyContrast(contrasts, $"{width}-detail-{text.Text}", detailImage, text, detail, text.Foreground, new Point(1, 1));
-            Save(detailImage, Path.Combine(output, $"{theme}-{night}-{width}-details.png"));
+            }
+            Save(Render(detail, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-details.png"));
+            view.DetailsScroll.ClearValue(FrameworkElement.MaxHeightProperty);
             view.DetailsScroll.ScrollToBottom();
             Pump(detail);
             var footer = Descendants<Button>(detail).Where(b => b.Content is "导入到我的阵容" or "发布到森空岛" or "收藏").ToArray();
