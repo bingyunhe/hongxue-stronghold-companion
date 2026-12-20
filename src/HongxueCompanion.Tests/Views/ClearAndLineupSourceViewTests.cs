@@ -959,12 +959,7 @@ internal static class ClearAndLineupSourceViewTests
     private static void LeaveDetails(Button target) => WpfTestHost.WithPointerOutsideDetails(target, () =>
     {
         target.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
-        // Check after the popup's 150 ms dispatcher timer, even if rendering held up the UI thread.
-        var frame = new DispatcherFrame();
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
-        timer.Start();
-        Dispatcher.PushFrame(frame);
+        WpfTestHost.WaitPastDetailsCloseDelay();
     });
 
     private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);

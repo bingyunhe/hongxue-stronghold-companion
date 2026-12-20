@@ -103,6 +103,16 @@ public sealed class WpfTestHost : IAsyncLifetime
         await _stopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
+    internal static void WaitPastDetailsCloseDelay()
+    {
+        // Let the popup's 150 ms dispatcher timer run without continuously queuing work.
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+    }
+
     internal static void WithPointerOutsideDetails(FrameworkElement target, Action verify)
     {
         var tip = Assert.IsType<HoverDetails>(HoverDetails.Current);

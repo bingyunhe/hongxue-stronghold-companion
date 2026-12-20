@@ -794,8 +794,7 @@ internal static class SklandHistoryViewTests
                 Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-long-hover.png"));
                 Hover(target, Mouse.MouseLeaveEvent);
                 Hover(tip, Mouse.MouseEnterEvent);
-                var clock = Stopwatch.StartNew();
-                WaitFor(() => clock.ElapsedMilliseconds >= 200);
+                WpfTestHost.WaitPastDetailsCloseDelay();
                 Assert.True(tip.IsOpen);
                 Assert.NotNull(tip.InputHitTest(new Point(tip.ActualWidth / 2, tip.ActualHeight / 2)));
                 view.DetailsScroll.MaxHeight = 340;
@@ -832,7 +831,8 @@ internal static class SklandHistoryViewTests
                 WpfTestHost.WithPointerOutsideDetails(target, () =>
                 {
                     Hover(target, Mouse.MouseLeaveEvent);
-                    WaitFor(() => !tip.IsOpen);
+                    WpfTestHost.WaitPastDetailsCloseDelay();
+                    Assert.False(tip.IsOpen);
                 });
             }
             else tip.Close();
