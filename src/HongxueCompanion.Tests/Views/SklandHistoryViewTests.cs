@@ -255,6 +255,9 @@ internal static class SklandHistoryViewTests
             Pump(panel);
             Assert.Equal(0, view.SectionTabs.SelectedIndex);
             Assert.Equal(seasonOffset, view.SeasonScroll.VerticalOffset);
+            // A real hover can queue another ToolTipOpening for the shared popup
+            // before our synthetic MouseLeave. Isolate both the list and details.
+            view.IsHitTestVisible = false;
             view.SectionTabs.SelectedIndex = 1;
             Pump(panel);
             var firstCard = MatchCards(view).First();
@@ -373,6 +376,7 @@ internal static class SklandHistoryViewTests
             VerifyContrast(contrasts, $"{width}-covenant", scrolled, covenant, detail, covenant.Foreground, new Point(-1, 1));
             Save(scrolled, Path.Combine(output, $"{theme}-{night}-{width}-details-scrolled.png"));
             if (width == 380) VerifySecondaryTips(view, firstCard, output, $"{theme}-{night}");
+            view.IsHitTestVisible = true;
             Click(view.BackButton);
             Pump(panel);
             Assert.False(view.MemberDetails.IsExpanded);
@@ -832,7 +836,8 @@ internal static class SklandHistoryViewTests
                 {
                     Hover(target, Mouse.MouseLeaveEvent);
                     WpfTestHost.WaitPastDetailsCloseDelay();
-                    Assert.False(tip.IsOpen);
+                    Assert.False(tip.IsOpen, $"After MouseLeave: target over={target.IsMouseOver}, popup over={tip.IsMouseOver}, " +
+                        $"same target={ReferenceEquals(target, tip.PlacementTarget)}, content={tip.Content?.GetType().Name}");
                 });
             }
             else tip.Close();
