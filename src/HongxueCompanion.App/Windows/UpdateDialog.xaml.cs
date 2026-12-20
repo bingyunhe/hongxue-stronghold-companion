@@ -1,6 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Windows.Documents;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Input;
@@ -29,13 +26,14 @@ public partial class UpdateDialog : Window
 
         LatestVersionText.Text = updateInfo.Version;
         DownloadHintText.Text = updateInfo.DownloadSizeText;
-        // 公告保留标题和更新内容；下载使用说明留在发布页。
+        // 检查更新只展示更新内容，下载使用说明留在发布页和更新日志。
         var notes = updateInfo.ReleaseNotes;
         var nextSection = Regex.Match(notes, @"(?m)^##[ \t]+下载与使用[ \t]*\r?$");
         if (nextSection.Success)
             notes = notes[..nextSection.Index];
         notes = string.IsNullOrWhiteSpace(notes) ? "（暂无更新说明）" : notes.Trim();
-        ReleaseNoteLinks.Render(ReleaseNotesText, notes, openAddress, message => DownloadHintText.Text = message);
+        ReleaseNoteLinks.RenderBlocks(ReleaseNotesHost, notes, openAddress,
+            message => DownloadHintText.Text = message, fontSize: 11, lineHeight: 18);
     }
 
     /// <summary>把下载进度（0～1）与阶段文案同步到对话框。</summary>

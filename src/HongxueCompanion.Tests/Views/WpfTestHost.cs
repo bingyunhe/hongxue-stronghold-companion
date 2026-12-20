@@ -13,6 +13,9 @@ using HongxueCompanion.Core.Models;
 namespace HongxueCompanion.Tests.Views;
 
 // WPF permits only one Application per test process. All cases use this STA dispatcher.
+[CollectionDefinition("WPF", DisableParallelization = true)]
+public sealed class WpfCollection : ICollectionFixture<WpfTestHost>;
+
 public sealed class WpfTestHost : IAsyncLifetime
 {
     private readonly TaskCompletionSource<Dispatcher> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);

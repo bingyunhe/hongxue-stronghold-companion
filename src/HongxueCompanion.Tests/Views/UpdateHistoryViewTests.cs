@@ -13,9 +13,16 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class UpdateHistoryViewTests
+[Collection("WPF")]
+public sealed class UpdateHistoryViewTests(WpfTestHost ui)
 {
-    public static void Verify(GameShopTheme theme, bool night)
+    [Theory]
+    [InlineData(GameShopTheme.Ursus, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    public Task RendersAndFoldsVersions(GameShopTheme theme, bool night) =>
+        ui.RunAsync(() => Verify(theme, night), $"UpdateHistory-{theme}-{night}");
+
+    internal static void Verify(GameShopTheme theme, bool night)
     {
         var appearance = new SidebarAppearance(); WindowUiScale.Initialize(appearance);
         ThemeManager.Apply(theme, night);
@@ -31,7 +38,7 @@ internal static class UpdateHistoryViewTests
         entries[5].Content.Should().Contain("v1.10.1 用户可在助手内检查更新（支持增量更新）");
         entries.Skip(6).Should().OnlyContain(entry => !entry.Content.Contains("## 下载"));
         var directory = Path.Combine(TestOutput.Directory, "update-history"); Directory.CreateDirectory(directory);
-        var window = new UpdateHistoryWindow(entries) { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
+        var window = new UpdateHistoryWindow(entries) { Height = 600, Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
         try
         {
             window.Show(); Pump();
@@ -41,6 +48,16 @@ internal static class UpdateHistoryViewTests
             expanders.Skip(1).Should().OnlyContain(item => !item.IsExpanded);
             Save(window, Path.Combine(directory, $"{theme}-{night}-latest.png"));
             var toggle = Descendants<ToggleButton>(expanders[0]).First();
+            toggle.FocusVisualStyle.Should().BeNull();
+            var header = (TextBlock)expanders[0].Header;
+            InlineText(header).Should().Contain(entries[0].Version).And.Contain($"{entries[0].PublishedDate:yyyy-MM-dd}");
+            Descendants<TextBlock>(expanders[0]).Select(InlineText).Should().OnlyContain(t => !t.Contains(entries[0].Title));
+            var linksCard = Descendants<TextBlock>(expanders[0]).Single(item => item.Inlines.OfType<System.Windows.Documents.Hyperlink>().Any());
+            var history = (ScrollViewer)window.FindName("HistoryScroll");
+            history.ScrollToVerticalOffset(linksCard.TransformToAncestor(history).Transform(new Point()).Y - 20);
+            Pump();
+            Save(window, Path.Combine(directory, $"{theme}-{night}-links.png"));
+            history.ScrollToTop(); Pump();
             toggle.IsChecked = false; Pump(); expanders[0].IsExpanded.Should().BeFalse();
             Descendants<ToggleButton>(expanders[1]).First().IsChecked = true; Pump(); expanders[1].IsExpanded.Should().BeTrue();
             Save(window, Path.Combine(directory, $"{theme}-{night}-previous.png"));
@@ -69,8 +86,9 @@ internal static class UpdateHistoryViewTests
         finally { window.Close(); appearance.UiScale = 1; WindowUiScale.Refresh(appearance); }
     }
 
-    private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    internal static string InlineText(TextBlock text) => new System.Windows.Documents.TextRange(text.ContentStart, text.ContentEnd).Text;
+    internal static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+    internal static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
         {
@@ -79,7 +97,7 @@ internal static class UpdateHistoryViewTests
             foreach (var nested in Descendants<T>(child)) yield return nested;
         }
     }
-    private static void Save(Window window, string path)
+    internal static void Save(Window window, string path)
     {
         var root = (FrameworkElement)window.Content;
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight), 96, 96, PixelFormats.Pbgra32);
@@ -89,9 +107,9 @@ internal static class UpdateHistoryViewTests
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = File.Create(path); encoder.Save(file);
     }
-    private static Color Composite(Color a, Color b) => Color.FromRgb((byte)Math.Round(a.R * a.A / 255.0 + b.R * (1 - a.A / 255.0)),
+    internal static Color Composite(Color a, Color b) => Color.FromRgb((byte)Math.Round(a.R * a.A / 255.0 + b.R * (1 - a.A / 255.0)),
         (byte)Math.Round(a.G * a.A / 255.0 + b.G * (1 - a.A / 255.0)), (byte)Math.Round(a.B * a.A / 255.0 + b.B * (1 - a.A / 255.0)));
-    private static double Ratio(Color a, Color b)
+    internal static double Ratio(Color a, Color b)
     {
         static double Channel(byte value) { var x = value / 255.0; return x <= .04045 ? x / 12.92 : Math.Pow((x + .055) / 1.055, 2.4); }
         static double L(Color x) => .2126 * Channel(x.R) + .7152 * Channel(x.G) + .0722 * Channel(x.B);

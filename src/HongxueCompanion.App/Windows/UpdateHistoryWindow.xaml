@@ -8,17 +8,19 @@
     <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" /></WindowChrome.WindowChrome>
     <Window.Resources>
         <Style x:Key="HistoryHeader" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
                         <Border x:Name="HeaderBackground" Padding="12,10" Background="Transparent">
                             <DockPanel>
-                                <TextBlock x:Name="Arrow" Text="›" DockPanel.Dock="Right" Margin="8,0,0,0" FontSize="16" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <TextBlock x:Name="Arrow" Text="›" DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="16" Foreground="{DynamicResource TextSecondaryBrush}" />
                                 <ContentPresenter VerticalAlignment="Center" />
                             </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Text" Value="⌄" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="HeaderBackground" Property="Background" Value="{DynamicResource AccentSoftBrush}" /></Trigger>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="HeaderBackground" Property="Background" Value="{DynamicResource AccentSoftBrush}" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -35,7 +37,10 @@
                             <DockPanel>
                                 <ToggleButton DockPanel.Dock="Top" Style="{StaticResource HistoryHeader}" Content="{TemplateBinding Header}"
                                               IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
-                                <ContentPresenter x:Name="Body" ContentSource="Content" Margin="12,0,12,12" Visibility="Collapsed" />
+                                <Border x:Name="Body" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0"
+                                        Margin="12,0,12,12" Visibility="Collapsed">
+                                    <ContentPresenter ContentSource="Content" />
+                                </Border>
                             </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -65,12 +70,12 @@
                         <DataTemplate>
                             <Expander Style="{StaticResource HistoryExpander}" IsExpanded="{Binding Expanded, Mode=TwoWay}">
                                 <Expander.Header>
-                                    <TextBlock Text="{Binding Header}" FontSize="13" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}">
+                                        <Run Text="{Binding Entry.Version, Mode=OneWay}" FontWeight="Bold" /><Run Text="&#x2002;" />
+                                        <Run Text="{Binding Entry.PublishedDate, Mode=OneWay, StringFormat='{}{0:yyyy-MM-dd}'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </TextBlock>
                                 </Expander.Header>
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Entry.Title}" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,10" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock Loaded="OnEntryLoaded" FontSize="12" LineHeight="20" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                </StackPanel>
+                                <StackPanel Loaded="OnEntryLoaded" />
                             </Expander>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>

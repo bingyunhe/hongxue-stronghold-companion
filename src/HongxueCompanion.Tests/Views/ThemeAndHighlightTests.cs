@@ -28,8 +28,8 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-[Collection("Update environment")]
-public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfTestHost>
+[Collection("WPF")]
+public partial class ThemeAndHighlightTests(WpfTestHost ui)
 {
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
@@ -862,10 +862,10 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
             opened.Add(uri);
             if (!clientAvailable && uri.StartsWith("mqqapi:")) throw new System.ComponentModel.Win32Exception(1155);
         });
-        var release = (TextBlock)dialog.FindName("ReleaseNotesText");
-        var links = release.Inlines.OfType<System.Windows.Documents.Hyperlink>().ToArray();
+        var release = Descendants<TextBlock>(dialog.ReleaseNotesHost).ToArray();
+        var links = release.SelectMany(text => text.Inlines.OfType<Hyperlink>()).ToArray();
         links.Select(link => link.NavigateUri.AbsoluteUri).Should().Equal(invite, mirror);
-        release.Text.Should().NotContain("安装说明");
+        release.Select(UpdateHistoryViewTests.InlineText).Should().OnlyContain(text => !text.Contains("安装说明"));
         opened.Should().BeEmpty();
         links[0].RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
         opened.Should().ContainSingle().Which.Should().Contain("uin=1104531618&card_type=group");

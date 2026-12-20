@@ -60,10 +60,8 @@
                 <Border Grid.Row="2" Background="{DynamicResource CardBackgroundBrush}"
                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                         CornerRadius="{DynamicResource RowCornerRadius}" Padding="8" Margin="0,0,0,14">
-                    <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
-                        <TextBlock x:Name="ReleaseNotesText"
-                                   Foreground="{DynamicResource TextPrimaryBrush}"
-                                   FontSize="11" TextWrapping="Wrap" LineHeight="18" />
+                    <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="ReleaseNotesHost" />
                     </ScrollViewer>
                 </Border>
 
