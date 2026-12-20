@@ -157,7 +157,7 @@ internal static class ClearAndLineupSourceViewTests
                 Save(view, $"strategy-resize-Closure-{night}-{state}");
             }
 
-            foreach (var (width, height) in new[] { (280, 822.68), (210, 641.98) })
+            foreach (var (width, height) in new[] { (280, 822.68), (210, 770d) })
             {
                 frame.Width = 310;
                 frame.Height = height;
@@ -170,6 +170,11 @@ internal static class ClearAndLineupSourceViewTests
                 Assert.Equal(strategies.Count, entries.Items.Count);
             }
 
+            // At 210 DIP the filter chips wrap, leaving the short viewport scrollable.
+            frame.Height = 641.98;
+            VerifySettled(210, "short");
+            Assert.True(scroll.ExtentHeight > scroll.ViewportHeight);
+            Assert.Equal(strategies.Count, entries.Items.Count);
             frame.Width = 400;
             VerifySettled(400, "wide");
             frame.Width = 210;
@@ -230,6 +235,8 @@ internal static class ClearAndLineupSourceViewTests
         try
         {
             panel.SetCodexBosses(bosses.Bosses);
+            var tactics = Await(store.LoadTacticsAsync());
+            panel.SetCodexTactics(tactics);
             panel.Show();
             Pump();
             var segment = (ListBox)panel.FindName("CodexSegment");
@@ -253,7 +260,7 @@ internal static class ClearAndLineupSourceViewTests
                 var surfaceRect = Bounds(surface);
                 var cardRect = Bounds(card);
                 cardRect.Right.Should().BeLessThan(surfaceRect.Left);
-                cardRect.Width.Should().BeApproximately(card.Width * scale, 2);
+                cardRect.Width.Should().BeApproximately((kind.StartsWith("boss-") ? 340 : card.Width) * scale, 2);
                 var bounds = Rect.Union(surfaceRect, cardRect);
                 var drawing = new DrawingVisual();
                 using (var dc = drawing.RenderOpen())
@@ -359,6 +366,17 @@ internal static class ClearAndLineupSourceViewTests
                         ((TabControl)panel.FindName("MainTabs")).SelectedItem = tab;
                         Pump();
                     }
+                    ToggleButton Chip(string label) => Descendants<ToggleButton>(content.FilterRows)
+                        .Single(button => button.DataContext is FilterChip chip && chip.Label == label);
+                    void Choose(params string[] labels)
+                    {
+                        foreach (var label in labels)
+                        {
+                            var chip = Chip(label);
+                            chip.SetCurrentValue(ToggleButton.IsCheckedProperty, chip.IsChecked != true);
+                        }
+                        panel.UpdateLayout();
+                    }
                     var input = (TextBox)content.FindName("SearchBox");
                     input.Text = index switch { 2 => "阿米娅", 3 => "假想敌：胄", _ => "磨砻" };
                     list.Items.Count.Should().BeGreaterThan(0).And.BeLessThan(counts[index]);
@@ -368,14 +386,6 @@ internal static class ClearAndLineupSourceViewTests
                         input.Text = "娜仁图亚";
                         list.Items.Groups!.Cast<CollectionViewGroup>().Select(g => g.Name).Should().Equal("盟约型策略");
                         input.Clear();
-                        var chips = Descendants<ToggleButton>((Grid)content.FindName("StrategyFilters")).ToDictionary(b => (string)b.Content);
-                        void Choose(string label)
-                        {
-                            var button = chips[label];
-                            button.IsChecked = button.IsChecked != true;
-                            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            panel.UpdateLayout();
-                        }
                         string[] Titles() => Descendants<Button>(list).Select(System.Windows.Automation.AutomationProperties.GetName).ToArray();
                         Choose("点击");
                         Choose("回合限制");
@@ -386,13 +396,14 @@ internal static class ClearAndLineupSourceViewTests
                         panel.UpdateLayout();
                         Titles().Should().Equal("精巧设计");
                         Choose("被动");
+                        Chip("点击").IsChecked.Should().BeTrue();
+                        Choose("点击");
                         Titles().Should().Equal("精巧设计");
-                        chips["点击"].IsChecked.Should().BeFalse();
+                        Chip("点击").IsChecked.Should().BeFalse();
                         input.Clear();
-                        Choose("拖拽");
-                        Choose("每场限制");
+                        Choose("被动", "拖拽", "回合限制", "每场限制");
                         Titles().Should().Equal("幻画为真", "至纯凝结");
-                        Choose("回合解锁");
+                        Choose("每场限制", "回合解锁");
                         Titles().Should().Equal("条文修正", "不稳定要素");
                         Choose("回合解锁");
                         Choose("拖拽");
@@ -401,15 +412,6 @@ internal static class ClearAndLineupSourceViewTests
                     if (index == 4)
                     {
                         list.Items.Count.Should().Be(2);
-                        var filters = (FrameworkElement)content.FindName("BountyFilters");
-                        var chips = Descendants<ToggleButton>(filters).ToDictionary(b => (string)b.Content);
-                        void Choose(string label)
-                        {
-                            var chip = chips[label];
-                            chip.IsChecked = chip.IsChecked != true;
-                            chip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            panel.UpdateLayout();
-                        }
                         input.Clear();
                         Choose("1");
                         Choose("1场");
@@ -420,7 +422,7 @@ internal static class ClearAndLineupSourceViewTests
                         panel.UpdateLayout();
                         list.Items.Count.Should().Be(1);
                         var row = Descendants<Button>(list).Single();
-                        Descendants<Image>(row).Single().Source.Should().NotBeNull();
+                        Descendants<Image>(row).Single(image => image.IsVisible).Source.Should().NotBeNull();
                         row.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
                         Pump();
                         var card = (Border)content.FindName("DetailsCard");
@@ -439,14 +441,12 @@ internal static class ClearAndLineupSourceViewTests
                         content.DetailsOpen.Should().BeFalse();
                         segment.SelectedIndex = 4;
                         Pump();
-                        Choose("2");
-                        Choose("每场");
-                        Choose("完美");
+                        Choose("1", "2", "1场", "每场", "击杀", "完美");
                         list.Items.Count.Should().Be(1);
                         input.Clear();
-                        Choose("2场");
+                        Choose("每场", "2场");
                         list.Items.Count.Should().Be(0);
-                        Choose("击杀");
+                        Choose("完美", "击杀");
                         list.Items.Count.Should().Be(all.Count(b => b.Amount == 2 && b.Rounds == 2 && b.Condition == "击杀"));
                         Choose("2");
                         Choose("2场");
@@ -465,7 +465,7 @@ internal static class ClearAndLineupSourceViewTests
                         var row = Descendants<Button>(list).First(b => b.DataContext == list.Items[0]);
                         void Hover(Button button, RoutedEvent ev) => button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = ev });
                         void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        Descendants<TextBlock>(row).Select(t => t.Text).Should().Equal("假想敌：胄");
+                        Descendants<TextBlock>(row).Where(t => t.IsVisible).Select(t => t.Text).Should().Equal("假想敌：胄");
                         panel.EnemyVm.CurrentMode = null;
                         var hoverTimer = System.Diagnostics.Stopwatch.StartNew();
                         Hover(row, Mouse.MouseEnterEvent);
@@ -477,7 +477,7 @@ internal static class ClearAndLineupSourceViewTests
                         var health = (BossHealthViewModel)healthHost.DataContext;
                         var boss = bosses.Lookup("假想敌：胄")!;
                         var avatar = Descendants<Image>(bossHost).Single();
-                        avatar.Source.Should().BeSameAs(Descendants<Image>(row).Single().Source);
+                        avatar.Source.Should().BeSameAs(Descendants<Image>(row).Single(image => image.IsVisible).Source);
                         avatar.Source.Should().NotBeNull();
                         var name = Descendants<TextBlock>(bossHost).Single(t => t.Text == boss.Name && t.FontSize == 14.5);
                         avatar.TranslatePoint(new Point(avatar.ActualWidth, 0), card).X.Should().BeLessThan(name.TranslatePoint(new Point(), card).X);
@@ -588,7 +588,8 @@ internal static class ClearAndLineupSourceViewTests
                     }
                     foreach (ListBoxItem item in segment.Items)
                     {
-                        item.Tag.Should().Be(counts[segment.Items.IndexOf(item)]);
+                        int page = segment.Items.IndexOf(item);
+                        item.Tag.Should().Be(counts[page] + (page == 4 ? tactics.Count : 0));
                         foreach (var label in Descendants<TextBlock>(item))
                         {
                             var edges = label.TransformToAncestor(item).TransformBounds(new Rect(label.RenderSize));
