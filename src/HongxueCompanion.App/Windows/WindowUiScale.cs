@@ -92,7 +92,7 @@ internal static class WindowUiScale
     private static void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         var window = (Window)sender;
-        if (window is SidePanelWindow or OverlayWindow || window.GetType().Assembly != typeof(SidePanelWindow).Assembly || States.TryGetValue(window, out _)) return;
+        if (window is SidePanelWindow or OverlayWindow or PinnedDetails || window.GetType().Assembly != typeof(SidePanelWindow).Assembly || States.TryGetValue(window, out _)) return;
         var main = window.Owner;
         while (main is not null && main is not SidePanelWindow) main = main.Owner;
         var side = main as SidePanelWindow;
@@ -227,7 +227,7 @@ internal static class WindowUiScale
         if (!bounds.Equals(clamped)) User32.SetWindowBounds(hwnd, clamped);
     }
 
-    private static double SourceScale(UIElement? target)
+    internal static double SourceScale(UIElement? target)
     {
         UiScaleTarget? page = null;
         DependencyObject? current = target;

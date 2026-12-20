@@ -44,7 +44,8 @@ public partial class SimplePickerDialog : Window
     private static IEnumerable<PickerItem> EquipmentItems(IEnumerable<Equipment> equipment)
         => equipment.OrderBy(eq => eq.Tier).ThenBy(eq => eq.Name, StringComparer.CurrentCulture)
             .Select(eq => new PickerItem(eq.Name, $"[T{eq.Tier}] {eq.Name}", eq.IconPath, null,
-                $"{eq.Name} · T{eq.Tier}\n{string.Join(" · ", eq.Categories)}\n" +
+                $"{eq.Name} · T{eq.Tier}" + (eq.Price.HasValue ? $" · {eq.Price} 资金" : "") +
+                $"\n{string.Join(" · ", eq.Categories)}\n" +
                 (eq.Type == EquipmentType.JobChange ? $"转职：{eq.JobChangeCovenant}\n" : "普通装备\n") +
                 $"普通：{SummarizeEffect(eq.Normal.EffectDescription)}\n" +
                 (eq.Elite.EffectDescription.Length == 0 ? "无精锐装备" : $"精锐：{SummarizeEffect(eq.Elite.EffectDescription)}")));

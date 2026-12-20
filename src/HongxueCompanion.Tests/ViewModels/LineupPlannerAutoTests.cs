@@ -98,9 +98,9 @@ public class LineupPlannerAutoTests
         var original = vm.AutoPlans.Select(p => p.MainCovenant).ToList();
         var search = vm.PendingAutoPlan;
         vm.SetBossContext("假想敌：茧", 8);
-        vm.AutoPlans.Single(p => p.MainCovenant == "维多利亚").Note.Should().Contain("81 局中 46 局");
+        vm.AutoPlans.Single(p => p.MainCovenant == "维多利亚").Note.Should().Contain("规程 11/14 模拟：15 局中 13 局通关");
         vm.SetBossContext("假想敌：茧", 16);
-        vm.AutoPlans.Single(p => p.MainCovenant == "维多利亚").Note.Should().Contain("116 局中 15 局");
+        vm.AutoPlans.Single(p => p.MainCovenant == "维多利亚").Note.Should().Contain("规程 16/20 模拟：12 局中 3 局通关");
         vm.SetBossContext("", null);
         vm.AutoPlans.Should().OnlyContain(p => p.BossNote.Length == 0);
         vm.AutoPlans.Select(p => p.MainCovenant).Should().Equal(original);

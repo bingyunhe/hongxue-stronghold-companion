@@ -2,8 +2,9 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:converters="clr-namespace:HongxueCompanion.App.Converters"
+    xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
     xmlns:views="clr-namespace:HongxueCompanion.App.Views"
-    Background="{DynamicResource PanelBackgroundBrush}">
+    Background="{DynamicResource PanelBackgroundBrush}" FontWeight="Normal">
     <UserControl.Resources>
         <converters:EqualityMultiConverter x:Key="ActivePortrait" />
         <ItemsPanelTemplate x:Key="PortraitGrid"><UniformGrid Columns="5" /></ItemsPanelTemplate>
@@ -16,10 +17,10 @@
             </GroupStyle.HeaderTemplate>
         </GroupStyle>
         <DataTemplate x:Key="PortraitTile">
-            <Button Margin="2" Padding="2" MinHeight="32" Cursor="Hand" HorizontalAlignment="Stretch"
+            <Button FocusVisualStyle="{x:Null}" Margin="2" Padding="2" MinHeight="32" Cursor="Hand" HorizontalAlignment="Stretch"
                     Height="{Binding ActualWidth, RelativeSource={RelativeSource Self}}"
                     AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Subtitle}"
-                    MouseEnter="OnPortraitEnter" MouseLeave="OnPortraitLeave" Click="OnPortraitClick">
+                    MouseEnter="OnPortraitEnter" Click="OnPortraitClick">
                 <Button.Tag>
                     <MultiBinding Converter="{StaticResource ActivePortrait}">
                         <Binding /><Binding Path="Tag" RelativeSource="{RelativeSource AncestorType=ListBox}" />
@@ -39,39 +40,86 @@
                 </Button.Template>
             </Button>
         </DataTemplate>
-        <Style x:Key="StrategyFilterChip" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
+        <Style x:Key="ReferenceFilterChip" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Content" Value="{Binding Label}" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding Label}" />
+            <Setter Property="IsChecked" Value="{Binding IsSelected, Mode=TwoWay}" />
+            <Setter Property="Padding" Value="8.5,2.5" />
+            <Setter Property="Margin" Value="0,0,4,6" />
+            <Setter Property="MinHeight" Value="22" />
             <Setter Property="FontSize" Value="11" />
-            <Setter Property="Margin" Value="3,0,0,0" />
+            <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Chip" CornerRadius="{DynamicResource RowCornerRadius}" BorderThickness="1"
-                                Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}">
-                            <Viewbox StretchDirection="DownOnly" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <ContentPresenter />
-                            </Viewbox>
+                        <Border CornerRadius="5" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Chip" Property="Background" Value="{DynamicResource AccentSolidBrush}" />
-                                <Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource AccentSolidBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                </Trigger>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                    <Setter Property="FontWeight" Value="Bold" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
+        <ItemsPanelTemplate x:Key="FilterWrap"><WrapPanel /></ItemsPanelTemplate>
+        <DataTemplate x:Key="ReferenceFilterGroup">
+            <DockPanel>
+                <Border Width="1" Height="12" Margin="3,0,7,6" VerticalAlignment="Center" Background="{DynamicResource BorderBrush}">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ContentPresenter}, Path=(ItemsControl.AlternationIndex)}" Value="0">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                </Border>
+                <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="SemiBold" Margin="0,0,7,6"
+                           VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="MinWidth" Value="30" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ContentPresenter}, Path=(ItemsControl.AlternationIndex)}" Value="1">
+                                    <Setter Property="MinWidth" Value="0" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Label}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <ItemsControl ItemsSource="{Binding Options}" ItemsPanel="{StaticResource FilterWrap}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate><ToggleButton Style="{StaticResource ReferenceFilterChip}" /></DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </DockPanel>
+        </DataTemplate>
         <Style x:Key="EnemyRowButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="Margin" Value="0,0,2,5" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="AutomationProperties.Name" Value="{Binding Title}" />
             <EventSetter Event="MouseEnter" Handler="OnPortraitEnter" />
-            <EventSetter Event="MouseLeave" Handler="OnPortraitLeave" />
             <EventSetter Event="Click" Handler="OnPortraitClick" />
             <Setter Property="Tag"><Setter.Value>
                 <MultiBinding Converter="{StaticResource ActivePortrait}">
@@ -88,11 +136,37 @@
                 </ControlTemplate>
             </Setter.Value></Setter>
         </Style>
+        <DataTemplate x:Key="ReferenceIcon">
+            <Border x:Name="Frame" Width="36" Height="36" CornerRadius="6" Background="{DynamicResource SectionBackgroundBrush}">
+                <Grid>
+                    <Grid.Clip><RectangleGeometry Rect="0,0,36,36" RadiusX="6" RadiusY="6" /></Grid.Clip>
+                    <Image x:Name="Portrait" Source="{Binding Icon, Converter={StaticResource DetailsLocalImage}}" Stretch="UniformToFill" />
+                    <controls:CovenantIcon x:Name="Covenant" Visibility="Collapsed" Margin="4" />
+                    <TextBlock x:Name="Kind" Visibility="Collapsed" Text="{Binding Subtitle}" FontSize="12" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}" />
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Tactic.Category}" Value="驰援">
+                    <Setter TargetName="Portrait" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="Covenant" Property="Covenant" Value="{Binding Tactic.AidCovenant}" />
+                    <Setter TargetName="Covenant" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Icon}" Value="">
+                    <Setter TargetName="Portrait" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="Kind" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="Frame" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tactic.Category}" Value="战斗">
+                    <Setter TargetName="Frame" Property="Background" Value="{DynamicResource WarningTintBrush}" />
+                    <Setter TargetName="Kind" Property="Foreground" Value="{DynamicResource WarningTextBrush}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
         <DataTemplate x:Key="BossTile">
             <Button Style="{StaticResource EnemyRowButton}">
                 <DockPanel>
-                    <Image DockPanel.Dock="Left" Source="{Binding Icon, Converter={StaticResource DetailsLocalImage}}"
-                           Width="34" Height="34" Margin="0,0,8,0" />
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ReferenceIcon}" Margin="0,0,8,0" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding Title}" VerticalAlignment="Center" FontSize="13" FontWeight="Bold"
                                Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
                 </DockPanel>
@@ -104,10 +178,35 @@
             <Setter Property="Margin" Value="0,0,4,0" />
             <Setter Property="CornerRadius" Value="{DynamicResource RowCornerRadius}" />
         </Style>
+        <Style x:Key="SharedBadge" TargetType="Border" BasedOn="{StaticResource BountyBadge}">
+            <Setter Property="Background" Value="{DynamicResource SuccessTintBrush}" />
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource SuccessTextBrush}" />
+            <Setter Property="Visibility" Value="{Binding Tactic.IsTeamShared, Converter={StaticResource DetailsBoolToVis}}" />
+        </Style>
+        <DataTemplate x:Key="TacticTile">
+            <Button Style="{StaticResource EnemyRowButton}">
+                <DockPanel>
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ReferenceIcon}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center">
+                        <WrapPanel>
+                            <TextBlock Text="{Binding Title}" Margin="0,0,5,0" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <Border Style="{StaticResource BountyBadge}" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Subtitle}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </Border>
+                            <Border Style="{StaticResource SharedBadge}" VerticalAlignment="Center">
+                                <TextBlock Text="全队共享" FontSize="10" />
+                            </Border>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding Tactic.Summary}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" />
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+        </DataTemplate>
         <DataTemplate x:Key="BountyTile">
             <Button Style="{StaticResource EnemyRowButton}">
                 <DockPanel>
-                    <Image DockPanel.Dock="Left" Source="{Binding Icon, Converter={StaticResource DetailsLocalImage}}" Width="36" Height="36" Margin="0,0,8,0" />
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ReferenceIcon}" Margin="0,0,8,0" VerticalAlignment="Center" />
                     <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="4,0,0,0">
                         <TextBlock Text="{Binding Bounty.Amount, StringFormat='＋{0}'}" FontSize="16" FontWeight="Bold"
                                    HorizontalAlignment="Right" Foreground="{DynamicResource WarningTextBrush}" />
@@ -134,57 +233,53 @@
                         StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" /></Canvas>
                 </Viewbox>
                 <Grid>
-                    <TextBlock x:Name="SearchHint" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <TextBox x:Name="SearchBox" Background="Transparent" Foreground="{DynamicResource TextPrimaryBrush}"
+                    <TextBlock x:Name="SearchHint" IsHitTestVisible="False" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBox x:Name="SearchBox" CaretBrush="{DynamicResource AccentBrush}" Background="Transparent" Foreground="{DynamicResource TextPrimaryBrush}"
                              BorderThickness="0" Padding="0" FontSize="12" VerticalContentAlignment="Center" TextChanged="OnSearchChanged" />
                 </Grid>
             </DockPanel>
         </Border>
-        <Grid x:Name="StrategyFilters" DockPanel.Dock="Top" Margin="10,0,10,1" Visibility="Collapsed">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="53" /><ColumnDefinition /></Grid.ColumnDefinitions>
-            <Grid.RowDefinitions><RowDefinition Height="29" /><RowDefinition Height="29" /></Grid.RowDefinitions>
-            <TextBlock Grid.Row="0" Text="使用方式" Margin="2,0,0,4" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <UniformGrid Grid.Row="0" Grid.Column="1" x:Name="UsageOptions" Columns="3" Rows="1" Margin="0,0,0,4">
-                <ToggleButton Content="被动" Tag="被动效果" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                <ToggleButton Content="拖拽" Tag="拖拽使用" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                <ToggleButton Content="点击" Tag="点击使用" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-            </UniformGrid>
-            <TextBlock Grid.Row="1" Text="限制" Margin="2,0,0,4" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <UniformGrid Grid.Row="1" Grid.Column="1" x:Name="LimitOptions" Columns="3" Rows="1" Margin="0,0,0,4">
-                <ToggleButton Content="回合解锁" Tag="回合解锁" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                <ToggleButton Content="回合限制" Tag="每回合限" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                <ToggleButton Content="每场限制" Tag="每场模拟限" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-            </UniformGrid>
+        <Grid DockPanel.Dock="Top" Margin="10,0">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+            <ListBox x:Name="DecisionSegment" Margin="0,0,0,7" HorizontalAlignment="Left"
+                     Style="{StaticResource SegmentedListBox}" FocusVisualStyle="{x:Null}" SelectedIndex="0" Visibility="Collapsed">
+                <ListBoxItem x:Name="EnemySegment" FocusVisualStyle="{x:Null}" />
+                <ListBoxItem x:Name="TacticSegment" FocusVisualStyle="{x:Null}" />
+            </ListBox>
+            <Border x:Name="FilterBar" Grid.Row="1" Visibility="Collapsed" Margin="0,0,0,8" Padding="10,8"
+                    Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="8">
+                <ItemsControl x:Name="FilterRows" Margin="0,0,0,-6">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <ItemsControl ItemsSource="{Binding}" ItemsPanel="{StaticResource FilterWrap}" AlternationCount="2"
+                                          ItemTemplate="{StaticResource ReferenceFilterGroup}" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+            <Button x:Name="ResetFilters" FocusVisualStyle="{x:Null}" VerticalAlignment="Top" HorizontalAlignment="Right"
+                    Foreground="{DynamicResource AccentBrush}" Click="OnResetFilters" FontSize="11" FontWeight="Normal"
+                    Height="23" Width="32" Content="重置" Cursor="Hand" Visibility="Collapsed">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Setter Property="Grid.Row" Value="1" />
+                        <Setter Property="Margin" Value="0,8,8,0" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSelected, ElementName=TacticSegment}" Value="True">
+                                <Setter Property="Grid.Row" Value="0" />
+                                <Setter Property="Margin" Value="0,1,0,0" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <Button.Template><ControlTemplate TargetType="Button">
+                    <Border Background="Transparent"><ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" /></Border>
+                </ControlTemplate></Button.Template>
+            </Button>
         </Grid>
-        <StackPanel x:Name="BountyFilters" DockPanel.Dock="Top" Margin="10,0,10,4" Visibility="Collapsed">
-            <Grid Height="25" Margin="0,0,0,4">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="27" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="金额" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                <UniformGrid x:Name="AmountOptions" Grid.Column="1" Columns="5" Rows="1">
-                    <ToggleButton Content="1" Tag="1" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                    <ToggleButton Content="2" Tag="2" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                    <ToggleButton Content="3" Tag="3" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                    <ToggleButton Content="4" Tag="4" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                    <ToggleButton Content="5" Tag="5" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                </UniformGrid>
-            </Grid>
-            <Grid Height="25" Margin="0,0,0,4">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="27" /><ColumnDefinition Width="3*" /><ColumnDefinition Width="5" /><ColumnDefinition Width="45" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Text="场次" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                <UniformGrid x:Name="RoundsOptions" Grid.Column="1" Columns="3" Rows="1">
-                    <ToggleButton Content="1场" Tag="1" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                    <ToggleButton Content="2场" Tag="2" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                    <ToggleButton Content="每场" Tag="-1" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                </UniformGrid>
-                <TextBlock Grid.Column="3" Text="奖励条件" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                <UniformGrid x:Name="ConditionOptions" Grid.Column="4" Columns="2" Rows="1">
-                    <ToggleButton Content="击杀" Tag="击杀" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                    <ToggleButton Content="完美" Tag="完美" Style="{StaticResource StrategyFilterChip}" Click="OnFilterClick" />
-                </UniformGrid>
-            </Grid>
-        </StackPanel>
-        <Grid Margin="10,0,0,4">
-            <ListBox x:Name="Entries" Style="{StaticResource SidePanelCardList}"
+        <Grid x:Name="CatalogueBody" Margin="10,0,0,4">
+            <ListBox x:Name="Entries" FocusVisualStyle="{x:Null}" Style="{StaticResource SidePanelCardList}"
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True" />
             <TextBlock Text="没有匹配的条目" Margin="2,12" HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}">
                 <TextBlock.Style><Style TargetType="TextBlock">
@@ -194,67 +289,154 @@
                     </DataTrigger></Style.Triggers>
                 </Style></TextBlock.Style>
             </TextBlock>
-            <Popup x:Name="DetailsPopup" Placement="Custom" AllowsTransparency="True" StaysOpen="True" Focusable="False">
-                <Border x:Name="DetailsCard" Style="{StaticResource StrategyDetailsFrame}">
+            <ScrollViewer x:Name="DetailsBody" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Border x:Name="DetailsCard" TextElement.FontWeight="Normal" Style="{StaticResource StrategyDetailsFrame}">
                     <Grid>
-                    <ContentPresenter x:Name="BossDetailsHost" Visibility="Collapsed" ContentTemplate="{StaticResource BossDetailsTemplate}"/>
-                    <StackPanel x:Name="StandardDetails">
-                        <DockPanel x:Name="EnemyHeader" Visibility="Collapsed">
-                            <TextBlock x:Name="PinnedSpace" DockPanel.Dock="Right" Width="49" Visibility="Collapsed"/>
-                            <Image x:Name="BossPortrait" DockPanel.Dock="Left" Visibility="Collapsed" Width="32" Height="32"
-                                   Margin="0,0,7,0" Source="{Binding Icon, Converter={StaticResource DetailsLocalImage}}" />
-                            <TextBlock Text="{Binding Title}" Style="{StaticResource StrategyDetailsHeading}" />
-                        </DockPanel>
-                        <ContentPresenter x:Name="StrategyMetadata" Content="{Binding Strategy}" ContentTemplate="{StaticResource StrategyDetailsBody}" Focusable="False" />
-                        <Border x:Name="EnemyDivider" Visibility="Collapsed" Height="1" Background="{DynamicResource LineBrush}" />
-                        <ScrollViewer x:Name="DetailsScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="285">
-                            <StackPanel>
-                                <TextBlock x:Name="DetailDescription" Margin="0,8,0,0" Text="{Binding Text}" FontSize="12" LineHeight="18"
-                                           Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
-                                <StackPanel x:Name="BountyDetails" Margin="0,9,0,0" Visibility="Collapsed">
-                                    <TextBlock Text="{Binding Items.Count, ElementName=BountyVariants, StringFormat='同名条目（{0}）'}"
-                                               FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <ItemsControl x:Name="BountyVariants" Margin="0,5,0,0">
+                        <ContentPresenter x:Name="BossDetailsHost" Visibility="Collapsed" ContentTemplate="{StaticResource BossDetailsTemplate}"/>
+                        <ContentPresenter x:Name="StrategyMetadata" Content="{Binding Strategy}" Tag="Pinnable"
+                                          ContentTemplate="{StaticResource StrategyDetailsBody}" Focusable="False"/>
+                        <StackPanel x:Name="TacticDetails" Visibility="Collapsed">
+                            <DockPanel Margin="0,0,60,0">
+                                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ReferenceIcon}" Margin="0,0,8,0" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Title}" Style="{StaticResource StrategyDetailsHeading}" FontSize="14" />
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </StackPanel>
+                            </DockPanel>
+                            <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,9" />
+                            <TextBlock controls:TooltipText.Text="{Binding Text}" FontSize="12" LineHeight="19" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <Border Style="{StaticResource SharedBadge}" Margin="0,8,0,0" Padding="7,5">
+                                <TextBlock Text="全队共享 · 其他队友也获得此效果" TextWrapping="Wrap" FontSize="11" />
+                            </Border>
+                            <StackPanel x:Name="AidSection" Visibility="Collapsed">
+                                <TextBlock x:Name="AidHeading" FontSize="11" Margin="0,10,0,7" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <ItemsControl x:Name="AidOperators" HorizontalAlignment="Center">
+                                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel Width="260" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate><DataTemplate>
+                                        <StackPanel Width="52" Margin="0,0,0,6">
+                                            <Grid Width="40" Height="34">
+                                                <controls:Avatar Width="32" Height="32" CornerRadius="6" Text="{Binding Name}" Source="{Binding IconPath}" />
+                                                <Border Background="{DynamicResource AccentSolidBrush}" CornerRadius="3" MinWidth="14"
+                                                        VerticalAlignment="Bottom" HorizontalAlignment="Right">
+                                                    <TextBlock Text="{Binding Tier}" TextAlignment="Center" FontSize="10"
+                                                               Foreground="{DynamicResource OnAccentBrush}" />
+                                                </Border>
+                                            </Grid>
+                                            <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontSize="10" TextAlignment="Center"
+                                                       Margin="1,2,1,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </StackPanel>
+                                    </DataTemplate></ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel x:Name="BountyDetails" Visibility="Collapsed">
+                            <DockPanel>
+                                <Border Style="{StaticResource DetailIcon}">
+                                    <Image Source="{Binding Icon, Converter={StaticResource DetailsLocalImage}}" Stretch="UniformToFill"/>
+                                </Border>
+                                <StackPanel Margin="0,0,62,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Title}" Style="{StaticResource StrategyDetailsHeading}" FontSize="14.5"/>
+                                    <TextBlock x:Name="BountyCount"
+                                               Margin="0,2,0,0" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <Border x:Name="EnemyDivider" Margin="0,9" Height="1" Background="{DynamicResource LineBrush}"/>
+                            <ScrollViewer x:Name="DetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="360">
+                                <StackPanel>
+                                    <ItemsControl x:Name="BountyVariants">
                                         <ItemsControl.ItemTemplate><DataTemplate>
-                                            <Border x:Name="Variant" Margin="0,0,0,4" Padding="5,4" CornerRadius="{DynamicResource RowCornerRadius}">
-                                                <StackPanel>
-                                                    <DockPanel>
-                                                        <TextBlock x:Name="CurrentMark" DockPanel.Dock="Right" Text="当前条目" Visibility="Collapsed"
-                                                                   FontSize="10" Margin="5,0,0,0" Foreground="{DynamicResource AccentBrush}" />
-                                                        <TextBlock Text="{Binding Tag}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                    </DockPanel>
-                                                    <TextBlock Text="{Binding Text}" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                </StackPanel>
+                                            <Border x:Name="Variant" Margin="0,0,0,6" BorderThickness="1"
+                                                    Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" CornerRadius="6">
+                                                <Grid>
+                                                    <Border x:Name="Stripe" Width="3" HorizontalAlignment="Left" Margin="-1,0,0,0" CornerRadius="3"
+                                                            Background="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
+                                                    <StackPanel Margin="9,7">
+                                                        <DockPanel>
+                                                            <ContentControl x:Name="Reward" DockPanel.Dock="Right" Style="{StaticResource DetailPricePill}"
+                                                                            Content="{Binding RewardText}" Margin="6,0,0,0"/>
+                                                            <WrapPanel>
+                                                                <TextBlock Text="{Binding Tag}" FontSize="12" FontWeight="Bold" TextWrapping="Wrap"
+                                                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                                <Border x:Name="CurrentMark" Background="{DynamicResource AccentBrush}" Visibility="Collapsed"
+                                                                        Margin="4,0,0,0" Padding="4,0" CornerRadius="3" VerticalAlignment="Center">
+                                                                    <TextBlock Text="当前" FontSize="9.5" LineHeight="15" FontWeight="Bold"
+                                                                               Foreground="{DynamicResource OnAccentBrush}"/>
+                                                                </Border>
+                                                            </WrapPanel>
+                                                        </DockPanel>
+                                                        <TextBlock controls:TooltipText.Bounty="{Binding Text}" FontSize="11.5" Margin="0,3,0,0"
+                                                                   TextWrapping="Wrap" LineHeight="17" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                    </StackPanel>
+                                                </Grid>
                                             </Border>
                                             <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding RewardText}" Value="{x:Null}">
+                                                    <Setter TargetName="Reward" Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
                                                 <DataTrigger Value="on"><DataTrigger.Binding>
                                                     <MultiBinding Converter="{StaticResource ActivePortrait}">
-                                                        <Binding /><Binding Path="Tag" RelativeSource="{RelativeSource AncestorType=ItemsControl}" />
+                                                        <Binding/><Binding Path="Tag" RelativeSource="{RelativeSource AncestorType=ItemsControl}"/>
                                                     </MultiBinding>
                                                 </DataTrigger.Binding>
-                                                    <Setter TargetName="Variant" Property="Background" Value="{DynamicResource AccentTintBrush}" />
-                                                    <Setter TargetName="CurrentMark" Property="Visibility" Value="Visible" />
+                                                    <Setter TargetName="Variant" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                                    <Setter TargetName="Stripe" Property="Visibility" Value="Visible"/>
+                                                    <Setter TargetName="CurrentMark" Property="Visibility" Value="Visible"/>
                                                 </DataTrigger>
                                             </DataTemplate.Triggers>
                                         </DataTemplate></ItemsControl.ItemTemplate>
                                     </ItemsControl>
-                                    <Border Height="1" Background="{DynamicResource LineBrush}" />
+                                    <Border x:Name="MechanismSection" Margin="0,3,0,0" BorderThickness="0,1,0,0"
+                                            BorderBrush="{DynamicResource LineBrush}" Padding="0,8,0,0">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding DetailLabel}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                            <ItemsControl x:Name="MechanismTags">
+                                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate><DataTemplate>
+                                                    <Border Background="{DynamicResource NeutralTintBrush}" CornerRadius="4" Padding="6,1" Margin="0,4,4,0">
+                                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                    </Border>
+                                                </DataTemplate></ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <ItemsControl x:Name="MechanismDescriptions" HorizontalContentAlignment="Stretch">
+                                                <ItemsControl.ItemTemplate><DataTemplate>
+                                                    <DockPanel Margin="0,5,0,0">
+                                                        <TextBlock Text="•" Margin="0,0,5,0" FontSize="12" LineHeight="18"
+                                                                   Foreground="{DynamicResource AccentBrush}"/>
+                                                        <TextBlock controls:TooltipText.Terms="{Binding}" TextWrapping="Wrap" FontSize="11.5"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}" LineHeight="18"/>
+                                                    </DockPanel>
+                                                </DataTemplate></ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
-                                <StackPanel Margin="0,8,0,0">
-                                    <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers>
-                                        <DataTrigger Binding="{Binding Details}" Value=""><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
-                                    </Style.Triggers></Style></StackPanel.Style>
-                                    <TextBlock Text="{Binding DetailLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    <TextBlock Text="{Binding Details}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </StackPanel>
-                        </ScrollViewer>
-                    </StackPanel>
-                    <TextBlock x:Name="PinnedLabel" Text="已固定" Visibility="Collapsed" IsHitTestVisible="False"
-                               HorizontalAlignment="Right" VerticalAlignment="Top" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
+                            </ScrollViewer>
+                        </StackPanel>
+                        <Border x:Name="PinBadge" HorizontalAlignment="Right" VerticalAlignment="Top" IsHitTestVisible="False" CornerRadius="4">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="TextElement.FontSize" Value="10"/>
+                                    <Setter Property="TextElement.FontWeight" Value="SemiBold"/>
+                                    <Setter Property="Padding" Value="6,1"/>
+                                    <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+                                    <Setter Property="BorderThickness" Value="1"/>
+                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                    <Style.Triggers>
+                                        <Trigger Property="Tag" Value="Pinned">
+                                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
+                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentBrush}"/>
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock x:Name="PinnedLabel" Text="已固定" Visibility="Collapsed"/>
+                        </Border>
                     </Grid>
                 </Border>
-            </Popup>
+            </ScrollViewer>
         </Grid>
     </DockPanel>
 </UserControl>

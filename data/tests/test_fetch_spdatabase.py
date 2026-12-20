@@ -20,7 +20,7 @@ class EnemyFetchTests(unittest.TestCase):
     def setUp(self):
         self.season = {
             "bossInfoDict": {
-                "hidden": {"bossId": "hidden", "sortId": 2},
+                "hidden": {"bossId": "hidden", "sortId": 2, "isHidingBoss": True},
                 "fin": {"bossId": "fin", "sortId": 1},
                 "matrix": {"bossId": "matrix", "sortId": 3},
             },
@@ -49,6 +49,17 @@ class EnemyFetchTests(unittest.TestCase):
             "enemy_b": {"name": "致命敌人乙"},
             "enemy_c": {"name": "复苏敌人"},
         }}
+
+        def enemy(key, attack):
+            attrs = {name: {"m_value": 0} for name in ("def", "magicResistance", "baseAttackTime", "moveSpeed",
+                                                       "massLevel", "hpRecoveryPerSec", "epResistance", "epDamageResistance")}
+            attrs["atk"] = {"m_value": attack}
+            for name in fetch.BOSS_CONTROLS:
+                attrs[name + "Immune"] = {"m_value": name not in ("disarmedCombat", "palsy")}
+            return {"Key": key, "Value": [{"enemyData": {"attributes": attrs, "rangeRadius": {"m_value": -1},
+                    "applyWay": {"m_defined": True, "m_value": "MELEE"}}}]}
+
+        self.db = {"enemies": [enemy("enemy_fin", 650), enemy("enemy_fin_2", 750), enemy("enemy_matrix", 1500)]}
 
     def test_boss_pool_order_deduplication_and_handbook_mapping(self):
         bosses = fetch.process_bosses(self.book, self.season, self.metadata["bossInfoDict"])
@@ -172,10 +183,10 @@ class EnemyFetchTests(unittest.TestCase):
                 activity["autoChessData"] = self.metadata
                 with patch.object(fetch, "__file__", str(destination / "fetch_spdatabase.py")), \
                         patch("sys.argv", ["fetch_spdatabase.py", "--only-enemies", "--skip-icons", "--season", str(season_no)]), \
-                        patch.object(fetch, "fetch_json", side_effect=[activity, self.book]) as download, \
+                        patch.object(fetch, "fetch_json", side_effect=[activity, self.book, self.db]) as download, \
                         patch.object(fetch, "process_operators") as operators, redirect_stdout(io.StringIO()):
                     fetch.main()
-                    self.assertEqual(download.call_count, 2)
+                    self.assertEqual(download.call_count, 3)
                     self.assertNotIn("character_table", download.call_args_list[0].args[0])
                     operators.assert_not_called()
                 for name in other_files:
@@ -185,19 +196,23 @@ class EnemyFetchTests(unittest.TestCase):
 
     def test_missing_attack_type_uses_prts_combat_enemy_id(self):
         self.book["enemyData"]["book_fin"]["attackType"] = None
-        db = {"enemies": [{"Key": "enemy_fin", "Value": [{"enemyData": {
-            "applyWay": {"m_defined": True, "m_value": "MELEE"}}}]}]}
-        with tempfile.TemporaryDirectory() as directory, patch.object(fetch, "fetch_json", side_effect=[self.book, db]):
+        with tempfile.TemporaryDirectory() as directory, patch.object(fetch, "fetch_json", side_effect=[self.book, self.db]):
             destination = Path(directory)
             fetch.update_enemy_data(self.season, self.metadata, destination,
                                     skip_icons=True, skip_bosses=False, skip_enemies=True)
             rows = json.loads((destination / "bosses.json").read_bytes())["bosses"]
             self.assertEqual([b["attackType"] for b in rows], ["近战", "远程"])
 
+            self.assertEqual(rows[0]["stats"]["atk"], 650)
+            self.assertEqual(rows[0]["hiddenStats"]["atk"], 750)
+            self.assertEqual(rows[0]["stats"]["effectiveControls"], ["惊吓", "麻痹"])
+            self.assertEqual(rows[0]["stats"]["rangeRadius"], 0)
+            self.assertIsNone(rows[1]["hiddenStats"])
+
     def test_skip_special_enemies_does_not_require_type_fields(self):
         del self.metadata["enemyTypeDatas"]
         del self.season["specialEnemyInfoDict"]
-        with tempfile.TemporaryDirectory() as directory, patch.object(fetch, "fetch_json", return_value=self.book):
+        with tempfile.TemporaryDirectory() as directory, patch.object(fetch, "fetch_json", side_effect=[self.book, self.db]):
             destination = Path(directory)
             (destination / "enemy_types.json").write_bytes(b"original type data")
             with redirect_stdout(io.StringIO()):
@@ -215,13 +230,13 @@ class EnemyFetchTests(unittest.TestCase):
             destination = Path(directory)
             with patch.object(fetch, "__file__", str(destination / "fetch_spdatabase.py")), \
                     patch("sys.argv", ["fetch_spdatabase.py", "--skip-icons"]), \
-                    patch.object(fetch, "fetch_json", side_effect=[activity, {}, self.book]) as download, \
+                    patch.object(fetch, "fetch_json", side_effect=[activity, {}, self.book, self.db]) as download, \
                     patch.object(fetch, "process_operators", return_value=[{"name": "测试干员", "_charId": "char_test"}]), \
                     patch.object(fetch, "process_equipment", return_value=[{"name": "测试装备"}]), \
                     patch.object(fetch, "process_covenants", return_value=[]), \
                     patch.object(fetch, "build_job_change_equipment_map", return_value={}), redirect_stdout(io.StringIO()):
                 fetch.main()
-                self.assertEqual(download.call_count, 3)
+                self.assertEqual(download.call_count, 4)
                 self.assertIn("activity_table", download.call_args_list[0].args[0])
                 self.assertIn("character_table", download.call_args_list[1].args[0])
                 self.assertEqual(download.call_args_list[2].args[0], fetch.ARKGAMEDATA_HANDBOOK_URL)

@@ -454,9 +454,10 @@ internal static class RoundRoutesViewTests
         deploy.Initialize(new Dictionary<string, Operator>(), [], GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult(),
             new TrackingViewModel(), new SettingsManager(Path.Combine(Path.GetTempPath(), "route-playback")),
             new DeployPoolState { ManualMap = "desert_cactus" }, false, GarrisonRoundRouteStore.LoadAsync(data).GetAwaiter().GetResult());
-        var surface = new Border { Child = deploy };
+        // Keep the native window fixed while the animated surface changes scale, even on a small CI desktop.
+        var surface = new Border { Child = deploy, Width = 280, Height = 660 };
         surface.SetResourceReference(Border.BackgroundProperty, "PanelBackgroundBrush");
-        var host = new Window { Content = surface, Width = 280, Height = 660, WindowStyle = WindowStyle.None,
+        var host = new Window { Content = new Canvas { Children = { surface } }, Width = 350, Height = 600, WindowStyle = WindowStyle.None,
             ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Left = -20000, Top = -20000 };
         host.Show();
         var hud = new ShopEconomy(9, 0, 0, false, "规程等级13", true);
@@ -495,9 +496,10 @@ internal static class RoundRoutesViewTests
                     foreach (var scale in new[] { 1d, 1.25 })
                     {
                         deploy.LayoutTransform = new ScaleTransform(scale, scale);
-                        host.Width = 280 * scale;
-                        host.Height = 660 * scale;
+                        surface.Width = 280 * scale;
+                        surface.Height = 660 * scale;
                         host.UpdateLayout();
+                        Assert.Equal(new Size(280 * scale, 660 * scale), surface.RenderSize);
                         var view = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                         view.Render(surface);
                         var png = new PngBitmapEncoder();

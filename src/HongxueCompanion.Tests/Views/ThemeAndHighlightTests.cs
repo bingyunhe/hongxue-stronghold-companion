@@ -28,8 +28,8 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-[Collection("Update environment")]
-public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfTestHost>
+[Collection("WPF")]
+public partial class ThemeAndHighlightTests(WpfTestHost ui)
 {
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
@@ -484,8 +484,6 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
             var anchor = (StackPanel)((DataTemplate)view.Resources["RouteOperatorTemplate"]).LoadContent();
             view.Content = anchor;
             var op = operators.Single(o => o.Name == "青枳");
-            var tip = (ToolTip)anchor.ToolTip;
-            tip.PlacementTarget = anchor;
             const string shortNote = "本阶段新加入";
             const string longNote = "过渡卡：成型阵容前会被替换 · 需要三连获得（终端 2 只出 Ⅱ 阶及以下） · 本阶段新加入 · 每回合约为成型阵容盟约叠 9 层（按普通版本估算）";
             foreach (var scale in new[] { 1.0, 1.25 })
@@ -495,20 +493,24 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
                 foreach (var note in new[] { shortNote, longNote })
                 {
                     anchor.DataContext = new RouteOperatorItem { Operator = op, Name = op.Name, ExtraInfo = note };
-                    tip.IsOpen = true;
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                    var tip = OpenRichTip(anchor);
                     try
                     {
                         Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                         var label = Descendants<TextBlock>(tip).Single(t => t.Text == note);
-                        var cards = (StackPanel)VisualTreeHelper.GetParent(Descendants<ContentControl>(tip).Single(c => Equals(c.Tag, "普通")));
+                        var card = Descendants<OperatorDetailCard>(tip).Single();
+                        card.IsPinned.Should().BeFalse();
+                        card.HintRow.Visibility.Should().Be(Visibility.Collapsed);
+                        card.ActualWidth.Should().BeApproximately(288, 1);
                         var banner = (Border)label.Parent;
-                        banner.ActualWidth.Should().BeApproximately(cards.ActualWidth, 1);
-                        tip.ActualWidth.Should().BeLessThan(cards.ActualWidth + 20);
+                        banner.ActualWidth.Should().BeApproximately(card.ActualWidth, 1);
+                        tip.ActualWidth.Should().BeApproximately(card.ActualWidth, 1);
                         if (note == shortNote) singleLineHeight = label.ActualHeight;
                         else label.ActualHeight.Should().BeGreaterThan(singleLineHeight * 1.5);
-                        Save((FrameworkElement)tip.Content, Path.Combine(output, $"route-{night}-{scale}-{(note == shortNote ? "short" : "long")}.png"));
+                        Save(tip, Path.Combine(output, $"route-{night}-{scale}-{(note == shortNote ? "short" : "long")}.png"));
                     }
-                    finally { tip.IsOpen = false; }
+                    finally { tip.Close(); }
                 }
             }
         }
@@ -861,10 +863,10 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui) : IClassFixture<WpfT
             opened.Add(uri);
             if (!clientAvailable && uri.StartsWith("mqqapi:")) throw new System.ComponentModel.Win32Exception(1155);
         });
-        var release = (TextBlock)dialog.FindName("ReleaseNotesText");
-        var links = release.Inlines.OfType<System.Windows.Documents.Hyperlink>().ToArray();
+        var release = Descendants<TextBlock>(dialog.ReleaseNotesHost).ToArray();
+        var links = release.SelectMany(text => text.Inlines.OfType<Hyperlink>()).ToArray();
         links.Select(link => link.NavigateUri.AbsoluteUri).Should().Equal(invite, mirror);
-        release.Text.Should().NotContain("安装说明");
+        release.Select(UpdateHistoryViewTests.InlineText).Should().OnlyContain(text => !text.Contains("安装说明"));
         opened.Should().BeEmpty();
         links[0].RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
         opened.Should().ContainSingle().Which.Should().Contain("uin=1104531618&card_type=group");

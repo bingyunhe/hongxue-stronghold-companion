@@ -49,10 +49,6 @@ public partial class EquipmentCell : UserControl
     public EquipmentCell()
     {
         InitializeComponent();
-        HoverToolTipBehavior.Attach(CardBorder, DetailsToolTip);
-        CardBorder.ToolTipOpening += (_, _) =>
-            DetailsHost.Content = new EquipmentCard { ShowTrackingButton = false, DataContext = DataContext };
-        DetailsToolTip.Closed += (_, _) => DetailsHost.Content = null;
         CardBorder.MouseEnter += (_, _) => UpdateTrackButton();
         CardBorder.MouseLeave += (_, _) => UpdateTrackButton();
         DataContextChanged += (_, _) => Refresh();
@@ -65,7 +61,6 @@ public partial class EquipmentCell : UserControl
 
     private void Refresh()
     {
-        DetailsToolTip.IsOpen = false;
         if (DataContext is not Equipment eq) return;
         IsTracked = IsTrackingList || IsTrackedCheck?.Invoke(eq.Name) == true;
         var parts = new List<string> { eq.Tier is > 0 and < 7 ? Roman[eq.Tier] : "" };
@@ -119,7 +114,17 @@ public partial class EquipmentCell : UserControl
     private void OnAcquireClick(object sender, RoutedEventArgs e)
         => RaiseEvent(new RoutedEventArgs(AcquisitionRequestedEvent, this));
 
-    private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e) => DetailsToolTip.IsOpen = false;
+    private void OnDetailsOpening(object sender, ToolTipEventArgs e)
+    {
+        e.Handled = true;
+        if (DataContext is Equipment equipment)
+            ((HoverDetails)CardBorder.ToolTip).Open(CardBorder, equipment, (DataTemplate)FindResource("EquipmentDetailsTemplate"));
+    }
+
+    private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (HoverDetails.Current?.PlacementTarget == CardBorder) HoverDetails.Current.Close();
+    }
 
     private T? FindAncestor<T>() where T : DependencyObject
     {

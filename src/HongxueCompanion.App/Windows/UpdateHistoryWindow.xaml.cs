@@ -16,14 +16,13 @@ public partial class UpdateHistoryWindow : Window
     private sealed class HistoryRow(UpdateHistoryEntry entry, bool expanded)
     {
         public UpdateHistoryEntry Entry { get; } = entry;
-        public string Header => $"{Entry.Version}  ·  {Entry.PublishedDate:yyyy-MM-dd}";
         public bool Expanded { get; set; } = expanded;
     }
 
     private void OnEntryLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is System.Windows.Controls.TextBlock { DataContext: HistoryRow row } text)
-            ReleaseNoteLinks.Render(text, row.Entry.Content, ReleaseNoteLinks.Open, message => HintText.Text = message);
+        if (sender is System.Windows.Controls.StackPanel { DataContext: HistoryRow row } panel)
+            ReleaseNoteLinks.RenderBlocks(panel, row.Entry.Content, ReleaseNoteLinks.Open, message => HintText.Text = message);
     }
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();

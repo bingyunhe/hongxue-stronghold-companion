@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -245,10 +244,11 @@ internal static class OperatorCatalogueViewTests
             tooltip.Arrange(new Rect(tooltip.DesiredSize));
             Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             details.UpdateLayout();
-            details.ActualWidth.Should().BeGreaterThanOrEqualTo(464);
+            details.ActualWidth.Should().BeApproximately(288, 1);
             Desc<TextBlock>(details).Select(t => t.Text).Should().Contain(support.Name);
-            Desc<TextBlock>(details).SelectMany(t => t.Inlines.OfType<Run>()).Select(r => r.Text)
-                .Should().Contain("战术咏唱·双型");
+            var hover = Desc<OperatorDetailCard>(details).Single();
+            hover.SkillName.Text.Should().Be("战术咏唱·双型");
+            hover.HintRow.Visibility.Should().Be(Visibility.Collapsed);
             Save(details, theme, night, "support-details");
 
             ((ListBox)view.FindName("OperatorSourceList")).SelectedValue = OperatorSourceFilter.Custom;

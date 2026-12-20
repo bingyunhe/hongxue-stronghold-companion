@@ -53,8 +53,9 @@ public class BossHpTests
         vm.OtherBossHpExpanded.Should().BeTrue();
         vm.CurrentMode = "标准模拟";
         vm.RegulationLevel.Should().BeNull();
-        vm.HasCurrentBossHp.Should().BeFalse();
-        vm.OtherBossHpExpanded.Should().BeTrue();
+        vm.CurrentBossHp!.Hp.Should().Be("20 万");
+        vm.OtherBossHpExpanded.Should().BeFalse();
+        vm.OtherBossHpMulti.Should().BeEmpty();
         vm.BossHpMulti.Single().IsCurrent.Should().BeTrue();
         vm.Update(new("假想敌：胄", [], []), boss, []);
         vm.CurrentMode.Should().Be("标准模拟");
@@ -144,6 +145,59 @@ public class BossHpTests
         stmk.Hp.Should().Contain(l => l.Mode == "mode_single_1" && l.Hp == 312048 && l.HiddenHp == 517104);
         stmk.Hp.Select(l => l.Name).Should().StartWith(["极速模拟", "规程等级1"]);
         stmk.Hp.TakeLast(4).Select(l => l.Name).Should().Equal("标准模拟", "险境模拟", "绝境模拟", "终极模拟");
+    }
+
+    [Fact]
+    public async Task AllBossFormsAndDifficultiesHaveConsistentPanels()
+    {
+        var catalogue = new BossDataService();
+        await catalogue.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data"));
+        Assert.Equal(10, catalogue.Bosses.Count);
+        Assert.Equal(6, catalogue.Bosses.Count(b => b.HiddenStats != null));
+        foreach (var boss in catalogue.Bosses)
+        {
+            var panel = new BossPanel(boss);
+            Assert.NotNull(boss.Stats);
+            Assert.Equal(boss.Name.StartsWith("假想敌："), boss.HiddenStats != null);
+            Assert.Equal(boss.HiddenStats != null, panel.HiddenAbilities.Count > 0);
+            Assert.Equal(6, panel.Cells.Count);
+            Assert.Equal(25, boss.Hp.Count);
+            foreach (var stats in new[] { boss.Stats, boss.HiddenStats }.OfType<BossStats>())
+            {
+                Assert.True(stats.Atk > 0 && stats.Def > 0 && stats.BaseAttackTime > 0 && stats.MassLevel > 0);
+                Assert.Equal(stats.EffectiveControls.Distinct(), stats.EffectiveControls);
+                Assert.All(stats.EffectiveControls, name => Assert.Contains(name,
+                    new[] { "沉默", "眩晕", "冻结", "浮空", "睡眠", "惊吓", "恐惧", "麻痹", "吸引" }));
+            }
+            var health = new BossHealthViewModel();
+            health.SetBoss(boss);
+            foreach (var level in boss.Hp)
+            {
+                health.CurrentMode = level.Name;
+                Assert.Equal(BossHpCell.From(level) with { IsCurrent = true }, health.CurrentBossHp);
+                Assert.False(health.OtherBossHpExpanded);
+                var others = health.OtherBossHpSingle.Concat(health.OtherBossHpMulti).ToList();
+                Assert.Equal(24, others.Count);
+                Assert.DoesNotContain(others, cell => cell.Name == level.Name || cell.IsCurrent);
+            }
+        }
+        var armor = catalogue.Lookup("假想敌：胄")!;
+        Assert.Equal(new BossStats(650, 1000, 25, 4, .1, 8, 10, 0, 0, 0, armor.Stats!.EffectiveControls), armor.Stats);
+        Assert.Equal(new[] { "惊吓", "麻痹" }, armor.Stats.EffectiveControls);
+        Assert.Equal(armor.Stats.EffectiveControls, armor.HiddenStats!.EffectiveControls);
+        Assert.Equal((750, 1200, 30d), (armor.HiddenStats.Atk, armor.HiddenStats.Def, armor.HiddenStats.MagicResistance));
+        var blocks = new BossPanel(armor);
+        Assert.Equal(new BossStatCell("攻击力", "650", " (750)"), blocks.Cells[0]);
+        Assert.Null(blocks.Cells[3].Comparison);
+        Assert.Equal(4, blocks.NormalAbilities.Count);
+        Assert.Equal("【灭顶之灾】", blocks.NormalAbilities[1].SkillName);
+        Assert.Contains("<晕眩>", blocks.NormalAbilities[1].Body);
+        Assert.Equal(3, blocks.HiddenAbilities.Count);
+        Assert.Equal("【旧日的剑与锤】", blocks.HiddenAbilities[0].SkillName);
+        Assert.Null(blocks.HiddenAbilities[1].SkillName);
+        Assert.Empty(new BossPanel(new BossInfo()).Cells);
+        armor.HiddenStats = armor.HiddenStats with { HpRecoveryPerSec = 5, ElementalResistance = 7, ElementalDamageResistance = 9 };
+        Assert.Equal(new[] { " (7)", " (9)", " (5/秒)" }, new BossPanel(armor).Cells.Skip(6).Select(cell => cell.Comparison));
     }
 
     [Fact]

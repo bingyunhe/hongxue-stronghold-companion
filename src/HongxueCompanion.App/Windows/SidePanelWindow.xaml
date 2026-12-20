@@ -218,13 +218,14 @@
                     <TabItem x:Name="CodexTab" Header="图鉴" Tag="{StaticResource IconCodex}" HorizontalContentAlignment="Stretch">
                         <DockPanel Background="{DynamicResource PanelBackgroundBrush}">
                             <Border DockPanel.Dock="Top" Padding="10,10,10,0">
-                                <ListBox x:Name="CodexSegment" Style="{StaticResource SegmentedListBox}" HorizontalAlignment="Stretch"
-                                         SelectedIndex="0" SelectionChanged="OnCodexSegmentChanged" SizeChanged="OnCodexWidthChanged">
+                                <ListBox x:Name="CodexSegment" Style="{StaticResource SegmentedListBox}" HorizontalAlignment="Stretch" FocusVisualStyle="{x:Null}"
+                                         SelectedIndex="0" FontWeight="Normal" SelectionChanged="OnCodexSegmentChanged" SizeChanged="OnCodexWidthChanged">
                                     <ListBox.ItemsPanel>
                                         <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
                                     </ListBox.ItemsPanel>
                                     <ListBox.ItemContainerStyle>
                                         <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
+                                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                                             <Setter Property="MinHeight" Value="26" />
                                             <Setter Property="FontSize" Value="12" />
                                             <Setter Property="Padding" Value="2,3" />
@@ -256,7 +257,7 @@
                                     <ListBoxItem Content="装备" />
                                     <ListBoxItem Content="策略" />
                                     <ListBoxItem Content="首领" />
-                                    <ListBoxItem Content="悬赏" />
+                                    <ListBoxItem Content="机变" />
                                 </ListBox>
                             </Border>
                             <Grid>
@@ -704,6 +705,15 @@
                                         </Slider>
                                         <TextBlock x:Name="UiScaleInputError" Visibility="Collapsed" FontSize="11" TextWrapping="Wrap" Padding="4" Margin="0,6,0,0" Foreground="{DynamicResource TextPrimaryBrush}" Background="{DynamicResource DangerSoftBrush}" Text="输入无效：请输入75–150之间的整数百分比，原比例未更改" />
                                         <TextBlock Text="支持直接输入；页面单独调整，弹框跟随所属页面" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
+                                        <DockPanel>
+                                            <CheckBox x:Name="MergeCustomOperatorsToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
+                                                      AutomationProperties.Name="合并默认干员与自选干员" />
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock Text="合并默认干员与自选干员" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="在图鉴同一个搜索栏中同时显示全部默认干员与自选干员" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </DockPanel>
                                     </StackPanel>
                                 </Border>
                                 <TextBlock Text="侧栏位置" Style="{StaticResource SettingsCaption}" />

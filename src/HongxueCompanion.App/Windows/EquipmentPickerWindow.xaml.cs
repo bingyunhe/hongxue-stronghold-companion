@@ -21,7 +21,8 @@ public sealed class EquipmentPickRow(Equipment equipment, string? jobCovenant, b
     public bool HasJob => jobCovenant is not null;
     public string JobText => $"转职 → {jobCovenant}";
     public string Effect => Equipment.Normal.EffectDescription.Replace('\n', ' ');
-    public string Summary => $"{Name} · T{Equipment.Tier}" + (Equipment.Categories.Count > 0 ? $" · {string.Join(" / ", Equipment.Categories)}" : "")
+    public string Summary => $"{Name} · {TierText}" + (Equipment.Price.HasValue ? $" · {Equipment.Price} 资金" : "")
+        + (Equipment.Categories.Count > 0 ? $" · {string.Join(" / ", Equipment.Categories)}" : "")
         + (HasJob ? $"\n{JobText}" : "") + $"\n普通：{Equipment.Normal.EffectDescription}"
         + (Equipment.Elite.EffectDescription.Length > 0 ? $"\n精锐：{Equipment.Elite.EffectDescription}" : "");
     public bool CandidateMode { get; } = candidateMode;

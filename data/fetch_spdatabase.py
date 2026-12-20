@@ -638,7 +638,7 @@ def process_bosses(handbook_data: dict, season_data: dict, boss_metadata: dict) 
         if not name:
             raise ValueError(f"首领 {boss_id} 的图鉴名称为空，停止更新")
         if name in seen_names:
-            # 隐藏首领（isHidingBoss，enemyId 带 _2）与普通形态同名，只补它的各难度血量。
+            # 隐藏首领（isHidingBoss，enemyId 带 _2）与普通形态同名，合并各难度血量。
             if boss.get("isHidingBoss"):
                 row = next(r for r in bosses if r["name"] == name)
                 for level in row["hp"]:
@@ -675,6 +675,24 @@ def process_bosses(handbook_data: dict, season_data: dict, boss_metadata: dict) 
         bosses.append(row)
 
     return bosses
+
+
+BOSS_CONTROLS = {
+    "silence": "沉默", "stun": "眩晕", "frozen": "冻结", "levitate": "浮空", "sleep": "睡眠",
+    "disarmedCombat": "惊吓", "feared": "恐惧", "palsy": "麻痹", "attract": "吸引",
+}
+
+
+def boss_stats(enemy: dict) -> dict:
+    attrs = enemy["attributes"]
+    stats = {key: attrs[key]["m_value"] for key in (
+        "atk", "def", "magicResistance", "baseAttackTime", "moveSpeed", "massLevel", "hpRecoveryPerSec")}
+    stats["rangeRadius"] = max(0, enemy["rangeRadius"]["m_value"])
+    stats["elementalResistance"] = attrs["epResistance"]["m_value"]
+    stats["elementalDamageResistance"] = attrs["epDamageResistance"]["m_value"]
+    stats["effectiveControls"] = [label for key, label in BOSS_CONTROLS.items()
+                                  if not attrs[key + "Immune"]["m_value"]]
+    return stats
 
 
 def build_enemy_name_map(handbook_data: dict) -> dict[str, str]:
@@ -730,15 +748,18 @@ def update_enemy_data(season_data: dict, auto_chess_data: dict, data_dir: Path, 
         print(f"  类型数: {len(enemy_types)}, 敌人变体数: {sum(len(t['firstHalfVariants']) + len(t['secondHalfVariants']) for t in enemy_types.values())}")
     if not skip_bosses:
         bosses = process_bosses(handbook_data, season_data, auto_chess_data["bossInfoDict"])
-        missing = [boss for boss in bosses if not boss["attackType"]]
-        if missing:
-            db = fetch_json(TORAPPU_ENDPOINT + "/gamedata/latest/levels/enemydata/enemy_database.json")
-            missing_ids = {b["enemyId"] for b in missing}
-            enemies = {e["Key"]: e["Value"][0]["enemyData"]["applyWay"] for e in db["enemies"] if e["Key"] in missing_ids}
-            for boss in missing:
-                way = enemies[boss["enemyId"]]
-                if way["m_defined"]:
-                    boss["attackType"] = {"RANGED": "远程", "MELEE": "近战", "NONE": "无"}[way["m_value"]]
+        db = fetch_json(TORAPPU_ENDPOINT + "/gamedata/latest/levels/enemydata/enemy_database.json")
+        enemies = {e["Key"]: e["Value"][0]["enemyData"] for e in db["enemies"] if e["Value"]}
+        hidden_ids = {auto_chess_data["bossInfoDict"][entry["bossId"]]["enemyId"]
+                      for entry in season_data["bossInfoDict"].values() if entry.get("isHidingBoss")}
+        for boss in bosses:
+            enemy_id = boss["enemyId"]
+            enemy = enemies[enemy_id]
+            if not boss["attackType"] and enemy["applyWay"]["m_defined"]:
+                boss["attackType"] = {"RANGED": "远程", "MELEE": "近战", "NONE": "无"}[enemy["applyWay"]["m_value"]]
+            boss["stats"] = boss_stats(enemy)
+            hidden_id = enemy_id + "_2"
+            boss["hiddenStats"] = boss_stats(enemies[hidden_id]) if hidden_id in hidden_ids else None
         outputs.append((data_dir / "bosses.json", {"bosses": bosses}))
         print(f"  Boss 数: {len(bosses)}")
 

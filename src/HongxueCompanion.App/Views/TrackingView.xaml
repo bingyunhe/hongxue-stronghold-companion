@@ -69,17 +69,8 @@
         <DataTemplate x:Key="TrackedCellTemplate" DataType="{x:Type views:TrackedCell}">
             <Border x:Name="cell" Height="53" Margin="0,0,5,5" Background="{DynamicResource CardBackgroundBrush}"
                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}"
+                    ToolTip="{StaticResource CatalogueDetailsTip}" ToolTipOpening="OnOperatorDetailsOpening"
                     ToolTipService.InitialShowDelay="250" ToolTipService.ShowDuration="60000" ToolTipService.IsEnabled="{Binding HasDetails}">
-                <Border.ToolTip>
-                    <ToolTip Placement="Left" Background="Transparent" BorderThickness="0" Padding="0" HasDropShadow="False" MaxHeight="700">
-                        <Border Background="{DynamicResource PanelBackgroundBrush}" CornerRadius="{DynamicResource CardCornerRadius}" Padding="6"
-                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                <ContentControl Content="{Binding Operator}" ContentTemplate="{StaticResource OperatorDetailsTemplate}" />
-                            </ScrollViewer>
-                        </Border>
-                    </ToolTip>
-                </Border.ToolTip>
                 <Grid>
                     <Border Style="{StaticResource HoverFadeOverlay}" />
                     <Grid Margin="8,0,4,0">

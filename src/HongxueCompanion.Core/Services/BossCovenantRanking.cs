@@ -16,7 +16,7 @@ internal static class BossCovenantRanking
         bool high = level >= 16;
         if (!Totals.TryGetValue((boss, high), out var total)) return ("", null);
         if (!BossCovenantSamples.Counts.TryGetValue((boss, high, covenant), out var sample))
-            return ($"{boss} · 此本家暂无 SP5 模拟样本，保留常规排名", null);
+            return ($"{boss} · 此本家暂无 V3.1.1 模拟样本，保留常规排名", null);
         // Compare with the other sampled main covenants against this boss. Small differences retain the
         // ordinary planner order. The two-proportion z threshold is a ranking heuristic for simulator data.
         int otherRuns = total.Runs - sample.Runs;
@@ -24,9 +24,9 @@ internal static class BossCovenantRanking
         double pooled = (double)total.Clears / total.Runs;
         double margin = 1.96 * Math.Sqrt(pooled * (1 - pooled) * (1.0 / sample.Runs + 1.0 / otherRuns));
         int preference = Math.Abs(gap) > margin ? Math.Sign(gap) : 0;
-        string levels = high ? "16/18/20" : "4/8/11/14";
+        string levels = high ? "16/20" : "11/14";
         string standing = preference switch { 1 => "同档优先", -1 => "同档靠后", _ => "同档常规" };
-        return ($"{boss} · SP5 规程 {levels} 模拟：{sample.Runs} 局中 {sample.Clears} 局通关（{standing}）", preference);
+        return ($"{boss} · SP3 (V3.1.1) 规程 {levels} 模拟：{sample.Runs} 局中 {sample.Clears} 局通关（{standing}）", preference);
     }
 
     internal static Entry[] Rank(IReadOnlyList<AutoPlanCandidate> candidates, string boss, int? level)

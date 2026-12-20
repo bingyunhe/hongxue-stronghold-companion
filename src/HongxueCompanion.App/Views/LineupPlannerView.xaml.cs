@@ -2,6 +2,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using HongxueCompanion.App.Controls;
 using HongxueCompanion.Core.ViewModels;
 using HongxueCompanion.Core.Services;
 
@@ -20,6 +21,22 @@ public partial class LineupPlannerView : UserControl
             if (e.NewValue is LineupPlannerViewModel vm) vm.RouteStageFocusRequested += OnRouteStageFocus;
             SyncActive();
         };
+    }
+
+    private void OnOperatorDetailsOpening(object sender, ToolTipEventArgs e)
+    {
+        e.Handled = true;
+        var target = (FrameworkElement)sender;
+        if (target.Tag is { } op)
+            ((HoverDetails)target.ToolTip).Open(target, op, (DataTemplate)FindResource("PlannerOperatorDetails"));
+    }
+
+    private void OnCovenantDetailsOpening(object sender, ToolTipEventArgs e)
+    {
+        e.Handled = true;
+        var target = (FrameworkElement)sender;
+        if (target.DataContext is PlannerCovenantItem item)
+            ((HoverDetails)target.ToolTip).Open(target, item, (DataTemplate)FindResource("ScrollableCovenantDetails"));
     }
 
     /// <summary>Stepper click: scroll the opened stage card to the top of the results.</summary>

@@ -7,6 +7,7 @@ namespace HongxueCompanion.Core.Data;
 public class JsonDataStore
 {
     private readonly string _dataDirectory;
+    private readonly Lazy<Task<Dictionary<string, OperatorDetails>>> _details;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -16,6 +17,12 @@ public class JsonDataStore
     public JsonDataStore(string dataDirectory)
     {
         _dataDirectory = dataDirectory;
+        _details = new(async () =>
+        {
+            await using var file = File.OpenRead(Path.Combine(_dataDirectory, "operator_details.json"));
+            return await JsonSerializer.DeserializeAsync<Dictionary<string, OperatorDetails>>(file, JsonOptions)
+                ?? throw new JsonException("干员详情不能为空");
+        });
     }
 
     public async Task<List<Operator>> LoadOperatorsAsync()
@@ -71,9 +78,11 @@ public class JsonDataStore
             }
         }
 
+        var details = await _details.Value;
         foreach (var op in operators)
         {
             if (!profiles.TryGetValue(op.Name, out var profile)) continue;
+            profile.Details = details[op.Name];
             op.Profile = profile;
             op.Normal.Skill = profile.NormalSkill;
             op.Elite.Skill = profile.EliteSkill ?? profile.NormalSkill;
@@ -84,6 +93,17 @@ public class JsonDataStore
     {
         public Dictionary<string, OperatorProfile> Operators { get; set; } = [];
         public Dictionary<string, int[][]> Ranges { get; set; } = [];
+    }
+
+    public async Task<List<CodexTactic>> LoadTacticsAsync()
+    {
+        await using var file = File.OpenRead(Path.Combine(_dataDirectory, "tactics.json"));
+        var tactics = await JsonSerializer.DeserializeAsync<List<CodexTactic>>(file, JsonOptions);
+        if (tactics is not { Count: > 0 } || tactics.Any(t => string.IsNullOrEmpty(t.Id) || string.IsNullOrEmpty(t.Name)
+            || string.IsNullOrEmpty(t.Desc) || string.IsNullOrEmpty(t.Summary) || t.IsTeamShared != t.Desc.Contains("若存在其他队友则他们也获得"))
+            || tactics.DistinctBy(t => t.Id).Count() != tactics.Count)
+            throw new InvalidDataException("联合增益数据缺失、共享标记错误或 ID 重复");
+        return tactics;
     }
 
     public async Task<List<Strategy>> LoadStrategiesAsync()

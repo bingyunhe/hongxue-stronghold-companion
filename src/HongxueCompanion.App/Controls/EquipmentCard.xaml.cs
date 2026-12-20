@@ -1,13 +1,12 @@
 // Modified for ASP Assistant Regulation on 2026-11-09; see NOTICE.
-using System.IO;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using HongxueCompanion.App.Windows;
 using HongxueCompanion.App.Views;
 using HongxueCompanion.Core.Models;
+using HongxueCompanion.Core.Services;
 
 namespace HongxueCompanion.App.Controls;
 
@@ -31,7 +30,6 @@ public partial class EquipmentCard : UserControl
         get => TrackButton.Visibility == Visibility.Visible;
         set => TrackButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
     }
-    private static readonly Regex EffectNumber = new(@"\d+(?:\.\d+)?%?");
 
     public EquipmentCard()
     {
@@ -40,6 +38,7 @@ public partial class EquipmentCard : UserControl
         // A card created before it joins the list's visual tree cannot find the view's tracking check yet.
         Loaded += (_, _) =>
         {
+            RefreshProviders();
             if (IsTrackedCheck is not null) return;
             IsTrackedCheck = FindAncestor<EquipmentBrowseView>()?.IsTrackedCheck;
             if (IsTrackedCheck is not null && DataContext is Equipment eq) RefreshTrackedState(IsTrackedCheck(eq.Name));
@@ -58,6 +57,7 @@ public partial class EquipmentCard : UserControl
             LoadIcon(eq2.IconPath);
         }
         UpdateEffectDisplay();
+        RefreshProviders();
         UpdateTrackButton();
     }
 
@@ -72,47 +72,76 @@ public partial class EquipmentCard : UserControl
         return null;
     }
 
-    private void UpdateEffectDisplay()
+    private void RefreshProviders()
     {
-        if (DataContext is not Equipment eq) return;
-        var normal = eq.Normal.EffectDescription;
-        var elite = eq.Elite.EffectDescription;
-        NoEliteText.Visibility = string.IsNullOrEmpty(elite) ? Visibility.Visible : Visibility.Collapsed;
-        JobChangeText.Text = $"转职：{eq.JobChangeCovenant}";
-        JobChangeText.Visibility = string.IsNullOrEmpty(eq.JobChangeCovenant)
-            ? Visibility.Collapsed : Visibility.Visible;
-        EffectText.Inlines.Clear();
-        if (string.IsNullOrEmpty(elite) || normal == elite)
+        var target = FindAncestor<HoverDetails>()?.PlacementTarget ?? this;
+        var panel = Window.GetWindow(target) as SidePanelWindow ?? Application.Current?.MainWindow as SidePanelWindow;
+        if (panel == null || DataContext is not Equipment item || panel.EquipmentProviderIndex[item.Name] is not { Count: > 0 } providers)
         {
-            EffectText.Inlines.Add(new Run(normal));
-            return;
-        }
-        if (EffectNumber.Replace(normal, "#") != EffectNumber.Replace(elite, "#"))
-        {
-            EffectText.Inlines.Add(new Run($"普通：{normal}\n精锐：{elite}"));
+            Providers.ItemsSource = null;
+            ProviderBar.Visibility = Visibility.Collapsed;
             return;
         }
 
-        var normalNumbers = EffectNumber.Matches(normal);
-        var eliteNumbers = EffectNumber.Matches(elite);
-        var offset = 0;
-        for (var i = 0; i < normalNumbers.Count; i++)
+        Providers.ItemsSource = providers.Select(p => new
         {
-            var number = normalNumbers[i];
-            EffectText.Inlines.Add(new Run(normal[offset..number.Index]));
-            if (number.Value == eliteNumbers[i].Value)
-                EffectText.Inlines.Add(new Run(number.Value));
-            else
+            Provider = p,
+            IsBanned = panel.IsOperatorUnavailable(p.OperatorName)
+        }).ToArray();
+        ProviderBar.Visibility = Visibility.Visible;
+    }
+
+    private void UpdateEffectDisplay()
+    {
+        Frame.Visibility = DataContext is Equipment ? Visibility.Visible : Visibility.Collapsed;
+        if (DataContext is not Equipment eq) return;
+
+        PricePill.Visibility = eq.Price.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        PricePill.Content = $"{eq.Price} 资金";
+        var normal = eq.Normal.EffectDescription;
+        var elite = eq.Elite.EffectDescription;
+        bool compare = elite.Length > 0 && normal != elite;
+        NoEliteBadge.Visibility = elite.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        JobChangeBadge.Visibility = eq.JobChangeCovenant.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DisposableBadge.Visibility = normal.Contains("装备时销毁") || elite.Contains("装备时销毁")
+            ? Visibility.Visible : Visibility.Collapsed;
+        Legend.Visibility = compare ? Visibility.Visible : Visibility.Collapsed;
+        RecipeBar.Visibility = Visibility.Collapsed;
+        if (!compare)
+        {
+            var recipe = TooltipTextFormatter.ExtractRecipe(normal);
+            TooltipText.Render(EffectText, recipe.BodyText);
+            if (recipe.PartnerName != null)
             {
-                var highlighted = new Run(number.Value.TrimEnd('%')) { FontWeight = FontWeights.Bold };
-                highlighted.SetResourceReference(TextElement.ForegroundProperty, "AccentBrush");
-                EffectText.Inlines.Add(highlighted);
-                EffectText.Inlines.Add(new Run($"({eliteNumbers[i].Value.TrimEnd('%')})"));
-                if (number.Value.EndsWith('%')) EffectText.Inlines.Add(new Run("%"));
+                Partner.Text = recipe.PartnerName;
+                Result.Text = recipe.ResultName;
+                RecipeBar.Visibility = Visibility.Visible;
             }
-            offset = number.Index + number.Length;
+            return;
         }
-        EffectText.Inlines.Add(new Run(normal[offset..]));
+
+        EffectText.Inlines.Clear();
+        var parts = InlineDiffFormatter.Format(normal, elite) ?? [new($"普通：{normal}\n精锐：{elite}")];
+        foreach (var part in parts)
+        {
+            if (part.IsElite)
+            {
+                var run = new Run(part.Text) { FontWeight = FontWeights.Bold };
+                run.SetResourceReference(TextElement.ForegroundProperty, "EliteBrush");
+                EffectText.Inlines.Add(run);
+                continue;
+            }
+            foreach (var segment in TooltipTextFormatter.Split(part.Text))
+            {
+                var run = new Run(segment.Text);
+                if (segment.Highlight == TooltipHighlight.Danger)
+                {
+                    run.SetResourceReference(TextElement.ForegroundProperty, "DangerBrush");
+                    run.FontWeight = FontWeights.Bold;
+                }
+                EffectText.Inlines.Add(run);
+            }
+        }
     }
 
     private void OnTrackClick(object sender, RoutedEventArgs e)

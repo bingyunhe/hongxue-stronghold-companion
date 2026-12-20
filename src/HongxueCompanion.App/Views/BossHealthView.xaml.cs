@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 
@@ -7,15 +6,6 @@ namespace HongxueCompanion.App.Views;
 
 public partial class BossHealthView : UserControl
 {
-    public static readonly DependencyProperty FitColumnsProperty =
-        DependencyProperty.Register(nameof(FitColumns), typeof(bool), typeof(BossHealthView), new PropertyMetadata(false));
-
-    public bool FitColumns
-    {
-        get => (bool)GetValue(FitColumnsProperty);
-        set => SetValue(FitColumnsProperty, value);
-    }
-
     public BossHealthView() => InitializeComponent();
 }
 

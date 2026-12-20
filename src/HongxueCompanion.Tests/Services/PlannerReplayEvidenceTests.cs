@@ -17,8 +17,23 @@ public class PlannerReplayEvidenceTests
         replay.Core.Coverage.Should().BeInRange(0, replay.Core.Runs * 8);
         replay.Detail(AutoPlanStyle.CoreFirst).Should().Contain("目标 8 人").And.Contain("最少持有");
         replay.Detail(AutoPlanStyle.SmallFirst).Should().Contain($"首领通过 {replay.Small.Clears}/{replay.Small.Runs} 局");
-        PlannerReplayEvidence.Compare("炎", team).Should().BeNull();
+        PlannerReplayEvidence.Compare("未知盟约", team).Should().BeNull();
         PlannerReplayEvidence.Compare("维多利亚", team with { Strategy = PlannerStrategy.Mech }).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("炎", 33, 23, 23)]
+    [InlineData("叙拉古", 35, 30, 26)]
+    [InlineData("卡西米尔", 34, 24, 27)]
+    [InlineData("伊比利亚", 27, 17, 19)]
+    public void AddedCoresUseTheirOwnPairedReplays(string covenant, int pairs, int coreClears, int smallClears)
+    {
+        var replay = PlannerReplayEvidence.Compare(covenant, ["罗比菈塔"]);
+        replay.Should().NotBeNull();
+        replay!.Core.Runs.Should().Be(pairs);
+        replay.Small.Runs.Should().Be(pairs);
+        replay.Core.Clears.Should().Be(coreClears);
+        replay.Small.Clears.Should().Be(smallClears);
     }
 
     [Fact]

@@ -11,10 +11,10 @@ from pathlib import Path
 import torch
 
 
-CHECKPOINT = "36f3f951c3b32fadf8b42dd566257f1650242ebe99051ec7bcf565be762a4860"
-CORES = "kjeragShip,ursusShip,lethaniaShip,egirShip,victoriaShip,sargonShip"
+CHECKPOINT = "ba7593ff928f2a1fbe1e1d71949692b3d50b702f2aa139fd172de7f484df7bd6"
+CORES = "yanShip,sargonShip,victoriaShip,kjeragShip,egirShip,siracusaShip,kazimierzShip,ursusShip,iberiaShip,lethaniaShip"
 MINORS = "docShip,steadShip,arcaneShip,preciShip,deputShip,skillfulShip,swiftShip,indomShip"
-VERSION = "act3autochess@V3_1"
+VERSION = "act3autochess@V3_1_1"
 
 
 def fingerprint(value):
@@ -45,7 +45,7 @@ def main():
     if args.event is not None and not args.fork:
         ap.error("--event requires --fork")
     if hashlib.sha256(args.weights.read_bytes()).hexdigest() != CHECKPOINT:
-        ap.error("checkpoint SHA256 differs from the SP3 v0.1 release")
+        ap.error("checkpoint SHA256 differs from the V3_1_1 SP3 model")
     sys.path.insert(0, str(args.repo.resolve() / "python/garrison_rl"))
     from model import Encoder, Policy, to_torch
     torch.set_num_threads(1)

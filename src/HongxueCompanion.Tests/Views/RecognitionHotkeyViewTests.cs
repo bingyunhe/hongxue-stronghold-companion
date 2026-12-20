@@ -115,7 +115,11 @@ internal static class RecognitionHotkeyViewTests
                 }
                 Save(section, theme, night, width);
             }
-            ((Button)panel.FindName("ClearRecognitionHotkeyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            ((Button)panel.FindName("ClearRecognitionHotkeyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var until = DateTime.UtcNow.AddSeconds(10);
+            while (!box.IsEnabled && DateTime.UtcNow < until) Pump();
+            box.IsEnabled.Should().BeTrue();
+            status.Text.Should().Be("已清除快捷键");
             Await(settings.LoadRecognitionHotkeyAsync()).Should().BeNull();
             box.Text.Should().Contain("未设置");
             Dispatch(panel.RecognitionShortcutId); scans.Should().Be(3);

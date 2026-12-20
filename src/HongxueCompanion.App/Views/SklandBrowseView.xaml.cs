@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Windows;
+using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 
 namespace HongxueCompanion.App.Views;
@@ -219,7 +220,7 @@ public partial class SklandBrowseView : UserControl
     }
 
     private Func<string, string, object?> resolveDetails = null!;
-    private ToolTip DetailsTip => (ToolTip)Resources["GuideDetailsTip"];
+    private HoverDetails DetailsTip => (HoverDetails)Resources["GuideDetailsTip"];
 
     public SklandBrowseView()
     {
@@ -238,29 +239,16 @@ public partial class SklandBrowseView : UserControl
             Dispatcher.BeginInvoke(() => { if (!composing) QueryChanged(); }, DispatcherPriority.Background);
         });
         Search.LostKeyboardFocus += (_, _) => { if (composing) { composing = false; QueryChanged(); } };
-        DetailsTip.Closed += (_, _) =>
-        {
-            if (DetailsTip.IsOpen) return;
-            DetailsTip.Content = DetailsTip.DataContext = null;
-        };
-        IsVisibleChanged += (_, _) => { if (IsVisible) RefreshRunFit(); else CloseDetails(); };
-        PreviewMouseDown += (_, _) => CloseDetails();
-        AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
-        {
-            if (e.VerticalChange != 0 || e.HorizontalChange != 0) CloseDetails();
-        }));
+        IsVisibleChanged += (_, _) => { if (IsVisible) RefreshRunFit(); };
+        PreviewMouseDown += (_, _) => { if (!DetailsTip.IsMouseOver) CloseDetails(); };
     }
 
-    private void CloseDetails()
-    {
-        if (DetailsTip.IsOpen) DetailsTip.IsOpen = false;
-    }
+    private void CloseDetails() => DetailsTip.Close();
 
-    private void OnDetailsOpening(object sender, ToolTipEventArgs e) =>
-        e.Handled = !PrepareDetails((FrameworkElement)sender);
-
-    private bool PrepareDetails(FrameworkElement target)
+    private void OnDetailsOpening(object sender, ToolTipEventArgs e)
     {
+        e.Handled = true;
+        var target = (FrameworkElement)sender;
         string kind = (string)target.Tag;
         var strategy = target.DataContext switch
         {
@@ -274,17 +262,17 @@ public partial class SklandBrowseView : UserControl
             string text => text,
             _ => strategy?.Name
         };
-        if (name == null) return false;
+        if (name == null) return;
         var model = resolveDetails(kind, target is ToggleButton { DataContext: SklandFilterOption option }
             ? kind == "Strategy" ? option.Id : option.Name : strategy?.Id ?? name);
-        var tip = DetailsTip;
-        tip.DataContext = model ?? name;
-        tip.Tag = kind == "Equipment" && Stages.SelectedItem is SklandBrowseStage stage
+        var content = model is Operator op && target.DataContext is SklandBrowsePortrait member
+            ? new OperatorHoverContext(op, member.SkillId, member.ModuleId, member.ModuleName, [], IsGuide: true)
+            : model ?? name;
+        var note = kind == "Equipment" && Stages.SelectedItem is SklandBrowseStage stage
             ? stage.SkippedEquipment.Contains(name) ? "此装备会销毁，导入时跳过。" : "导入时保留。"
             : kind == "Covenant" ? target is ToggleButton ? "攻略筛选条件" : Detail.IsVisible ? "本阶段攻略标注的盟约" : "攻略成型阵容标注的盟约" : null;
         var template = model == null ? "GuideNameOnly" : kind == "Covenant" ? "ScrollableCovenantDetails" : $"Guide{kind}Details";
-        tip.Content = ((DataTemplate)FindResource(template)).LoadContent();
-        return true;
+        DetailsTip.Open(target, content, (DataTemplate)FindResource(template), note);
     }
 
     internal void Configure(SklandGuideCatalogue source, Func<int> round, Func<SklandBrowseGuide, SklandBrowseStage, string> fit,
@@ -549,7 +537,7 @@ public partial class SklandBrowseView : UserControl
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo("https://game.skland.com/arknights/garrison") { UseShellExecute = true });
+            using var process = Process.Start(new ProcessStartInfo(SklandSessionWindow.Home) { UseShellExecute = true });
         }
         catch (Win32Exception)
         {

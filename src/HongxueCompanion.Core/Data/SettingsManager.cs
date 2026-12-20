@@ -220,6 +220,7 @@ public class SettingsManager
                 var appearance = JsonSerializer.Deserialize<SidebarAppearance>(await File.ReadAllTextAsync(path), ThemeJsonOptions) ?? new();
                 appearance.UiScale = double.IsFinite(appearance.UiScale) ? Math.Clamp(appearance.UiScale, 0.75, 1.5) : 1;
                 if (appearance.ScaleOverrides is null) throw new JsonException("界面比例配置不能为空");
+                if (appearance.DefaultOperatorSkills is null) throw new JsonException("默认技能配置不能为空");
                 foreach (var target in appearance.ScaleOverrides.Keys.ToArray())
                 {
                     var value = appearance.ScaleOverrides[target];

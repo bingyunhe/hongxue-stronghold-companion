@@ -119,11 +119,11 @@ internal static class ClearAndLineupSourceViewTests
         var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var strategies = Await(store.LoadStrategiesAsync());
         var view = new ReferenceCatalogueView();
-        var frame = new Border { Child = view, Width = 310, Height = 822.68,
+        var frame = new Border { Child = view, Width = 310, Height = 560,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         var host = new Window
         {
-            Content = frame, Width = 420, Height = 890, Opacity = 0,
+            Content = frame, Width = 420, Height = 590, Opacity = 0,
             Left = -20000, Top = -20000, WindowStartupLocation = WindowStartupLocation.Manual,
             WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false
         };
@@ -157,19 +157,28 @@ internal static class ClearAndLineupSourceViewTests
                 Save(view, $"strategy-resize-Closure-{night}-{state}");
             }
 
-            foreach (var (width, height) in new[] { (280, 822.68), (210, 641.98) })
+            foreach (int width in new[] { 280, 210 })
             {
-                frame.Width = 310;
-                frame.Height = height;
+                // Chip wrapping and text metrics change the height needed to fit all rows.
+                frame.Width = width;
                 host.UpdateLayout();
                 Pump();
-                Assert.True(scroll.ExtentHeight > scroll.ViewportHeight);
+                frame.Height = frame.ActualHeight + scroll.ExtentHeight - scroll.ViewportHeight + 12;
+                frame.Width = 350;
+                host.UpdateLayout();
+                Pump();
+                Assert.True(scroll.ExtentHeight > scroll.ViewportHeight, $"350 before {width}: {scroll.ExtentHeight} vs {scroll.ViewportHeight}");
                 frame.Width = width;
                 VerifySettled(width, width.ToString());
-                Assert.True(scroll.ExtentHeight < scroll.ViewportHeight);
+                Assert.True(scroll.ExtentHeight < scroll.ViewportHeight, $"{width}: {scroll.ExtentHeight} vs {scroll.ViewportHeight}");
                 Assert.Equal(strategies.Count, entries.Items.Count);
             }
 
+            // At 210 DIP the filter chips wrap, leaving the short viewport scrollable.
+            frame.Height = 641.98;
+            VerifySettled(210, "short");
+            Assert.True(scroll.ExtentHeight > scroll.ViewportHeight);
+            Assert.Equal(strategies.Count, entries.Items.Count);
             frame.Width = 400;
             VerifySettled(400, "wide");
             frame.Width = 210;
@@ -177,30 +186,34 @@ internal static class ClearAndLineupSourceViewTests
             Assert.Single(entries.Items);
             VerifySettled(210, "one-result");
 
-            var popup = (Popup)view.FindName("DetailsPopup");
             var card = (Border)view.FindName("DetailsCard");
             card.Opacity = 0;
             card.IsHitTestVisible = false;
             var found = Descendants<Button>(entries).Single();
             found.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
             Pump();
-            Assert.True(popup.IsOpen);
-            var title = Descendants<TextBlock>(card).Single(text => text.IsVisible && text.Text == "精巧设计");
+            Assert.True(view.DetailsOpen);
+            var texts = Descendants<TextBlock>(card).Where(text => text.IsVisible).ToArray();
+            var title = texts.Single(text => text.Text == "精巧设计");
             Assert.Contains(Descendants<Image>(card), image => image.IsVisible && image.Source != null);
             var description = strategies.Single(s => s.Name == title.Text).Description;
-            var body = Descendants<TextBlock>(card).Single(text => text.IsVisible && text.Text == description);
+            var bodies = texts.Where(text => text.DataContext is StrategyEffect && TooltipText.GetText(text) != null).ToArray();
+            Assert.Equal(TooltipTextFormatter.SplitStrategy(description).Effects.Select(effect => effect.Text),
+                bodies.Select(text => new System.Windows.Documents.TextRange(text.ContentStart, text.ContentEnd).Text));
+            foreach (var label in new[] { "被动效果", "点击使用", "消耗 0", "每回合限2次" })
+                Assert.Contains(texts, text => text.Text == label);
             var background = ((SolidColorBrush)card.Background).Color;
             Assert.Equal(255, background.A);
             static double Luminance(Color color) => .2126 * color.ScR + .7152 * color.ScG + .0722 * color.ScB;
-            foreach (var text in new[] { title, body })
+            foreach (var text in bodies.Prepend(title))
             {
                 Assert.True(text.IsVisible);
                 var fg = Luminance(((SolidColorBrush)text.Foreground).Color);
                 var bg = Luminance(background);
                 Assert.True((Math.Max(fg, bg) + .05) / (Math.Min(fg, bg) + .05) >= 4.5);
             }
-            found.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
-            Assert.False(popup.IsOpen);
+            LeaveDetails(found);
+            Assert.False(view.DetailsOpen);
         }
         finally { host.Close(); }
     }
@@ -226,6 +239,8 @@ internal static class ClearAndLineupSourceViewTests
         try
         {
             panel.SetCodexBosses(bosses.Bosses);
+            var tactics = Await(store.LoadTacticsAsync());
+            panel.SetCodexTactics(tactics);
             panel.Show();
             Pump();
             var segment = (ListBox)panel.FindName("CodexSegment");
@@ -249,7 +264,7 @@ internal static class ClearAndLineupSourceViewTests
                 var surfaceRect = Bounds(surface);
                 var cardRect = Bounds(card);
                 cardRect.Right.Should().BeLessThan(surfaceRect.Left);
-                cardRect.Width.Should().BeApproximately(card.Width * scale, 2);
+                cardRect.Width.Should().BeApproximately((kind.StartsWith("boss-") ? 340 : card.Width) * scale, 2);
                 var bounds = Rect.Union(surfaceRect, cardRect);
                 var drawing = new DrawingVisual();
                 using (var dc = drawing.RenderOpen())
@@ -269,8 +284,11 @@ internal static class ClearAndLineupSourceViewTests
             var times = new List<object>();
             foreach (double scale in new[] { 1d, 1.25 })
             {
-                var page = (FrameworkElement)tab.Content;
-                page.LayoutTransform = new ScaleTransform(scale, scale);
+                panel.Appearance.ScaleOverrides[UiScaleTarget.Codex] = scale;
+                var tabs = (TabControl)panel.FindName("MainTabs");
+                tabs.SelectedIndex = 1;
+                tabs.SelectedItem = tab;
+                Pump();
                 for (int index = 2; index < 5; index++)
                 {
                     var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -283,7 +301,6 @@ internal static class ClearAndLineupSourceViewTests
                     times.Add(new { index, scale, ms = timer.Elapsed.TotalMilliseconds });
                     if (index == 2)
                     {
-                        var popup = (System.Windows.Controls.Primitives.Popup)content.FindName("DetailsPopup");
                         var card = (Border)content.FindName("DetailsCard");
                         var pinned = (TextBlock)content.FindName("PinnedLabel");
                         Await(Task.Delay(50));
@@ -307,12 +324,13 @@ internal static class ClearAndLineupSourceViewTests
                         void Click(int i) => portraits[i].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         Hover(1, Mouse.MouseEnterEvent);
                         Pump();
-                        popup.IsOpen.Should().BeTrue();
-                        pinned.Visibility.Should().Be(Visibility.Collapsed);
+                        content.DetailsOpen.Should().BeTrue();
+                        pinned.IsVisible.Should().BeTrue();
+                        pinned.Text.Should().Be("单击固定");
                         Descendants<TextBlock>(card).Should().Contain(t => t.Text.Contains("歌利亚"));
                         card.PointToScreen(new Point(card.ActualWidth, 0)).X.Should().BeLessThan(panel.PointToScreen(new Point()).X);
-                        Hover(1, Mouse.MouseLeaveEvent);
-                        popup.IsOpen.Should().BeFalse();
+                        LeaveDetails(portraits[1]);
+                        content.DetailsOpen.Should().BeFalse();
                         Click(1);
                         Hover(1, Mouse.MouseLeaveEvent);
                         Hover(0, Mouse.MouseEnterEvent);
@@ -333,24 +351,35 @@ internal static class ClearAndLineupSourceViewTests
                         pinned.Visibility.Should().Be(Visibility.Visible);
                         Click(0);
                         pinned.Visibility.Should().Be(Visibility.Collapsed);
-                        popup.IsOpen.Should().BeTrue();
+                        content.DetailsOpen.Should().BeFalse();
                         Hover(0, Mouse.MouseLeaveEvent);
-                        popup.IsOpen.Should().BeFalse();
+                        content.DetailsOpen.Should().BeFalse();
                         Hover(1, Mouse.MouseEnterEvent);
                         Click(1);
                         pinned.Visibility.Should().Be(Visibility.Visible);
                         segment.SelectedIndex = 3;
                         Pump();
-                        popup.IsOpen.Should().BeFalse();
+                        content.DetailsOpen.Should().BeFalse();
                         segment.SelectedIndex = 2;
                         Pump();
-                        popup.IsOpen.Should().BeFalse();
+                        content.DetailsOpen.Should().BeFalse();
                         Click(1);
                         ((TabControl)panel.FindName("MainTabs")).SelectedIndex = 1;
                         Pump();
-                        popup.IsOpen.Should().BeFalse();
+                        content.DetailsOpen.Should().BeFalse();
                         ((TabControl)panel.FindName("MainTabs")).SelectedItem = tab;
                         Pump();
+                    }
+                    ToggleButton Chip(string label) => Descendants<ToggleButton>(content.FilterRows)
+                        .Single(button => button.DataContext is FilterChip chip && chip.Label == label);
+                    void Choose(params string[] labels)
+                    {
+                        foreach (var label in labels)
+                        {
+                            var chip = Chip(label);
+                            chip.SetCurrentValue(ToggleButton.IsCheckedProperty, chip.IsChecked != true);
+                        }
+                        panel.UpdateLayout();
                     }
                     var input = (TextBox)content.FindName("SearchBox");
                     input.Text = index switch { 2 => "阿米娅", 3 => "假想敌：胄", _ => "磨砻" };
@@ -361,14 +390,6 @@ internal static class ClearAndLineupSourceViewTests
                         input.Text = "娜仁图亚";
                         list.Items.Groups!.Cast<CollectionViewGroup>().Select(g => g.Name).Should().Equal("盟约型策略");
                         input.Clear();
-                        var chips = Descendants<ToggleButton>((Grid)content.FindName("StrategyFilters")).ToDictionary(b => (string)b.Content);
-                        void Choose(string label)
-                        {
-                            var button = chips[label];
-                            button.IsChecked = button.IsChecked != true;
-                            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            panel.UpdateLayout();
-                        }
                         string[] Titles() => Descendants<Button>(list).Select(System.Windows.Automation.AutomationProperties.GetName).ToArray();
                         Choose("点击");
                         Choose("回合限制");
@@ -379,13 +400,14 @@ internal static class ClearAndLineupSourceViewTests
                         panel.UpdateLayout();
                         Titles().Should().Equal("精巧设计");
                         Choose("被动");
+                        Chip("点击").IsChecked.Should().BeTrue();
+                        Choose("点击");
                         Titles().Should().Equal("精巧设计");
-                        chips["点击"].IsChecked.Should().BeFalse();
+                        Chip("点击").IsChecked.Should().BeFalse();
                         input.Clear();
-                        Choose("拖拽");
-                        Choose("每场限制");
+                        Choose("被动", "拖拽", "回合限制", "每场限制");
                         Titles().Should().Equal("幻画为真", "至纯凝结");
-                        Choose("回合解锁");
+                        Choose("每场限制", "回合解锁");
                         Titles().Should().Equal("条文修正", "不稳定要素");
                         Choose("回合解锁");
                         Choose("拖拽");
@@ -394,15 +416,6 @@ internal static class ClearAndLineupSourceViewTests
                     if (index == 4)
                     {
                         list.Items.Count.Should().Be(2);
-                        var filters = (FrameworkElement)content.FindName("BountyFilters");
-                        var chips = Descendants<ToggleButton>(filters).ToDictionary(b => (string)b.Content);
-                        void Choose(string label)
-                        {
-                            var chip = chips[label];
-                            chip.IsChecked = chip.IsChecked != true;
-                            chip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                            panel.UpdateLayout();
-                        }
                         input.Clear();
                         Choose("1");
                         Choose("1场");
@@ -413,34 +426,31 @@ internal static class ClearAndLineupSourceViewTests
                         panel.UpdateLayout();
                         list.Items.Count.Should().Be(1);
                         var row = Descendants<Button>(list).Single();
-                        Descendants<Image>(row).Single().Source.Should().NotBeNull();
+                        Descendants<Image>(row).Single(image => image.IsVisible).Source.Should().NotBeNull();
                         row.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
                         Pump();
                         var card = (Border)content.FindName("DetailsCard");
                         var variants = (ItemsControl)content.FindName("BountyVariants");
                         var names = variants.Items.Cast<CodexBounty>().Select(b => b.Tag);
-                        names.Should().Equal("悬赏·飞行I", "普通悬赏", "多轮战术特训");
-                        Descendants<TextBlock>(variants).Count(t => t.IsVisible && t.Text == "当前条目").Should().Be(1);
+                        names.Should().Equal("普通悬赏", "悬赏·飞行I", "多轮战术特训");
+                        Descendants<TextBlock>(variants).Count(t => t.IsVisible && t.Text == "当前").Should().Be(1);
                         Descendants<TextBlock>(card).Should().Contain(t => t.IsVisible && t.Text.Contains("远程法术攻击"));
                         Await(Task.Delay(250));
                         SavePinned(card, scale, "bounty-hover");
                         row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        var popup = (Popup)content.FindName("DetailsPopup");
                         row.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
-                        popup.IsOpen.Should().BeTrue();
+                        content.DetailsOpen.Should().BeTrue();
                         segment.SelectedIndex = 3;
                         Pump();
-                        popup.IsOpen.Should().BeFalse();
+                        content.DetailsOpen.Should().BeFalse();
                         segment.SelectedIndex = 4;
                         Pump();
-                        Choose("2");
-                        Choose("每场");
-                        Choose("完美");
+                        Choose("1", "2", "1场", "每场", "击杀", "完美");
                         list.Items.Count.Should().Be(1);
                         input.Clear();
-                        Choose("2场");
+                        Choose("每场", "2场");
                         list.Items.Count.Should().Be(0);
-                        Choose("击杀");
+                        Choose("完美", "击杀");
                         list.Items.Count.Should().Be(all.Count(b => b.Amount == 2 && b.Rounds == 2 && b.Condition == "击杀"));
                         Choose("2");
                         Choose("2场");
@@ -453,32 +463,32 @@ internal static class ClearAndLineupSourceViewTests
                     panel.UpdateLayout();
                     if (index == 3)
                     {
-                        var popup = (System.Windows.Controls.Primitives.Popup)content.FindName("DetailsPopup");
                         var card = (Border)content.FindName("DetailsCard");
                         var pinned = (TextBlock)content.FindName("PinnedLabel");
                         var bossHost = (ContentPresenter)content.FindName("BossDetailsHost");
                         var row = Descendants<Button>(list).First(b => b.DataContext == list.Items[0]);
                         void Hover(Button button, RoutedEvent ev) => button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = ev });
                         void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        Descendants<TextBlock>(row).Select(t => t.Text).Should().Equal("假想敌：胄");
+                        Descendants<TextBlock>(row).Where(t => t.IsVisible).Select(t => t.Text).Should().Equal("假想敌：胄");
                         panel.EnemyVm.CurrentMode = null;
                         var hoverTimer = System.Diagnostics.Stopwatch.StartNew();
                         Hover(row, Mouse.MouseEnterEvent);
                         Pump();
                         times.Add(new { index, scale, hoverMs = hoverTimer.Elapsed.TotalMilliseconds });
-                        popup.IsOpen.Should().BeTrue();
+                        content.DetailsOpen.Should().BeTrue();
                         var scroll = (ScrollViewer)bossHost.ContentTemplate.FindName("BossDetailsScroll", bossHost);
                         var healthHost = Descendants<BossHealthView>(card).Single();
                         var health = (BossHealthViewModel)healthHost.DataContext;
                         var boss = bosses.Lookup("假想敌：胄")!;
                         var avatar = Descendants<Image>(bossHost).Single();
-                        avatar.Source.Should().BeSameAs(Descendants<Image>(row).Single().Source);
+                        avatar.Source.Should().BeSameAs(Descendants<Image>(row).Single(image => image.IsVisible).Source);
                         avatar.Source.Should().NotBeNull();
-                        var name = Descendants<TextBlock>(bossHost).Single(t => t.Text == boss.Name);
+                        var name = Descendants<TextBlock>(bossHost).Single(t => t.Text == boss.Name && t.FontSize == 14.5);
                         avatar.TranslatePoint(new Point(avatar.ActualWidth, 0), card).X.Should().BeLessThan(name.TranslatePoint(new Point(), card).X);
                         pinned.Text.Should().Be("单击固定");
                         pinned.IsVisible.Should().BeTrue();
-                        ((TextBlock)content.FindName("DetailDescription")).Visibility.Should().Be(Visibility.Collapsed);
+                        content.StrategyMetadata.Visibility.Should().Be(Visibility.Collapsed);
+                        content.BountyDetails.Visibility.Should().Be(Visibility.Collapsed);
                         SavePinned(card, scale, "boss-hover");
                         health.HasCurrentBossHp.Should().BeFalse();
                         health.OtherBossHpExpanded.Should().BeTrue();
@@ -486,18 +496,22 @@ internal static class ClearAndLineupSourceViewTests
                         health.OtherBossHpSingle.Should().Equal(boss.Hp.Where(h => h.Group == "single").Select(BossHpCell.From));
                         Descendants<TextBlock>(bossHost).Should().Contain(t => t.IsVisible && t.Text.Contains(boss.EnemyIndex));
                         health.OtherBossHpExpanded = false;
-                        Hover(row, Mouse.MouseLeaveEvent);
-                        popup.IsOpen.Should().BeFalse();
+                        LeaveDetails(row);
+                        content.DetailsOpen.Should().BeFalse();
+                        input.Clear();
+                        panel.UpdateLayout();
+                        row = Descendants<Button>(list).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == boss.Name);
                         Click(row);
                         Hover(row, Mouse.MouseLeaveEvent);
                         Pump();
                         pinned.IsVisible.Should().BeTrue();
                         pinned.Text.Should().Be("已固定");
                         health.OtherBossHpExpanded.Should().BeTrue();
-                        var flow = (StackPanel)scroll.Content;
-                        var abilities = Descendants<TextBlock>(flow).Single(t => t.Text.StartsWith("· "));
-                        var healthTop = healthHost.TranslatePoint(new Point(), flow).Y;
-                        healthTop.Should().BeGreaterThanOrEqualTo(abilities.TranslatePoint(new Point(0, abilities.ActualHeight), flow).Y);
+                        var abilities = Descendants<TextBlock>(healthHost).Where(t => TooltipText.GetAbility(t) != null).ToList();
+                        abilities.Should().HaveCount(boss.AbilityList.Count - 1);
+                        var hpTitle = Descendants<TextBlock>(healthHost).Single(t => t.Text == "首领血量");
+                        var healthTop = hpTitle.TranslatePoint(new Point(), healthHost).Y;
+                        healthTop.Should().BeGreaterThanOrEqualTo(abilities.Last().TranslatePoint(new Point(0, abilities.Last().ActualHeight), healthHost).Y);
                         scroll.ScrollToVerticalOffset(healthTop - 59);
                         Pump();
                         SavePinned(card, scale, "boss-all-levels");
@@ -510,7 +524,7 @@ internal static class ClearAndLineupSourceViewTests
                         var current = (Border)display.FindName("CurrentBossHpCard");
                         var expander = (Expander)display.FindName("OtherBossHpExpander");
                         Descendants<TextBlock>(current).Where(t => t.IsVisible).Select(t => t.Text)
-                            .Should().Equal("当前 · 规程等级13", expected.Hp, $"隐藏首领 {expected.HiddenHp}");
+                            .Should().Equal("当前 · 规程等级13 生命", expected.Hp, $" ({expected.HiddenHp})");
                         expander.IsExpanded.Should().BeFalse();
                         current.IsVisible.Should().BeTrue();
                         scroll.ScrollToBottom();
@@ -530,20 +544,21 @@ internal static class ClearAndLineupSourceViewTests
                         {
                             panel.EnemyVm.CurrentMode = unnumbered;
                             Pump();
-                            current.IsVisible.Should().BeFalse();
-                            expander.IsExpanded.Should().BeTrue();
-                            expander.Header.Should().Be("全部难度血量");
-                            health.OtherBossHpSingle.Should().HaveCount(21);
+                            current.IsVisible.Should().BeTrue();
+                            expander.IsExpanded.Should().BeFalse();
+                            expander.Header.Should().Be("其他难度血量");
+                            health.CurrentBossHp!.Name.Should().Be(unnumbered);
+                            health.OtherBossHpSingle.Concat(health.OtherBossHpMulti).Should().HaveCount(24)
+                                .And.NotContain(cell => cell.Name == unnumbered);
                         }
                         panel.EnemyVm.RegulationLevel = 13;
                         scroll.ScrollToBottom();
                         Pump();
                         scroll.VerticalOffset.Should().BeGreaterThan(0);
                         var plain = bosses.Bosses.First(b => b.Hp.Count > 0 && b.Hp.All(h => h.HiddenHp is null));
-                        input.Text = plain.Name;
-                        panel.UpdateLayout();
                         var other = Descendants<Button>(list).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == plain.Name);
                         var previous = card.DataContext;
+                        previous.Should().BeSameAs(row.DataContext);
                         Hover(other, Mouse.MouseEnterEvent);
                         card.DataContext.Should().BeSameAs(previous);
                         Click(other);
@@ -554,21 +569,31 @@ internal static class ClearAndLineupSourceViewTests
                         Descendants<TextBlock>(card).Where(t => t.IsVisible).Should().NotContain(t => t.Text.Contains("隐藏首领"));
                         ((ScrollViewer)bossHost.ContentTemplate.FindName("BossDetailsScroll", bossHost)).VerticalOffset.Should().Be(0);
                         Click(other);
+                        content.DetailsOpen.Should().BeFalse();
+                        Hover(other, Mouse.MouseEnterEvent);
+                        Pump();
                         pinned.IsVisible.Should().BeTrue();
                         pinned.Text.Should().Be("单击固定");
-                        Hover(other, Mouse.MouseLeaveEvent);
-                        popup.IsOpen.Should().BeFalse();
+                        LeaveDetails(other);
+                        content.DetailsOpen.Should().BeFalse();
                         Click(other);
                         segment.SelectedIndex = 4;
                         Pump();
-                        popup.IsOpen.Should().BeFalse();
+                        content.DetailsOpen.Should().BeFalse();
                         segment.SelectedIndex = 3;
                         Pump();
-                        popup.IsOpen.Should().BeFalse();
+                        content.DetailsOpen.Should().BeFalse();
+                        Click(other);
+                        content.DetailsOpen.Should().BeTrue();
+                        input.Text = boss.Name;
+                        Pump();
+                        content.DetailsOpen.Should().BeFalse();
+                        card.DataContext.Should().BeNull();
                     }
                     foreach (ListBoxItem item in segment.Items)
                     {
-                        item.Tag.Should().Be(counts[segment.Items.IndexOf(item)]);
+                        int page = segment.Items.IndexOf(item);
+                        item.Tag.Should().Be(counts[page] + (page == 4 ? tactics.Count : 0));
                         foreach (var label in Descendants<TextBlock>(item))
                         {
                             var edges = label.TransformToAncestor(item).TransformBounds(new Rect(label.RenderSize));
@@ -939,6 +964,12 @@ internal static class ClearAndLineupSourceViewTests
         command.CanExecute(null, input).Should().BeTrue();
         command.Execute(null, input);
     }
+    private static void LeaveDetails(Button target) => WpfTestHost.WithPointerOutsideDetails(target, () =>
+    {
+        target.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+        WpfTestHost.WaitPastDetailsCloseDelay();
+    });
+
     private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
     private static void Await(Task task)
     {

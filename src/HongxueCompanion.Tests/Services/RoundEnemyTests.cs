@@ -622,6 +622,36 @@ public sealed partial class RoundEnemyTests
         Assert.False(Same(layout with { Names = names }));
     }
 
+    [Fact]
+    public void SameWheelPageIgnoresOnlyTheUnsharedBottomRim()
+    {
+        using var frame = new Bitmap(160, 90);
+        using var graphics = Graphics.FromImage(frame);
+        graphics.Clear(Color.Black);
+        var prior = new RoundEnemyReader.Layout(new(10, 5, 50, 10), new(40, 20, 100, 50), null, false, false, true);
+        var original = ImageBytes.Encode(frame);
+        var taller = prior with { Names = new(40, 20, 100, 51) };
+        graphics.FillRectangle(Brushes.White, 10, 70, 130, 1);
+        var jitter = ImageBytes.Encode(frame);
+        bool Same(RoundEnemyReader.Layout layout) => OcrScannerService.SameWheelPage(original, prior, jitter, frame, layout);
+
+        Assert.True(Same(taller));
+        Assert.True(OcrScannerService.SameWheelPage(jitter, taller, original, frame, prior));
+        Assert.False(Same(prior with { Names = new(40, 20, 100, 52) }));
+        Assert.False(Same(prior with { Names = new(41, 20, 100, 50) }));
+        Assert.False(Same(prior with { Names = new(40, 21, 100, 50) }));
+        Assert.False(Same(prior with { Names = new(40, 20, 101, 50) }));
+        Assert.False(Same(taller with { Title = new(10, 6, 50, 10) }));
+        Assert.False(Same(taller with { ThumbTop = 1 }));
+        Assert.False(Same(taller with { ThumbBottom = 1 }));
+        foreach (int x in new[] { 20, 60 })
+        {
+            graphics.Clear(Color.Black);
+            graphics.FillRectangle(Brushes.White, x, 69, 5, 1);
+            Assert.False(OcrScannerService.SameWheelPage(original, prior, ImageBytes.Encode(frame), frame, taller));
+        }
+    }
+
     [Fact, Trait("Category", "LocalScreenshot")]
     public async Task RoundTenFeedbackFramesReturnExactlyOnce()
     {

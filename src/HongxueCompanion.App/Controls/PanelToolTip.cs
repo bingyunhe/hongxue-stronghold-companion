@@ -54,7 +54,7 @@ public static class PanelToolTip
     }
 
     public static readonly DependencyProperty NoteProperty = DependencyProperty.RegisterAttached(
-        "Note", typeof(string), typeof(PanelToolTip));
+        "Note", typeof(string), typeof(PanelToolTip), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
     public static string? GetNote(DependencyObject owner) => (string?)owner.GetValue(NoteProperty);
     public static void SetNote(DependencyObject owner, string? value) => owner.SetValue(NoteProperty, value);
 
@@ -69,6 +69,7 @@ public static class PanelToolTip
     internal static void SetPreferences(bool enabled, bool right)
     {
         if (Enabled == enabled && PreferRight == right) return;
+        HoverDetails.Current?.Close();
         Enabled = enabled;
         PreferRight = right;
         foreach (var tip in OpenTips.ToArray())
@@ -78,22 +79,23 @@ public static class PanelToolTip
 
     private static void OnToolTipOpening(object sender, ToolTipEventArgs e)
     {
-        var window = Window.GetWindow((DependencyObject)sender);
-        if (window is TrackingGuideWindow) return;
-        if (!Enabled) { e.Handled = true; return; }
         var source = (DependencyObject)sender;
-        var owner = sender as FrameworkElement ?? (sender as Run)?.Parent as FrameworkElement;
-        if (owner is null || ToolTipService.GetToolTip(source) is not ToolTip tip) return;
-        if (GetCovenant(source) is { Length: > 0 } name)
+        var host = source;
+        while (host is FrameworkContentElement) host = LogicalTreeHelper.GetParent(host);
+        if (host is not FrameworkElement owner) return;
+        var window = Window.GetWindow(owner);
+        if (!Enabled && window is not TrackingGuideWindow) { e.Handled = true; return; }
+        var value = ToolTipService.GetToolTip(source);
+        if (value is HoverDetails details && GetCovenant(source) is { Length: > 0 } name)
         {
+            e.Handled = true;
             var panel = window;
             while (panel != null && panel is not SidePanelWindow) panel = panel.Owner;
             var item = (panel as SidePanelWindow)?.PlannerVm?.CovenantDetails.FirstOrDefault(c => c.Name == name);
-            tip.Tag = GetNote(source);
-            tip.ContentTemplate = (DataTemplate)owner.FindResource(item is null ? "CovenantNameOnly" : "ScrollableCovenantDetails");
-            tip.Content = (object?)item ?? name;
+            var template = (DataTemplate)owner.FindResource(item is null ? "CovenantNameOnly" : "ScrollableCovenantDetails");
+            details.Open(owner, (object?)item ?? name, template, GetNote(source), (IInputElement)source);
         }
-        Configure(tip);
+        else if (window is not TrackingGuideWindow && value is ToolTip tip) Configure(tip);
     }
 
     internal static CustomPopupPlacement[] Sides(Window window, Point origin, Size popup)

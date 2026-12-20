@@ -27,6 +27,8 @@ public partial class SidePanelWindow : Window
 {
     public OperatorBrowseViewModel OperatorBrowseVm { get; }
     public EquipmentBrowseViewModel EquipmentBrowseVm { get; }
+    internal EquipmentProviderIndex EquipmentProviderIndex { get; }
+    internal Func<string, bool> IsOperatorUnavailable { get; }
     public TrackingViewModel TrackingVm { get; }
     public GameStateViewModel GameStateVm { get; }
     public BanViewModel BanVm { get; }
@@ -174,7 +176,10 @@ public partial class SidePanelWindow : Window
         trackingVm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(TrackingViewModel.TerminalLevel) or nameof(TrackingViewModel.IsTerminalLevelRestored))
+            {
                 UpdateStatusChip();
+                RefreshAidPool();
+            }
             if (e.PropertyName == nameof(TrackingViewModel.OperatorProgress)) SklandView.RefreshRunFit();
         };
         UpdateStatusChip();
@@ -234,13 +239,16 @@ public partial class SidePanelWindow : Window
         trackingVm.GameState = gameStateVm;
 
         OperatorView.DataContext = operatorVm;
+        MergeCustomOperatorsToggle.IsChecked = _appearance.MergeCustomOperatorsInCatalogue;
+        operatorVm.MergeCustomOperators = _appearance.MergeCustomOperatorsInCatalogue;
+        MergeCustomOperatorsToggle.Checked += OnMergeCustomOperatorsChanged;
+        MergeCustomOperatorsToggle.Unchecked += OnMergeCustomOperatorsChanged;
         OperatorView.FilterSectionsChanged += async (sections, button) =>
             await SavePreferenceAsync(() => _settingsManager.SaveOperatorFilterSectionsAsync(sections), button);
         EquipmentView.DataContext = equipmentVm;
         ((ListBoxItem)CodexSegment.Items[0]).Tag = allOperators.Count(o => !o.IsRotatedOut);
         ((ListBoxItem)CodexSegment.Items[1]).Tag = allEquipment.Count;
         ((ListBoxItem)CodexSegment.Items[2]).Tag = allStrategies.Count;
-        CodexSegment.Loaded += (_, _) => ((ListBoxItem)CodexSegment.Items[4]).Tag = _codexBounties.Value.Length;
         TrackingView.SetOperators(allOperators);
         TrackingView.SetEquipment(allEquipment);
         TrackingView.SetCovenantCalculator(lineupVm.Calculator);
@@ -256,6 +264,8 @@ public partial class SidePanelWindow : Window
         bool CovenantBlocked(string name) => allOperators.Any(op => op.Name == name &&
             (CovenantBanRules.HasMissingCovenant(op, banVm.MissingCovenants) || CovenantBanRules.IsExcluded(op, banVm.BannedCovenants)));
         bool Unavailable(string name) => banVm.IsBanned(name) || CovenantBlocked(name);
+        EquipmentProviderIndex = new(allOperators, allEquipment);
+        IsOperatorUnavailable = Unavailable;
         operatorVm.SetBanChecker(Unavailable);
         var guideOperators = allOperators.GroupBy(op => op.Name).ToDictionary(group => group.Key, group => group.First());
         SklandView.Configure(_lineupShareService.CreateGuideCatalogue(), () => GameStateVm.CurrentRound,
@@ -324,6 +334,7 @@ public partial class SidePanelWindow : Window
             {
                 OperatorView.RefreshBannedStates();
                 operatorVm.NotifyBansChanged();
+                RefreshAidPool();
                 UpdateBanSummary();
                 UpdateLineupRunInfo();
             });
@@ -999,6 +1010,15 @@ public partial class SidePanelWindow : Window
     private UiScaleTarget? _scaleEditorTarget;
 
     internal SidebarAppearance Appearance => _appearance;
+    internal LoadoutIconIndex? LoadoutIcons { get; init; }
+    internal string? DefaultOperatorSkill(string name) => _appearance.DefaultOperatorSkills.GetValueOrDefault(name);
+
+    internal Task SetDefaultOperatorSkillAsync(string name, string skillId, Button button)
+    {
+        _appearance.DefaultOperatorSkills[name] = skillId;
+        return SaveAppearanceAsync(button);
+    }
+
     internal UiScaleTarget? ActiveScaleTarget => SettingsPanel.Visibility == Visibility.Visible ? null : (UiScaleTarget)MainTabs.SelectedIndex;
 
     private double EditedScale => _scaleEditorTarget is { } target ? _appearance.ScaleFor(target, _appearance.UiScale) : _appearance.UiScale;
@@ -1207,6 +1227,15 @@ public partial class SidePanelWindow : Window
         UiThemeSelector.Visibility = _appearance.FollowModeTheme ? Visibility.Collapsed : Visibility.Visible;
         ApplyAppearance();
         await SaveAppearanceAsync(FollowModeThemeToggle);
+    }
+
+    private async void OnMergeCustomOperatorsChanged(object sender, RoutedEventArgs e)
+    {
+        bool merged = MergeCustomOperatorsToggle.IsChecked == true;
+        _appearance.MergeCustomOperatorsInCatalogue = merged;
+        if (OperatorView.DataContext is OperatorBrowseViewModel vm)
+            vm.MergeCustomOperators = merged;
+        await SaveAppearanceAsync(MergeCustomOperatorsToggle);
     }
 
     private SidePanelPlacement CaptureSidePanelPlacement()
@@ -1750,7 +1779,15 @@ public partial class SidePanelWindow : Window
 
     private readonly Dictionary<int, ReferenceCatalogueView> _referencePages = [];
     private IReadOnlyList<BossInfo> _codexBosses = [];
-    private readonly Lazy<CodexBounty[]> _codexBounties = new(CodexBounty.Load);
+    private IReadOnlyList<CodexTactic> _codexTactics = [];
+
+    public void SetCodexTactics(IReadOnlyList<CodexTactic> tactics)
+    {
+        _codexTactics = tactics;
+        ((ListBoxItem)CodexSegment.Items[4]).Tag = CodexBounty.Load().Length + tactics.Count;
+    }
+
+    private void RefreshAidPool() => _referencePages.GetValueOrDefault(4)?.RefreshAidPool();
 
     public void SetCodexBosses(IReadOnlyList<BossInfo> bosses)
     {
@@ -1780,7 +1817,7 @@ public partial class SidePanelWindow : Window
                 {
                     case 2: portraitsReady = page.SetStrategiesAsync(_allStrategies); break;
                     case 3: page.SetBosses(_codexBosses, EnemyVm); break;
-                    case 4: page.SetBounties(_codexBounties.Value); break;
+                    case 4: page.SetDecisions(CodexBounty.Load(), _codexTactics, TrackingVm, _allOperators, IsOperatorUnavailable); break;
                 }
             }
             ReferenceHost.Content = page;

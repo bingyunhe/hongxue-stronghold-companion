@@ -6,6 +6,15 @@ namespace HongxueCompanion.Core.ViewModels;
 
 public partial class BossHealthViewModel : ObservableObject
 {
+    [ObservableProperty]
+    private BossPanel? _panel;
+
+    public void SetBoss(BossInfo? boss)
+    {
+        Panel = boss == null ? null : new BossPanel(boss);
+        SetHealthLevels(boss?.Hp ?? []);
+    }
+
     /// <summary>单人：极速模拟与规程等级 1–20。</summary>
     [ObservableProperty]
     private ObservableCollection<BossHpCell> _bossHpSingle = [];
@@ -24,14 +33,15 @@ public partial class BossHealthViewModel : ObservableObject
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasCurrentBossHp))]
+    [NotifyPropertyChangedFor(nameof(HasCurrentBossHp), nameof(FeaturedHp))]
     private BossHpCell? _currentBossHp;
 
     public bool HasCurrentBossHp => CurrentBossHp is not null;
+    public BossHpCell? FeaturedHp => CurrentBossHp ?? (HistoryBossHp.Count == 1 ? HistoryBossHp[0] : null);
     public IEnumerable<BossHpCell> OtherBossHpSingle => BossHpSingle.Where(cell => cell.Name != CurrentBossHp?.Name).Except(HistoryBossHp);
 
     public IReadOnlyList<BossHpCell> HistoryBossHp { get; private set; } = [];
-    public IEnumerable<BossHpCell> OtherBossHpMulti => HistoryBossHp.Count == 0 ? BossHpMulti : BossHpMulti.Except(HistoryBossHp);
+    public IEnumerable<BossHpCell> OtherBossHpMulti => BossHpMulti.Where(cell => cell.Name != CurrentBossHp?.Name).Except(HistoryBossHp);
 
     public void SelectHistoryDifficulty(string difficulty)
     {
@@ -48,6 +58,7 @@ public partial class BossHealthViewModel : ObservableObject
 
         OtherBossHpExpanded = HistoryBossHp.Count == 0;
         OnPropertyChanged(nameof(HistoryBossHp));
+        OnPropertyChanged(nameof(FeaturedHp));
         OnPropertyChanged(nameof(OtherBossHpSingle));
         OnPropertyChanged(nameof(OtherBossHpMulti));
     }
@@ -57,18 +68,16 @@ public partial class BossHealthViewModel : ObservableObject
 
     private void RefreshCurrentBossHp()
     {
-        CurrentBossHp = BossHpSingle.FirstOrDefault(cell => cell.Name == CurrentMode);
+        CurrentBossHp = BossHpSingle.Concat(BossHpMulti).FirstOrDefault(cell => cell.Name == CurrentMode);
         OtherBossHpExpanded = CurrentBossHp is null;
         OnPropertyChanged(nameof(OtherBossHpSingle));
+        OnPropertyChanged(nameof(OtherBossHpMulti));
     }
 
     /// <summary>Mode name read from the shop HUD (规程等级 N / …模拟); highlights that HP cell.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RegulationLevel))]
-    [NotifyPropertyChangedFor(nameof(IsMultiplayerMode))]
     private string? _currentMode;
-
-    public bool IsMultiplayerMode => CurrentMode is "标准模拟" or "险境模拟" or "绝境模拟" or "终极模拟";
 
     partial void OnCurrentModeChanged(string? value)
     {
@@ -91,6 +100,5 @@ public partial class BossHealthViewModel : ObservableObject
         BossHasHiddenForm = levels.Any(h => h.HiddenHp.HasValue);
         MarkCurrentMode();
         RefreshCurrentBossHp();
-        OnPropertyChanged(nameof(OtherBossHpMulti));
     }
 }

@@ -36,6 +36,7 @@
     <SolidColorBrush x:Key="ScrollThumbBrush" Color="#FFB5A88F" />
     <SolidColorBrush x:Key="EliteBrush" Color="#FFA06F00" />
     <SolidColorBrush x:Key="EliteTintBrush" Color="#1FA06F00" />
+    <SolidColorBrush x:Key="EliteTextBrush" Color="#FF744D00" />
     <SolidColorBrush x:Key="DangerBrush" Color="#FFA3231B" />
     <SolidColorBrush x:Key="DangerMutedBrush" Color="#CCB3261E" />
     <SolidColorBrush x:Key="DangerTintBrush" Color="#33B3261E" />

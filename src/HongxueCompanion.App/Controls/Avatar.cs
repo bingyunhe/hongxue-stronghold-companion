@@ -78,6 +78,7 @@ public sealed class Avatar : Grid
     private void UpdateImage()
     {
         var image = LocalPathToImageConverter.LoadCached(Source);
+        _initial.Visibility = image is null ? Visibility.Visible : Visibility.Collapsed;
         _photo.Background = image is null ? null : new ImageBrush(image) { Stretch = Stretch.UniformToFill };
     }
 

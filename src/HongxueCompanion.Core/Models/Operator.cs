@@ -25,7 +25,9 @@ public class OperatorVariant
 }
 
 public sealed record CustomRosterEntry(string Name, int? Tier = null, string? SkillId = null, int? Slot = null);
-public sealed record CustomSkillOption(string Id, OperatorSkill Normal, OperatorSkill Elite, byte[] Signature);
+public record OperatorSkillOption(string Id, OperatorSkill Normal, OperatorSkill Elite);
+public sealed record CustomSkillOption(string Id, OperatorSkill Normal, OperatorSkill Elite, byte[] Signature)
+    : OperatorSkillOption(Id, Normal, Elite);
 
 public class Operator : System.ComponentModel.INotifyPropertyChanged
 {
@@ -111,6 +113,9 @@ public class Operator : System.ComponentModel.INotifyPropertyChanged
     /// <summary>Class, skill and planner roles (from data/operator_profiles.json; null when unknown).</summary>
     [JsonIgnore]
     public OperatorProfile? Profile { get; set; }
+
+    [JsonIgnore] public OperatorDetails? Details => Profile?.Details;
+    [JsonIgnore] public int? RecruitmentPrice => Details?.PriceByTier is { } prices ? prices[Tier] : Details?.Price;
 
     [JsonIgnore]
     public bool HasProfile => Profile is not null;

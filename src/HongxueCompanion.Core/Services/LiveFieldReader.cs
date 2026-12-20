@@ -597,7 +597,7 @@ public sealed partial class LiveFieldReader : IDisposable
                         int above=y+actualSize/3, below=y+actualSize*2/3;
                         bool Rim(int row) => px.Gray(x+outer,row)-px.Gray(x+inner,row)>=6 ||
                             px.Gray(x+actualSize-outer-1,row)-px.Gray(x+actualSize-inner-1,row)>=6;
-                        if ((!Rim(above) || !Rim(below)) && !(androidBoss && BadgeInkTier(px, x, y, actualSize) == 4)) continue;
+                        if ((!Rim(above) || !Rim(below)) && BadgeInkTier(px, x, y, actualSize) != 4) continue;
                     }
                     Sample(px, x, y, actualSize, 10, lower ? 5 : 0, values); Normalize(values);
                     bool coarseMatch = false;
@@ -636,7 +636,7 @@ public sealed partial class LiveFieldReader : IDisposable
                                     // 一阶细竖线的外框会被邻格小人挡住一角；两侧亮边均清晰时允许轻微缺损。
                                     if (!board)
                                     {
-                                        if (!expanded || t.Tier != 4 || score < (androidBoss ? .65 : .71) ||
+                                        if (t.Tier != 4 || score < (androidBoss ? .65 : .70) ||
                                             BadgeInkTier(px, xx, yy, actualSize) != 4) continue;
                                     }
                                     else if (lower) continue;

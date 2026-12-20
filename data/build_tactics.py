@@ -1,0 +1,68 @@
+"""Export BUFF_GAIN choices from a V3_1_1 version directory."""
+import argparse
+import json
+import re
+from pathlib import Path
+
+
+COMBAT = {
+    "自愈": "每次受伤回复{}生命",
+    "火力": "整备区≥{}单位，无视{}法抗",
+    "征召": "同排≥{}名干员，再部署{}",
+    "无瑕": "满血时攻防{}",
+    "锐利": "整备区为空，无视{}防御",
+}
+SUPPLY = {
+    "列装": "获得{}件随机{}阶装备",
+    "财富": "获得{}资金",
+    "补给": "接下来{}次刷新免费（可叠加）",
+    "整备": "下次购买的{}件装备变为进阶品质",
+    "升华": "下次购买的{}名干员变为精锐状态",
+}
+
+
+def build(source: Path):
+    effects = json.loads((source / "effects.json").read_bytes())
+    cards = json.loads((source / "choices.json").read_bytes())["cards"]["tactic"]
+    buffs = {key: value for key, value in effects.items() if value["effectType"] == "BUFF_GAIN"}
+    rows = []
+    for card in cards:
+        key = card["effectId"]
+        effect = buffs.pop(key)
+        name, desc = effect["name"], effect["desc"]
+        shared = "若存在其他队友则他们也获得" in desc
+        if (name, desc, shared) != (card["name"], card["desc"], card["team"]):
+            raise ValueError(f"战术决策数据不一致：{key}")
+        covenants = re.findall(r"【([^】]+)】", desc)
+        icon = aid = ""
+        if name.endswith("的盟誓"):
+            category = "盟誓"
+            icon = f"icons/operators/{name.removesuffix('的盟誓')}.png"
+            summary = "、".join(covenants) + " {}"
+        elif name.endswith("驰援"):
+            category = "驰援"
+            aid, = covenants
+            icon = f"icons/covenants/{aid}.png"
+            summary = f"随机{{}}名{aid}干员（≤本级）"
+        elif name in COMBAT:
+            category, summary = "战斗", COMBAT[name]
+        elif name in SUPPLY:
+            category, summary = "补给", SUPPLY[name]
+        else:
+            raise ValueError(f"未知战术决策：{name}")
+        values = re.findall(r"[+-]?\d+%?", desc)
+        if len(values) != summary.count("{}"):
+            raise ValueError(f"效果数值与摘要不匹配：{name}")
+        rows.append(dict(id=key, name=name, desc=desc, category=category, isTeamShared=shared,
+                         covenants=covenants, aidCovenant=aid, iconPath=icon, summary=summary.format(*values)))
+    if buffs:
+        raise ValueError(f"未收录的联合增益：{list(buffs)}")
+    return sorted(rows, key=lambda row: ("盟誓", "驰援", "战斗", "补给").index(row["category"]))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    rows = build(parser.parse_args().source)
+    Path(__file__).with_name("tactics.json").write_text(
+        json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

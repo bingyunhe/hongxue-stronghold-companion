@@ -1,6 +1,5 @@
 // Modified for ASP Assistant Regulation on 2026-11-13; see NOTICE.
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
@@ -75,37 +74,6 @@ public partial class EnemyViewModel : BossHealthViewModel
     [ObservableProperty]
     private ObservableCollection<string> _enemyTypes = [];
 
-    // ── Boss detail fields (populated from BossDataService) ───────────────────
-
-    /// <summary>
-    /// Relative icon path (e.g. <c>icons/bosses/enemy_9006_actoxi.png</c>),
-    /// resolved at view layer via <c>AppContext.BaseDirectory + "data"</c>.
-    /// <c>null</c> when no boss info is available.
-    /// </summary>
-    [ObservableProperty]
-    private string? _avatarPath;
-
-    /// <summary>
-    /// <c>true</c> when <see cref="AvatarPath"/> points to an existing file under <c>data/</c>.
-    /// Drives portrait vs placeholder when JSON path is set but PNG was never shipped.
-    /// </summary>
-    [ObservableProperty]
-    private bool _bossAvatarImageAvailable;
-
-    /// <summary>Display index from <c>bosses.json</c>, e.g. <c>SP01</c>.</summary>
-    [ObservableProperty]
-    private string _bossIndex = "";
-
-    /// <summary>Short Chinese summary of <see cref="BossInfo.DamageTypes"/>.</summary>
-    [ObservableProperty]
-    private string _bossDamageSummary = "";
-
-    [ObservableProperty]
-    private string _bossDescription = "";
-
-    [ObservableProperty]
-    private ObservableCollection<string> _bossAbilities = [];
-
     // ── Enemy type detail cards (populated from EnemyTypeDataService) ──────────
 
     /// <summary>
@@ -122,13 +90,8 @@ public partial class EnemyViewModel : BossHealthViewModel
     {
         HasRecordedResult = false;
         BossName           = "";
-        AvatarPath         = null;
-        BossIndex          = "";
-        BossDamageSummary  = "";
-        BossDescription    = "";
         EnemyTypes.Clear();
-        BossAbilities.Clear();
-        SetHealthLevels([]);
+        SetBoss(null);
         EnemyTypeDetails.Clear();
         UnmatchedEntries.Clear();
         RawTexts.Clear();
@@ -170,18 +133,8 @@ public partial class EnemyViewModel : BossHealthViewModel
         foreach (var t in result.EnemyTypes)
             EnemyTypes.Add(t);
 
-        // Boss details
-        BossDescription = bossInfo?.Description ?? "";
-        BossIndex       = bossInfo?.EnemyIndex ?? "";
-        BossDamageSummary = FormatDamageTypes(bossInfo?.DamageTypes);
-        if (bossInfo is not null)
-            foreach (var a in bossInfo.AbilityList)
-                BossAbilities.Add(a);
         if (result.RegulationLevel is { } detectedLevel) RegulationLevel = detectedLevel;
-        SetHealthLevels(bossInfo?.Hp ?? []);
-        AvatarPath = string.IsNullOrWhiteSpace(bossInfo?.IconPath)
-            ? null
-            : bossInfo!.IconPath.Trim();
+        SetBoss(bossInfo ?? new BossInfo { Name = BossName.Length > 0 ? BossName : "等待识别首领…" });
 
         // Enemy type cards
         for (int i = 0; i < typeEntries.Count; i++)
@@ -220,18 +173,6 @@ public partial class EnemyViewModel : BossHealthViewModel
         };
 
         return string.Join(" · ", types.Distinct(StringComparer.OrdinalIgnoreCase).Select(Map));
-    }
-
-    partial void OnAvatarPathChanged(string? value) =>
-        BossAvatarImageAvailable = IsBossAvatarFilePresent(value);
-
-    private static bool IsBossAvatarFilePresent(string? relativePath)
-    {
-        if (string.IsNullOrWhiteSpace(relativePath))
-            return false;
-        var trimmed = relativePath.Trim().Replace('/', Path.DirectorySeparatorChar);
-        var full    = Path.Combine(AppContext.BaseDirectory, "data", trimmed);
-        return File.Exists(full);
     }
 }
 
