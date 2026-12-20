@@ -184,14 +184,19 @@ internal static class ClearAndLineupSourceViewTests
             found.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
             Pump();
             Assert.True(view.DetailsOpen);
-            var title = Descendants<TextBlock>(card).Single(text => text.IsVisible && text.Text == "精巧设计");
+            var texts = Descendants<TextBlock>(card).Where(text => text.IsVisible).ToArray();
+            var title = texts.Single(text => text.Text == "精巧设计");
             Assert.Contains(Descendants<Image>(card), image => image.IsVisible && image.Source != null);
             var description = strategies.Single(s => s.Name == title.Text).Description;
-            var body = Descendants<TextBlock>(card).Single(text => text.IsVisible && text.Text == description);
+            var bodies = texts.Where(text => text.DataContext is StrategyEffect && TooltipText.GetText(text) != null).ToArray();
+            Assert.Equal(TooltipTextFormatter.SplitStrategy(description).Effects.Select(effect => effect.Text),
+                bodies.Select(text => new System.Windows.Documents.TextRange(text.ContentStart, text.ContentEnd).Text));
+            foreach (var label in new[] { "被动效果", "点击使用", "消耗 0", "每回合限2次" })
+                Assert.Contains(texts, text => text.Text == label);
             var background = ((SolidColorBrush)card.Background).Color;
             Assert.Equal(255, background.A);
             static double Luminance(Color color) => .2126 * color.ScR + .7152 * color.ScG + .0722 * color.ScB;
-            foreach (var text in new[] { title, body })
+            foreach (var text in bodies.Prepend(title))
             {
                 Assert.True(text.IsVisible);
                 var fg = Luminance(((SolidColorBrush)text.Foreground).Color);
@@ -269,8 +274,11 @@ internal static class ClearAndLineupSourceViewTests
             var times = new List<object>();
             foreach (double scale in new[] { 1d, 1.25 })
             {
-                var page = (FrameworkElement)tab.Content;
-                page.LayoutTransform = new ScaleTransform(scale, scale);
+                panel.Appearance.ScaleOverrides[UiScaleTarget.Codex] = scale;
+                var tabs = (TabControl)panel.FindName("MainTabs");
+                tabs.SelectedIndex = 1;
+                tabs.SelectedItem = tab;
+                Pump();
                 for (int index = 2; index < 5; index++)
                 {
                     var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -489,6 +497,9 @@ internal static class ClearAndLineupSourceViewTests
                         Hover(row, Mouse.MouseLeaveEvent);
                         Await(Task.Delay(200));
                         content.DetailsOpen.Should().BeFalse();
+                        input.Clear();
+                        panel.UpdateLayout();
+                        row = Descendants<Button>(list).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == boss.Name);
                         Click(row);
                         Hover(row, Mouse.MouseLeaveEvent);
                         Pump();
@@ -541,10 +552,9 @@ internal static class ClearAndLineupSourceViewTests
                         Pump();
                         scroll.VerticalOffset.Should().BeGreaterThan(0);
                         var plain = bosses.Bosses.First(b => b.Hp.Count > 0 && b.Hp.All(h => h.HiddenHp is null));
-                        input.Text = plain.Name;
-                        panel.UpdateLayout();
                         var other = Descendants<Button>(list).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == plain.Name);
                         var previous = card.DataContext;
+                        previous.Should().BeSameAs(row.DataContext);
                         Hover(other, Mouse.MouseEnterEvent);
                         card.DataContext.Should().BeSameAs(previous);
                         Click(other);
@@ -570,6 +580,12 @@ internal static class ClearAndLineupSourceViewTests
                         segment.SelectedIndex = 3;
                         Pump();
                         content.DetailsOpen.Should().BeFalse();
+                        Click(other);
+                        content.DetailsOpen.Should().BeTrue();
+                        input.Text = boss.Name;
+                        Pump();
+                        content.DetailsOpen.Should().BeFalse();
+                        card.DataContext.Should().BeNull();
                     }
                     foreach (ListBoxItem item in segment.Items)
                     {
