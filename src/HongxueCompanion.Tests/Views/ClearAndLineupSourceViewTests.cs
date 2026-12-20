@@ -119,11 +119,11 @@ internal static class ClearAndLineupSourceViewTests
         var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var strategies = Await(store.LoadStrategiesAsync());
         var view = new ReferenceCatalogueView();
-        var frame = new Border { Child = view, Width = 310, Height = 822.68,
+        var frame = new Border { Child = view, Width = 310, Height = 560,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         var host = new Window
         {
-            Content = frame, Width = 420, Height = 890, Opacity = 0,
+            Content = frame, Width = 420, Height = 590, Opacity = 0,
             Left = -20000, Top = -20000, WindowStartupLocation = WindowStartupLocation.Manual,
             WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false
         };
@@ -157,16 +157,20 @@ internal static class ClearAndLineupSourceViewTests
                 Save(view, $"strategy-resize-Closure-{night}-{state}");
             }
 
-            foreach (var (width, height) in new[] { (280, 822.68), (210, 770d) })
+            foreach (int width in new[] { 280, 210 })
             {
-                frame.Width = 310;
-                frame.Height = height;
+                // Chip wrapping and text metrics change the height needed to fit all rows.
+                frame.Width = width;
                 host.UpdateLayout();
                 Pump();
-                Assert.True(scroll.ExtentHeight > scroll.ViewportHeight);
+                frame.Height = frame.ActualHeight + scroll.ExtentHeight - scroll.ViewportHeight + 12;
+                frame.Width = 350;
+                host.UpdateLayout();
+                Pump();
+                Assert.True(scroll.ExtentHeight > scroll.ViewportHeight, $"350 before {width}: {scroll.ExtentHeight} vs {scroll.ViewportHeight}");
                 frame.Width = width;
                 VerifySettled(width, width.ToString());
-                Assert.True(scroll.ExtentHeight < scroll.ViewportHeight);
+                Assert.True(scroll.ExtentHeight < scroll.ViewportHeight, $"{width}: {scroll.ExtentHeight} vs {scroll.ViewportHeight}");
                 Assert.Equal(strategies.Count, entries.Items.Count);
             }
 

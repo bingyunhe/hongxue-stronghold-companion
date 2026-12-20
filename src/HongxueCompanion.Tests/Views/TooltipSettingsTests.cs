@@ -45,6 +45,8 @@ public partial class ThemeAndHighlightTests
         var dirShots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "tooltip-settings")).FullName;
         Window observedWindow = panel;
         FrameworkElement? observedTarget = null;
+        var covenantTip = (HoverDetails)panel.FindResource("PanelCovenantTip");
+        var hitTest = covenantTip.IsHitTestVisible;
         void Pump() => panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         void WaitForRender()
         {
@@ -70,9 +72,11 @@ public partial class ThemeAndHighlightTests
             ToolTipService.GetBetweenShowDelay(owner).Should().Be(800);
             Opening(owner).Handled.Should().BeTrue();
             var tip = (HoverDetails)owner.ToolTip;
+            tip.Should().BeSameAs(covenantTip);
             tip.Content.Should().BeSameAs(panel.PlannerVm.CovenantDetails.Single(c => c.Name == "精准"));
             tip.PlacementTarget.Should().BeSameAs(owner);
             WaitForRender();
+            tip.IsOpen.Should().BeTrue();
             var visibleText = Descendants<TextBlock>(tip).Where(t => t.IsVisible).Select(t => t.Text).ToArray();
             visibleText.Should().Contain("精准");
             var gap = right ? tip.PointToScreen(new Point()).X - window.PointToScreen(new Point(window.ActualWidth, 0)).X
@@ -90,6 +94,8 @@ public partial class ThemeAndHighlightTests
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(panel.Dispatcher));
         try
         {
+            // The shared popup has its own HWND. Synthetic hover must also ignore the real cursor there.
+            covenantTip.SetCurrentValue(UIElement.IsHitTestVisibleProperty, false);
             panel.Height = Math.Min(560, SystemParameters.WorkArea.Height);
             panel.Show(); Pump(); ThemeManager.Apply(GameShopTheme.Closure, night);
             panel.HoverEnabledToggle.IsChecked.Should().BeTrue();
@@ -110,6 +116,8 @@ public partial class ThemeAndHighlightTests
             panel.Left = SystemParameters.WorkArea.Right - panel.ActualWidth; Pump();
             Hover(chip, panel, false);
             panel.HoverSide.SelectedIndex = 0; Saved();
+            Pump();
+            covenantTip.IsOpen.Should().BeFalse();
             Hover(chip, panel, false);
             panel.HoverSide.SelectedIndex = 1; Saved();
             var work = SystemParameters.WorkArea;
@@ -162,6 +170,7 @@ public partial class ThemeAndHighlightTests
         }
         finally
         {
+            covenantTip.SetCurrentValue(UIElement.IsHitTestVisibleProperty, hitTest);
             panel.Close(); Pump();
             PanelToolTip.SetPreferences(true, false);
             SynchronizationContext.SetSynchronizationContext(previousContext);
