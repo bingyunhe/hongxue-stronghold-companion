@@ -31,6 +31,7 @@ internal static class PlannerReplayEvidence
     {
         ["谢拉格"]="kjeragShip", ["乌萨斯"]="ursusShip", ["莱塔尼亚"]="lethaniaShip",
         ["阿戈尔"]="egirShip", ["维多利亚"]="victoriaShip", ["萨尔贡"]="sargonShip",
+        ["炎"]="yanShip", ["叙拉古"]="siracusaShip", ["卡西米尔"]="kazimierzShip", ["伊比利亚"]="iberiaShip",
     };
 
     private static Dataset Load()
