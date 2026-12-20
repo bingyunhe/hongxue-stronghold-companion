@@ -493,6 +493,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
                 foreach (var note in new[] { shortNote, longNote })
                 {
                     anchor.DataContext = new RouteOperatorItem { Operator = op, Name = op.Name, ExtraInfo = note };
+                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                     var tip = OpenRichTip(anchor);
                     try
                     {
