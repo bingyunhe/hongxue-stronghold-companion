@@ -22,12 +22,203 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class SklandImportViewTests
+[Collection("WPF")]
+public sealed class SklandImportViewTests(WpfTestHost ui)
 {
-    internal static void VerifyPublishPreview(bool night)
+    [Theory]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    [InlineData(GameShopTheme.Ursus, true)]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    public Task NarrowGuideCards(GameShopTheme theme, bool night) => ui.RunAsync(() =>
     {
-        ThemeManager.Apply(GameShopTheme.Closure, night);
-        var owner = new Window { Width = 400, Height = 730, Left = -20000, Top = -20000, ShowInTaskbar = false, ShowActivated = false };
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var ops = store.LoadOperatorsAsync();
+        var custom = store.LoadCustomOperatorsAsync();
+        var covenants = store.LoadCovenantsAsync();
+        var strategies = store.LoadStrategiesAsync();
+        Complete(Task.WhenAll(ops, custom, covenants, strategies));
+        var operators = ops.Result.Concat(custom.Result).ToList();
+        var calc = new CovenantCalculator(operators, covenants.Result.Covenants, covenants.Result.JobChangeEquipmentToCovenant);
+        using var handler = new CatalogueHandler(SklandGuideQueryTests.BrowsePage().ToJsonString(),
+            """{"code":0,"data":{"versionInfo":{"seasonId":"act3autochess"},"bonds":[],"strategies":[]}}""");
+        using var http = new System.Net.Http.HttpClient(handler);
+        var dir = Directory.CreateTempSubdirectory("guide-view-");
+        var browse = new OperatorBrowseViewModel();
+        browse.LoadOperators(operators);
+        var panel = new SidePanelWindow(browse, new(), new(), new(), new(), new(),
+            new(new LineupStore(Path.Combine(dir.FullName, "lineups"), calc.EquipmentRules), calc),
+            new(calc.EquipmentRules, dir.FullName, http), operators, [], strategies.Result.ToList(),
+            new SettingsManager(dir.FullName), theme, new() { FreeMovement = true }, covenants: calc.AllCovenants)
+        {
+            Width = 376, Height = Math.Min(600, SystemParameters.WorkArea.Height), Opacity = 0,
+            ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000
+        };
+        var view = panel.SklandView;
+        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Capture(string name)
+        {
+            panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            Save(panel, $"browse-{theme}-{night}-{name}");
+        }
+        try
+        {
+            panel.Show();
+            ThemeManager.Apply(theme, night);
+            panel.ShowLineupsSegment(false);
+            ((ListBox)panel.FindName("LineupsSegment")).SelectedIndex = 2;
+            Complete(view.ShowAsync());
+            var content = (FrameworkElement)panel.LineupsTab.Content;
+            var watch = Stopwatch.StartNew();
+            while ((content.Opacity < .999 || view.Opacity < .999) && watch.Elapsed < TimeSpan.FromSeconds(5))
+                panel.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+            Assert.True(content.Opacity >= .999 && view.Opacity >= .999);
+            Capture("square");
+            VerifyToolbar(view);
+            Assert.InRange(((FrameworkElement)panel.Content).ActualWidth, 374, 378);
+            Assert.Equal(27, view.Search.ActualHeight);
+            Assert.Equal(2, view.Cards.Items.Count);
+            var cards = Descendants<Button>(view.Cards).Where(b => b.Tag == null).ToArray();
+            Assert.Equal(2, cards.Length);
+            Assert.Empty(Descendants<CovenantIcon>(view.Cards));
+            var portraits = Descendants<Grid>(cards[0]).Where(g => Equals(g.Tag, "Operator")).ToArray();
+            Assert.Equal(9, portraits.Length);
+            AvatarStripAssertions.Check(portraits, 9);
+            Assert.All(portraits, p => Assert.All(Descendants<Border>(p), b => Assert.Equal(new CornerRadius(0), b.CornerRadius)));
+            Assert.DoesNotContain(Descendants<Border>(view.Cards), b => b.Name == "TierBadge");
+            Assert.DoesNotContain(Descendants<TextBlock>(view.Cards), t => t.Name == "TierText");
+            var portrait = portraits.Single(p => ((SklandBrowsePortrait)p.DataContext).Name == "空弦");
+            var hover = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
+                BindingFlags.NonPublic | BindingFlags.Instance, null, new object[] { true }, null)!;
+            portrait.RaiseEvent(hover);
+            panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            var portraitTip = Assert.IsType<HoverDetails>(portrait.ToolTip);
+            Assert.True(portraitTip.IsOpen);
+            Assert.Equal("空弦", Assert.IsType<OperatorHoverContext>(portraitTip.DataContext).Operator.Name);
+            Assert.Contains(Descendants<TextBlock>(portraitTip), t => t.Name == "numeral" && t.IsVisible && t.Text.Length > 0);
+            portraitTip.Close();
+            Assert.DoesNotContain(Descendants<TextBlock>(cards[0]), t => t.Text == "0" && t.IsVisible);
+            var chip = Descendants<Grid>(cards[1]).Single(g => g.Name == "Chip");
+            Assert.Contains(Descendants<TextBlock>(chip), t => t.Text == "5");
+            Assert.Contains(Descendants<TextBlock>(cards[1]), t => t.Text == "（按干员推算）" && t.IsVisible);
+            var badge = Descendants<Border>(chip).Single(b => Equals(b.Tag, "Covenant"));
+            var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
+                BindingFlags.NonPublic | BindingFlags.Instance, null, new object[] { true }, null)!;
+            badge.RaiseEvent(opening);
+            panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            var tip = Assert.IsType<HoverDetails>(badge.ToolTip);
+            Assert.True(tip.IsOpen);
+            Assert.Equal("独行", Assert.IsType<PlannerCovenantItem>(tip.DataContext).Name);
+            Assert.Contains(Descendants<TextBlock>(tip), t => t.IsVisible && t.Text.Contains("不含转职装备加成"));
+            Assert.Contains(Descendants<TextBlock>(tip), t => t.IsVisible && t.Text.Contains("按本阶段干员推算"));
+            tip.BeginAnimation(UIElement.OpacityProperty, null);
+            SaveVisual((FrameworkElement)PresentationSource.FromVisual(tip).RootVisual, $"browse-{theme}-{night}-hover");
+            tip.Close();
+            var account = view.Account.Content;
+            view.Account.Content = "退出";
+            Capture("toolbar");
+            VerifyToolbar(view);
+            view.Account.Content = account;
+            Click(cards[0]);
+            Capture("detail");
+            Assert.DoesNotContain(view.FitSummary.Children.Cast<Border>(), b => b.IsVisible);
+            Assert.True(view.OpenOriginalButton.IsVisible && view.CopyLinkButton.IsVisible);
+            Assert.True(view.ScopeToggle.IsVisible);
+            Click(view.ScopeToggle);
+            Assert.True(double.IsPositiveInfinity(view.ScopeText.MaxHeight));
+            Click(view.ScopeToggle);
+            var name = Descendants<TextBlock>(view.StagePanel).Single(t => t.Text == "Miss.Christine");
+            Assert.Equal(TextWrapping.NoWrap, name.TextWrapping);
+            Assert.Equal(TextTrimming.CharacterEllipsis, name.TextTrimming);
+            Assert.Equal(name.Text, name.ToolTip);
+            Assert.Contains(Descendants<System.Windows.Controls.Primitives.UniformGrid>(view.StagePanel), g => g.Columns == 5);
+            Assert.Contains(view.StageBonds.Items.Cast<SklandGuideBond>(), b => b.Name == "维多利亚" && b.Count == 4);
+            Assert.Empty(Descendants<CovenantIcon>(view.StageBonds));
+            view.StageBonds.BringIntoView();
+            Capture("stage");
+            var tiers = Descendants<Border>(view.StagePanel).Where(b => b.Name == "TierBadge" && b.IsVisible).ToArray();
+            Assert.Equal(9, tiers.Length);
+            Assert.Contains(tiers, b => ((TextBlock)b.Child).Text == "自选");
+            Assert.All(tiers, b =>
+            {
+                Assert.Equal(new CornerRadius(0), b.CornerRadius);
+                Assert.Equal(new Point(), b.TranslatePoint(new Point(), (Grid)b.Parent));
+            });
+            view.StageScroll.ScrollToBottom();
+            Capture("notes");
+            Assert.True(view.Import.IsVisible);
+            panel.InitCustomRun(new() { CarriedCustom = [], Owned = ["空弦"] });
+            view.FitSummary.BringIntoView();
+            Capture("fit");
+            Assert.Contains("已持有　空弦", view.Fit.Text);
+            Assert.Contains(Descendants<TextBlock>(view.FitSummary), t => t.IsVisible && t.Text.Contains("人可用"));
+            Assert.Contains(Descendants<TextBlock>(view.FitSummary), t => t.IsVisible && t.Text.Contains("人待确认"));
+            Assert.Contains(Descendants<TextBlock>(view.FitSummary), t => t.IsVisible && t.Text.Contains("自选未携带"));
+            view.StageScroll.ScrollToVerticalOffset(40);
+            panel.UpdateLayout();
+            var offset = view.StageScroll.VerticalOffset;
+            Assert.True(offset > 0);
+            view.Stages.SelectedIndex = 0;
+            Capture("changed-stage");
+            Assert.Equal(offset, view.StageScroll.VerticalOffset);
+            Assert.NotSame(((SklandBrowseGuide)view.Detail.DataContext).Formation, view.Stages.SelectedItem);
+            Assert.DoesNotContain(view.StageBonds.Items.Cast<SklandGuideBond>(), b => b.Name == "维多利亚");
+            Click(view.Back);
+            Click(cards[1]);
+            view.StageBonds.BringIntoView();
+            Capture("inferred");
+            Assert.Equal(new SklandGuideBond("独行", 5, false, true), Assert.Single(view.StageBonds.Items.Cast<SklandGuideBond>()));
+            Assert.False(view.BondStatus.IsVisible);
+            Click(view.Back);
+            view.SavedTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Capture("collected");
+            VerifyToolbar(view);
+        }
+        finally
+        {
+            panel.Close();
+            dir.Delete(true);
+        }
+    }, $"GuideCards-{theme}-{night}");
+
+    private static DockPanel VerifyToolbar(HongxueCompanion.App.Views.SklandBrowseView view)
+    {
+        var toolbar = (DockPanel)view.Account.Parent;
+        Control[] actions = [view.PublicTab, view.SavedTab, view.OwnTab, view.GuideSite, view.Account, view.Refresh];
+        var bounds = actions.Select(a => a.TransformToAncestor(toolbar).TransformBounds(new Rect(a.RenderSize))).ToArray();
+        for (int i = 0; i < actions.Length; i++)
+        {
+            if (i < 3)
+                bounds[i].Height.Should().BeApproximately(bounds[0].Height, 0.1);
+            else
+            {
+                bounds[i].Height.Should().BeApproximately(22, 0.1);
+                bounds[i].Bottom.Should().BeLessThanOrEqualTo(toolbar.ActualHeight - 4 + 0.1);
+            }
+            bounds[i].Top.Should().BeApproximately(bounds[0].Top, 0.1);
+            bounds[i].Right.Should().BeLessThanOrEqualTo(toolbar.ActualWidth + 0.1);
+            actions[i].DesiredSize.Width.Should().BeLessThanOrEqualTo(bounds[i].Width + actions[i].Margin.Left + actions[i].Margin.Right + 0.1);
+            if (i > 0) bounds[i].Left.Should().BeGreaterThanOrEqualTo(bounds[i - 1].Right - 0.1);
+        }
+        bounds[0].Height.Should().BeGreaterThanOrEqualTo(24);
+        return toolbar;
+    }
+
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task PublishPreview(GameShopTheme theme, bool night) =>
+        ui.RunAsync(() => VerifyPublishPreview(night, theme), $"SklandPublish-{theme}-{night}");
+
+    internal static void VerifyPublishPreview(bool night, GameShopTheme theme = GameShopTheme.Closure)
+    {
+        ThemeManager.Apply(theme, night);
+        var owner = new Window { Width = 400, Height = 600, Left = -20000, Top = -20000, ShowInTaskbar = false, ShowActivated = false };
         owner.Show();
         var session = new SklandSessionWindow(owner, Path.Combine(Path.GetTempPath(), "skland-preview", "Browser"));
         var lineup = new Lineup { Name = "精准开局转叙拉古", Strategies = [new() { StrategyId = "primary" }, new() { StrategyId = "alternate" }],
@@ -36,10 +227,13 @@ internal static class SklandImportViewTests
                 new() { Id = "final", Name = "成型阵容", IsFinal = true, RecommendedEquipments = ["人事部文档"] }] };
         var window = new SklandPublishWindow(lineup,
             [new() { Id = "primary", Name = "众志合一" }, new() { Id = "alternate", Name = "变形者集群" }], session)
-            { Owner = owner, ShowInTaskbar = false, ShowActivated = false };
+            { Owner = owner, Height = 600, Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
         try
         {
             window.Show();
+            Assert.Equal(WindowStyle.None, window.WindowStyle);
+            var scroll = Assert.Single(Descendants<ScrollViewer>(window), s => s.IsAncestorOf(window.StageList));
+            Assert.Same(window.FindResource("SidePanelScrollViewer"), scroll.Style);
             window.Submit.IsEnabled.Should().BeFalse();
             window.Status.Text.Should().Contain("登录");
             window.RenderStages([["谢拉格"], ["精准", "叙拉古"]]);
@@ -47,12 +241,22 @@ internal static class SklandImportViewTests
             window.StageList.Items.Count.Should().Be(2);
             Descendants<TextBlock>(window.StageList).Should().Contain(t => t.Text.Contains("精准、叙拉古"));
             window.StrategyText.Text.Should().Contain("备选策略 · 变形者集群");
-            Save(window, "publish-preview-" + night);
+            Save(window, $"publish-preview-{theme}-{night}");
+            window.Width = window.MinWidth;
+            window.Height = window.MinHeight;
+            window.UpdateLayout();
+            Assert.True(scroll.ScrollableHeight > 0);
+            scroll.ScrollToBottom();
+            window.UpdateLayout();
+            Assert.True(scroll.VerticalOffset > 0);
+            Assert.True(window.Original.TranslatePoint(new Point(0, window.Original.ActualHeight), scroll).Y <= scroll.ActualHeight + 1);
+            Assert.False(window.Submit.IsEnabled);
+            Save(window, $"publish-narrow-{theme}-{night}");
         }
         finally { window.Close(); owner.Close(); }
     }
 
-    public static void Verify()
+    internal static void Verify()
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var directory = Path.Combine(Path.GetTempPath(), "skland-import-ui-" + Guid.NewGuid().ToString("N"));
@@ -248,7 +452,7 @@ internal static class SklandImportViewTests
         using var handler = new CatalogueHandler(json.ToJsonString(), options);
         using var http = new System.Net.Http.HttpClient(handler);
         var view = new App.Views.SklandBrowseView { RestoreAccountOnFirstVisit = true };
-        view.Configure(new SklandGuideCatalogue(http), () => 1, (_, _) => "", _ => Task.CompletedTask, (_, _) => null);
+        view.Configure(new SklandGuideCatalogue(http), () => 1, (_, _) => new(""), _ => Task.CompletedTask, (_, _) => null);
         var owner = new Window { Content = view, Width = 450, Height = 800, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
         owner.Show();
         var profile = Path.Combine(Path.GetTempPath(), "skland-first-square-" + Guid.NewGuid().ToString("N"));
@@ -515,17 +719,7 @@ internal static class SklandImportViewTests
                 ThemeManager.Apply(theme, night);
                 panel.Width = width;
                 panel.UpdateLayout();
-                var toolbar = (DockPanel)view.Account.Parent;
-                Control[] actions = [view.PublicTab, view.SavedTab, view.OwnTab, view.GuideSite, view.Account, view.Refresh];
-                var bounds = actions.Select(a => a.TransformToAncestor(toolbar).TransformBounds(new Rect(a.RenderSize))).ToArray();
-                for (int i = 0; i < actions.Length; i++)
-                {
-                    bounds[i].Height.Should().BeApproximately(24, 0.1);
-                    bounds[i].Top.Should().BeApproximately(bounds[0].Top, 0.1);
-                    bounds[i].Right.Should().BeLessThanOrEqualTo(toolbar.ActualWidth + 0.1);
-                    actions[i].DesiredSize.Width.Should().BeLessThanOrEqualTo(bounds[i].Width + actions[i].Margin.Left + actions[i].Margin.Right + 0.1);
-                    if (i > 0) bounds[i].Left.Should().BeGreaterThanOrEqualTo(bounds[i - 1].Right - 0.1);
-                }
+                var toolbar = VerifyToolbar(view);
                 SaveVisual(toolbar, $"guide-toolbar-{theme}-{night}-{width}");
             }
             view.Account.Content = accountText;
@@ -720,8 +914,8 @@ internal static class SklandImportViewTests
                 view.Extra.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().First().ToolTip.Should().BeNull();
                 view.Extra.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().Should().NotContain(b => Equals(b.Content, "绝技"));
                 var special = Descendants<Border>(cards).First(b => Equals(b.Tag, "Covenant") && Equals(b.DataContext, "绝技"));
-                var stuntIcon = Descendants<HongxueCompanion.App.Controls.CovenantIcon>(special).Single();
-                ((Border)stuntIcon.Children[0]).OpacityMask.Should().BeOfType<ImageBrush>();
+                Assert.Empty(Descendants<CovenantIcon>(special));
+                Assert.Contains(Descendants<TextBlock>(special), t => t.Name == "BondName" && t.Text == "绝技");
                 Descendants<TextBlock>(cards).Should().Contain(t => t.Text == "规程 · 协议开放");
                 Hover(special, "elite-count").DataContext.Should().BeSameAs(panel.PlannerVm.CovenantDetails.Single(c => c.Name == "绝技"));
                 Descendants<TextBlock>(hovering).Should().Contain(t => t.IsVisible && t.Text.Contains("在场5名精锐"));
@@ -885,7 +1079,7 @@ internal static class SklandImportViewTests
         using var handler = new CatalogueHandler(json.ToJsonString(), options);
         using var client = new System.Net.Http.HttpClient(handler);
         var view = new App.Views.SklandBrowseView();
-        view.Configure(new SklandGuideCatalogue(client), () => 1, (_, _) => "", _ => Task.CompletedTask, (_, _) => null);
+        view.Configure(new SklandGuideCatalogue(client), () => 1, (_, _) => new(""), _ => Task.CompletedTask, (_, _) => null);
         var surface = new Border { Child = view };
         surface.SetResourceReference(Border.BackgroundProperty, "PanelBackgroundBrush");
         var host = new Window { Content = surface, Width = 430, Height = 760, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
@@ -908,7 +1102,7 @@ internal static class SklandImportViewTests
                 host.UpdateLayout();
                 foreach (var box in new[] {view.Search, view.LocalSearch, view.StrategySearch})
                 {
-                    box.ActualHeight.Should().Be(32);
+                    box.ActualHeight.Should().Be(box == view.Search ? 27 : 32);
                     box.FontSize.Should().Be(12);
                     box.Padding.Should().Be(new Thickness(9, 0, 9, 0));
                 }

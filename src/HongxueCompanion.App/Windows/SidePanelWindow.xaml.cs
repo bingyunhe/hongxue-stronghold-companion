@@ -139,7 +139,7 @@ public partial class SidePanelWindow : Window
         _lineupPlanner = lineupPlanner ?? new LineupPlanner(allOperators, covenants ?? []);
         _covenants = covenants ?? [];
         _settingsManager = settingsManager;
-        _mirrorChyanCdk = new(settingsManager.DirectoryPath);
+        _mirrorChyanCdk = new(settingsManager.PreferencesDirectory);
         _positionSettings = positionSettings;
         GameTheme = gameTheme;
 
@@ -163,7 +163,7 @@ public partial class SidePanelWindow : Window
         SyncUiScaleControls();
         ApplyUiScale();
         UiScaleSlider.ValueChanged += OnUiScaleValueChanged;
-        CurrentVersionText.Text = $"当前版本  v{typeof(SidePanelWindow).Assembly.GetName().Version!.ToString(3)}";
+        CurrentVersionText.Text = $"v{typeof(SidePanelWindow).Assembly.GetName().Version!.ToString(3)}";
         RefreshMirrorChyanCdkStatus();
         GameThemeSelector.SelectedIndex = (int)gameTheme;
         FollowModeThemeToggle.IsChecked = _appearance.FollowModeTheme;
@@ -180,6 +180,7 @@ public partial class SidePanelWindow : Window
                 UpdateStatusChip();
                 RefreshAidPool();
             }
+            if (e.PropertyName == nameof(TrackingViewModel.Economy)) UpdateStatusChip();
             if (e.PropertyName == nameof(TrackingViewModel.OperatorProgress)) SklandView.RefreshRunFit();
         };
         UpdateStatusChip();
@@ -255,8 +256,7 @@ public partial class SidePanelWindow : Window
         TrackingView.DataContext = trackingVm;
         EnemyView.DataContext = enemyVm;
         TrackingView.DeployPage.RoundEnemyPanel.DataContext = enemyVm;
-        RunBanView.DataContext = operatorVm;
-        HistoryView.Configure(SklandView, new SklandHistoryCache(Path.Combine(settingsManager.DirectoryPath, "skland-history.json")),
+        HistoryView.Configure(SklandView, new SklandHistoryCache(Path.Combine(settingsManager.DataDirectory, "skland-history.json")),
             names => new SklandHistoryService(_allOperators, _allEquipment, _allStrategies, lineupVm.Calculator, names),
             () => _codexBosses, () => PlannerVm.CovenantDetails, OpenEditorAsync, PublishLineupToSklandAsync);
         LineupView.DataContext = lineupVm;
@@ -269,14 +269,14 @@ public partial class SidePanelWindow : Window
         operatorVm.SetBanChecker(Unavailable);
         var guideOperators = allOperators.GroupBy(op => op.Name).ToDictionary(group => group.Key, group => group.First());
         SklandView.Configure(_lineupShareService.CreateGuideCatalogue(), () => GameStateVm.CurrentRound,
-            (guide, stage) => SklandGuideFit.Describe(guide, stage, guideOperators, BanVm,
+            (guide, stage) => SklandGuideFit.Analyze(guide, stage, guideOperators, BanVm,
                 PlannerVm.Strategy, LineupVm.HasRunInfo, _customRun), guide =>
         {
             var result = SklandGuideImporter.ParseLineup(guide.Item, guide.Resources, _allOperators, _allStrategies);
             return OpenEditorAsync(result.Lineup, result.Notice);
         }, (kind, key) => kind switch
         {
-            "Operator" => _allOperators.FirstOrDefault(o => o.Name == key),
+            "Operator" => guideOperators.GetValueOrDefault(key),
             "Equipment" => _allEquipment.FirstOrDefault(e => e.Name == key),
             "Strategy" => _allStrategies.FirstOrDefault(s => s.Id == key || s.Name == key),
             "Covenant" => PlannerVm.CovenantDetails.FirstOrDefault(c => c.Name == key),
@@ -292,7 +292,7 @@ public partial class SidePanelWindow : Window
         OperatorView.ManageCustomOperatorsRequested += async () => await EditCustomRosterAsync();
         OperatorView.RecognizeCustomRequested += async () => await RecognizeCustomRosterAsync();
         OperatorView.CarryRequested += ToggleCustomCarry;
-        OperatorView.CarryAdviceRequested += ShowCarryAdvice;
+        OperatorView.CarryAdviceRequested += ToggleCarryAdvice;
         TrackingVm.SourcesChanged += _ => RefreshVisibleCarryAdvice();
         BanVm.BansChanged += RefreshVisibleCarryAdvice;
         PlannerVm.PropertyChanged += (_, change) =>
@@ -419,7 +419,14 @@ public partial class SidePanelWindow : Window
         var banned = BanVm.BannedNames.Concat(_allOperators.Where(op => CovenantBanRules.IsExcluded(op, BanVm.BannedCovenants)).Select(op => op.Name))
             .Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal)
             .Select(n => byName.TryGetValue(n, out var op) ? op : new Operator { Name = n }).ToList();
-        RunBanView.SetBanSummary([.. BanVm.BannedCovenants], banned.Count, banned);
+        TrackingView.DeployPage.SetPoolBans(banned.Select(op => op.Name).ToHashSet(StringComparer.Ordinal));
+        var recorded = OperatorBrowseVm.HighlightedCovenants;
+        var incomplete = banned.SelectMany(op => op.CoreCovenants).ToHashSet(StringComparer.Ordinal);
+        var available = _covenants.Where(c => c.BondType == "SEASON" && !BanVm.IsCovenantBanned(c.Name)
+                && !incomplete.Contains(c.Name) && (recorded.Count == 0 || recorded.Contains(c.Name)))
+            .Select(c => c.Name).ToList();
+        RunBanView.DataContext = recorded.Count > 0 || BanVm.BannedCovenants.Count > 0 ? EnemyVm : null;
+        RunBanView.SetBanSummary(BanVm.BannedCovenants, banned, available, recorded.Count > 0);
     }
 
     public void UpdateManualScanStatus(int pending)
@@ -945,10 +952,23 @@ public partial class SidePanelWindow : Window
         SettingsScroll.ScrollToTop();
     }
 
-    private void OnToggleSettings(object sender, RoutedEventArgs e)
+    internal void OpenHotkeySettings()
     {
-        var open = SettingsPanel.Visibility != Visibility.Visible || SettingsPanel.Tag as string == "closing";
-        HighlightSettingsButton(open);
+        if (IsAssistantHidden) ToggleAssistantVisibilityRequested?.Invoke();
+        if (!IsVisible) CaptureVisibility.ShowPanel(this);
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        if (!SettingsOpen) SetSettingsOpen(true);
+        SettingsCategoryList.SelectedIndex = 2;
+        SettingsScroll.ScrollToTop();
+    }
+
+    private bool SettingsOpen => SettingsPanel.Visibility == Visibility.Visible && SettingsPanel.Tag as string != "closing";
+
+    private void OnToggleSettings(object sender, RoutedEventArgs e) => SetSettingsOpen(!SettingsOpen);
+
+    private void SetSettingsOpen(bool open)
+    {
         if (open)
         {
             if (ReferenceHost.Content is ReferenceCatalogueView catalogue) catalogue.CloseDetails();
@@ -976,27 +996,13 @@ public partial class SidePanelWindow : Window
         if (MainTabs.SelectedItem is TabItem { Content: FrameworkElement page }) PageTransition.SlideIn(page, fromY: 8);
     }
 
-    /// <summary>The gear stays highlighted while the settings page is open.</summary>
-    private void HighlightSettingsButton(bool open)
-    {
-        if (open)
-        {
-            SettingsButton.SetResourceReference(BackgroundProperty, "TitleChipBrush");
-            SettingsButton.SetResourceReference(ForegroundProperty, "TitleDecorBrush");
-        }
-        else
-        {
-            SettingsButton.ClearValue(BackgroundProperty);
-            SettingsButton.ClearValue(ForegroundProperty);
-        }
-    }
-
     private void UpdateStatusChip()
     {
         var level = TrackingVm.TerminalLevel;
-        // "4?" = level saved by the last session, not yet seen on the shop's upgrade card.
-        StatusTerminalText.Text = level <= 0 ? "–"
-            : TrackingVm.IsTerminalLevelRestored && TrackingVm.ManualTerminalLevel is null ? $"{level}?" : level.ToString();
+        var terminal = level <= 0 || (TrackingVm.IsTerminalLevelRestored && TrackingVm.ManualTerminalLevel is null)
+            ? "?" : level.ToString();
+        var roundText = TrackingVm.Economy?.Round is > 0 and var round ? round.ToString() : "?";
+        StatusTerminalText.Text = $"终端 {terminal} · 回合 {roundText}";
         StatusTerminalText.ToolTip = TrackingVm.TerminalLevelText;
     }
 
@@ -1536,16 +1542,20 @@ public partial class SidePanelWindow : Window
 
     private void WireLineupView()
     {
-        LineupView.MoveLineupRequested += async (lineup, direction) =>
+        async Task SaveLineupOrderAsync(Func<Task> move)
         {
             LineupView.IsEnabled = false;
-            try { await LineupVm.MoveAsync(lineup, direction); }
+            try { await move(); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 ShowToast($"阵容排序保存失败：{ex.Message}");
             }
             finally { LineupView.IsEnabled = true; }
-        };
+        }
+        LineupView.MoveLineupRequested += async (lineup, direction) =>
+            await SaveLineupOrderAsync(() => LineupVm.MoveAsync(lineup, direction));
+        LineupView.ReorderLineupRequested += async (lineup, index) =>
+            await SaveLineupOrderAsync(() => LineupVm.MoveToAsync(lineup, index));
         LineupView.NewLineupRequested += async () => await OpenEditorAsync(null, null);
         LineupView.EditLineupRequested += async lineup => await OpenEditorAsync(lineup, null);
         LineupView.OpenAutoRouteRequested += lineup =>
@@ -1900,6 +1910,7 @@ public partial class SidePanelWindow : Window
                 Dispatcher.Invoke(() =>
                 {
                     PlannerVm.SetAvailableCovenants(OperatorBrowseVm.HighlightedCovenants);
+                    UpdateBanSummary();
                     UpdateLineupRunInfo();
                 });
         };

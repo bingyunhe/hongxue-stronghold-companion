@@ -13,7 +13,10 @@
         Cursor="Arrow"
         Icon="{StaticResource AspaLogo}"
         Background="{DynamicResource PanelBackgroundBrush}">
-    <Window.Resources><BooleanToVisibilityConverter x:Key="GameStartBoolToVis" /></Window.Resources>
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="GameStartBoolToVis" />
+        <CornerRadius x:Key="StatusChipCornerRadius">11</CornerRadius>
+    </Window.Resources>
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" />
     </WindowChrome.WindowChrome>
@@ -69,8 +72,8 @@
                                 <Style TargetType="Button" BasedOn="{StaticResource TitleBarButton}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding Visibility, ElementName=SettingsPanel}" Value="Visible">
-                                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                            <Setter Property="Background" Value="{DynamicResource TitleChipBrush}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource SettingsActiveBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -85,15 +88,11 @@
                         <Image x:Name="BrandLogoImage" Source="{StaticResource AspaLogo}" Width="20" Height="20"
                                Stretch="Uniform" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"
                                AutomationProperties.Name="鸿雪·卫戍助手图标" />
-                        <Border x:Name="StatusChip" DockPanel.Dock="Right" Height="22" CornerRadius="11" Padding="6,0" VerticalAlignment="Center"
+                        <Border x:Name="StatusChip" DockPanel.Dock="Right" Height="22" CornerRadius="{DynamicResource StatusChipCornerRadius}" Padding="6,0" VerticalAlignment="Center"
                                 Background="{DynamicResource TitleChipBrush}" BorderBrush="{DynamicResource TitleChipBorderBrush}"
                                 BorderThickness="1" ToolTip="终端等级：从商店左侧的升级卡自动识别，可在追踪页手动指定">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="终端" FontSize="11" Foreground="{DynamicResource TitleMutedBrush}" VerticalAlignment="Center" />
-                                <TextBlock x:Name="StatusTerminalText" Text="–" Margin="5,0,0,0" FontSize="14" FontWeight="Bold"
-                                           FontFamily="{DynamicResource NumberFontFamily}" Foreground="{DynamicResource TitleTextBrush}"
-                                           VerticalAlignment="Center" />
-                            </StackPanel>
+                            <TextBlock x:Name="StatusTerminalText" Text="终端 ? · 回合 ?" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TitleTextBrush}" VerticalAlignment="Center" />
                         </Border>
                         <TextBlock x:Name="BrandTitleText" Text="鸿雪·卫戍助手" Foreground="{DynamicResource TitleTextBrush}"
                                    FontWeight="Bold" FontSize="12" VerticalAlignment="Center" Margin="7,0,6,0"
@@ -197,22 +196,34 @@
                 </DockPanel>
             </Border>
 
-            <Border x:Name="CarryAdviceBanner" DockPanel.Dock="Top" Visibility="Collapsed"
-                    Padding="10,5" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1">
-                <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,3">
-                        <Button DockPanel.Dock="Right" Content="收起" Click="OnHideCarryAdvice" Style="{StaticResource SmallActionButton}" Margin="6,0,0,0"/>
-                        <Button DockPanel.Dock="Right" x:Name="CarryStrategyButton" Click="OnCarryStrategy" Style="{StaticResource SmallActionButton}"
-                                ToolTip="核对本局策略，与规划页同步" />
-                        <TextBlock Text="开局携带建议" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                    </DockPanel>
-                    <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
-                        <TextBlock x:Name="CarryAdviceText" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                    </ScrollViewer>
-                </DockPanel>
-            </Border>
-            <!-- Tab content + visible resize grip overlay -->
+            <!-- Settings and the resize grip overlay both the tabs and the advice drawer. -->
             <Grid>
+            <DockPanel>
+                <Border x:Name="CarryAdviceBanner" DockPanel.Dock="Bottom" Visibility="Collapsed"
+                        Padding="10,8,10,10" Background="{DynamicResource PanelBackgroundBrush}"
+                        BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0">
+                    <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource AccentBorderBrush}"
+                            BorderThickness="1" CornerRadius="{DynamicResource CardCornerRadius}" ClipToBounds="True">
+                        <Grid>
+                            <Border Width="3" HorizontalAlignment="Left" Margin="0,8,0,8"
+                                    CornerRadius="{DynamicResource DotCornerRadius}" Background="{DynamicResource AccentSolidBrush}" />
+                            <DockPanel Margin="13,10,10,10">
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,5">
+                                    <Button DockPanel.Dock="Right" Content="收起" Click="OnHideCarryAdvice"
+                                            Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" />
+                                    <Button DockPanel.Dock="Right" x:Name="CarryStrategyButton" Click="OnCarryStrategy"
+                                            Style="{StaticResource SmallActionButton}" ToolTip="核对本局策略，与规划页同步" />
+                                    <TextBlock Text="开局携带建议" FontSize="12" FontWeight="Bold"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </DockPanel>
+                                <ScrollViewer MaxHeight="120" Style="{StaticResource SidePanelScrollViewer}">
+                                    <TextBlock x:Name="CarryAdviceText" TextWrapping="Wrap" FontSize="11.5"
+                                               LineHeight="17" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Grid>
+                    </Border>
+                </Border>
                 <TabControl x:Name="MainTabs" Style="{StaticResource DarkTabControl}" SelectionChanged="OnMainTabChanged">
                     <!-- 图鉴 -->
                     <TabItem x:Name="CodexTab" Header="图鉴" Tag="{StaticResource IconCodex}" HorizontalContentAlignment="Stretch">
@@ -287,7 +298,7 @@
                                         </Style>
                                     </ListBox.ItemContainerStyle>
                                     <ListBoxItem Content="我的阵容" />
-                                    <ListBoxItem Content="规划" />
+                                    <ListBoxItem Content="规划阵容" />
                                     <ListBoxItem Content="森空岛" />
                                 </ListBox>
                             </Border>
@@ -317,17 +328,20 @@
                                 </ListBox>
                             </Border>
                             <Grid>
-                                <DockPanel x:Name="CurrentRunInfo">
-                                    <views:RunBanView x:Name="RunBanView" DockPanel.Dock="Top" Margin="10,10,10,0" />
-                                    <views:EnemyView x:Name="EnemyView" />
-                                </DockPanel>
+                                <ScrollViewer x:Name="CurrentRunInfo" Style="{StaticResource SidePanelScrollViewer}">
+                                    <StackPanel Margin="10,10,0,4">
+                                        <views:RunBanView x:Name="RunBanView" />
+                                        <views:EnemyView x:Name="EnemyView" />
+                                    </StackPanel>
+                                </ScrollViewer>
                                 <views:SklandHistoryView x:Name="HistoryView" Visibility="Collapsed" />
                             </Grid>
                         </DockPanel>
                     </TabItem>
                 </TabControl>
+            </DockPanel>
 
-                <!-- Settings page: covers the tabs; the gear (or 返回) closes it -->
+                <!-- Settings page: the gear (or 返回) closes it -->
                 <Border x:Name="SettingsPanel" Visibility="Collapsed" Background="{DynamicResource PanelBackgroundBrush}">
                     <DockPanel>
                         <Border x:Name="SettingsTitleBar" DockPanel.Dock="Top" Height="36" Background="{DynamicResource TabBarBackgroundBrush}"
@@ -340,11 +354,12 @@
                             </StackPanel>
                         </Border>
                         <TabControl x:Name="SettingsCategoryList" DockPanel.Dock="Top" Height="30"
-                                    Style="{StaticResource DarkTabControl}" SelectionChanged="OnSettingsCategoryChanged" SelectedIndex="0"
+                                    Style="{StaticResource DarkTabControl}" FocusVisualStyle="{x:Null}" SelectionChanged="OnSettingsCategoryChanged" SelectedIndex="0"
                                     AutomationProperties.Name="设置分类">
                             <TabControl.ItemContainerStyle>
                                 <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
                                     <Setter Property="Height" Value="29" />
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                                     <Style.Triggers>
                                         <MultiDataTrigger>
                                             <MultiDataTrigger.Conditions>
@@ -372,8 +387,8 @@
                             <TabItem Header="按键" />
                             <TabItem Header="关于" />
                         </TabControl>
-                        <ScrollViewer x:Name="SettingsScroll" Style="{StaticResource SidePanelScrollViewer}">
-                            <StackPanel Margin="10,0,0,14">
+                        <ScrollViewer x:Name="SettingsScroll" Style="{StaticResource SidePanelScrollViewer}" Padding="0">
+                            <StackPanel Margin="10,0,10,14">
                                 <StackPanel x:Name="GameSettingsPage">
                                 <StackPanel x:Name="GameThemePanel">
                                 <DockPanel>
@@ -450,7 +465,7 @@
                                             </Border>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="“全能的”可露希尔" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="薰衣草白 · 紫色 · 像素数字" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="薰衣草白 · 紫色 · 柔和圆角" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                     </ListBoxItem>
@@ -487,44 +502,46 @@
                                             <TextBlock Text="开局自动跳转" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12" FontWeight="Bold"
                                                        TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
                                         </DockPanel>
-                                        <Border Height="1" Margin="0,7,0,0" Background="{DynamicResource LineBrush}" />
-                                        <Grid MinHeight="58">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="92" /><ColumnDefinition Width="56" /></Grid.ColumnDefinitions>
-                                            <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
-                                                <TextBlock Text="有阵容可用时" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="我的阵容" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                            </StackPanel>
-                                            <ComboBox x:Name="GameStartWithLineups" Grid.Column="1" FontSize="11" VerticalAlignment="Center" SelectionChanged="OnGameStartPageChanged" AutomationProperties.Name="有阵容可用时跳转到">
-                                                <ComboBoxItem Content="本局可用" /><ComboBoxItem Content="待确认" />
-                                            </ComboBox>
-                                            <ToggleButton x:Name="GameStartFixLineups" Grid.Column="2" Height="30" Margin="6,0,0,0" Padding="5,3" VerticalAlignment="Center" Style="{StaticResource VariantToggleButton}" Background="{DynamicResource NeutralTintBrush}"
-                                                          Click="OnGameStartFixedClick" ToolTip="固定后始终进入本行选择的页面；再次点击取消固定" AutomationProperties.Name="固定跳转到我的阵容">
-                                                <StackPanel Orientation="Horizontal"><Grid Width="9" Height="9" Margin="0,0,4,0"><Ellipse Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1" /><Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource GameStartBoolToVis}}" /></Grid><TextBlock Text="固定" FontSize="11" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" /></StackPanel>
-                                            </ToggleButton>
-                                        </Grid>
-                                        <Border Height="1" Margin="0,5" Background="{DynamicResource LineBrush}" />
-                                        <Grid MinHeight="58">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="92" /><ColumnDefinition Width="56" /></Grid.ColumnDefinitions>
-                                            <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
-                                                <TextBlock Text="无阵容可用时" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="规划" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                            </StackPanel>
-                                            <ComboBox x:Name="GameStartWithoutLineups" Grid.Column="1" FontSize="11" VerticalAlignment="Center" SelectionChanged="OnGameStartPageChanged" AutomationProperties.Name="无阵容可用时跳转到">
-                                                <ComboBoxItem Content="自动推荐" /><ComboBoxItem Content="目标" />
-                                            </ComboBox>
-                                            <ToggleButton x:Name="GameStartFixPlanner" Grid.Column="2" Height="30" Margin="6,0,0,0" Padding="5,3" VerticalAlignment="Center" Style="{StaticResource VariantToggleButton}" Background="{DynamicResource NeutralTintBrush}"
-                                                          Click="OnGameStartFixedClick" ToolTip="固定后始终进入本行选择的页面；再次点击取消固定" AutomationProperties.Name="固定跳转到规划">
-                                                <StackPanel Orientation="Horizontal"><Grid Width="9" Height="9" Margin="0,0,4,0"><Ellipse Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1" /><Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource GameStartBoolToVis}}" /></Grid><TextBlock Text="固定" FontSize="11" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" /></StackPanel>
-                                            </ToggleButton>
-                                        </Grid>
+                                        <StackPanel x:Name="GameStartOptionsPanel" Visibility="{Binding IsChecked, ElementName=GameStartAutoNavigateToggle, Converter={StaticResource GameStartBoolToVis}}">
+                                            <Border Height="1" Margin="0,7,0,0" Background="{DynamicResource LineBrush}" />
+                                            <Grid MinHeight="58">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="92" /><ColumnDefinition Width="56" /></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
+                                                    <TextBlock Text="有阵容可用时" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    <TextBlock Text="我的阵容" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </StackPanel>
+                                                <ComboBox x:Name="GameStartWithLineups" Grid.Column="1" FontSize="11" VerticalAlignment="Center" SelectionChanged="OnGameStartPageChanged" AutomationProperties.Name="有阵容可用时跳转到">
+                                                    <ComboBoxItem Content="本局可用" /><ComboBoxItem Content="待确认" />
+                                                </ComboBox>
+                                                <ToggleButton x:Name="GameStartFixLineups" Grid.Column="2" Height="30" Margin="6,0,0,0" Padding="5,3" VerticalAlignment="Center" Style="{StaticResource VariantToggleButton}" Background="{DynamicResource NeutralTintBrush}"
+                                                              Click="OnGameStartFixedClick" ToolTip="固定后始终进入本行选择的页面；再次点击取消固定" AutomationProperties.Name="固定跳转到我的阵容">
+                                                    <StackPanel Orientation="Horizontal"><Grid Width="9" Height="9" Margin="0,0,4,0"><Ellipse Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1" /><Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource GameStartBoolToVis}}" /></Grid><TextBlock Text="固定" FontSize="11" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" /></StackPanel>
+                                                </ToggleButton>
+                                            </Grid>
+                                            <Border Height="1" Margin="0,5" Background="{DynamicResource LineBrush}" />
+                                            <Grid MinHeight="58">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="92" /><ColumnDefinition Width="56" /></Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
+                                                    <TextBlock Text="无阵容可用时" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                    <TextBlock Text="规划阵容" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                </StackPanel>
+                                                <ComboBox x:Name="GameStartWithoutLineups" Grid.Column="1" FontSize="11" VerticalAlignment="Center" SelectionChanged="OnGameStartPageChanged" AutomationProperties.Name="无阵容可用时跳转到">
+                                                    <ComboBoxItem Content="自动推荐" /><ComboBoxItem Content="设置目标" />
+                                                </ComboBox>
+                                                <ToggleButton x:Name="GameStartFixPlanner" Grid.Column="2" Height="30" Margin="6,0,0,0" Padding="5,3" VerticalAlignment="Center" Style="{StaticResource VariantToggleButton}" Background="{DynamicResource NeutralTintBrush}"
+                                                              Click="OnGameStartFixedClick" ToolTip="固定后始终进入本行选择的页面；再次点击取消固定" AutomationProperties.Name="固定跳转到规划阵容">
+                                                    <StackPanel Orientation="Horizontal"><Grid Width="9" Height="9" Margin="0,0,4,0"><Ellipse Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1" /><Ellipse Width="3" Height="3" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Visibility="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=ToggleButton}, Converter={StaticResource GameStartBoolToVis}}" /></Grid><TextBlock Text="固定" FontSize="11" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" /></StackPanel>
+                                                </ToggleButton>
+                                            </Grid>
+                                            <TextBlock Text="只能固定一项，再次点击可取消；未固定时按阵容情况跳转。" FontSize="10.5" Margin="0,7,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </StackPanel>
                                         <Border Padding="8" Margin="0,5,0,0" CornerRadius="{DynamicResource RowCornerRadius}" Background="{DynamicResource AvailableTintBrush}">
                                             <StackPanel><TextBlock x:Name="GameStartEffectiveTitle" FontSize="11" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" /><TextBlock x:Name="GameStartEffectiveHint" FontSize="10.5" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" /></StackPanel>
                                         </Border>
-                                        <TextBlock Text="只能固定一项，再次点击可取消；未固定时按阵容情况跳转。" FontSize="10.5" Margin="0,7,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="追踪设置" Style="{StaticResource SettingsCaption}" />
+                                <TextBlock Text="追踪与自动识别" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
                                         <DockPanel>
@@ -541,7 +558,7 @@
                                                       AutomationProperties.Name="只看本局" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                                 <TextBlock Text="只看本局" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="开启后，新局或重新识别成功时，自动勾选图鉴和规划页的「只看本局」。"
+                                                <TextBlock Text="开启后，新局或重新识别本局信息时，自动勾选图鉴与规划阵容页的「只看本局」。"
                                                            FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
@@ -551,7 +568,7 @@
                                                       AutomationProperties.Name="同时追踪多个队伍" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                                 <TextBlock Text="同时追踪多个队伍" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="开启后追踪新阵容会追加；关闭时替换当前列表" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="开启后，追踪新阵容会追加到购买清单；关闭时直接替换当前追踪阵容。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
@@ -563,7 +580,7 @@
                                                     <TextBlock Text="自动标记购买" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                     <StaticResource ResourceKey="DesktopRecognitionHelp" />
                                                 </WrapPanel>
-                                                <TextBlock x:Name="AutomaticPurchaseTrackingHint" Text="自动记录干员与装备的购买。商店展开时，按连接方式与画面状态自动调整识别节奏。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock x:Name="AutomaticPurchaseTrackingHint" Text="商店展开时自动识别已购买的干员与装备，并同步更新购买清单与干员持有状态。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
@@ -575,7 +592,7 @@
                                                     <TextBlock Text="每回合自动识别小怪" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                     <StaticResource ResourceKey="DesktopRecognitionHelp" />
                                                 </WrapPanel>
-                                                <TextBlock Text="备战时自动打开敌人面板读取名单。关闭后仍可手动识别。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="备战阶段自动点开游戏内敌人面板读取本回合小怪名单；关闭后可在地图模拟页手动点击「识别小怪」。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
@@ -587,16 +604,20 @@
                                                     <TextBlock Text="中途启动自动识别对局信息" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                     <StaticResource ResourceKey="DesktopRecognitionHelp" />
                                                 </WrapPanel>
-                                                <TextBlock Text="下次中途启动助手时，在整备阶段自动录入对局信息，成功后返回棋盘。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="对局中途启动助手时，在整备阶段自动打开游戏本局信息页录入禁用与盟约，完成后返回棋盘。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
-                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="游戏内叠层显示" Style="{StaticResource SettingsCaption}" />
+                                <Border Style="{StaticResource SettingsCard}">
+                                    <StackPanel>
                                         <DockPanel>
                                             <CheckBox x:Name="PlacementOverlayToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
                                                       AutomationProperties.Name="推荐站位" VerticalAlignment="Center" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                                 <TextBlock Text="推荐站位" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="在游戏内标出推荐格子、干员名字和朝向。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="在游戏棋盘上叠层标出推荐部署格、干员名字与朝向（与地图模拟页开关同步）。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
@@ -612,7 +633,10 @@
                                         <DockPanel>
                                             <CheckBox x:Name="EnemyRouteOverlayToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
                                                       AutomationProperties.Name="显示小怪路线" VerticalAlignment="Center" />
-                                            <TextBlock Text="显示小怪路线" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock Text="显示小怪路线" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="在游戏棋盘上画出本回合敌人的行进路径；需先识别当前回合小怪。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </StackPanel>
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>
@@ -648,7 +672,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="界面调整" Style="{StaticResource SettingsCaption}" />
+                                <TextBlock Text="界面缩放" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
                                         <ComboBox x:Name="UiScaleTargetSelector" SelectedIndex="0" SelectionChanged="OnUiScaleTargetChanged" Margin="0,0,0,8" AutomationProperties.Name="调整对象">
@@ -704,19 +728,23 @@
                                             </Slider.Template>
                                         </Slider>
                                         <TextBlock x:Name="UiScaleInputError" Visibility="Collapsed" FontSize="11" TextWrapping="Wrap" Padding="4" Margin="0,6,0,0" Foreground="{DynamicResource TextPrimaryBrush}" Background="{DynamicResource DangerSoftBrush}" Text="输入无效：请输入75–150之间的整数百分比，原比例未更改" />
-                                        <TextBlock Text="支持直接输入；页面单独调整，弹框跟随所属页面" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
+                                        <TextBlock Text="可拖动滑块或直接输入 75–150% 的整数；支持按页面单独缩放，弹窗自动跟随所属页面比例。" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="图鉴显示" Style="{StaticResource SettingsCaption}" />
+                                <Border Style="{StaticResource SettingsCard}">
+                                    <StackPanel>
                                         <DockPanel>
                                             <CheckBox x:Name="MergeCustomOperatorsToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                       AutomationProperties.Name="合并默认干员与自选干员" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                                 <TextBlock Text="合并默认干员与自选干员" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="在图鉴同一个搜索栏中同时显示全部默认干员与自选干员" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="开启后，图鉴默认同时展示普通干员与自选干员；关闭时需在图鉴内分别切换查看。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>
-                                <TextBlock Text="侧栏位置" Style="{StaticResource SettingsCaption}" />
+                                <TextBlock Text="窗口与位置" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
                                         <DockPanel>
@@ -724,7 +752,7 @@
                                                       AutomationProperties.Name="侧栏自由移动" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                                 <TextBlock Text="侧栏自由移动" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="不再跟随游戏窗口；关闭时记住当前位置并恢复跟随" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="开启后侧栏不再随游戏窗口移动，可自由拖动；关闭后会记住当前相对位置并恢复跟随游戏窗口。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
@@ -732,8 +760,8 @@
                                             <Button x:Name="ResetSidePanelPositionButton" DockPanel.Dock="Right" Content="重置"
                                                     Click="OnResetSidePanelPosition" Style="{StaticResource SmallActionButton}" VerticalAlignment="Center" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                                <TextBlock Text="侧栏位置" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="清除记住的偏移，保留尺寸，恢复默认吸附" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="恢复默认吸附位置" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="清除记住的偏移，保留尺寸，恢复默认吸附。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
@@ -764,7 +792,7 @@
                                                       VerticalAlignment="Center" AutomationProperties.Name="强制置顶" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
                                                 <TextBlock Text="强制置顶" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="游戏运行时保持置顶。切到其他应用时优先使用失焦设置。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock Text="游戏运行时助手始终显示在最前；切换到其他应用时，优先遵循下方「失去游戏焦点」设置。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
@@ -799,65 +827,137 @@
                                 </StackPanel>
                                 <StackPanel x:Name="KeySettingsPage" Visibility="Collapsed">
                                 <StackPanel x:Name="QuickRecognitionPanel">
-                                <TextBlock Text="点击按键框，按下新的组合键。" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,8" />
+                                <Border Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="{DynamicResource RowCornerRadius}" Padding="10,8" Margin="0,10,0,2">
+                                    <TextBlock Text="点击下方按键框后按下组合键即可录入；点击「清除」可取消当前快捷键。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Border>
                                 <TextBlock Text="窗口显隐" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
                                         <TextBlock Text="隐藏 / 显示助手" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                                         <TextBlock Text="收起到托盘，后台识别继续运行。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,5" />
                                         <DockPanel>
-                                            <Button x:Name="ClearHotkeyButton" Content="清除" Height="28" MinHeight="0" ToolTip="清除隐藏 / 显示助手快捷键" DockPanel.Dock="Right" Click="OnClearAssistantHotkey" Style="{StaticResource DialogSecondaryButton}" Padding="8,2" Margin="6,0,0,0" />
+                                            <Button x:Name="ClearHotkeyButton" Content="清除" Height="28" ToolTip="清除隐藏 / 显示助手快捷键" DockPanel.Dock="Right" Click="OnClearAssistantHotkey" Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" />
                                             <TextBox x:Name="AssistantHotkeyBox" Style="{StaticResource DialogTextBox}" Height="28" MinHeight="28" Padding="8,3" Text="未设置（点击录入）" IsReadOnly="True" PreviewKeyDown="OnHotkeyKeyDown" AutomationProperties.Name="隐藏 / 显示助手快捷键" VerticalContentAlignment="Center" />
                                         </DockPanel>
-                                        <TextBlock x:Name="AssistantHotkeyStatus" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                        <Separator Margin="0,7" />
+                                        <TextBlock x:Name="AssistantHotkeyStatus" Visibility="Collapsed" Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
                                         <TextBlock Text="隐藏 / 显示攻略讲解" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="单独切换攻略窗，保留当前阶段和草稿。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,5" />
+                                        <TextBlock Text="单独隐藏或显示「攻略讲解」浮窗，保留当前查看的阶段与编辑中的笔记。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,5" />
                                         <DockPanel>
-                                            <Button x:Name="ClearGuideHotkeyButton" Content="清除" Height="28" MinHeight="0" ToolTip="清除隐藏 / 显示攻略讲解快捷键" DockPanel.Dock="Right" Click="OnClearGuideHotkey" Style="{StaticResource DialogSecondaryButton}" Padding="8,2" Margin="6,0,0,0" />
+                                            <Button x:Name="ClearGuideHotkeyButton" Content="清除" Height="28" ToolTip="清除隐藏 / 显示攻略讲解快捷键" DockPanel.Dock="Right" Click="OnClearGuideHotkey" Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" />
                                             <TextBox x:Name="GuideHotkeyBox" Style="{StaticResource DialogTextBox}" Height="28" MinHeight="28" Padding="8,3" Text="未设置（点击录入）" IsReadOnly="True" PreviewKeyDown="OnHotkeyKeyDown" AutomationProperties.Name="隐藏 / 显示攻略讲解快捷键" VerticalContentAlignment="Center" />
                                         </DockPanel>
-                                        <TextBlock x:Name="GuideHotkeyStatus" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <TextBlock x:Name="GuideHotkeyStatus" Visibility="Collapsed" Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     </StackPanel>
                                 </Border>
                                 <TextBlock Text="对局识别" Style="{StaticResource SettingsCaption}" Margin="0,8,0,5" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
-                                        <TextBlock Text="快速识别" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="打开游戏本局信息页后按下，录入禁用位、盟约和敌人。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,5" />
+                                        <TextBlock Text="截屏录入" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="在游戏内打开本局信息页后按下，一键录入难度、禁用干员、核心盟约与首领/特训敌人。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,5" />
                                         <DockPanel>
-                                            <Button x:Name="ClearRecognitionHotkeyButton" Content="清除" Height="28" MinHeight="0" ToolTip="清除快速识别快捷键" DockPanel.Dock="Right" Click="OnClearRecognitionHotkey" Style="{StaticResource DialogSecondaryButton}" Padding="8,2" Margin="6,0,0,0" />
-                                            <TextBox x:Name="RecognitionHotkeyBox" Style="{StaticResource DialogTextBox}" Height="28" MinHeight="28" Padding="8,3" Text="未设置（点击录入）" IsReadOnly="True" PreviewKeyDown="OnHotkeyKeyDown" AutomationProperties.Name="快速识别快捷键" VerticalContentAlignment="Center" />
+                                            <Button x:Name="ClearRecognitionHotkeyButton" Content="清除" Height="28" ToolTip="清除截屏录入快捷键" DockPanel.Dock="Right" Click="OnClearRecognitionHotkey" Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" />
+                                            <TextBox x:Name="RecognitionHotkeyBox" Style="{StaticResource DialogTextBox}" Height="28" MinHeight="28" Padding="8,3" Text="未设置（点击录入）" IsReadOnly="True" PreviewKeyDown="OnHotkeyKeyDown" AutomationProperties.Name="截屏录入快捷键" VerticalContentAlignment="Center" />
                                         </DockPanel>
-                                        <TextBlock x:Name="RecognitionHotkeyStatus" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <TextBlock x:Name="RecognitionHotkeyStatus" Visibility="Collapsed" Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
+                                        <TextBlock Text="识别小怪" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="在游戏备战阶段按下，一键识别本回合小怪名单（同地图模拟页「识别小怪」按钮）。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,5" />
+                                        <DockPanel>
+                                            <Button x:Name="ClearEnemyHotkeyButton" Content="清除" Height="28" ToolTip="清除识别小怪快捷键" DockPanel.Dock="Right" Click="OnClearEnemyHotkey" Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" />
+                                            <TextBox x:Name="EnemyHotkeyBox" Style="{StaticResource DialogTextBox}" Height="28" MinHeight="28" Padding="8,3" Text="未设置（点击录入）" IsReadOnly="True" PreviewKeyDown="OnHotkeyKeyDown" AutomationProperties.Name="识别小怪快捷键" VerticalContentAlignment="Center" />
+                                        </DockPanel>
+                                        <TextBlock x:Name="EnemyHotkeyStatus" Visibility="Collapsed" Margin="0,4,0,0" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     </StackPanel>
                                 </Border>
                                 </StackPanel>
 
                                 </StackPanel>
                                 <StackPanel x:Name="AboutSettingsPage" Visibility="Collapsed">
-                                <TextBlock Text="更新" Style="{StaticResource SettingsCaption}" />
-                                <Border Style="{StaticResource SettingsCard}">
-                                    <DockPanel>
-                                        <Button x:Name="CheckUpdateButton" DockPanel.Dock="Right" Content="检查更新" Tag="accent"
-                                                Click="OnCheckUpdate" Style="{StaticResource SmallActionButton}" VerticalAlignment="Center" />
-                                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                            <TextBlock x:Name="CurrentVersionText" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                            <TextBlock x:Name="UpdateStatusText" Text="启动后检测更新，下载由你决定"
-                                                       FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <Border Style="{StaticResource SettingsCard}" Margin="0,10,0,0" Padding="0" ClipToBounds="True"
+                                        BorderBrush="{DynamicResource AccentBorderBrush}">
+                                    <Grid>
+                                        <Border Height="86" VerticalAlignment="Top" IsHitTestVisible="False"
+                                                CornerRadius="{DynamicResource CardCornerRadius}" Background="{DynamicResource AccentSoftBrush}">
+                                            <Border.OpacityMask>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                    <GradientStop Offset="0" Color="{x:Static SystemColors.WindowTextColor}" />
+                                                    <GradientStop Offset="1" Color="Transparent" />
+                                                </LinearGradientBrush>
+                                            </Border.OpacityMask>
+                                        </Border>
+                                        <StackPanel Margin="12,16,12,12">
+                                            <Image Source="{StaticResource AspaLogo}" Width="66" Height="66" HorizontalAlignment="Center" Margin="0,0,0,8"
+                                                   Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="鸿雪·卫戍助手图标" />
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                                <TextBlock Text="鸿雪·卫戍助手" FontSize="15" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <Border Margin="6,0,0,0" Padding="7,1" CornerRadius="6" VerticalAlignment="Center" BorderThickness="1"
+                                                        Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}">
+                                                    <TextBlock x:Name="CurrentVersionText" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="明日方舟「卫戍协议」对局辅助工具" FontSize="11.5" HorizontalAlignment="Center"
+                                                       Margin="0,4,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Center" Margin="0,10,0,0">
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                                    <StackPanel.Resources>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Padding" Value="8,2" />
+                                                            <Setter Property="Margin" Value="3,0" />
+                                                            <Setter Property="CornerRadius" Value="6" />
+                                                            <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}" />
+                                                        </Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="FontSize" Value="10.5" />
+                                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+                                                        </Style>
+                                                    </StackPanel.Resources>
+                                                    <Border><TextBlock Text="干员图鉴" /></Border>
+                                                    <Border><TextBlock Text="阵容规划" /></Border>
+                                                    <Border><TextBlock Text="商店追踪" /></Border>
+                                                    <Border><TextBlock Text="站位模拟" /></Border>
+                                                </StackPanel>
+                                            </Viewbox>
+                                            <Border Height="1" Margin="-12,12,-12,10" Background="{DynamicResource LineBrush}" />
+                                            <DockPanel>
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                    <Button x:Name="UpdateHistoryButton" Content="更新日志" Click="OnOpenUpdateHistory" Style="{StaticResource SmallActionButton}" />
+                                                    <Button x:Name="CheckUpdateButton" Content="检查更新" Tag="accent" Margin="6,0,0,0"
+                                                            Click="OnCheckUpdate" Style="{StaticResource SmallActionButton}" />
+                                                </StackPanel>
+                                                <TextBlock x:Name="UpdateStatusText" Text="启动后检测更新，下载由你决定" FontSize="11"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </DockPanel>
                                         </StackPanel>
-                                    </DockPanel>
+                                    </Grid>
                                 </Border>
-                                <Border Style="{StaticResource SettingsCard}" Margin="0,6,0,0">
+                                <TextBlock Text="更新与网络" Style="{StaticResource SettingsCaption}" />
+                                <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
                                         <TextBlock Text="MirrorChyan CDK（选填）" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
                                         <DockPanel Margin="0,6,0,4">
-                                            <Button x:Name="SaveMirrorChyanCdkButton" DockPanel.Dock="Right" Content="保存" Click="OnSaveMirrorChyanCdk"
+                                            <Button x:Name="SaveMirrorChyanCdkButton" Height="28" DockPanel.Dock="Right" Content="保存" Click="OnSaveMirrorChyanCdk"
                                                     Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" VerticalAlignment="Center" />
                                             <PasswordBox x:Name="MirrorChyanCdkBox" AutomationProperties.Name="MirrorChyan CDK"
                                                          Foreground="{DynamicResource TextPrimaryBrush}" Background="{DynamicResource InputBackgroundBrush}"
-                                                         BorderBrush="{DynamicResource BorderBrush}" Padding="6,4" MinHeight="28" />
+                                                         CaretBrush="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                                         BorderThickness="1" Padding="6,0" Height="28" VerticalContentAlignment="Center">
+                                                <PasswordBox.Template>
+                                                    <ControlTemplate TargetType="PasswordBox">
+                                                        <Border x:Name="frame" CornerRadius="{DynamicResource RowCornerRadius}" Background="{TemplateBinding Background}"
+                                                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                                                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                <Setter TargetName="frame" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </PasswordBox.Template>
+                                            </PasswordBox>
                                         </DockPanel>
                                         <DockPanel>
                                             <TextBlock DockPanel.Dock="Right" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Top">
@@ -869,40 +969,86 @@
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>
-                                <Button x:Name="UpdateHistoryButton" Content="更新日志" Click="OnOpenUpdateHistory" Style="{StaticResource SmallActionButton}" HorizontalAlignment="Left" Margin="0,8,0,10" />
+                                <Border Style="{StaticResource SettingsCard}" Margin="0,6,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="网络代理（选填）" FontSize="12" FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <DockPanel Margin="0,6,0,4">
+                                            <Button x:Name="SaveUpdateProxyButton" DockPanel.Dock="Right" Content="保存" Click="OnSaveUpdateProxy"
+                                                    Style="{StaticResource SmallActionButton}" Height="28" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                            <Grid>
+                                                <TextBox x:Name="UpdateProxyBox" AutomationProperties.Name="网络代理" Style="{StaticResource DialogTextBox}"
+                                                         MinHeight="28" Padding="6,0" FontSize="12" VerticalContentAlignment="Center" />
+                                                <TextBlock Text="例如：http://127.0.0.1:7890" Margin="7,0" VerticalAlignment="Center" FontSize="12"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" Opacity="0.7" IsHitTestVisible="False">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Text, ElementName=UpdateProxyBox}" Value="">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Grid>
+                                        </DockPanel>
+                                        <TextBlock x:Name="UpdateProxyStatus" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </StackPanel>
+                                </Border>
                                 <TextBlock Text="数据" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel x:Name="ConfigurationControls">
-                                        <TextBlock Text="配置保存路径" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <DockPanel>
+                                            <Button x:Name="OpenConfigurationDirectoryButton" DockPanel.Dock="Right" Content="打开目录"
+                                                    Click="OnOpenConfigurationDirectory" Style="{StaticResource SmallActionButton}" />
+                                            <TextBlock Text="配置保存路径" VerticalAlignment="Center" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </DockPanel>
                                         <TextBox x:Name="ConfigurationDirectoryText" IsReadOnly="True" Style="{StaticResource DialogTextBox}" TextWrapping="Wrap"
                                                  FontSize="11" Margin="0,6,0,10" AutomationProperties.Name="配置保存路径" />
-                                        <WrapPanel>
-                                            <Button x:Name="ExportFullConfigurationButton" Content="导出完整配置" Click="OnExportConfiguration" Tag="Full" Style="{StaticResource SmallActionButton}" Margin="0,0,6,6" />
-                                            <Button x:Name="ExportSoftwareConfigurationButton" Content="导出软件配置" Click="OnExportConfiguration" Tag="Software" Style="{StaticResource SmallActionButton}" Margin="0,0,6,6" />
-                                            <Button x:Name="ExportLineupConfigurationButton" Content="导出阵容配置" Click="OnExportConfiguration" Tag="Lineups" Style="{StaticResource SmallActionButton}" Margin="0,0,6,6" />
-                                            <Button x:Name="ImportConfigurationButton" Content="导入配置" Click="OnImportConfiguration" Style="{StaticResource SmallActionButton}" Margin="0,0,0,6" />
-                                        </WrapPanel>
-                                        <TextBlock x:Name="ConfigurationStatusText" Text="完整配置含软件设置、阵容和追踪；阵容配置仅含阵容及排序。导入后需完全退出助手，再手动启动。"
+                                        <UniformGrid Columns="2" Margin="-3,-3,-3,3">
+                                            <Button x:Name="ExportFullConfigurationButton" Content="导出完整配置" Click="OnExportConfiguration" Tag="Full" Style="{StaticResource SmallActionButton}" Height="28" Margin="3" />
+                                            <Button x:Name="ExportSoftwareConfigurationButton" Content="导出软件配置" Click="OnExportConfiguration" Tag="Software" Style="{StaticResource SmallActionButton}" Height="28" Margin="3" />
+                                            <Button x:Name="ExportLineupConfigurationButton" Content="导出阵容配置" Click="OnExportConfiguration" Tag="Lineups" Style="{StaticResource SmallActionButton}" Height="28" Margin="3" />
+                                            <Button x:Name="ImportConfigurationButton" Content="导入配置" Tag="accent" Click="OnImportConfiguration" Style="{StaticResource SmallActionButton}" Height="28" Margin="3" />
+                                        </UniformGrid>
+                                        <TextBlock x:Name="ConfigurationStatusText" Text="软件配置含偏好、快捷键、自选与干员状态。阵容配置含自定义阵容及排序。完整配置还含追踪与历史战绩。各类配置均不含登录态和 CDK。导入后需完全退出并重新启动助手生效。"
                                                    FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     </StackPanel>
                                 </Border>
                                 <TextBlock Text="反馈" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
+                                    <DockPanel>
+                                        <Button x:Name="FeedbackButton" DockPanel.Dock="Right" Content="反馈与诊断" Click="OnOpenFeedback"
+                                                Style="{StaticResource SmallActionButton}" VerticalAlignment="Center" />
+                                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                            <TextBlock x:Name="FeedbackTitle" Text="遇到报错或识别问题？" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            <TextBlock Text="填写问题、预览诊断内容并导出反馈包。截图由你选择附上。" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <TextBlock Text="社区与源码" Style="{StaticResource SettingsCaption}" />
+                                <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
-                                        <TextBlock x:Name="FeedbackTitle" Text="遇到报错或识别问题？" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="填写问题、预览诊断内容并导出反馈包。截图由你选择附上。" FontSize="11" TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,10" />
-                                        <Button x:Name="FeedbackButton" Content="反馈与诊断" Click="OnOpenFeedback" Style="{StaticResource SmallActionButton}" HorizontalAlignment="Left" Margin="0,0,0,4" />
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="↗" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <TextBlock x:Name="ProjectAddressText" FontSize="12" TextWrapping="Wrap">
+                                                <Hyperlink x:Name="ProjectAddressLink" NavigateUri="https://github.com/bingyunhe/hongxue-stronghold-companion"
+                                                           Foreground="{DynamicResource AccentBrush}" RequestNavigate="OnProjectAddressNavigate">GitHub 项目地址 · 欢迎 Star</Hyperlink>
+                                            </TextBlock>
+                                        </DockPanel>
+                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="↗" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            <TextBlock FontSize="12" TextWrapping="Wrap">
+                                                <Hyperlink x:Name="QqGroupLink" NavigateUri="mqqapi://card/show_pslcard?src_type=internal&amp;version=1&amp;uin=1104531618&amp;card_type=group&amp;source=qrcode"
+                                                           Foreground="{DynamicResource AccentBrush}" RequestNavigate="OnProjectAddressNavigate">QQ 交流群：1104531618</Hyperlink>
+                                            </TextBlock>
+                                        </DockPanel>
                                     </StackPanel>
                                 </Border>
-                                <TextBlock x:Name="ProjectAddressText" HorizontalAlignment="Center" Margin="0,10,0,8" FontSize="12">
-                                    <Hyperlink x:Name="ProjectAddressLink" NavigateUri="https://github.com/bingyunhe/hongxue-stronghold-companion"
-                                               Foreground="{DynamicResource AccentBrush}" RequestNavigate="OnProjectAddressNavigate">项目地址，欢迎star</Hyperlink>
-                                </TextBlock>
-                                <TextBlock HorizontalAlignment="Center" Margin="0,0,0,8" FontSize="12">
-                                    <Hyperlink x:Name="QqGroupLink" NavigateUri="mqqapi://card/show_pslcard?src_type=internal&amp;version=1&amp;uin=1104531618&amp;card_type=group&amp;source=qrcode"
-                                               Foreground="{DynamicResource AccentBrush}" RequestNavigate="OnProjectAddressNavigate">QQ 交流群：1104531618</Hyperlink>
-                                </TextBlock>
                                 </StackPanel>
                             </StackPanel>
                         </ScrollViewer>

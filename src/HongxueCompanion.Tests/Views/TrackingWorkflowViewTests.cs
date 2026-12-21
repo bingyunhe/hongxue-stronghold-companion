@@ -7,6 +7,7 @@ using System.Windows.Media.Imaging;
 using HongxueCompanion.App;
 using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Views;
+using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
@@ -15,9 +16,277 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class TrackingWorkflowViewTests
+[Collection("WPF")]
+public sealed class TrackingWorkflowViewTests(WpfTestHost ui)
 {
-    public static void VerifyEquipmentAndGroups()
+    [Fact]
+    public Task ShoppingNameLeavesRoomForPendingTierAndHidesUnknownTier() => ui.RunAsync(() =>
+    {
+        var view = new TrackingView();
+        var template = (DataTemplate)view.FindResource("TrackedCellTemplate");
+        var cell = (Border)template.LoadContent();
+        const string name = "测试用超长干员名称（卫戍协议）";
+        foreach (var op in new Operator?[] { new() { Name = name, Tier = 5, IsCustom = true }, new(), null })
+        {
+            cell.DataContext = new TrackedCell(name, TrackedCellKind.Final, "目标精锐", op, [], "") { Progress = "待获取" };
+            Layout(cell, 280);
+            var tier = Descendants<TextBlock>(cell).Single(t => t.Style == view.FindResource("OperatorNameTier"));
+            if (op?.IsTierPending == true)
+            {
+                Assert.Equal("待定", tier.Text);
+                Assert.Equal(Visibility.Visible, tier.Visibility);
+                Assert.True(tier.ActualWidth >= 20);
+                Assert.True(tier.TranslatePoint(new Point(tier.ActualWidth, 0), cell).X <= cell.ActualWidth);
+            }
+            else Assert.Equal(Visibility.Collapsed, tier.Visibility);
+        }
+    }, nameof(ShoppingNameLeavesRoomForPendingTierAndHidesUnknownTier));
+
+    [Fact]
+    public Task EveryPaletteDefinesAllSixTierBrushes() => ui.RunAsync(() =>
+    {
+        foreach (var theme in Enum.GetValues<GameShopTheme>())
+        foreach (var mode in new[] { "Light", "Dark" })
+        {
+            var palette = new ResourceDictionary
+            {
+                Source = new Uri($"/HongxueCompanion;component/Resources/Themes/{theme}.{mode}.xaml", UriKind.Relative)
+            };
+            Assert.Equal(new CornerRadius(0), Assert.IsType<CornerRadius>(palette["AvatarCornerRadius"]));
+            Assert.Equal(new CornerRadius(0), Assert.IsType<CornerRadius>(palette["AvatarSmallCornerRadius"]));
+            foreach (var key in new[] { "Tier{0}Brush", "Tier{0}TintBrush", "TierAvatar{0}Brush" })
+            {
+                var colors = Enumerable.Range(1, 6).Select(i =>
+                    Assert.IsType<SolidColorBrush>(palette[string.Format(key, i)]).Color);
+                Assert.Equal(6, colors.Distinct().Count());
+            }
+        }
+    }, nameof(EveryPaletteDefinesAllSixTierBrushes));
+
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task CatalogueHeadersAndBadgesMatchTiers(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(theme, night);
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var vm = new OperatorBrowseViewModel { SelectedOperatorSource = OperatorSourceFilter.Default };
+        vm.LoadOperators(operators.Where(o => o.IsAvailableForSelection).DistinctBy(o => o.Tier).ToList());
+        var view = new OperatorBrowseView { DataContext = vm };
+        view.SetResourceReference(Control.BackgroundProperty, "PanelBackgroundBrush");
+        var host = new Window { Content = view, Width = 376, Height = 740, WindowStyle = WindowStyle.None,
+            ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
+        try
+        {
+            host.Show();
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            view.UpdateLayout();
+            var labels = Descendants<TextBlock>(view).Where(t => t.IsVisible && t.Name is "numeral" or "tierText").ToArray();
+            Assert.Equal(12, labels.Length);
+            foreach (var label in labels)
+            {
+                int tier = label.DataContext is CatalogTier group ? group.Name : ((Operator)label.DataContext).Tier;
+                Assert.Same(view.FindResource($"Tier{tier}Brush"), label.Foreground);
+                Assert.Same(view.FindResource($"Tier{tier}TintBrush"), ((Border)label.Parent).Background);
+            }
+            Save(view, $"{theme}-{night}-catalogue-tiers");
+            var tierSix = vm.TierChips.Single(c => c.Value == "6");
+            tierSix.IsSelected = true;
+            view.UpdateLayout();
+            var active = Descendants<TextBlock>(view).Single(t => t.Name == "label" && t.DataContext == tierSix);
+            Assert.Same(view.FindResource("OnAccentBrush"), active.Foreground);
+        }
+        finally { host.Close(); }
+    }, $"{nameof(CatalogueHeadersAndBadgesMatchTiers)}-{theme}-{night}");
+
+    [Fact]
+    public Task OwnedCardsKeepBothControlsInside() => ui.RunAsync(Verify, nameof(OwnedCardsKeepBothControlsInside));
+
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task TrackingPagesAt376(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        var folder = Directory.CreateTempSubdirectory("tracking-panel-").FullName;
+        var dataPath = Path.Combine(AppContext.BaseDirectory, "data");
+        var data = new JsonDataStore(dataPath);
+        var operators = Task.Run(data.LoadOperatorsAsync).GetAwaiter().GetResult();
+        var (covenants, mappings) = Task.Run(data.LoadCovenantsAsync).GetAwaiter().GetResult();
+        var maps = GarrisonBoardStore.LoadAsync(dataPath).GetAwaiter().GetResult()!;
+        var calculator = new CovenantCalculator(operators, covenants, mappings);
+        var vm = new TrackingViewModel();
+        var bans = new BanViewModel();
+        var library = new LineupViewModel(new LineupStore(Path.Combine(folder, "lineups"), calculator.EquipmentRules), calculator);
+        var team = new Lineup { Name = "莱塔尼亚", Slots = new[] { "折光", "车尔尼", "黑键", "卡涅利安", "艾雅法拉", "纯烬艾雅法拉" }
+            .Select(n => new LineupSlot { OperatorName = n, IsElite = n is "折光" or "黑键" or "纯烬艾雅法拉" }).ToList() };
+        library.LoadLineups([team]);
+        vm.TrackLineup(team);
+        const string longStage = "成型阵容、第 10–15 回合";
+        vm.TrackedOperators.Single(e => e.Name == "折光").Stages = longStage;
+        var state = new DeployPoolState { Owned = ["纯烬艾雅法拉", "艾雅法拉", "车尔尼", "锏"], Elite = ["车尔尼"], ManualMap = "snow" };
+        var settings = new SettingsManager(folder);
+        var panel = new SidePanelWindow(new(), new(), vm, new(), bans, new(), library,
+            new(calculator.EquipmentRules, Path.Combine(folder, "share")), operators, [], [], settings,
+            theme, new SidePanelPositionSettings { FreeMovement = true }, covenants: covenants)
+        { Width = 376, Height = 600, Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
+        var view = (TrackingView)panel.FindName("TrackingView");
+        var deploy = view.DeployPage;
+        deploy.Initialize(operators.ToDictionary(o => o.Name), covenants, maps, vm, settings, state, true);
+        panel.Show();
+        ThemeManager.Apply(theme, night);
+        ((TabControl)panel.FindName("MainTabs")).SelectedIndex = 1;
+        var pages = (ListBox)view.FindName("TrackingPageList");
+        var root = (Border)panel.FindName("SidebarRoot");
+        var status = (TextBlock)panel.FindName("StatusTerminalText");
+        var pin = (FrameworkElement)panel.FindName("PinTopmostButton");
+        void Capture(string page)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var settleAt = 400L;
+            while (elapsed.ElapsedMilliseconds < settleAt && elapsed.ElapsedMilliseconds < 10000)
+            {
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                if (page == "map" && !deploy.RecomputeButton.IsEnabled) settleAt = elapsed.ElapsedMilliseconds + 500;
+                Thread.Sleep(10);
+            }
+            root.UpdateLayout();
+            root.ActualWidth.Should().BeApproximately(376, .1);
+            Save(root, $"{theme}-{night}-376-{page}");
+        }
+        status.Text.Should().Be("终端 ? · 回合 ?");
+        vm.DetectedTerminalLevel = 1;
+        vm.IsTerminalLevelRestored = true;
+        status.Text.Should().Be("终端 ? · 回合 ?");
+        status.ToolTip.Should().Be(vm.TerminalLevelText);
+        vm.Economy = new(0, 4, 5, false, "规程等级10", true);
+        status.Text.Should().Be("终端 ? · 回合 ?");
+        vm.ManualTerminalLevel = 3;
+        status.Text.Should().Be("终端 3 · 回合 ?");
+        vm.ManualTerminalLevel = null;
+        vm.Economy = vm.Economy with { Round = 1 };
+        status.Text.Should().Be("终端 ? · 回合 1");
+        vm.IsTerminalLevelRestored = false;
+        status.Text.Should().Be("终端 1 · 回合 1");
+        ((ListBox)view.FindName("CompletionFilterList")).SelectedIndex = 2;
+        Capture("shopping");
+        var stage = Descendants<TextBlock>(view).Single(t => t.Name == "stageName" && t.Text == longStage);
+        Assert.True(double.IsPositiveInfinity(((Border)stage.Parent).MaxWidth));
+        var probe = new TextBlock { Text = stage.Text, FontFamily = stage.FontFamily, FontSize = stage.FontSize, FontWeight = stage.FontWeight };
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Assert.True(stage.ActualWidth >= probe.DesiredSize.Width - .5, $"{stage.ActualWidth} < {probe.DesiredSize.Width}");
+        var goals = Descendants<TextBlock>(view).Where(t => t.IsVisible && t.Name == "sub" && t.Text == "目标精锐").ToArray();
+        Assert.Equal(3, goals.Length);
+        Assert.Single(goals.Select(t => t.TranslatePoint(new Point(), root).X).Distinct());
+        void CheckTiers(FrameworkElement scope, bool ringed)
+        {
+            var avatars = Descendants<Avatar>(scope).Where(a => a.IsVisible && a.Width == (ringed ? 34 : 28)).ToArray();
+            Assert.NotEmpty(avatars);
+            foreach (var avatar in avatars)
+            {
+                AvatarStripAssertions.CheckNameTier(avatar, Descendants<TextBlock>(avatar.Parent), ringed ? 10.5 : 9.5);
+                Assert.Equal(ringed, avatar.Children.OfType<System.Windows.Shapes.Rectangle>().Single().IsVisible);
+            }
+        }
+        CheckTiers(view, true);
+        var dashed = Descendants<Avatar>(view).First(a => a.IsVisible && a.Width == 34);
+        dashed.RingDashed = true;
+        Capture("dashed");
+        CheckTiers(view, true);
+        Assert.NotEmpty(dashed.Children.OfType<System.Windows.Shapes.Rectangle>().Single().StrokeDashArray);
+        dashed.RingDashed = false;
+        Descendants<CovenantIcon>(view.TrackedCovenantChips).Should().BeEmpty();
+        var names = Descendants<TextBlock>(view.TrackedCovenantChips).Where(t => t.Name == "chipName").ToArray();
+        Assert.NotEmpty(names);
+        Assert.All(names, name => Assert.Equal(name.Text, PanelToolTip.GetCovenant((Border)((StackPanel)name.Parent).Parent)));
+        vm.Economy = vm.Economy with { Round = 13 };
+        status.Text.Should().Be("终端 1 · 回合 13");
+        root.UpdateLayout();
+        status.ActualWidth.Should().BeGreaterThanOrEqualTo(status.DesiredSize.Width - .1);
+        var chip = (Border)panel.FindName("StatusChip");
+        (chip.TranslatePoint(new Point(), root).X + chip.ActualWidth).Should().BeLessThanOrEqualTo(pin.TranslatePoint(new Point(), root).X);
+        vm.Economy = vm.Economy with { Round = 1 };
+        pages.SelectedIndex = 1;
+        Capture("status");
+        var tracked = deploy.PoolTrackedBody;
+        CheckTiers(tracked, false);
+        foreach (var card in Descendants<Grid>(tracked).Where(g => g.ToolTip is string))
+            card.ActualHeight.Should().BeInRange(38, 42);
+        bans.ToggleBan("纯烬艾雅法拉");
+        root.UpdateLayout();
+        var bannedCard = Descendants<Grid>(tracked).Single(g => Equals(g.ToolTip, "本局不可选 · 可减少或清除原有记录"));
+        Descendants<TextBlock>(bannedCard).Select(t => t.Text).Should().Contain(["纯烬艾雅法拉", "精", "−", "1"]).And.NotContain("+");
+        bans.ToggleBan("纯烬艾雅法拉");
+        root.UpdateLayout();
+        foreach (var (label, count) in new[] { ("+", 2), ("−", 1) })
+        {
+            var card = Descendants<Grid>(deploy.PoolTrackedBody).Single(g => g.ToolTip is string tip && tip.StartsWith("纯烬艾雅法拉 ·"));
+            var part = Descendants<TextBlock>(card).Single(t => t.Text == label);
+            part.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,
+                Environment.TickCount, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+            root.UpdateLayout();
+            state.CountOf("纯烬艾雅法拉").Should().Be(count);
+        }
+        var pool = deploy.PoolGroups;
+        int TierCount(int tier) => Descendants<System.Windows.Controls.Primitives.ToggleButton>(pool)
+            .Select(button => button.DataContext).OfType<FilterChip>().ElementAt(tier - 1).Count!.Value;
+        int Total() => Enumerable.Range(1, 6).Sum(TierCount);
+        int total = Total();
+        Descendants<TextBlock>(pool).Should().Contain(text => text.Text == $"1/{total}");
+        int before = TierCount(5);
+        before.Should().BePositive();
+        bans.ToggleBan("薇薇安娜");
+        root.UpdateLayout();
+        TierCount(5).Should().Be(before - 1);
+        Descendants<TextBlock>(pool).Should().Contain(text => text.Text == $"1/{total - 1}");
+        bans.ToggleBan("薇薇安娜");
+        root.UpdateLayout();
+        TierCount(5).Should().Be(before);
+        deploy.Scroller.ScrollToBottom();
+        Capture("extension");
+        Descendants<System.Windows.Controls.Primitives.ToggleButton>(pool).ElementAt(4)
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        root.UpdateLayout();
+        var viviana = Descendants<Avatar>(pool).Single(a => a.Text == "薇薇安娜");
+        viviana.BringIntoView();
+        Capture("tier5");
+        CheckTiers(pool, false);
+        pages.SelectedIndex = 2;
+        deploy.Scroller.ScrollToTop();
+        Capture("map");
+        deploy.MapThumb.Source.Should().NotBeNull();
+        deploy.MapThumb.IsVisible.Should().BeTrue();
+        deploy.RecomputeButton.IsEnabled.Should().BeTrue();
+        deploy.MapActionNotice.Visibility.Should().Be(Visibility.Collapsed);
+        deploy.MapFooter.ActualHeight.Should().BeLessThan(80);
+        deploy.ReadFieldOptions.TranslatePoint(new Point(), root).X.Should().BeApproximately(
+            deploy.ReadFieldButton.TranslatePoint(new Point(), root).X + deploy.ReadFieldButton.ActualWidth, .1);
+        deploy.RecomputeButton.TranslatePoint(new Point(), root).Y.Should().BeApproximately(
+            deploy.ReadFieldButton.TranslatePoint(new Point(), root).Y, .1);
+        var options = new[] { deploy.AutomaticFieldToggle, deploy.InGameToggle, deploy.EnemyRouteToggle };
+        foreach (var option in options)
+        {
+            option.IsVisible.Should().BeTrue();
+            option.TranslatePoint(new Point(), root).Y.Should().BeApproximately(options[0].TranslatePoint(new Point(), root).Y, .1);
+            (option.TranslatePoint(new Point(), root).X + option.ActualWidth).Should().BeLessThanOrEqualTo(root.ActualWidth);
+        }
+        Descendants<Border>(deploy.AutomaticFieldToggle).Should().Contain(b =>
+            b.ToolTip != null && b.ToolTip.ToString()!.Contains("测试功能效果不稳定，谨慎开启"));
+        deploy.InGameToggle.IsChecked = false;
+        deploy.InGameHint.Text.Should().Be("格子 · 名字 · 朝向");
+        deploy.InGameToggle.ToolTip.Should().BeSameAs(deploy.InGameHint);
+        vm.Economy = null;
+        view.ModePill.Visibility.Should().Be(Visibility.Collapsed);
+        status.Text.Should().Be("终端 1 · 回合 ?");
+        panel.Close();
+    }, $"TrackingPagesAt376-{theme}-{night}");
+
+
+    internal static void VerifyEquipmentAndGroups()
     {
         const string gear = "名称很长的测试装备甲";
         Operator[] operators = [new() { Name = "成型阵容目标" }, new() { Name = "过渡目标" }];
@@ -115,9 +384,9 @@ internal static class TrackingWorkflowViewTests
         finally { host.Close(); ThemeManager.Apply(GameShopTheme.Terminal, true); }
     }
 
-    public static void Verify()
+    internal static void Verify()
     {
-        var operators = new[] { "荒芜拉普兰德", "魔王", "冻河", "棘刺", "流明", "温蒂", "锏", "赫拉格", "乌啼" }
+        var operators = new[] { "荒芜拉普兰德", "纯烬艾雅法拉", "折光", "车尔尼", "魔王", "冻河", "棘刺", "流明", "温蒂", "锏", "赫拉格", "乌啼" }
             .Select(n => new Operator { Name = n, Tier = 6, CoreCovenants = ["乌萨斯"], AdditionalCovenants = ["术士"] }).ToList();
         var calculator = new CovenantCalculator(operators, [], new Dictionary<string, string>());
         var vm = new TrackingViewModel();
@@ -141,20 +410,44 @@ internal static class TrackingWorkflowViewTests
         File.WriteAllText(Path.Combine(folder, "width-probe.json"), System.Text.Json.JsonSerializer.Serialize(new { partial, all, viewport = view.ActualWidth }));
         partial.Should().BeApproximately(400, 0.1, "the status page must fill the available width even before every operator is owned");
         all.Should().BeApproximately(partial, 0.1);
-        foreach (var width in new[] { 280, 400 })
+        foreach (var width in new[] { 280, 376, 400 })
         {
             Layout(view, width);
-            var name = Descendants<TextBlock>(view.DeployPage).Single(t => t.Text == "荒芜拉普兰德");
-            name.TextTrimming.Should().Be(TextTrimming.CharacterEllipsis);
-            name.ActualWidth.Should().BeGreaterThan(30, "数量和精锐按钮旁应能显示干员名");
-            var line = (DockPanel)VisualTreeHelper.GetParent(name);
-            var elite = line.Children.OfType<Border>().Should().ContainSingle().Which;
-            var bounds = elite.TransformToAncestor(line).TransformBounds(new Rect(elite.RenderSize));
-            bounds.Right.Should().BeLessThanOrEqualTo(line.ActualWidth + 0.1, "long names must leave the elite button clickable");
+            var cards = Descendants<Grid>(view.DeployPage.PoolTrackedBody).Where(g => g.ToolTip is string).ToList();
+            cards.Should().HaveCount(operators.Count);
+            if (width == 376)
+                cards.Select(g => g.TranslatePoint(new Point(), view).X).Distinct().Should().HaveCount(2);
+            cards.Should().Contain(card => ((string)card.ToolTip).StartsWith("纯烬艾雅法拉"));
+            foreach (var card in cards)
+            {
+                var texts = Descendants<TextBlock>(card).ToList();
+                var name = texts.Single(t => t.Name == "OperatorName");
+                name.TextTrimming.Should().Be(TextTrimming.CharacterEllipsis);
+                var tier = texts.Single(t => t.Style == card.FindResource("OperatorNameTier"));
+                var body = (StackPanel)((DockPanel)name.Parent).Parent;
+                (body.ActualWidth - tier.DesiredSize.Width).Should().BeGreaterThan(30);
+                if (name.Text.Length >= 3) name.ActualWidth.Should().BeGreaterThan(30);
+                else name.ActualWidth.Should().BeGreaterThanOrEqualTo(name.DesiredSize.Width - .5);
+                tier.ActualWidth.Should().BeGreaterThan(0);
+                card.ActualHeight.Should().BeInRange(38, 42);
+                double right = tier.TranslatePoint(new Point(tier.ActualWidth, 0), card).X;
+                foreach (string label in new[] { "精", "−", "1", "+" })
+                {
+                    var part = texts.Single(t => t.Text == label);
+                    var bounds = part.TransformToAncestor(card).TransformBounds(new Rect(part.RenderSize));
+                    (bounds.Top + bounds.Height / 2).Should().BeApproximately(card.ActualHeight / 2, 1);
+                    bounds.Left.Should().BeGreaterThanOrEqualTo(right);
+                    bounds.Width.Should().BeGreaterThanOrEqualTo(part.DesiredSize.Width - .1).And.BePositive();
+                    if (label != "精") bounds.Width.Should().BeApproximately(label == "1" ? 15 : 17, .1);
+                    bounds.Right.Should().BeLessThanOrEqualTo(card.ActualWidth - 1);
+                    bounds.Bottom.Should().BeLessThanOrEqualTo(card.ActualHeight - 1);
+                    right = bounds.Right;
+                }
+            }
         }
     }
 
-    public static void VerifyWorkflow()
+    internal static void VerifyWorkflow()
     {
         var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "TestData", "Regulation"));
         var operators = Task.Run(data.LoadOperatorsAsync).GetAwaiter().GetResult();

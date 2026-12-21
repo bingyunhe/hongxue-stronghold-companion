@@ -125,7 +125,7 @@ public sealed class LineupListTests : IDisposable
             File.ReadAllText(Path.Combine(_directory, lineup.Id + ".json")).Should().Be(contents[lineup.Id]);
         await _vm.AddOrUpdateAsync(new Lineup { Id = "b", Name = "edited" });
         (await _store.LoadAllAsync()).Select(l => l.Id).Should().Equal("c", "a", "b");
-        File.ReadAllText(Path.Combine(_directory, "order", "lineups.json.bak")).Should().Contain("a");
+        File.ReadAllText(Path.Combine(_directory, "backups", "lineups", "order", "lineups.json.bak")).Should().Contain("a");
     }
 
     [Fact]
@@ -144,6 +144,39 @@ public sealed class LineupListTests : IDisposable
         _vm.Lineups.Select(l => l.Id).Should().Equal("a", "b", "hidden");
         _vm.SelectedAvailabilityFilter = LineupAvailabilityFilter.All;
         _vm.VisibleLineups.Select(l => l.Id).Should().Equal("a", "b", "hidden");
+    }
+
+    [Fact]
+    public async Task DragMovesAcrossVisibleSlotsInBothDirectionsAndPersists()
+    {
+        var rows = new[] { "a", "b", "c", "d" }.Select(id => new Lineup { Id = id }).ToArray();
+        foreach (var row in rows) await _store.SaveAsync(row);
+        _vm.LoadLineups(rows);
+        await _vm.MoveToAsync(rows[0], 3);
+        Assert.Equal(["b", "c", "d", "a"], (await _store.LoadAllAsync()).Select(l => l.Id));
+        await _vm.MoveToAsync(rows[3], 0);
+        Assert.Equal(["d", "b", "c", "a"], (await _store.LoadAllAsync()).Select(l => l.Id));
+        Assert.Equal(_vm.Lineups, _vm.FilteredLineups);
+    }
+
+    [Fact]
+    public async Task FilteredDragPreservesHiddenSlotsAndRejectsStaleOrOutOfRangeDrops()
+    {
+        var rows = new[] { "a", "x", "b", "y", "c" }.Select(id =>
+            new Lineup { Id = id, Name = id is "x" or "y" ? "其他" : "可见" }).ToArray();
+        foreach (var row in rows) await _store.SaveAsync(row);
+        _vm.LoadLineups(rows);
+        _vm.SearchText = "可见";
+        await _vm.MoveToAsync(rows[0], -1);
+        await _vm.MoveToAsync(rows[0], 3);
+        await _vm.MoveToAsync(rows[0], 0);
+        await _vm.MoveToAsync(rows[1], 1);
+        Assert.False(File.Exists(Path.Combine(_directory, "order", "lineups.json")));
+        await _vm.MoveToAsync(rows[4], 0);
+        Assert.Equal(["c", "a", "b"], _vm.FilteredLineups.Select(l => l.Id));
+        Assert.Equal(["c", "x", "a", "y", "b"], (await _store.LoadAllAsync()).Select(l => l.Id));
+        await _vm.MoveToAsync(rows[4], 2);
+        Assert.Equal(rows.Select(l => l.Id), (await _store.LoadAllAsync()).Select(l => l.Id));
     }
 
     [Fact]
@@ -172,6 +205,8 @@ public sealed class LineupListTests : IDisposable
         await _vm.MoveAsync(first, -1);
         await _vm.MoveAsync(second, 1);
         await File.WriteAllTextAsync(Path.Combine(_directory, "order"), "blocks the order directory");
+        await Assert.ThrowsAsync<IOException>(() => _vm.MoveToAsync(first, 1));
+        _vm.Lineups.Should().Equal(first, second);
         await Assert.ThrowsAsync<IOException>(() => _vm.MoveAsync(second, -1));
         _vm.Lineups.Select(l => l.Id).Should().Equal("a", "b");
     }

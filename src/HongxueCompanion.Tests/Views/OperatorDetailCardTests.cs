@@ -18,6 +18,65 @@ using HongxueCompanion.Core.ViewModels;
 
 namespace HongxueCompanion.Tests.Views;
 
+[Collection("WPF")]
+public sealed class OperatorDetailCardTests(WpfTestHost ui)
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task HarukaSkillSwitchesWithoutDuplicatingDescriptions(bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var store = new JsonDataStore(data);
+        var op = Task.Run(store.LoadOperatorsAsync).GetAwaiter().GetResult().Single(o => o.Name == "遥");
+        var skill = op.Details!.Skills![1];
+        var card = new OperatorDetailCard(op, true, Task.Run(() => LoadoutIconIndex.LoadAsync(data)).GetAwaiter().GetResult(), skill.Id, null);
+        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "haruka"));
+        var trigger = new Button();
+        var owner = new Window { Width = 350, Height = 450, Top = -20000, Left = -20000, ShowActivated = false,
+            ShowInTaskbar = false, Content = trigger };
+        owner.Show();
+        var pin = PinnedDetails.Open(trigger, card)!;
+        string SkillBody() => string.Concat(card.SkillText.Inlines.OfType<Run>().Select(r => r.Text));
+        foreach (int mode in new[] { 0, 1, 2, 0 })
+        {
+            card.Mode.SelectedIndex = mode;
+            owner.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            card.UpdateLayout();
+            Assert.Equal("幽隙栖萤", card.SkillName.Text);
+            if (mode != 0)
+            {
+                Assert.Single(card.SkillDescription.Children);
+                Assert.Equal((mode == 1 ? skill.Normal : skill.Elite).Description, card.SkillText.Text);
+                continue;
+            }
+            Assert.Equal(2, card.SkillDescription.Children.Count);
+            var labels = UpdateHistoryViewTests.Descendants<TextBlock>(card.SkillDescription).Select(t => t.Text);
+            Assert.Contains("精锐新增", labels);
+            Assert.Contains("治疗目标数+1，浮光泡影的目标数+1", labels);
+            Assert.Equal("友方单位受到遥的治疗效果时，对周围2(3)名敌人造成相当于治疗量140%(200%)的法术伤害\n第二次及以后使用时攻击力+20%(+25%)，且持续时间无限", SkillBody());
+            Assert.Equal(["(3)", "(200%)", "(+25%)"], card.SkillText.Inlines.OfType<Run>()
+                .Where(r => r.Foreground == card.FindResource("EliteBrush")).Select(r => r.Text));
+        }
+        var image = new RenderTargetBitmap((int)card.ActualWidth, (int)Math.Ceiling(card.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        image.Render(card);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var stream = File.Create(Path.Combine(shots.FullName, $"skill-{night}.png"));
+        encoder.Save(stream);
+
+        skill.Elite.Description = "改为治疗附近所有干员";
+        card.SkillPicker.SelectedIndex = 2;
+        Assert.Contains("一定程度缩短(缩短)", SkillBody());
+        card.SkillPicker.SelectedIndex = 1;
+        var rows = card.SkillDescription.Children.OfType<DockPanel>();
+        Assert.Equal(["普通", "精锐"], rows.Select(row => ((TextBlock)((Border)row.Children[0]).Child).Text));
+        pin.Close();
+        owner.Close();
+    }, $"HarukaSkill-{night}");
+}
+
 public partial class ThemeAndHighlightTests
 {
     [Fact]

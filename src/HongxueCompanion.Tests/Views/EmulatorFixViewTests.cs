@@ -88,6 +88,7 @@ internal static class EmulatorFixViewTests
         ((DockPanel)children[children.IndexOf(options) + 1]).Children.OfType<TextBlock>().Should().Contain(t => t.Text == "游戏窗口");
         options.Children.Cast<CheckBox>().Should().Equal(mumuEnhanced, ldEnhanced);
         var body = (ScrollViewer)dialog.FindName("ConnectionBody");
+        Assert.Same(dialog.FindResource("SidePanelScrollViewer"), body.Style);
         var windows = (ComboBox)dialog.FindName("WindowSelector");
         using var emulator = new HwndSource(new HwndSourceParameters("连接测试实例")
             { Width = 640, Height = 360, PositionX = -20000, PositionY = -20000, WindowStyle = unchecked((int)0x80000000) });

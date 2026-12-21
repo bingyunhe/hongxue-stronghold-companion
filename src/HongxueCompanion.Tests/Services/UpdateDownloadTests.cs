@@ -42,7 +42,8 @@ public class UpdateDownloadTests
     [InlineData("", false, "app/HongxueCompanion.exe")]
     [InlineData("hongxue-stronghold-companion-v99.0.0-win-x64", false, "app/HongxueCompanion.exe")]
     [InlineData("", false, "HongxueCompanion.exe")]
-    public async Task LocalFeed_ChecksDownloadsVerifiesAndPreparesWithoutLaunching(string folder, bool wrongHash, string executable)
+    [InlineData("", false, "HongxueCompanion.exe", true)]
+    public async Task LocalFeed_ChecksDownloadsVerifiesAndPreparesWithoutLaunching(string folder, bool wrongHash, string executable, bool useProxy = false)
     {
         using var zipStream = new MemoryStream();
         using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
@@ -64,7 +65,8 @@ public class UpdateDownloadTests
         var hash = wrongHash ? new string('0', 64) : Convert.ToHexString(SHA256.HashData(zipBytes)).ToLowerInvariant();
         using var server = new TcpListener(IPAddress.Loopback, 0);
         server.Start();
-        var url = $"http://127.0.0.1:{((IPEndPoint)server.LocalEndpoint).Port}/";
+        var endpoint = $"http://{server.LocalEndpoint}/";
+        var url = useProxy ? "http://127.0.0.1:1/" : endpoint;
         var release = Encoding.UTF8.GetBytes($$"""
             {"tag_name":"v99.0.0","body":"isolated test","assets":[
               {"name":"{{asset}}","browser_download_url":"{{url}}package"},
@@ -80,6 +82,11 @@ public class UpdateDownloadTests
                 using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                 var request = (await reader.ReadLineAsync(timeout.Token))!.Split(' ')[1];
                 while (!string.IsNullOrEmpty(await reader.ReadLineAsync(timeout.Token))) { }
+                if (useProxy)
+                {
+                    request.Should().StartWith(url, "update checks, checksums and packages must all use the proxy");
+                    request = new Uri(request).AbsolutePath;
+                }
                 var body = request switch
                 {
                     "/" => release,
@@ -94,6 +101,7 @@ public class UpdateDownloadTests
                 await stream.WriteAsync(body, timeout.Token);
             }
         });
+        var previousProxy = UpdateService.CustomProxy;
         var previousFeed = Environment.GetEnvironmentVariable(UpdateService.FeedOverrideVariable);
         string? job = null;
         var beforeJobs = Directory.GetDirectories(Path.GetTempPath(), "ASPAssistant-Update-*").ToHashSet();
@@ -101,6 +109,7 @@ public class UpdateDownloadTests
         {
             Environment.SetEnvironmentVariable(UpdateService.FeedOverrideVariable, url);
             var service = new UpdateService { DownloadCacheDirectory = Path.Combine(Path.GetTempPath(), "test-download-cache") };
+            if (useProxy) UpdateService.SetCustomProxy(new Uri(endpoint));
             var info = await service.CheckForUpdateAsync(timeout.Token);
             info.Should().NotBeNull();
             info!.DownloadSizeText.Should().Be("下载开始后确认大小");
@@ -134,6 +143,7 @@ public class UpdateDownloadTests
         }
         finally
         {
+            UpdateService.SetCustomProxy(previousProxy);
             Environment.SetEnvironmentVariable(UpdateService.FeedOverrideVariable, previousFeed);
             timeout.Cancel();
             server.Stop();

@@ -50,13 +50,14 @@
                 </DockPanel>
             </Border>
 
-            <ListBox x:Name="ItemsList" Background="Transparent" BorderThickness="0" Padding="8,0,4,8"
+            <ListBox x:Name="ItemsList" Style="{StaticResource SidePanelCardList}" Margin="8,0,0,8"
                      Foreground="{DynamicResource TextPrimaryBrush}"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.CanContentScroll="True" VirtualizingPanel.VirtualizationMode="Recycling"
                      SelectionMode="Single"
                      SelectionChanged="OnItemSelected" MouseDoubleClick="OnItemDoubleClick">
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
+                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
                         <Setter Property="Cursor" Value="Hand" />
                         <Setter Property="Padding" Value="8,0" />
                         <Setter Property="Margin" Value="0,0,0,4" />

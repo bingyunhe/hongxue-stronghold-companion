@@ -10,8 +10,7 @@ using HongxueCompanion.Core.Services;
 namespace HongxueCompanion.App.Windows;
 
 /// <summary>
-/// Pick target covenants: every covenant as a cell with its icon and late-game people. A click picks Ⅰ, the next
-/// one Ⅱ (where the covenant has one), the third takes it back. Existing targets are shown but not clickable.
+/// Pick new target covenants. A click picks Ⅰ, the next one Ⅱ (where available), the third takes it back.
 /// </summary>
 public partial class TargetPickerWindow : Window
 {
@@ -22,7 +21,6 @@ public partial class TargetPickerWindow : Window
     private readonly Dictionary<string, int> _picked = new(StringComparer.Ordinal);
     private readonly List<string> _order = [];
     private readonly Dictionary<string, Button> _cells = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, int> _existing;
 
     /// <summary>Picked covenants with their tier, in the order clicked.</summary>
     public IReadOnlyList<(string Name, int Tier)> Picked => [.. _order.Select(n => (n, _picked[n]))];
@@ -34,11 +32,18 @@ public partial class TargetPickerWindow : Window
         WindowUiScale.PrepareCentered(this);
         _late = late;
         _hasSecond = hasSecond;
-        _infos = covenants.ToDictionary(c => c.Name, StringComparer.Ordinal);
-        _existing = existing.ToDictionary(t => t.Name, t => t.Tier, StringComparer.Ordinal);
-        foreach (var c in covenants.Where(c => c.BondType == "SEASON")) CoreGrid.Children.Add(Cell(c.Name));
-        foreach (var c in covenants.Where(c => c.BondType != "SEASON" && c.Name != "绝技").OrderByDescending(c => late.GetValueOrDefault(c.Name)))
+        var targets = existing.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        _infos = covenants.Where(c => !targets.Contains(c.Name)).ToDictionary(c => c.Name, StringComparer.Ordinal);
+        foreach (var c in _infos.Values.Where(c => c.BondType == "SEASON")) CoreGrid.Children.Add(Cell(c.Name));
+        foreach (var c in _infos.Values.Where(c => c.BondType != "SEASON" && c.Name != "绝技").OrderByDescending(c => late.GetValueOrDefault(c.Name)))
             ExtraGrid.Children.Add(Cell(c.Name));
+        if (CoreGrid.Children.Count == 0) CoreCard.Visibility = Visibility.Collapsed;
+        if (ExtraGrid.Children.Count == 0) ExtraCard.Visibility = Visibility.Collapsed;
+        if (_cells.Count == 0)
+        {
+            TierHint.Visibility = Visibility.Collapsed;
+            EmptyHint.Visibility = Visibility.Visible;
+        }
     }
 
     private Button Cell(string name)
@@ -65,15 +70,13 @@ public partial class TargetPickerWindow : Window
     {
         var button = _cells[name];
         var count = _late.GetValueOrDefault(name);
-        var isTarget = _existing.TryGetValue(name, out var existingTier);
         var tier = _picked.GetValueOrDefault(name);
-        var none = count == 0 && !isTarget;
+        var none = count == 0;
 
-        var frame = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(8, 7, 8, 7), Cursor = isTarget ? Cursors.Arrow : Cursors.Hand };
+        var frame = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(8, 7, 8, 7), Cursor = Cursors.Hand };
         frame.SetResourceReference(Border.CornerRadiusProperty, "RowCornerRadius");
-        frame.SetResourceReference(Border.BackgroundProperty, tier > 0 ? "AccentSoftBrush" : isTarget ? "SectionBackgroundBrush" : "CardBackgroundBrush");
+        frame.SetResourceReference(Border.BackgroundProperty, tier > 0 ? "AccentSoftBrush" : "CardBackgroundBrush");
         frame.SetResourceReference(Border.BorderBrushProperty, tier > 0 ? "AccentBorderBrush" : "LineBrush");
-        if (isTarget) frame.Opacity = 0.6;
 
         var dock = new DockPanel();
         var icon = new CovenantIcon { Covenant = name, Width = 30, Height = 30, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center,
@@ -82,15 +85,15 @@ public partial class TargetPickerWindow : Window
         dock.Children.Add(icon);
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var top = new DockPanel();
-        if (isTarget || tier > 0)
+        if (tier > 0)
         {
             var badge = new Border { Padding = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center, MinWidth = 22 };
             badge.SetResourceReference(Border.CornerRadiusProperty, "DotCornerRadius");
-            badge.SetResourceReference(Border.BackgroundProperty, tier > 0 ? "AccentSolidBrush" : "CardBackgroundBrush");
-            var b = new TextBlock { Text = tier > 0 ? Roman[tier] : $"目标 {Roman[Math.Clamp(existingTier, 1, 2)]}", FontSize = tier > 0 ? 12 : 9, FontWeight = FontWeights.Bold,
+            badge.SetResourceReference(Border.BackgroundProperty, "AccentSolidBrush");
+            var b = new TextBlock { Text = Roman[tier], FontSize = 12, FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center };
-            b.SetResourceReference(TextBlock.ForegroundProperty, tier > 0 ? "OnAccentBrush" : "TextSecondaryBrush");
-            if (tier > 0) b.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
+            b.SetResourceReference(TextBlock.ForegroundProperty, "OnAccentBrush");
+            b.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
             badge.Child = b;
             DockPanel.SetDock(badge, Dock.Right);
             top.Children.Add(badge);
@@ -109,10 +112,8 @@ public partial class TargetPickerWindow : Window
         dock.Children.Add(text);
         frame.Child = dock;
         button.Content = frame;
-        button.IsEnabled = !isTarget;
         PanelToolTip.SetCovenant(button, name);
-        PanelToolTip.SetNote(button, isTarget ? "已经是目标" : sub.Text);
-        ToolTipService.SetShowOnDisabled(button, true);
+        PanelToolTip.SetNote(button, sub.Text);
     }
 
     private void Cycle(string name)

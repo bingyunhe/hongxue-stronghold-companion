@@ -141,7 +141,7 @@ public partial class TrackingView : UserControl
         };
         var tally = (_calculator?.Compute(lineup) ?? []).Where(s => s.Visible)
             .OrderByDescending(s => s.BondType == "SEASON").ThenByDescending(s => s.Count)
-            .Select(s => new TrackedCovenantChip(s.Name, s.Count, s.BondType == "SEASON")).ToList();
+            .Select(s => new TrackedCovenantChip(s.Name, s.Count, s.BondType == "SEASON" && s.Activated)).ToList();
         TrackedCovenantChips.ItemsSource = tally;
         TrackedCovenantChips.Visibility = tally.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -153,9 +153,9 @@ public partial class TrackingView : UserControl
             {
                 var labels = e.Origins.Count > 0 ? e.Origins.Select(o => o.Stages.Length > 0 ? o.Stages
                     : o.LineupId.Length > 0 || o.IsRoute ? "成型阵容" : "手动").Distinct() : [e.Stages.Length > 0 ? e.Stages : "手动"];
-                cell = cell with { Sub = "阶段：" + string.Join("、", labels), Transformations = [], LegacyCovenant = "" };
+                cell = cell with { Stage = string.Join("、", labels), Transformations = [], LegacyCovenant = "" };
             }
-            return cell with { Progress = _vm!.OperatorProgress(e), Sub = $"目标：{(e.IsElite ? "精锐" : "获取")} · {cell.Sub}" };
+            return cell with { Progress = _vm!.OperatorProgress(e) };
         }).ToList();
         Fill(FinalSection, FinalCells, FinalCount, cells.Where(c => stages || overview || c.Kind == TrackedCellKind.Final).ToList());
         if (stages) FinalSection.Visibility = Visibility.Visible;
@@ -193,6 +193,7 @@ public partial class TrackingView : UserControl
         EconomyMoney.Text = economy?.Money?.ToString() ?? "–";
         EconomyCost.Text = economy is { UpgradeMaxed: true } ? "满级" : economy?.UpgradeCost?.ToString() ?? "–";
         EconomyMode.Text = economy?.Mode ?? "";
+        ModePill.Visibility = string.IsNullOrWhiteSpace(EconomyMode.Text) ? Visibility.Collapsed : Visibility.Visible;
         RefreshUpgradeReminder();
     }
 
@@ -389,6 +390,7 @@ public sealed record TrackedCell(string Name, TrackedCellKind Kind, string Sub, 
     /// <summary>Marked 已获取: kept on the list, no longer starred in the shop.</summary>
     public bool IsAcquired { get; init; }
     public string Progress { get; init; } = "";
+    public string Stage { get; init; } = "";
     public string Initial => Name.Length > 0 ? Name[..1] : "";
     public string IconPath => Operator?.IconPath ?? "";
     public bool HasDetails => Operator is not null;
@@ -406,16 +408,9 @@ public sealed record TrackedCell(string Name, TrackedCellKind Kind, string Sub, 
             OperatorName = entry.Name, Equipments = entry.Equipments, IsElite = entry.IsElite
         }) ?? [];
         var cell = new TrackedCell(entry.Name, kind, "", op, transformations, entry.TransformedCovenant ?? "");
-        string sub;
-        if (kind != TrackedCellKind.Final && !string.IsNullOrEmpty(entry.Stages)) sub = entry.Stages;
-        else
-        {
-            var covenants = op is null ? new List<string>() : [.. op.CoreCovenants, .. op.AdditionalCovenants];
-            var text = string.Join(" · ", covenants.Distinct());
-            sub = cell.HasTransform ? $"转职 {cell.TransformedCovenant}" + (text.Length > 0 ? $" · {text}" : "")
-                : text.Length > 0 ? text : op is null ? "无数据" : "";
-        }
-        if (entry.IsAcquired) sub = sub.Length > 0 ? $"已完成 · {sub}" : "已完成";
-        return cell with { Sub = sub, IsAcquired = entry.IsAcquired };
+        var stage = entry.Stages.Length > 0 ? entry.Stages : entry.IsTransition ? "过渡" : "成型阵容";
+        var sub = entry.IsElite ? "目标精锐" : "目标获取";
+        if (cell.HasTransform) sub += $" · 转职 {cell.TransformedCovenant}";
+        return cell with { Stage = stage, Sub = sub, IsAcquired = entry.IsAcquired };
     }
 }

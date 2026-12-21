@@ -22,15 +22,25 @@
                     <Button x:Name="ConfirmButton" Style="{StaticResource DialogPrimaryButton}" DockPanel.Dock="Right" Content="添加" Margin="8,0,0,0"
                             IsEnabled="False" Click="OnConfirmClick" />
                     <Button Style="{StaticResource DialogSecondaryButton}" DockPanel.Dock="Right" Content="取消" Click="OnCancelClick" />
-                    <TextBlock Text="再点一次换成 Ⅱ 档" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <TextBlock x:Name="TierHint" Text="再点一次换成 Ⅱ 档" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                 </DockPanel>
             </Border>
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" Padding="0">
                 <StackPanel Margin="14,12,14,10">
-                    <TextBlock Text="核心盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,0,0,8" />
-                    <UniformGrid x:Name="CoreGrid" Columns="3" Margin="0,0,-5,6" />
-                    <TextBlock Text="附加盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,6,0,8" />
-                    <UniformGrid x:Name="ExtraGrid" Columns="3" Margin="0,0,-5,0" />
+                    <TextBlock x:Name="EmptyHint" Text="所有可选盟约均已添加到阵容目标" Visibility="Collapsed" Margin="0,24"
+                               HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <Border x:Name="CoreCard" Style="{StaticResource SettingsCard}" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="核心盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,0,0,8" />
+                            <UniformGrid x:Name="CoreGrid" Columns="3" Margin="0,0,-5,-5" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="ExtraCard" Style="{StaticResource SettingsCard}">
+                        <StackPanel>
+                            <TextBlock Text="附加盟约" Style="{StaticResource FilterSectionTitle}" Margin="0,0,0,8" />
+                            <UniformGrid x:Name="ExtraGrid" Columns="3" Margin="0,0,-5,-5" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>

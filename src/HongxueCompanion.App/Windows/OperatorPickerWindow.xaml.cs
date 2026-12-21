@@ -36,7 +36,7 @@ public partial class OperatorPickerWindow : Window
     public static readonly IValueConverter EffectOf = new FuncConverter(v => v is string n && _effects.TryGetValue(n, out var e) ? e : null);
     public static readonly IValueConverter EffectUp = new FuncConverter(v => v is string n && _effects.TryGetValue(n, out var e) && e.Up);
 
-    private readonly OperatorBrowseViewModel _filters = new() { IndependentCovenantGroups = true };
+    private readonly OperatorBrowseViewModel _filters;
     private readonly IReadOnlySet<string> _strategies;
     private readonly OperatorPickerContext? _context;
     private readonly bool _isReviewPicker;
@@ -46,8 +46,10 @@ public partial class OperatorPickerWindow : Window
     public string? Result { get; private set; }
 
     public OperatorPickerWindow(IEnumerable<Operator> operators, string current, IReadOnlySet<string> strategies,
-        OperatorPickerContext? context = null, IReadOnlyList<string>? reviewCandidates = null, BanScreenResult? pickerRun = null)
+        OperatorPickerContext? context = null, IReadOnlyList<string>? reviewCandidates = null, BanScreenResult? pickerRun = null,
+        bool includeUnselectedCustom = false)
     {
+        _filters = new() { IndependentCovenantGroups = true, IncludeUnselectedCustom = includeUnselectedCustom };
         _strategies = strategies;
         _context = context;
         var list = operators.OrderBy(op => op.Tier).ThenBy(op => op.Name, StringComparer.CurrentCulture).ToList();
@@ -76,7 +78,13 @@ public partial class OperatorPickerWindow : Window
             _filters.SetCovenantBanChecker(grey.Contains);
         }
         _filters.LoadOperators(list, pickerRun);
+        SourceList.Visibility = includeUnselectedCustom || _filters.FilteredOperators.Any(o => o.IsCustom)
+            ? Visibility.Visible : Visibility.Collapsed;
         DataContext = _filters;
+        SourceList.SelectionChanged += (_, _) =>
+        {
+            if (OperatorsList.Items.Count > 0) OperatorsList.ScrollIntoView(OperatorsList.Items[0]);
+        };
         OperatorsList.SelectedItem = _filters.FilteredOperators.FirstOrDefault(op => op.Name == current);
 
         if (context is not null)
@@ -160,7 +168,11 @@ public partial class OperatorPickerWindow : Window
         EmptyHint.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void OnResetFiltersClick(object sender, RoutedEventArgs e) => _filters.ResetFilters();
+    private void OnResetFiltersClick(object sender, RoutedEventArgs e)
+    {
+        _filters.ResetFilters();
+        _filters.SelectedOperatorSource = OperatorSourceFilter.All;
+    }
 
     private void Pick(Operator op)
     {

@@ -90,14 +90,19 @@ public partial class OperatorCard : UserControl
     private void ApplyCatalogLayout(int columns)
     {
         bool compact = columns == 3;
+        bool twoColumns = columns == 2;
         CardBorder.Height = columns switch { 1 => 53, 2 => 53, _ => 51 };
         TrackingPortrait.Width = TrackingPortrait.Height = columns switch { 1 => 34, 2 => 26, _ => 30 };
         TrackingPortrait.Margin = columns == 1 ? new Thickness(7, 0, 9, 0) : new Thickness(4, 0, 4, 0);
-        Grid.SetRowSpan(TrackingPortrait, compact ? 2 : 1);
+        Grid.SetRowSpan(TrackingPortrait, twoColumns ? 1 : 2);
         NameText.FontSize = columns switch { 1 => 13, 2 => 12, _ => 11 };
-        Identity.VerticalAlignment = compact ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+        NameText.VerticalAlignment = twoColumns ? VerticalAlignment.Center : VerticalAlignment.Bottom;
+        Grid.SetColumn(ChipRow, twoColumns ? 0 : 2);
+        Grid.SetColumnSpan(ChipRow, twoColumns ? 4 : 1);
+        ChipRow.Margin = twoColumns ? new Thickness(4, 0, 2, 3) : new Thickness(0, 4, 2, 6);
         CovenantChips.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         Grid.SetRow(ActionButtons, compact ? 1 : 0);
+        Grid.SetRowSpan(ActionButtons, columns == 1 ? 2 : 1);
         Grid.SetColumn(ActionButtons, compact ? 2 : 3);
         ActionButtons.HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Center;
         ActionButtons.Margin = compact ? new Thickness(0, 0, 0, 2) : new Thickness(0, 0, 4, 0);
@@ -191,7 +196,7 @@ public partial class OperatorCard : UserControl
         IsBanned = IsBannedCheck?.Invoke(op.Name) == true || IsCovenantBlocked;
 
         TierRail.SetResourceReference(Border.BackgroundProperty,
-            op.Tier >= 5 ? "EliteBrush" : op.Tier == 4 ? "AccentSolidBrush" : "BorderBrush");
+            op.Tier is >= 1 and <= 6 ? $"Tier{op.Tier}Brush" : "BorderBrush");
 
         ApplyCatalogLayout(CatalogColumns);
         UpdateTrackButton();
@@ -204,7 +209,7 @@ public partial class OperatorCard : UserControl
         var catalogue = FindAncestor<OperatorBrowseView>();
         CatalogTierBadge.Visibility = catalogue != null ? Visibility.Visible : Visibility.Collapsed;
         TierRail.Visibility = catalogue == null && columns != 3 ? Visibility.Visible : Visibility.Collapsed;
-        Grid.SetRowSpan(CatalogTierBadge, columns == 3 ? 2 : 1);
+        Grid.SetRowSpan(CatalogTierBadge, columns == 2 ? 1 : 2);
         var vm = catalogue?.DataContext as Core.ViewModels.OperatorBrowseViewModel;
         bool inCustomOrMerged = vm is not null && (vm.SelectedOperatorSource == Core.ViewModels.OperatorSourceFilter.Custom || vm.MergeCustomOperators);
         bool showCarry = op.IsCustom && op.IsAvailableForSelection && inCustomOrMerged;
@@ -233,7 +238,7 @@ public partial class OperatorCard : UserControl
             Grid.SetRowSpan(TrackingPortrait, 1);
             TrackingPortrait.Width = TrackingPortrait.Height = pendingTier ? 16 : columns == 3 ? 19 : 24;
             TrackingPortrait.Margin = pendingTier ? new Thickness(0, 0, 1, 0) : new Thickness(1, 0, 3, 0);
-            Identity.VerticalAlignment = VerticalAlignment.Center;
+            NameText.VerticalAlignment = VerticalAlignment.Center;
             CovenantChips.Visibility = Visibility.Collapsed;
             Grid.SetRow(ActionButtons, 1);
             Grid.SetColumn(ActionButtons, 0);

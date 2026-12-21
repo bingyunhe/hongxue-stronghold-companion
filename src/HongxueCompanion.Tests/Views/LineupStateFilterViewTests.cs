@@ -114,7 +114,8 @@ internal static class LineupStateFilterViewTests
             search.Clear(); Pump();
             view.SelectedVisible().Length.Should().Be(2, "hidden selections must not return");
             host.Width = 280; Pump();
-            var right = ActionButton("BulkMode").TransformToAncestor(view).TransformBounds(new Rect(ActionButton("BulkMode").RenderSize)).Right;
+            ActionButton("BulkMode").IsVisible.Should().BeFalse();
+            var right = ActionButton("BulkCancel").TransformToAncestor(view).TransformBounds(new Rect(ActionButton("BulkCancel").RenderSize)).Right;
             right.Should().BeLessThanOrEqualTo(view.ActualWidth);
             Click("BulkCancel");
             view.SelectedVisible().Should().BeEmpty();

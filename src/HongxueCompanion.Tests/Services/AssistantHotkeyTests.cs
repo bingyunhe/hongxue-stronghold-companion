@@ -43,7 +43,7 @@ public class AssistantHotkeyTests
             await settings.SaveRecognitionHotkeyAsync(null);
             (await new SettingsManager(folder).LoadRecognitionHotkeyAsync()).Should().BeNull();
             (await settings.LoadAssistantHotkeyAsync()).Should().Be(new AssistantHotkey(7, 72));
-            JsonSerializer.Deserialize<AssistantHotkey>(await File.ReadAllTextAsync(Path.Combine(folder, "recognition-hotkey.json.bak")))
+            JsonSerializer.Deserialize<AssistantHotkey>(await File.ReadAllTextAsync(Path.Combine(folder, "backups", "recognition-hotkey.json.bak")))
                 .Should().Be(chosen);
         }
         finally { Directory.Delete(folder, true); }
@@ -58,7 +58,8 @@ public class AssistantHotkeyTests
         Directory.CreateDirectory(folder);
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(folder, "recognition-hotkey.json"), contents);
+            Directory.CreateDirectory(Path.Combine(folder, "settings"));
+            await File.WriteAllTextAsync(Path.Combine(folder, "settings", "recognition-hotkey.json"), contents);
             var load = () => new SettingsManager(folder).LoadRecognitionHotkeyAsync();
             await load.Should().ThrowAsync<JsonException>();
         }
@@ -79,9 +80,9 @@ public class AssistantHotkeyTests
             (await new SettingsManager(folder).LoadAssistantHotkeyAsync()).Should().Be(shortcut);
             await settings.SaveAssistantHotkeyAsync(null);
             (await settings.LoadAssistantHotkeyAsync()).Should().BeNull();
-            JsonSerializer.Deserialize<AssistantHotkey>(await File.ReadAllTextAsync(Path.Combine(folder, "assistant-hotkey.json.bak")))
+            JsonSerializer.Deserialize<AssistantHotkey>(await File.ReadAllTextAsync(Path.Combine(folder, "backups", "assistant-hotkey.json.bak")))
                 .Should().Be(shortcut);
-            await File.WriteAllTextAsync(Path.Combine(folder, "assistant-hotkey.json"), "{\"Modifiers\":8,\"VirtualKey\":65}");
+            await File.WriteAllTextAsync(Path.Combine(folder, "settings", "assistant-hotkey.json"), "{\"Modifiers\":8,\"VirtualKey\":65}");
             var load = () => settings.LoadAssistantHotkeyAsync();
             await load.Should().ThrowAsync<JsonException>();
         }

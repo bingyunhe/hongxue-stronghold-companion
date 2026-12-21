@@ -22,10 +22,19 @@ foreach ($name in @('LICENSE','LICENSE.upstream','NOTICE')) {
 @"
 鸿雪·卫戍助手 v$Version
 
-双击根目录 HongxueCompanion.exe 启动。app 文件夹包含主程序、运行依赖和游戏数据，请保留完整目录。
-个人配置默认保存在 %APPDATA%/HongxueCompanion/。实际路径见「设置 → 关于 → 数据」中的「配置保存路径」。
-v1.10.0 及以上版本用户可在助手内检查更新，入口为「设置 → 关于 → 检查更新」。仍使用 ASPAssistant.App.exe 的用户请下载完整包，解压到新目录并使用 HongxueCompanion.exe 启动。
-更新前请完全退出助手（包括托盘）。准备导入配置后，请完全退出并手动重开；下次启动时应用导入，并保留导入前备份。
+1. 启动方式
+双击根目录 HongxueCompanion.exe 启动。app 文件夹包含主程序、运行依赖和游戏数据，请完整保留。
+
+2. 配置与数据目录
+个人配置默认保存在 %APPDATA%\HongxueCompanion\（按 settings / data / lineups / backups 分层存放，老版本升级后自动无感迁移）。
+在「设置 → 关于」可直接点击「打开配置目录」，或导入/导出完整配置、软件配置与阵容配置；准备导入配置后请完全退出并手动重开，下次启动自动应用并保留导入前备份。
+
+3. 在线更新与加速
+v1.10.0 及以上版本可在「设置 → 关于」检查更新；如有需要可在关于页填写 Mirror酱 CDK 加速下载，或配置仅用于更新检查与下载的网络代理（留空默认跟随系统代理）。
+更新前请完全退出助手（含托盘图标）。仍在使用旧版 ASPAssistant.App.exe 的用户请下载完整包解压到新目录启动。
+
+4. 快捷键与问题排查
+可在「设置 → 按键」配置截屏录入、识别小怪、显示/隐藏助手及攻略浮窗显隐快捷键。
 遇到问题可先参考同目录的《问题排查指南.md》，也可从「设置 → 关于 → 反馈与诊断」导出反馈包。
 QQ 反馈群 1104531618（https://qm.qq.com/q/x5Z2uPdJRK）
 GitHub Issues：https://github.com/bingyunhe/hongxue-stronghold-companion/issues

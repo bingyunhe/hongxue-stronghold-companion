@@ -15,6 +15,7 @@ public enum LineupAvailabilityFilter { All, Available, Pending, Unavailable }
 public partial class LineupViewModel : ObservableObject
 {
     private readonly LineupStore _store;
+    private bool _reordering;
     public CovenantCalculator Calculator { get; }
 
     public ObservableCollection<Lineup> Lineups { get; } = [];
@@ -41,7 +42,7 @@ public partial class LineupViewModel : ObservableObject
     {
         _store = store;
         Calculator = calculator;
-        Lineups.CollectionChanged += (_, _) => RefreshAvailability();
+        Lineups.CollectionChanged += (_, _) => { if (!_reordering) RefreshAvailability(); };
     }
 
     public void LoadLineups(IEnumerable<Lineup> lineups)
@@ -61,20 +62,52 @@ public partial class LineupViewModel : ObservableObject
             : direction < 0 ? index > 0 : index < FilteredLineups.Count - 1);
     }
 
-    public async Task MoveAsync(Lineup lineup, int direction)
+    public Task MoveAsync(Lineup lineup, int direction)
     {
-        if (!CanMove(lineup, direction)) return;
+        if (!CanMove(lineup, direction)) return Task.CompletedTask;
+        if (direction != 0) return MoveToAsync(lineup, FilteredLineups.IndexOf(lineup) + direction);
+
         var original = Lineups.ToList();
-        var index = Lineups.IndexOf(lineup);
-        if (direction == 0) Lineups.Move(index, 0);
+        Lineups.Move(Lineups.IndexOf(lineup), 0);
+        return SaveOrderAsync(original);
+    }
+
+    /// <summary>Move to a final visible index, keeping filtered-out lineups in their original slots.</summary>
+    public Task MoveToAsync(Lineup lineup, int targetIndex)
+    {
+        var sourceIndex = FilteredLineups.IndexOf(lineup);
+        if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= FilteredLineups.Count || sourceIndex == targetIndex)
+            return Task.CompletedTask;
+
+        var original = Lineups.ToList();
+        if (FilteredLineups.Count == Lineups.Count)
+            Lineups.Move(sourceIndex, targetIndex);
         else
         {
             var visible = FilteredLineups.ToList();
-            var other = visible[visible.IndexOf(lineup) + direction];
-            var otherIndex = Lineups.IndexOf(other);
-            Lineups[index] = other;
-            Lineups[otherIndex] = lineup;
+            var slots = visible.ToHashSet();
+            visible.RemoveAt(sourceIndex);
+            visible.Insert(targetIndex, lineup);
+            // Recompute recommendations and filters once, after the whole permutation is applied.
+            _reordering = true;
+            try
+            {
+                int next = 0;
+                for (int i = 0; i < original.Count; i++)
+                {
+                    if (!slots.Contains(original[i])) continue;
+                    var replacement = visible[next++];
+                    if (replacement != original[i]) Lineups[i] = replacement;
+                }
+            }
+            finally { _reordering = false; }
+            RefreshAvailability();
         }
+        return SaveOrderAsync(original);
+    }
+
+    private async Task SaveOrderAsync(List<Lineup> original)
+    {
         try { await _store.SaveOrderAsync(Lineups.Select(l => l.Id)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

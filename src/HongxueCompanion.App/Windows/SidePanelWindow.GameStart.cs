@@ -38,15 +38,15 @@ public partial class SidePanelWindow
             return;
         }
         var lineup = _gameStartSettings.WithLineups == GameStartLineupPage.Available ? "本局可用" : "待确认";
-        var planner = _gameStartSettings.WithoutLineups == GameStartPlannerPage.Automatic ? "自动推荐" : "目标";
+        var planner = _gameStartSettings.WithoutLineups == GameStartPlannerPage.Automatic ? "自动推荐" : "设置目标";
         GameStartEffectiveTitle.Text = _gameStartSettings.FixedTarget switch
         {
             GameStartFixedTarget.Lineups => $"已固定到：我的阵容 · {lineup}",
-            GameStartFixedTarget.Planner => $"已固定到：规划 · {planner}",
+            GameStartFixedTarget.Planner => $"已固定到：规划阵容 · {planner}",
             _ => "按阵容情况跳转"
         };
         GameStartEffectiveHint.Text = _gameStartSettings.FixedTarget == GameStartFixedTarget.None
-            ? "本局可用或待确认至少有一套时进入我的阵容，否则进入规划。"
+            ? "本局可用或待确认至少有一套时进入我的阵容，否则进入规划阵容。"
             : "无论是否有可用阵容，识别成功后均进入此页。";
     }
 

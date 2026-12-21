@@ -20,7 +20,8 @@ public partial class LineupPlannerViewModel
         var baseline = BuildAutoRequest();
         var goals = HasGoals && !IsRepairing ? BuildRequest() : null;
         var cachedGoals = !_dirty && PendingSearch is { IsCompletedSuccessfully: true } ? _lastResult : null;
-        var allowed = _operators.Concat(_strategyOperators).Where(o => o.IsAvailableForPlanning && !IsUnavailable(o))
+        var pool = _pool;
+        var allowed = pool.Operators.Concat(_strategyOperators).Where(o => o.IsAvailableForPlanning && !IsUnavailable(o))
             .DistinctBy(o => o.Name).ToDictionary(o => o.Name);
         var anchors = holdings.Keys.Where(n => allowed.TryGetValue(n, out var op) && op.RequiredStrategyId.Length == 0)
             .OrderByDescending(elites.Contains).ThenByDescending(n => allowed[n].Tier).ThenBy(n => n, StringComparer.Ordinal).Take(2).ToArray();
@@ -37,7 +38,7 @@ public partial class LineupPlannerViewModel
             }
             if (goals != null)
             {
-                var results = cachedGoals ?? _planner.Plan(goals, token);
+                var results = cachedGoals ?? pool.Planner.Plan(goals, token);
                 string label = string.Join("、", goals.Goals.Select(g => g.Name + (g.Level == 2 ? "Ⅱ" : "Ⅰ")));
                 foreach (var variant in results.Variants.Where(v => v.People == people))
                     for (int i = 0; i < variant.Lineups.Count; i++)
@@ -54,7 +55,7 @@ public partial class LineupPlannerViewModel
                     MissingCovenants = baseline.MissingCovenants, BannedCovenants = baseline.BannedCovenants, BannedOperators = baseline.BannedOperators,
                     TransformAllowed = baseline.TransformAllowed, ExcludeMixedBannedOperators = baseline.ExcludeMixedBannedOperators
                 };
-                foreach (var candidate in _autoPlanner.Plan(request, token).Candidates)
+                foreach (var candidate in pool.Auto.Plan(request, token).Candidates)
                     AddPlan(candidate.Final, candidate.MainCovenant, candidate.MainCovenant + " · 抓牌转型", "规划");
             }
             return choices.OrderBy(c => c.RoleGaps).ThenBy(c => c.MissingCore).ThenBy(c => c.BeyondTerminal)

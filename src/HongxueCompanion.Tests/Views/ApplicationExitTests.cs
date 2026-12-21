@@ -191,7 +191,7 @@ internal static class AppExitProbe
         protected override void OnExit(ExitEventArgs e)
         {
             Console.Error.WriteLine("Application exit reached.");
-            if (action == "dialog" && File.ReadAllText(Path.Combine(folder, "close-behavior.json")) != "\"Exit\"")
+            if (action == "dialog" && File.ReadAllText(Path.Combine(folder, "settings", "close-behavior.json")) != "\"Exit\"")
                 e.ApplicationExitCode = 26;
             _tray?.Dispose();
             base.OnExit(e);

@@ -29,7 +29,7 @@ public partial class ThemeAndHighlightTests
         var (bonds, jobs) = data.LoadCovenantsAsync().GetAwaiter().GetResult();
         var calc = new CovenantCalculator(operators, bonds, jobs);
         var settings = new SettingsManager(dir);
-        File.WriteAllText(Path.Combine(dir, "side-panel-position.json"), "{}");
+        File.WriteAllText(Path.Combine(dir, "settings", "side-panel-position.json"), "{}");
         var initial = settings.LoadSidePanelPositionAsync().GetAwaiter().GetResult();
         var browse = new OperatorBrowseViewModel();
         browse.LoadOperators(operators);

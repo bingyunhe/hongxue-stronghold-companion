@@ -27,6 +27,14 @@ public class LineupStore
         _equipmentRules = equipmentRules;
     }
 
+    private string Backup(string path, string suffix, bool order = false)
+    {
+        var directory = new DirectoryInfo(_dir);
+        // A standalone store owns only its own directory.
+        var root = directory.Name.Equals("lineups", StringComparison.OrdinalIgnoreCase) ? directory.Parent! : directory;
+        return ProfileLayout.BackupPath(root.FullName, Path.GetFileName(path) + suffix, order ? "lineups/order" : "lineups");
+    }
+
     public async Task<List<Lineup>> LoadAllAsync()
     {
         if (!Directory.Exists(_dir))
@@ -57,7 +65,7 @@ public class LineupStore
             if (deleted.Contains(lineup.Id)) continue;
             if (_equipmentRules.Upgrade(lineup))
             {
-                File.Copy(file, file + $".pre-equipment-{Guid.NewGuid():N}.bak");
+                File.Copy(file, Backup(file, $".pre-equipment-{Guid.NewGuid():N}.bak"));
                 await WriteAsync(file, lineup);
             }
             if (!result.TryGetValue(lineup.Id, out var previous) || Nullable.Compare(lineup.UpdatedAt, previous.UpdatedAt) > 0)
@@ -94,7 +102,7 @@ public class LineupStore
             try
             {
                 await File.WriteAllTextAsync(temporary, json);
-                try { File.Copy(path, path + ".bak", true); }
+                try { File.Copy(path, Backup(path, ".bak", order: true), true); }
                 catch (FileNotFoundException) { /* First saved order has no previous version. */ }
                 File.Move(temporary, path, true);
             }
@@ -118,7 +126,7 @@ public class LineupStore
             lineup.UpdatedAt = savedAt;
             if (lineup.AutoRoute is not null)
             {
-                try { File.Copy(path, path + $".pre-auto-route-{Guid.NewGuid():N}.bak"); }
+                try { File.Copy(path, Backup(path, $".pre-auto-route-{Guid.NewGuid():N}.bak")); }
                 catch (FileNotFoundException) { /* A new lineup has no previous file. */ }
             }
             await WriteAsync(path, lineup);
@@ -169,7 +177,7 @@ public class LineupStore
         try
         {
             await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(ids.Order(StringComparer.OrdinalIgnoreCase), JsonOptions));
-            try { File.Copy(path, path + ".bak", true); }
+            try { File.Copy(path, Backup(path, ".bak", order: true), true); }
             catch (FileNotFoundException) { /* First deletion has no earlier record. */ }
             File.Move(temporary, path, true);
         }
@@ -183,7 +191,7 @@ public class LineupStore
         try
         {
             Directory.CreateDirectory(_dir);
-            try { File.Copy(path, path + ".deleted.bak", true); }
+            try { File.Copy(path, Backup(path, ".deleted.bak"), true); }
             catch (FileNotFoundException) { /* A repeated deletion must still suppress the legacy copy. */ }
             var deleted = ReadDeletedIds(_dir);
             if (deleted.Add(id)) await WriteDeletedIdsAsync(deleted);

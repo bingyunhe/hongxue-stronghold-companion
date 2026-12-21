@@ -135,13 +135,13 @@ public class TrackingSourcesTests
         const string legacy = "[{\"name\":\"旧记录\",\"type\":0}]";
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(folder, "tracking.json"), legacy);
+            await File.WriteAllTextAsync(Path.Combine(folder, "data", "tracking.json"), legacy);
             var vm = new TrackingViewModel { TrackMultipleLineups = true };
             vm.LoadState(await settings.LoadTrackingStateAsync(EquipmentTestData.Rules));
             vm.TrackedLineupIds.Should().BeEmpty("legacy operator overlap must not guess the source lineup");
             vm.TrackLineup(new Lineup { Id = "a", Name = "阵容A", Slots = [new() { OperatorName = "角峰", IsElite = true }] });
             await settings.SaveTrackingStateAsync(vm.CaptureState());
-            var backup = Directory.GetFiles(folder, "*.pre-sources-*.bak").Should().ContainSingle().Which;
+            var backup = Directory.GetFiles(Path.Combine(folder, "backups"), "*.pre-sources-*.bak").Should().ContainSingle().Which;
             (await File.ReadAllTextAsync(backup)).Should().Be(legacy);
             var restored = new TrackingViewModel();
             restored.LoadState(await settings.LoadTrackingStateAsync(EquipmentTestData.Rules));
@@ -159,8 +159,8 @@ public class TrackingSourcesTests
             hidden.ClearLineupTracking();
             hidden.LinkedLineupIds.Should().BeEmpty();
             hidden.TrackedOperators.Should().ContainSingle().Which.Name.Should().Be("旧记录");
-            Directory.GetFiles(folder, "*.pre-sources-*.bak").Should().ContainSingle();
-            Directory.GetFiles(folder, "*.tmp").Should().BeEmpty();
+            Directory.GetFiles(Path.Combine(folder, "backups"), "*.pre-sources-*.bak").Should().ContainSingle();
+            Directory.GetFiles(folder, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
         }
         finally { Directory.Delete(folder, true); }
     }

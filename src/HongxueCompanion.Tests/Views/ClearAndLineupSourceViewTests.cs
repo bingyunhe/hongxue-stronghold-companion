@@ -469,7 +469,7 @@ internal static class ClearAndLineupSourceViewTests
                         var row = Descendants<Button>(list).First(b => b.DataContext == list.Items[0]);
                         void Hover(Button button, RoutedEvent ev) => button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = ev });
                         void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        Descendants<TextBlock>(row).Where(t => t.IsVisible).Select(t => t.Text).Should().Equal("假想敌：胄");
+                        Descendants<TextBlock>(row).Where(t => t.IsVisible).Select(t => t.Text).Should().Equal("›", "假想敌：胄", "SP08", "远程", "物理 · 法术");
                         panel.EnemyVm.CurrentMode = null;
                         var hoverTimer = System.Diagnostics.Stopwatch.StartNew();
                         Hover(row, Mouse.MouseEnterEvent);

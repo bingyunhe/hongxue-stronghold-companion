@@ -14,7 +14,7 @@
         <Geometry x:Key="LineupMoveTopIcon">M 5 4 L 19 4 M 12 20 L 12 9 M 6 15 L 12 9 L 18 15</Geometry>
         <Style x:Key="LineupOrderButton" TargetType="Button" BasedOn="{StaticResource RowIconButton}">
             <Setter Property="Width" Value="28" />
-            <Setter Property="Height" Value="28" />
+            <Setter Property="Height" Value="22" />
             <Setter Property="Margin" Value="0,0,4,0" />
             <Style.Triggers>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.35" /></Trigger>
@@ -58,8 +58,9 @@
             <Setter Property="FontWeight" Value="Bold" />
         </Style>
         <Style x:Key="CardAction" TargetType="Button" BasedOn="{StaticResource LineupTopButton}">
-            <Setter Property="Margin" Value="0,0,6,4" />
-            <Setter Property="MinWidth" Value="48" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Margin" Value="0,0,5,4" />
+            <Setter Property="Padding" Value="8,0" />
         </Style>
         <Style x:Key="CardPrimaryAction" TargetType="Button" BasedOn="{StaticResource CardAction}">
             <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
@@ -88,7 +89,7 @@
         <!-- Tone pill (target covenant / status): Tag = ok / warn / bad / accent / neutral -->
         <Style x:Key="TonePill" TargetType="Border">
             <Setter Property="CornerRadius" Value="{DynamicResource PillCornerRadius}" />
-            <Setter Property="Padding" Value="7,1" />
+            <Setter Property="Padding" Value="6,1" />
             <Setter Property="Margin" Value="0,0,4,4" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}" />
@@ -118,70 +119,82 @@
             </Style.Triggers>
         </Style>
 
-        <Style x:Key="LineupCardStyle" TargetType="Border">
-            <Setter Property="Padding" Value="10" />
-            <Setter Property="Margin" Value="0,0,0,8" />
+        <Style x:Key="BulkAction" TargetType="Button" BasedOn="{StaticResource LineupTopButton}">
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Padding" Value="7,0" />
             <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
             <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-                </Trigger>
-                <DataTrigger Value="True">
-                    <DataTrigger.Binding><MultiBinding Converter="{StaticResource LineupTracked}"><Binding Path="Lineup.Id" /><Binding Path="TrackedLineupIds" RelativeSource="{RelativeSource AncestorType=UserControl}" /></MultiBinding></DataTrigger.Binding>
-                    <Setter Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}" />
-                    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                </DataTrigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
             </Style.Triggers>
         </Style>
+
+        <!-- The check box covers the entire card only in selection mode. -->
+        <ControlTemplate x:Key="CardCheckTemplate" TargetType="CheckBox">
+            <Grid Background="Transparent">
+                <Border x:Name="Box" Width="16" Height="16" CornerRadius="4" BorderThickness="1" Margin="11,10,0,0"
+                        HorizontalAlignment="Left" VerticalAlignment="Top" Background="{DynamicResource CardBackgroundBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}">
+                    <Path x:Name="Tick" Data="M 3 7 L 6 10 L 11 4" StrokeThickness="1.8" Visibility="Collapsed"
+                          Stroke="{DynamicResource OnAccentBrush}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                </Border>
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentSolidBrush}" />
+                    <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentSolidBrush}" />
+                    <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+
         <!-- One lineup card (我的阵容 and 本局推荐) -->
         <DataTemplate x:Key="LineupCardTemplate" DataType="{x:Type views:LineupCardItem}">
-            <Border x:Name="card" Style="{StaticResource LineupCardStyle}" Padding="10" Margin="0,0,0,8" Tag="{Binding Lineup.Id}">
-                <Grid>
-                    <Border x:Name="rail" Width="3" HorizontalAlignment="Left" Margin="-10,-10,0,-10" Visibility="Collapsed"
-                            CornerRadius="2,0,0,2" Background="{DynamicResource SuccessBrush}" />
-                    <DockPanel>
-                        <CheckBox x:Name="BulkCheck" DockPanel.Dock="Left" VerticalAlignment="Top" Margin="0,2,7,0"
-                                  AutomationProperties.Name="{Binding Name}" Visibility="{Binding ShowSelection, Converter={StaticResource BoolToVis}}"
-                                  IsChecked="{Binding IsSelected, Mode=OneWay}" Click="OnBulkCheck" />
+            <Grid Margin="0,0,0,8">
+                <Border x:Name="card" Style="{StaticResource ItemCardBorder}" Padding="10,9" Margin="0" Tag="{Binding Lineup.Id}">
                     <StackPanel>
-                        <DockPanel>
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding SizeText}" FontSize="11" VerticalAlignment="Center"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" />
-                                        <TextBlock Text="追踪中" FontSize="10" Foreground="{DynamicResource AccentBrush}" DockPanel.Dock="Right" Margin="0,0,8,0" VerticalAlignment="Center">
-                                            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers>
-                                                <DataTrigger Value="True"><DataTrigger.Binding><MultiBinding Converter="{StaticResource LineupTracked}"><Binding Path="Lineup.Id" /><Binding Path="TrackedLineupIds" RelativeSource="{RelativeSource AncestorType=UserControl}" /></MultiBinding></DataTrigger.Binding><Setter Property="Visibility" Value="Visible" /></DataTrigger>
-                                            </Style.Triggers></Style></TextBlock.Style>
-                                        </TextBlock>
-                            <Border DockPanel.Dock="Right" Style="{StaticResource TonePill}" Tag="{Binding Tone}" Margin="0,0,8,0"
-                                    VerticalAlignment="Center" Visibility="{Binding HasStatus, Converter={StaticResource BoolToVis}}">
+                        <DockPanel x:Name="Heading">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border x:Name="TrackingPill" CornerRadius="{DynamicResource PillCornerRadius}" Visibility="Collapsed"
+                                        Background="{DynamicResource AccentTintBrush}" Padding="6,1" Margin="0,0,6,0">
+                                    <TextBlock Text="追踪中" Visibility="{Binding Visibility, ElementName=TrackingPill}" FontWeight="Bold" FontSize="10" Foreground="{DynamicResource AccentBrush}" />
+                                </Border>
+                                <TextBlock Text="{Binding SizeText}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock Text=" · " FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <TextBlock x:Name="VersionLabel" VerticalAlignment="Center" FontSize="10"
+                                           Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding Lineup.VersionLabel}" />
+                            </StackPanel>
+                            <TextBlock x:Name="Title" Text="{Binding Name}" FontSize="12.5" FontWeight="Bold" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" Margin="0,0,6,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </DockPanel>
+                        <DockPanel Margin="0,6,0,0">
+                            <Border x:Name="StatusPill" DockPanel.Dock="Left" Style="{StaticResource TonePill}" Tag="{Binding Tone}"
+                                    VerticalAlignment="Top" Visibility="{Binding HasStatus, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="{Binding StatusText}" FontSize="10" FontWeight="Bold" />
                             </Border>
-                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                       Margin="0,0,8,0" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <ItemsControl ItemsSource="{Binding Targets}" Focusable="False">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource TonePill}" Tag="{Binding Tone}" controls:PanelToolTip.Covenant="{Binding Name}" controls:PanelToolTip.Note="{Binding ToolTip}">
+                                            <TextBlock x:Name="PillText" Text="{Binding Text}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                         </DockPanel>
-                        <ItemsControl ItemsSource="{Binding Targets}" Margin="0,7,0,0" Focusable="False">
+                        <ItemsControl ItemsSource="{Binding Avatars}" Margin="0,3,-4,0" Focusable="False">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Style="{StaticResource TonePill}" Tag="{Binding Tone}" controls:PanelToolTip.Covenant="{Binding Name}" controls:PanelToolTip.Note="{Binding ToolTip}">
-                                        <TextBlock Text="{Binding Text}" FontSize="10" FontWeight="Bold" />
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <ItemsControl ItemsSource="{Binding Avatars}" Margin="0,3,0,0" Focusable="False">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><UniformGrid Columns="9" /></ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid Margin="0,0,4,4" ToolTip="{Binding ToolTip}">
-                                        <controls:Avatar x:Name="av" Height="28" Text="{Binding Name}" Source="{Binding IconPath}" />
+                                    <Grid Width="32" Height="32" Margin="0,0,4,4" ToolTip="{Binding ToolTip}">
+                                        <controls:Avatar x:Name="av" Text="{Binding Name}" Source="{Binding IconPath}" />
                                         <Border x:Name="ban" Width="13" Height="13" CornerRadius="7" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                                 Margin="0,0,-3,-3" Visibility="Collapsed" Background="{DynamicResource DangerBrush}">
                                             <Path Data="M 3.5 3.5 L 9.5 9.5 M 9.5 3.5 L 3.5 9.5" Stroke="White" StrokeThickness="1.6"
@@ -199,7 +212,7 @@
                         </ItemsControl>
                         <TextBlock x:Name="note" Text="{Binding Note}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
                                    Foreground="{DynamicResource TextSecondaryBrush}" Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
-                        <WrapPanel Margin="0,8,0,0">
+                        <WrapPanel x:Name="Actions" Margin="0,4,0,0">
                                 <Button Content="修补" Style="{StaticResource CardPrimaryAction}" Click="OnRepairLineup"
                                         Visibility="{Binding CanRepair, Converter={StaticResource BoolToVis}}"
                                         ToolTip="在规划里固定没被禁的干员，只给被禁的位置找替补" />
@@ -211,7 +224,8 @@
                                 <Button Content="分享" Style="{StaticResource CardAction}" Click="OnShareLineup"
                                         Visibility="{Binding ShowManage, Converter={StaticResource BoolToVis}}" />
                         </WrapPanel>
-                        <DockPanel LastChildFill="False" Visibility="{Binding ShowManage, Converter={StaticResource BoolToVis}}">
+                        <Border x:Name="OrderBar" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,2,0,0" Padding="0,4,0,0"
+                                Visibility="{Binding ShowManage, Converter={StaticResource BoolToVis}}">
                             <StackPanel Orientation="Horizontal">
                                 <Button Tag="{StaticResource LineupMoveUpIcon}" Style="{StaticResource LineupOrderButton}"
                                         CommandParameter="-1" Click="OnMoveLineup" Loaded="OnMoveButtonLoaded" ToolTip="上移阵容" />
@@ -219,24 +233,59 @@
                                         CommandParameter="1" Click="OnMoveLineup" Loaded="OnMoveButtonLoaded" ToolTip="下移阵容" />
                                 <Button Tag="{StaticResource LineupMoveTopIcon}" Style="{StaticResource LineupOrderButton}"
                                         CommandParameter="0" Click="OnMoveLineup" Loaded="OnMoveButtonLoaded" ToolTip="置顶阵容" />
-                                <Button Width="28" Height="28" Tag="{StaticResource IconDelete}"
+                                <Button Width="28" Height="22" Tag="{StaticResource IconDelete}"
                                         Style="{StaticResource RowIconButton}" Click="OnDeleteLineup" ToolTip="删除阵容" />
                             </StackPanel>
-                            <TextBlock x:Name="VersionLabel" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding Lineup.VersionLabel}"/>
-                        </DockPanel>
+                        </Border>
                     </StackPanel>
-                    </DockPanel>
-                </Grid>
-            </Border>
+                </Border>
+                <CheckBox x:Name="BulkCheck" AutomationProperties.Name="{Binding Name}" FocusVisualStyle="{x:Null}"
+                          Template="{StaticResource CardCheckTemplate}" Visibility="{Binding ShowSelection, Converter={StaticResource BoolToVis}}"
+                          IsChecked="{Binding IsSelected, Mode=OneWay}" Click="OnBulkCheck" />
+                <Border x:Name="rail" Width="3" HorizontalAlignment="Left" Margin="0,6" Visibility="Collapsed" IsHitTestVisible="False"
+                        CornerRadius="2" Background="{DynamicResource AccentSolidBrush}" />
+                <Border x:Name="InsertionLine" Height="2" CornerRadius="1" VerticalAlignment="Top" Background="{DynamicResource AccentSolidBrush}"
+                        IsHitTestVisible="False" Visibility="Collapsed" />
+            </Grid>
             <DataTemplate.Triggers>
-                <Trigger SourceName="BulkCheck" Property="IsChecked" Value="True">
-                    <Setter TargetName="card" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
-                    <Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}" />
-                </Trigger>
                 <DataTrigger Binding="{Binding IsBest}" Value="True">
+                    <Setter TargetName="rail" Property="Background" Value="{DynamicResource SuccessBrush}" />
                     <Setter TargetName="rail" Property="Visibility" Value="Visible" />
                 </DataTrigger>
+                <DataTrigger Value="True">
+                    <DataTrigger.Binding>
+                        <MultiBinding Converter="{StaticResource LineupTracked}">
+                            <Binding Path="Lineup.Id" />
+                            <Binding Path="TrackedLineupIds" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                        </MultiBinding>
+                    </DataTrigger.Binding>
+                    <Setter TargetName="TrackingPill" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                        <Condition SourceName="TrackingPill" Property="Visibility" Value="Visible" />
+                        <Condition SourceName="BulkCheck" Property="Visibility" Value="Collapsed" />
+                    </MultiTrigger.Conditions>
+                    <Setter TargetName="rail" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="rail" Property="Background" Value="{DynamicResource AccentSolidBrush}" />
+                    <Setter TargetName="card" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    <Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}" />
+                </MultiTrigger>
+                <DataTrigger Binding="{Binding ShowSelection}" Value="True">
+                    <Setter TargetName="Heading" Property="Margin" Value="23,0,0,0" />
+                    <Setter TargetName="StatusPill" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="note" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="Actions" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="OrderBar" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <Trigger SourceName="BulkCheck" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                </Trigger>
+                <Trigger SourceName="BulkCheck" Property="IsChecked" Value="True">
+                    <Setter TargetName="rail" Property="Visibility" Value="Visible" />
+                    <Setter TargetName="card" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                    <Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                </Trigger>
                 <DataTrigger Binding="{Binding Tone}" Value="warn">
                     <Setter TargetName="note" Property="Foreground" Value="{DynamicResource WarningTextBrush}" />
                 </DataTrigger>
@@ -355,7 +404,7 @@
             </DockPanel>
         </Border>
 
-        <ScrollViewer Style="{StaticResource SidePanelScrollViewer}">
+        <ScrollViewer x:Name="ListScroll" Style="{StaticResource SidePanelScrollViewer}">
             <StackPanel Margin="10,0,0,10">
                 <!-- Collapsed: chosen conditions as removable tags -->
                 <WrapPanel x:Name="TagsRow" Margin="0,0,0,4" Visibility="Collapsed">
@@ -428,7 +477,7 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <Border Style="{StaticResource TonePill}" Tag="bad" controls:PanelToolTip.Covenant="{Binding}" controls:PanelToolTip.Note="本局此盟约干员不完整" Margin="0,2,4,2" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding StringFormat='{}{0} 不完整'}" FontSize="10" FontWeight="Bold" />
+                                                    <TextBlock Text="{Binding StringFormat='{}{0} 不完整'}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
                                                 </Border>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
@@ -451,30 +500,44 @@
                                   Visibility="{Binding IsChecked, ElementName=RecommendDetailsToggle, Converter={StaticResource BoolToVis}}" />
                 </StackPanel>
 
-                <Grid Margin="0,0,0,8">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid x:Name="NormalBar" Margin="0,0,0,8">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel x:Name="CountGroup" Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock x:Name="CountText" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock x:Name="TotalText" FontSize="11" Margin="4,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
                     </StackPanel>
                     <WrapPanel x:Name="ListActions" Grid.Column="1" HorizontalAlignment="Right">
-                        <Button x:Name="BulkDelete" Visibility="Collapsed" Content="删除" Style="{StaticResource LineupTopButton}" Click="OnBulkDelete"
-                                Foreground="{DynamicResource DangerBrush}" Background="{DynamicResource DangerTintBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" />
-                        <Button x:Name="BulkCancel" Visibility="Collapsed" Content="取消" Margin="4,0,0,0" Style="{StaticResource LineupTopButton}" Click="OnBulkMode" />
-                        <Button x:Name="BulkAll" Visibility="Collapsed" Content="全选" Margin="4,0,0,0" Style="{StaticResource LineupTopButton}" Click="OnBulkAll" />
                         <Button x:Name="BulkMode" Content="多选" Style="{StaticResource LineupTopButton}" Margin="4,0,0,0" Click="OnBulkMode" />
                         <Button Content="导入" Style="{StaticResource LineupTopButton}" Margin="4,0,0,0" Click="OnImportLineup" ToolTip="粘贴分享码或分享链接导入阵容" />
                         <Button Content="新建" Style="{StaticResource LineupPrimaryButton}" Margin="4,0,0,0" Click="OnNewLineup" />
                     </WrapPanel>
                 </Grid>
 
+                <Border x:Name="BulkBar" Visibility="Collapsed" CornerRadius="8" Padding="8,5" Margin="0,0,0,8"
+                        Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="BulkAll" Content="全选" Style="{StaticResource BulkAction}" Click="OnBulkAll" />
+                            <Button x:Name="BulkDelete" Margin="5,0" Style="{StaticResource BulkAction}" Click="OnBulkDelete" FontWeight="SemiBold"
+                                    Foreground="{DynamicResource DangerBrush}" Background="{DynamicResource DangerTintBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" />
+                            <Button x:Name="BulkCancel" Content="完成" Style="{StaticResource BulkAction}" Click="OnBulkMode" />
+                        </StackPanel>
+                        <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,0,4,0">
+                            <TextBlock FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}">
+                                <Run Text="已选 " /><Run x:Name="SelectedCount" Foreground="{DynamicResource AccentBrush}" /><Run Text=" / " /><Run Text="{Binding FilteredLineups.Count, Mode=OneWay}" /><Run Text=" 套" />
+                            </TextBlock>
+                        </Viewbox>
+                    </DockPanel>
+                </Border>
+
                 <controls:EmptyState x:Name="EmptyHint" Visibility="Collapsed" Margin="18,30,18,0" VerticalAlignment="Top"
                                      Icon="{StaticResource IconLineups}" Title="还没有阵容"
                                      Hint="点“新建”自己搭，或“导入”别人分享的阵容码。规划里的方案也能直接保存过来。" />
                 <TextBlock x:Name="NoMatchHint" Visibility="Collapsed" Text="没有符合条件的阵容" FontSize="12" Margin="0,20,0,0"
                            HorizontalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                <ItemsControl x:Name="LineupItems" ItemTemplate="{StaticResource LineupCardTemplate}" Focusable="False" />
+                <ItemsControl x:Name="LineupItems" ItemTemplate="{StaticResource LineupCardTemplate}" Focusable="False"
+                              PreviewMouseLeftButtonDown="OnLineupDown" MouseMove="OnLineupMove"
+                              PreviewMouseLeftButtonUp="OnLineupUp" LostMouseCapture="OnLineupLostCapture" />
             </StackPanel>
         </ScrollViewer>
     </DockPanel>

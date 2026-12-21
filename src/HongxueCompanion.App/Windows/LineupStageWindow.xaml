@@ -30,7 +30,15 @@
                 <TextBlock Text="阶段名称" Foreground="{DynamicResource TextPrimaryBrush}" />
                 <TextBox x:Name="StageNameBox" MinHeight="32" Style="{StaticResource DialogTextBox}" Margin="0,7,0,8" />
                 <TextBlock x:Name="StageHint" Text="填写完整回合范围后自动命名；不填回合时，请输入名称。" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" />
-                <TextBlock x:Name="StageError" Margin="0,9,0,0" TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}" FontSize="11" />
+                <TextBlock x:Name="StageError" Margin="0,9,0,0" TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}" FontSize="11">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </StackPanel>
         </DockPanel>
     </Border>

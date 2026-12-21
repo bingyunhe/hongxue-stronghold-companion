@@ -3,6 +3,9 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
@@ -32,6 +35,12 @@ public partial class LineupListView : UserControl
     public event Action<LineupRecommendation>? RepairLineupRequested;
 
     public event Action<Lineup, int>? MoveLineupRequested;
+    public event Action<Lineup, int>? ReorderLineupRequested;
+
+    private ContentPresenter? _dragSource;
+    private Point _dragStart;
+    private Border? _insertionLine;
+    private bool _dragging;
 
     public static readonly DependencyProperty TrackedLineupIdsProperty = DependencyProperty.Register(
         nameof(TrackedLineupIds), typeof(IReadOnlySet<string>), typeof(LineupListView), new PropertyMetadata(new HashSet<string>()));
@@ -125,22 +134,12 @@ public partial class LineupListView : UserControl
                         ? LineupAvailabilityFilter.Available : LineupAvailabilityFilter.Unavailable);
         _showAllRecommendations = false;
         Rebuild();
-        if (FindScroll(this) is { } sv) sv.ScrollToTop();
-    }
-
-    private static ScrollViewer? FindScroll(DependencyObject root)
-    {
-        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
-            if (child is ScrollViewer sv) return sv;
-            if (FindScroll(child) is { } found) return found;
-        }
-        return null;
+        ListScroll.ScrollToTop();
     }
 
     private void Rebuild()
     {
+        CancelDrag();
         if (_vm is null) return;
         var recs = _vm.Recommendations.ToDictionary(r => r.Lineup.Id);
 
@@ -181,13 +180,8 @@ public partial class LineupListView : UserControl
 
     private void SetSelectionLayout()
     {
-        BulkDelete.Visibility = BulkCancel.Visibility = BulkAll.Visibility = _selecting ? Visibility.Visible : Visibility.Collapsed;
-        BulkMode.Style = (Style)FindResource(_selecting ? "LineupPrimaryButton" : "LineupTopButton");
-        Grid.SetColumnSpan(CountGroup, _selecting ? 2 : 1);
-        Grid.SetRow(ListActions, _selecting ? 1 : 0);
-        Grid.SetColumn(ListActions, _selecting ? 0 : 1);
-        Grid.SetColumnSpan(ListActions, _selecting ? 2 : 1);
-        ListActions.Margin = new Thickness(0, _selecting ? 5 : 0, 0, 0);
+        NormalBar.Visibility = _selecting ? Visibility.Collapsed : Visibility.Visible;
+        BulkBar.Visibility = _selecting ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal void EndSelection()
@@ -208,10 +202,13 @@ public partial class LineupListView : UserControl
 
     private void UpdateSelectedCount()
     {
-        CountText.Text = $"筛选结果 {_vm!.FilteredLineups.Count} 套 · 已选 {_selected.Count} 套";
-        TotalText.Text = "";
-        BulkDelete.IsEnabled = _selected.Count > 0;
-        BulkAll.IsEnabled = _selected.Count < _vm.FilteredLineups.Count;
+        var count = _selected.Count;
+        var total = _vm!.FilteredLineups.Count;
+        SelectedCount.Text = count.ToString();
+        BulkDelete.Content = $"删除 ({count})";
+        BulkDelete.IsEnabled = count > 0;
+        BulkAll.Content = count > 0 && count == total ? "取消全选" : "全选";
+        BulkAll.IsEnabled = total > 0;
     }
 
     private void OnBulkCheck(object sender, RoutedEventArgs e)
@@ -225,7 +222,8 @@ public partial class LineupListView : UserControl
 
     private void OnBulkAll(object sender, RoutedEventArgs e)
     {
-        _selected.UnionWith(_vm!.FilteredLineups.Select(l => l.Id));
+        if (_selected.Count == _vm!.FilteredLineups.Count) _selected.Clear();
+        else _selected.UnionWith(_vm.FilteredLineups.Select(l => l.Id));
         Rebuild();
     }
 
@@ -273,6 +271,93 @@ public partial class LineupListView : UserControl
     {
         _showAllRecommendations = !_showAllRecommendations;
         Rebuild();
+    }
+
+    private void OnLineupDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject origin && BeginDrag(origin, e.GetPosition(ListScroll))) e.Handled = true;
+    }
+
+    internal bool BeginDrag(DependencyObject origin, Point position)
+    {
+        if (_selecting || LineupItems.Items.Count < 2) return false;
+        for (var node = origin; node != null && node != LineupItems;
+             node = node is FrameworkContentElement content ? content.Parent : VisualTreeHelper.GetParent(node))
+        {
+            if (node is ButtonBase or System.Windows.Controls.ContextMenu) return false;
+        }
+
+        if (ItemsControl.ContainerFromElement(LineupItems, origin) is not ContentPresenter source || !LineupItems.CaptureMouse()) return false;
+        _dragSource = source;
+        _dragStart = position;
+        return true;
+    }
+
+    private void OnLineupMove(object sender, MouseEventArgs e)
+    {
+        if (_dragSource is null) return;
+        if (e.LeftButton != MouseButtonState.Pressed) { CancelDrag(); return; }
+        UpdateDrag(e.GetPosition(ListScroll));
+    }
+
+    internal int UpdateDrag(Point position)
+    {
+        if (_dragSource is null) return -1;
+        if (!_dragging)
+        {
+            if (Math.Abs(position.Y - _dragStart.Y) < Math.Max(6, SystemParameters.MinimumVerticalDragDistance)) return -1;
+            _dragging = true;
+            _dragSource.Opacity = 0.55;
+        }
+
+        if (_insertionLine != null) _insertionLine.Visibility = Visibility.Collapsed;
+        _insertionLine = null;
+        if (ListScroll.InputHitTest(position) is not DependencyObject hit ||
+            ItemsControl.ContainerFromElement(LineupItems, hit) is not ContentPresenter target) return -1;
+
+        var generator = LineupItems.ItemContainerGenerator;
+        var sourceIndex = generator.IndexFromContainer(_dragSource);
+        var targetIndex = generator.IndexFromContainer(target);
+        var card = (Border)LineupItems.ItemTemplate.FindName("card", target);
+        bool after = ListScroll.TranslatePoint(position, card).Y >= card.ActualHeight / 2;
+        int insertion = targetIndex + (after ? 1 : 0);
+        int destination = insertion > sourceIndex ? insertion - 1 : insertion;
+        if (destination == sourceIndex) return -1;
+
+        _insertionLine = (Border)LineupItems.ItemTemplate.FindName("InsertionLine", target);
+        _insertionLine.VerticalAlignment = after ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        _insertionLine.Margin = after ? new Thickness(4, 0, 4, -5) : new Thickness(4, -5, 4, 0);
+        _insertionLine.Visibility = Visibility.Visible;
+        return destination;
+    }
+
+    private void OnLineupUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_dragSource is null) return;
+        e.Handled = true;
+        FinishDrag(e.GetPosition(ListScroll));
+    }
+
+    internal void FinishDrag(Point position)
+    {
+        if (_dragSource is null) return;
+        var item = (LineupCardItem)_dragSource.Content;
+        var index = _dragging ? UpdateDrag(position) : -1;
+        CancelDrag();
+        if (index >= 0) ReorderLineupRequested?.Invoke(item.Lineup, index);
+    }
+
+    private void OnLineupLostCapture(object sender, MouseEventArgs e) => CancelDrag();
+
+    private void CancelDrag()
+    {
+        if (_dragSource is null) return;
+        _dragSource.Opacity = 1;
+        _dragSource = null;
+        _dragging = false;
+        if (_insertionLine != null) _insertionLine.Visibility = Visibility.Collapsed;
+        _insertionLine = null;
+        if (LineupItems.IsMouseCaptured) LineupItems.ReleaseMouseCapture();
     }
 
     private void OnMoveButtonLoaded(object sender, RoutedEventArgs e)
@@ -330,7 +415,7 @@ public sealed class LineupCardItem
     public required Lineup Lineup { get; init; }
     public LineupRecommendation? Recommendation { get; init; }
     public string Name => Lineup.Name.Length > 0 ? Lineup.Name : "未命名阵容";
-    public string SizeText => $"{Lineup.Slots.Count(s => s.OperatorName.Length > 0)} 人";
+    public string SizeText => $"{Avatars.Count} 人";
     public required IReadOnlyList<LineupTargetPill> Targets { get; init; }
     public required IReadOnlyList<LineupAvatarItem> Avatars { get; init; }
     public bool HasStatus => Recommendation is not null;
@@ -352,6 +437,20 @@ public sealed class LineupCardItem
     public bool ShowSelection { get; init; }
     public bool IsSelected { get; init; }
     public bool HasAutoRoute => Lineup.AutoRoute is not null;
+
+    private static IEnumerable<string> PreviewNames(Lineup lineup)
+    {
+        static IEnumerable<string> Names(IEnumerable<LineupSlot> slots) =>
+            slots.Select(s => s.OperatorName).Where(name => !string.IsNullOrWhiteSpace(name));
+
+        var final = Names(lineup.Slots);
+        if (final.Any()) return final;
+
+        var stages = (lineup.EditorStages ?? []).SelectMany(stage => stage.Slots)
+            .Concat(lineup.MidSlots).Concat(lineup.EarlySlots).Concat(lineup.SupportSlots)
+            .Concat((lineup.SklandGuide?.Stages ?? []).SelectMany(stage => stage.Slots));
+        return Names(stages).Distinct(StringComparer.Ordinal);
+    }
 
     public static LineupCardItem From(Lineup lineup, LineupRecommendation? rec, LineupViewModel vm, bool isRecommendation, bool isBest, bool? selected = null)
     {
@@ -377,8 +476,7 @@ public sealed class LineupCardItem
             Lineup = lineup,
             Recommendation = rec,
             Targets = targets,
-            Avatars = [.. lineup.Slots.Where(s => s.OperatorName.Length > 0)
-                .Select(s => new LineupAvatarItem(s.OperatorName, banned.Contains(s.OperatorName)))],
+            Avatars = [.. PreviewNames(lineup).Select(name => new LineupAvatarItem(name, banned.Contains(name)))],
             ShowSelection = selected.HasValue,
             IsSelected = selected == true,
             IsBest = isBest,

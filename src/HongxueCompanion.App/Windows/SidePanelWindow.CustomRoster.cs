@@ -14,6 +14,14 @@ public partial class SidePanelWindow
     private bool _readingCustom;
     private bool _automaticCarryAdvice;
 
+    private void ToggleCarryAdvice()
+    {
+        if (CarryAdviceBanner.Visibility == Visibility.Visible)
+            HideCarryAdvice();
+        else
+            ShowCarryAdvice();
+    }
+
     private void ShowCarryAdvice()
     {
         CarryAdviceBanner.Visibility = Visibility.Visible;

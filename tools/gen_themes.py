@@ -25,19 +25,19 @@ T = {
    tabBg='FFFFFF', tabActive='5B43C8', tabBar='7B61E0', tabText='5E5779', line='E9E5F3', border='D8D1EA', surface='FFFFFF', raised='F3F0FA', hover='F0ECFA',
    text='221C38', text2='4F4868', accent='6A52D9', accentText='5640BF', onAccent='FFFFFF', primary='6A52D9', primaryHover='5A43C4',
    final='2A9A62', finalText='1B7549', trans='DD7230', transText='A95318', ban='D6454C', banText='B8333A', gold='BC8E1C', goldText='805800',
-   decor='E58AB8', decorW=2, radius=10, rowRadius=8, num='Silkscreen', scroll='CFC6E6'),
+   decor='E58AB8', decorW=2, radius=10, rowRadius=8, num='Barlow Semi Condensed', scroll='CFC6E6'),
  ('Closure','Dark'): dict(dark=True, bg='16131F', bar='0F0C17', barText='EEEAFB', barMuted='A49DC0', barChip='1F1A2C', barChipBorder='332B48',
    tabBg='16131F', tabActive='B6A4FF', tabBar='9B84F5', line='241F33', border='332C47', surface='1D1929', raised='262136', hover='2B2540',
    text='EEEAFB', text2='B3ACCD', accent='9B84F5', accentText='BCAEFF', onAccent='16102E', primary='6A52D9', primaryHover='7C66E3',
    final='6CCB94', finalText='86D8A8', trans='F09A5A', transText='F5AE77', ban='EE6B74', banText='F48C93', gold='E2BC5C',
-   decor='E58AB8', decorW=2, radius=10, rowRadius=8, num='Silkscreen', scroll='3E3657'),
+   decor='E58AB8', decorW=2, radius=10, rowRadius=8, num='Barlow Semi Condensed', scroll='3E3657'),
 }
 P = 'pack://application:,,,/HongxueCompanion;component/Resources/Fonts/'
 FONT = {'Barlow Semi Condensed': P + '#Barlow Semi Condensed',
         'Oswald': P + '#Oswald, ' + P + '#Oswald SemiBold',
         'Silkscreen': P + '#Silkscreen'}
 def a(alpha, hex_): return f'#{alpha:02X}{hex_}'
-def gen(t):
+def gen(theme, t):
     d = t['dark']; n = (lambda al: a(al, 'FFFFFF')) if d else (lambda al: a(al, '000000'))
     A = t['accent']; B = {}
     B['TitleBackgroundBrush'] = '#FF'+t['bar']
@@ -61,6 +61,21 @@ def gen(t):
     B['ScrollThumbBrush'] = '#FF'+t['scroll']
     B['EliteBrush'] = '#FF'+t['gold']; B['EliteTintBrush'] = a(0x1F, t['gold'])
     B['EliteTextBrush'] = '#FF'+t.get('goldText', t['gold'])
+    if d:
+        tiers = '94A3B8 4ADE80 38BDF8 C084FC FACC15 FB7185'
+        tints = '1E293B 132C22 122838 261B3B 302810 381820'
+    elif theme == 'Ursus':
+        tiers = '6B655B 1E7540 1C66A3 7039C4 A87600 B82630'
+        tints = 'E7E1D4 E0EFE2 E0ECF5 ECE4F6 F5EACF F5DCDD'
+    else:
+        tiers = '64748B 16803C 1D70B8 7C3AED B8860B C82838'
+        tints = 'EEF2F6 E5F6EC E6F2FC F1EBFD FCF4DB FCE6E8'
+    avatars = 'CBD5E1 6EE7B7 60A5FA C084FC FACC15 FB7185'
+    B['TierAvatarBackgroundBrush'] = '#FF101827'
+    for i, (tier, tint, avatar) in enumerate(zip(tiers.split(), tints.split(), avatars.split()), 1):
+        B[f'Tier{i}Brush'] = '#FF'+tier
+        B[f'Tier{i}TintBrush'] = '#FF'+tint
+        B[f'TierAvatar{i}Brush'] = '#FF'+avatar
     B['DangerBrush'] = '#FF'+t['banText']; B['DangerMutedBrush'] = a(0xCC, t['ban'])
     for k, al in [('DangerTint',0x33),('DangerSoft',0x1F),('DangerBorder',0x66),('DangerHover',0x88),('DangerPressed',0xAA)]:
         B[k+'Brush'] = a(al, t['ban'])
@@ -81,6 +96,9 @@ def gen(t):
     B['TitleTextBrush'] = '#FF'+t['barText']; B['TitleMutedBrush'] = '#FF'+t['barMuted']
     B['TitleChipBrush'] = '#FF'+t['barChip']; B['TitleChipBorderBrush'] = '#FF'+t['barChipBorder']
     B['TitleDecorBrush'] = '#FF'+t['decor']
+    B['SettingsActiveBrush'] = B['AccentBrush'] if theme == 'Terminal' else B['TitleDecorBrush']
+    B['GuidePinnedBrush'] = B['TitleDecorBrush'] if theme == 'Ursus' else B['AccentSolidBrush']
+    B['GuidePinnedTextBrush'] = '#FFFFFFFF' if theme == 'Ursus' else B['OnAccentBrush']
     B['TabBarBackgroundBrush'] = '#FF'+t['tabBg']
     B['TabTextBrush'] = '#FF'+t.get('tabText', t['text2'])
     B['TabActiveBrush'] = '#FF'+t['tabActive']; B['TabActiveBarBrush'] = '#FF'+t['tabBar']
@@ -99,10 +117,10 @@ def gen(t):
     lines.append(f'    <Color x:Key="RowGradientEndColor">#40{t["surface"]}</Color>')
     lines.append(f'    <CornerRadius x:Key="CardCornerRadius">{t["radius"]}</CornerRadius>')
     lines.append(f'    <CornerRadius x:Key="RowCornerRadius">{t["rowRadius"]}</CornerRadius>')
-    # Avatars are rounded squares (≈ size / 4; near-square in the angular Ursus skin), pills follow the row radius.
+    # Portraits stay square in every theme.
     square = t["radius"] <= 3
-    lines.append(f'    <CornerRadius x:Key="AvatarCornerRadius">{2 if square else 7}</CornerRadius>')
-    lines.append(f'    <CornerRadius x:Key="AvatarSmallCornerRadius">{2 if square else 5}</CornerRadius>')
+    lines.append('    <CornerRadius x:Key="AvatarCornerRadius">0</CornerRadius>')
+    lines.append('    <CornerRadius x:Key="AvatarSmallCornerRadius">0</CornerRadius>')
     lines.append(f'    <CornerRadius x:Key="PillCornerRadius">{2 if square else t["rowRadius"]}</CornerRadius>')
     lines.append(f'    <CornerRadius x:Key="DotCornerRadius">{1 if square else 2}</CornerRadius>')
     lines.append(f'    <sys:Double x:Key="RowRadiusValue">{t["rowRadius"]}</sys:Double>')
@@ -112,5 +130,5 @@ def gen(t):
     return '\n'.join(lines) + '\n'
 out = sys.argv[1]
 for (th, mode), t in T.items():
-    with open(os.path.join(out, f'{th}.{mode}.xaml'), 'w', encoding='utf-8') as f: f.write(gen(t))
+    with open(os.path.join(out, f'{th}.{mode}.xaml'), 'w', encoding='utf-8', newline='\n') as f: f.write(gen(th, t))
 print('ok')

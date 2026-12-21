@@ -14,6 +14,108 @@
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" />
     </WindowChrome.WindowChrome>
     <Window.Resources>
+        <Style x:Key="SourcePill" TargetType="Border">
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="Margin" Value="0,0,6,6" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}" />
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="TextElement.FontSize" Value="11" />
+            <Setter Property="TextElement.FontWeight" Value="Medium" />
+        </Style>
+        <ItemsPanelTemplate x:Key="SourceWrap"><WrapPanel /></ItemsPanelTemplate>
+        <ControlTemplate x:Key="BannedOperatorsTemplate" TargetType="Expander">
+            <StackPanel>
+                <ToggleButton IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                              Content="{TemplateBinding Header}" Cursor="Hand">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border Padding="10,7" CornerRadius="{DynamicResource RowCornerRadius}" Background="{DynamicResource SectionBackgroundBrush}">
+                                <DockPanel>
+                                    <TextBlock x:Name="action" DockPanel.Dock="Right" Text="展开 ▾" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
+                                    <ContentPresenter />
+                                </DockPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="True"><Setter TargetName="action" Property="Text" Value="收起 ▴" /></Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </ToggleButton.Template>
+                </ToggleButton>
+                <ContentPresenter x:Name="names" Margin="0,8,0,0" Visibility="Collapsed" />
+            </StackPanel>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsExpanded" Value="True"><Setter TargetName="names" Property="Visibility" Value="Visible" /></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+        <DataTemplate x:Key="AutoRouteSourceTemplate">
+            <StackPanel>
+                <Border Style="{StaticResource SettingsCard}" Padding="12" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="来源 · 软件自动推荐" Style="{StaticResource SettingsCaption}" Margin="0,0,0,8" />
+                        <WrapPanel>
+                            <Border Style="{StaticResource SourcePill}" Background="{DynamicResource AccentSoftBrush}">
+                                <TextBlock Text="{Binding MainCovenant}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+                            </Border>
+                            <Border Style="{StaticResource SourcePill}"><TextBlock Text="{Binding StyleName}" /></Border>
+                            <Border Style="{StaticResource SourcePill}"><TextBlock Text="{Binding PeopleLabel}" /></Border>
+                            <Border Style="{StaticResource SourcePill}"><TextBlock Text="{Binding StrategyLabel}" /></Border>
+                        </WrapPanel>
+                        <Border x:Name="reason" Margin="0,4,0,0" Padding="11,9" Background="{DynamicResource SectionBackgroundBrush}"
+                                BorderBrush="{DynamicResource AccentSolidBrush}" BorderThickness="3,0,0,0" CornerRadius="{DynamicResource RowCornerRadius}">
+                            <StackPanel>
+                                <TextBlock Text="推荐理由" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,2" />
+                                <TextBlock Text="{Binding Reason}" TextWrapping="Wrap" FontSize="12" LineHeight="19" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SettingsCard}" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="生成时的本局禁用环境（仅作记录）" Style="{StaticResource SettingsCaption}" Margin="0,0,0,8" />
+                        <TextBlock Text="{Binding BannedCovenants.Count, StringFormat=当时禁用盟约（{0} 项）}" Margin="0,0,0,6"
+                                   FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <TextBlock x:Name="noCovenants" Text="无" Visibility="Collapsed" FontSize="11" Margin="0,0,0,6" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <ItemsControl ItemsSource="{Binding BannedCovenants}" ItemsPanel="{StaticResource SourceWrap}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource SourcePill}" Background="{DynamicResource DangerSoftBrush}">
+                                        <TextBlock Text="{Binding}" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" />
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock x:Name="noOperators" Text="当时禁用干员：无" Visibility="Collapsed" FontSize="11" Margin="0,4,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <Expander x:Name="operators" IsExpanded="False" Margin="0,4,0,0" Template="{StaticResource BannedOperatorsTemplate}">
+                            <Expander.Header>
+                                <TextBlock Text="{Binding BannedOperators.Count, StringFormat=当时禁用干员（{0} 名）}"
+                                           FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </Expander.Header>
+                            <ItemsControl ItemsSource="{Binding BannedOperators}" ItemsPanel="{StaticResource SourceWrap}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="5" Padding="7,2" Margin="0,0,5,5" Background="{DynamicResource SectionBackgroundBrush}"
+                                                BorderThickness="1" BorderBrush="{DynamicResource LineBrush}">
+                                            <TextBlock Text="{Binding}" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Expander>
+                        <TextBlock x:Name="locked" Text="{Binding LockedOperatorsLabel}" TextWrapping="Wrap" FontSize="11" Margin="0,8,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Reason}" Value=""><Setter TargetName="reason" Property="Visibility" Value="Collapsed" /></DataTrigger>
+                <DataTrigger Binding="{Binding BannedCovenants.Count}" Value="0"><Setter TargetName="noCovenants" Property="Visibility" Value="Visible" /></DataTrigger>
+                <DataTrigger Binding="{Binding BannedOperators.Count}" Value="0">
+                    <Setter TargetName="operators" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="noOperators" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding LockedOperatorsLabel}" Value=""><Setter TargetName="locked" Property="Visibility" Value="Collapsed" /></DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
         <Style x:Key="UpgradeSelector" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
             <Setter Property="Height" Value="30" />
             <Setter Property="FontSize" Value="11" />
@@ -232,7 +334,7 @@
                     <Grid VerticalAlignment="Center">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                         <TextBlock Text="编辑阵容" Style="{StaticResource DialogTitleText}" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <StackPanel x:Name="EditorPageSwitchHost" Grid.Column="1" Orientation="Horizontal" Margin="0,0,10,0" VerticalAlignment="Center">
                             <TextBlock Text="｜" Foreground="{DynamicResource TitleMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                             <Border x:Name="EditorPageSwitch" Width="160" Height="32" Padding="2"
                                     Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
@@ -278,24 +380,28 @@
             </Border>
 
             <Grid>
-            <ScrollViewer x:Name="GuideSourcePage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer x:Name="GuideSourcePage" Visibility="Collapsed" Style="{StaticResource SidePanelScrollViewer}">
                 <StackPanel Margin="16">
-                    <StackPanel x:Name="AutoRouteSourcePanel" Visibility="Collapsed" Margin="0,0,0,14">
-                        <TextBlock Text="来源：软件自动推荐" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <TextBlock x:Name="AutoRouteContextText" TextWrapping="Wrap" Margin="0,8,0,0"
-                                   FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" />
-                    </StackPanel>
-                    <StackPanel x:Name="SourcePanel" Visibility="Collapsed" Margin="0,0,0,14">
-                        <TextBox x:Name="SourceUrlBox" FontSize="14" IsReadOnly="True" TextWrapping="Wrap" Style="{StaticResource DialogTextBox}"
-                                 ToolTip="可选中文字复制原攻略链接" />
-                        <TextBlock x:Name="ImportNoticeText" TextWrapping="Wrap" Margin="0,6,0,0" FontSize="12"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" />
-                    </StackPanel>
-
-                    <StackPanel x:Name="GuideSourceMetadata" Visibility="Collapsed">
-                        <TextBlock x:Name="GuideAuthorText" FontSize="14" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
-                        <TextBlock x:Name="GuideScopeText" FontSize="14" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    </StackPanel>
+                    <ContentControl x:Name="AutoRouteSourcePanel" ContentTemplate="{StaticResource AutoRouteSourceTemplate}" Focusable="False"
+                                    HorizontalContentAlignment="Stretch" Visibility="Collapsed" Margin="0,0,0,14" />
+                    <TextBlock x:Name="AutoRouteContextText" Visibility="Collapsed" Margin="0,0,0,14"
+                               TextWrapping="Wrap" FontSize="14" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <Border x:Name="SourcePanel" Style="{StaticResource SettingsCard}" Padding="12" Visibility="Collapsed" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="攻略原帖链接" Style="{StaticResource SettingsCaption}" Margin="0,0,0,8" />
+                            <TextBox x:Name="SourceUrlBox" FontSize="14" IsReadOnly="True" TextWrapping="Wrap" Style="{StaticResource DialogTextBox}"
+                                     ToolTip="可选中文字复制原攻略链接" />
+                            <TextBlock x:Name="ImportNoticeText" TextWrapping="Wrap" Margin="0,6,0,0" FontSize="12"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="GuideSourceMetadata" Style="{StaticResource SettingsCard}" Padding="12" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="作者与适用版本" Style="{StaticResource SettingsCaption}" Margin="0,0,0,8" />
+                            <TextBlock x:Name="GuideAuthorText" FontSize="14" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock x:Name="GuideScopeText" FontSize="14" TextWrapping="Wrap" Margin="0,6,0,0" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
             <Grid x:Name="LineupPage">
@@ -390,7 +496,7 @@
 
                     <!-- 目标盟约: what the lineup is built to reach (filter and 本局推荐 use these) -->
                     <Border x:Name="TargetCovenantPanel" DockPanel.Dock="Top" Margin="0,0,0,10" Padding="10,5,6,1" BorderThickness="1"
-                            CornerRadius="{DynamicResource CardCornerRadius}" Background="{DynamicResource CardBackgroundBrush}"
+                            CornerRadius="{DynamicResource CardCornerRadius}" Background="{DynamicResource SectionBackgroundBrush}"
                             BorderBrush="{DynamicResource LineBrush}">
                         <DockPanel>
                             <Button x:Name="FillTargetsButton" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="6,0,0,4"
@@ -402,12 +508,12 @@
                         </DockPanel>
                     </Border>
 
-                    <ScrollViewer x:Name="EditorStageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer x:Name="EditorStageScroll" Style="{StaticResource SidePanelScrollViewer}">
                         <StackPanel>
                             <StackPanel x:Name="GuideContentHost" Visibility="Collapsed" Margin="0,0,0,10" />
                             <!-- strategy-only piece (暴躁铁皮): outside the 9 places -->
                             <ContentControl x:Name="MechHost" Focusable="False" Margin="0,0,0,10" Visibility="Collapsed" />
-                            <ItemsControl x:Name="SlotsHost" Focusable="False">
+                            <ItemsControl x:Name="SlotsHost" Focusable="False" FontFamily="{Binding FontFamily, RelativeSource={RelativeSource AncestorType=Window}}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <WrapPanel ItemWidth="220" Margin="0,0,-8,0" />
@@ -421,9 +527,9 @@
                 <!-- Right: covenants (as people) + this lineup's strategies -->
                 <Border x:Name="CovenantPanel" Grid.Column="1" Background="{DynamicResource CardBackgroundBrush}"
                         BorderBrush="{DynamicResource LineBrush}" BorderThickness="1,0,0,0">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer Style="{StaticResource SidePanelScrollViewer}">
                         <StackPanel Margin="14,14,14,12">
-                            <StackPanel x:Name="CovenantList" />
+                            <StackPanel x:Name="CovenantList" TextElement.FontFamily="{Binding FontFamily, RelativeSource={RelativeSource AncestorType=Window}}" />
                             <TextBlock x:Name="CovenantEmpty" Text="还没有盟约" FontSize="11" Margin="0,0,0,4"
                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                             <TextBlock Text="策略" Style="{StaticResource FilterSectionTitle}" Margin="0,14,0,8" />

@@ -19,6 +19,9 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
     internal static bool KeepEquipmentOnImport(string name, string description) =>
         name == "人事部文档" || !DestroysItself.IsMatch(description);
 
+    internal static string GuideUrl(string id) =>
+        $"https://game.skland.com/arknights/stronghold-guide/detail?header=0&guideId={Uri.EscapeDataString(id)}";
+
     public static bool IsOfficialGuideUrl(string input) => Uri.TryCreate(input.Trim(), UriKind.Absolute, out var uri)
         && uri.Scheme == Uri.UriSchemeHttps && uri.IdnHost.Equals("game.skland.com", StringComparison.OrdinalIgnoreCase)
         && uri.IsDefaultPort && uri.UserInfo.Length == 0
@@ -83,7 +86,7 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
             var lineup = new Lineup
             {
                 Name = guide.GetProperty("title").GetString()!,
-                SourceUrl = $"https://game.skland.com/arknights/stronghold-guide/detail?header=0&guideId={guideId}"
+                SourceUrl = GuideUrl(guideId)
             };
             var rotatedOut = new HashSet<string>();
             var unselectedCustom = new HashSet<string>();
@@ -141,8 +144,9 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
                     OperationIdea = tab.GetProperty("operationIdea").GetString()! };
                 stage.Name = stage.RangeText;
                 var activeBonds = tab.GetProperty("activeBonds");
-                if (activeBonds.ValueKind != JsonValueKind.Null)
-                    foreach (var ids in activeBonds.EnumerateObject())
+                if (activeBonds.ValueKind != JsonValueKind.Null &&
+                    !(activeBonds.ValueKind == JsonValueKind.Array && activeBonds.GetArrayLength() == 0))
+                    foreach (var ids in activeBonds.EnumerateObject().Where(p => p.Value.ValueKind != JsonValueKind.Null))
                         foreach (var id in ids.Value.EnumerateArray())
                             stage.ActiveCovenants.Add(resource.GetProperty("bonds").GetProperty(id.GetString()!).GetProperty("name").GetString()!);
                 content.Stages.Add(stage);

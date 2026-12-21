@@ -60,7 +60,7 @@ internal static class SidebarUiScaleViewTests
             slider.IsSnapToTickEnabled.Should().BeTrue();
             slider.Value.Should().Be(100);
             var captions = Descendants<TextBlock>(surface).Select(text => text.Text).ToArray();
-            captions.Should().Contain("主题相关").And.Contain("界面调整");
+            captions.Should().Contain("主题相关").And.Contain("界面缩放").And.Contain("图鉴显示").And.Contain("窗口与位置");
             captions.Should().NotContain("界面大小");
             var watch = Stopwatch.StartNew();
             for (int percent = 75; percent <= 150; percent += 5)
@@ -70,7 +70,7 @@ internal static class SidebarUiScaleViewTests
                 panel.Width.Should().BeApproximately(310 * percent / 100.0, 1);
                 ((ScaleTransform)root.LayoutTransform).ScaleX.Should().BeApproximately(percent / 100.0, 0.0001);
                 ((TextBox)panel.FindName("UiScaleValueBox")).Text.Should().Be($"{percent}");
-                File.Exists(Path.Combine(directory, "appearance.json")).Should().BeFalse("preview must not write on every slider tick");
+                File.Exists(Path.Combine(directory, "settings", "appearance.json")).Should().BeFalse("preview must not write on every slider tick");
                 if (percent is 75 or 100 or 150)
                 {
                     slider.BringIntoView();
@@ -92,9 +92,9 @@ internal static class SidebarUiScaleViewTests
             track.Thumb.RaiseEvent(new DragDeltaEventArgs(track.ActualWidth, 0) { RoutedEvent = Thumb.DragDeltaEvent });
             slider.Value.Should().Be(150, "the themed thumb retains Slider drag behavior");
             track.Thumb.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
-            Wait(() => slider.IsEnabled && File.Exists(Path.Combine(directory, "appearance.json")));
+            Wait(() => slider.IsEnabled && File.Exists(Path.Combine(directory, "settings", "appearance.json")));
             slider.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
-            File.Exists(Path.Combine(directory, "appearance.json.bak")).Should().BeFalse("drag completion and mouse-up persist one gesture once");
+            File.Exists(Path.Combine(directory, "backups", "appearance.json.bak")).Should().BeFalse("drag completion and mouse-up persist one gesture once");
             Await(settings.LoadSidebarAppearanceAsync()).UiScale.Should().Be(1.5);
 
             var handle = new WindowInteropHelper(panel).Handle;
@@ -102,14 +102,14 @@ internal static class SidebarUiScaleViewTests
             panel.Width = 350 * 1.5;
             Pump();
             SendMessage(handle, User32.WM_EXITSIZEMOVE, IntPtr.Zero, IntPtr.Zero);
-            Wait(() => File.Exists(Path.Combine(directory, "side-panel-position.json")));
+            Wait(() => File.Exists(Path.Combine(directory, "settings", "side-panel-position.json")));
             Await(settings.LoadSidePanelPositionAsync()).Placement!.WidthDip.Should().BeApproximately(350, 1);
 
             reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Wait(() => slider.IsEnabled);
             Await(settings.LoadSidebarAppearanceAsync()).UiScale.Should().Be(1);
             panel.Width.Should().BeApproximately(350, 1);
-            using (var backup = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "appearance.json.bak"))))
+            using (var backup = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "backups", "appearance.json.bak"))))
                 backup.RootElement.GetProperty("uiScale").GetDouble().Should().Be(1.5);
             Slider.IncreaseSmall.Execute(null, slider);
             slider.Value.Should().Be(105, "keyboard adjustment advances to the next 5% tick");

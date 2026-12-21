@@ -36,8 +36,13 @@ public sealed class UpdateStartupNotification
         if (path is null) return;
         try
         {
-            File.WriteAllText(path + ".tmp", status, new UTF8Encoding(true));
-            File.Move(path + ".tmp", path);
+            var pendingFile = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(pendingFile, status, new UTF8Encoding(true));
+                File.Move(pendingFile, path);
+            }
+            finally { File.Delete(pendingFile); }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

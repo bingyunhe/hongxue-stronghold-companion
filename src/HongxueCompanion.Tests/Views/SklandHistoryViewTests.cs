@@ -91,8 +91,291 @@ public partial class ThemeAndHighlightTests
         ui.RunAsync(SklandHistoryViewTests.VerifyPublishLogin, nameof(SklandHistory_PublishLogsInBeforeOpeningPreview));
 }
 
-internal static class SklandHistoryViewTests
+[Collection("WPF")]
+public sealed class SklandHistoryViewTests(WpfTestHost ui)
 {
+    [Theory]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    [InlineData(GameShopTheme.Ursus, true)]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    public Task NarrowHistoryCards(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        using var fixture = new SidebarFixture("ABYSS", extraMatches: 10);
+        var archive = fixture.Cache.Read("fixture");
+        fixture.Cache.MergeAndSave("fixture", archive.Where(r => r.Id.StartsWith("older-", StringComparison.Ordinal))
+            .Select((row, i) => row with { StrategyId = i < 6 ? "band_copy" : "band_bonus",
+                Covenants = i == 0 ? [new("精准", 999)] : row.Covenants }));
+        ThemeManager.Apply(theme, night);
+        var panel = fixture.Panel;
+        panel.Width = 376;
+        panel.Height = Math.Min(600, SystemParameters.WorkArea.Height);
+        var root = (FrameworkElement)panel.Content;
+        var view = panel.HistoryView;
+        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "history-376"));
+        var contrasts = new Dictionary<string, double>();
+        RenderTargetBitmap Capture(string page)
+        {
+            Pump(panel);
+            var image = Render(root, panel.Background);
+            Save(image, Path.Combine(folder.FullName, $"{theme}-{night}-{page}.png"));
+            return image;
+        }
+
+        fixture.OpenHistory();
+        WaitFor(() => ((FrameworkElement)panel.RunInfoTab.Content).Opacity >= 0.999);
+        view.SectionTabs.SelectedIndex = 0;
+        var season = Capture("season");
+        VerifyContrast(contrasts, "nickname", season, view.Nickname, root, view.Nickname.Foreground, new Point(-2, 1));
+        Assert.True(view.Status.IsVisible);
+        Assert.InRange(root.ActualWidth, 374, 378);
+        Assert.Equal("12", view.Games.Text);
+        Assert.Equal("8%", view.Completion.Text);
+        if (theme == GameShopTheme.Closure)
+        {
+            Assert.Contains("#Barlow Semi Condensed", view.Games.FontFamily.Source);
+            Assert.Equal(view.Games.FontFamily, view.Completion.FontFamily);
+        }
+        AssertWithin(root, view.GameTime);
+        AssertWithin(root, view.DistributionButton);
+        view.Status.Text = "同步完成 · 读取 100 局";
+        view.SyncBadge.Visibility = Visibility.Visible;
+        view.Updated.Text = "更新于 12-21 02:45";
+        Capture("synced");
+        Assert.False(view.Status.IsVisible);
+        AssertWithin(root, view.SyncBadge);
+        var size = root.RenderSize;
+        var full = new Size(size.Width, size.Height + view.SeasonScroll.ScrollableHeight);
+        root.Measure(full);
+        root.Arrange(new Rect(full));
+        Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"{theme}-{night}-overview.png"));
+        root.Measure(size);
+        root.Arrange(new Rect(size));
+        Click(view.DistributionButton);
+        view.DistributionPanel.BringIntoView();
+        Capture("distribution");
+        Assert.Equal("收起 ▴", view.DistributionButton.Content);
+        Assert.Equal(9, Descendants<ProgressBar>(view.DistributionPanel).Count(p => p.ActualHeight == 5));
+        Click(view.DistributionButton);
+        view.Bonds.BringIntoView();
+        Capture("preferences");
+        Assert.Equal("幻画为真", Descendants<TextBlock>(view.Strategies).First(t => t.Text is "幻画为真" or "众志合一").Text);
+        Assert.Equal("乌萨斯", Descendants<TextBlock>(view.Bonds).First(t => t.Text is "乌萨斯" or "精准").Text);
+        Assert.Equal(5, view.Operators.Items.Count);
+        Assert.True(view.Operators.TranslatePoint(new Point(), view.Bonds).Y > view.Bonds.ActualHeight);
+        Assert.True(view.ChartTitle.TranslatePoint(new Point(), view.Operators).Y > view.Operators.ActualHeight);
+        var faces = Descendants<Image>(view.Operators).Where(i => i.Name == "Face").ToArray();
+        Assert.Equal(5, faces.Length);
+        Assert.All(faces, face => Assert.Null(face.OpacityMask));
+        double CenterX(FrameworkElement element) => element.TranslatePoint(new Point(element.ActualWidth / 2, 0), root).X;
+        var center = CenterX(faces[0]);
+        var strategy = Descendants<Image>(view.Strategies).First();
+        var bond = Descendants<CovenantIcon>(view.Bonds).First();
+        Assert.Equal(new Size(22, 22), strategy.RenderSize);
+        Assert.Equal(new Size(20, 20), bond.RenderSize);
+        Assert.Equal(center, CenterX(strategy), 0.1);
+        Assert.Equal(center, CenterX(bond), 0.1);
+        double Left(FrameworkElement element) => element.TranslatePoint(new Point(), root).X;
+        double Right(FrameworkElement element) => Left(element) + element.ActualWidth;
+        void CheckMetrics()
+        {
+            var first = Descendants<Border>(view.Strategies).First(b => b.Name == "Metric");
+            foreach (var section in new[] { view.Strategies, view.Bonds, view.Operators })
+            {
+                var metrics = Descendants<Border>(section).Where(b => b.Name is "Metric" or "WinRate").ToArray();
+                Assert.Equal(section.Items.Count, metrics.Length);
+                foreach (var metric in metrics)
+                {
+                    Assert.Equal(Left(first), Left(metric), 0.1);
+                    Assert.Equal(Right(first), Right(metric), 0.1);
+                    var text = Assert.IsType<TextBlock>(metric.Child);
+                    Assert.Equal(CenterX(metric), CenterX(text), 0.1);
+                    text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    Assert.True(text.DesiredSize.Width <= metric.ActualWidth - metric.Padding.Left - metric.Padding.Right, text.Text);
+                    var row = (DockPanel)metric.Parent;
+                    var count = row.Children.OfType<TextBlock>().Single(t => t.Text.EndsWith(" 场", StringComparison.Ordinal));
+                    Assert.Equal(Left(first) - 10, Right(count), 0.1);
+                    var arrow = row.Children.OfType<TextBlock>().Single(t => t.Text == "›");
+                    Assert.Equal(section == view.Bonds ? Visibility.Visible : Visibility.Hidden, arrow.Visibility);
+                }
+            }
+        }
+        CheckMetrics();
+        var pick = Descendants<TextBlock>(view.Operators).Single(t => t.Text == "出场 100%");
+        Assert.Equal(center + 21, Left(pick), 0.1);
+        Assert.Contains(Descendants<TextBlock>(view.Operators), t => t.Text == "12 场");
+        Assert.Contains(Descendants<TextBlock>(view.Bonds), t => t.Text == "最高 999");
+        foreach (var (section, name) in new[] { (view.Strategies, "幻画为真"), (view.Bonds, "乌萨斯"), (view.Operators, "角峰") })
+        {
+            var label = Descendants<TextBlock>(section).Single(t => t.IsVisible && t.Text == name);
+            Assert.Equal(center + 14 + 7, label.TranslatePoint(new Point(), root).X, 0.1);
+        }
+        Assert.All(faces, face =>
+        {
+            Assert.NotNull(face.Source);
+            Assert.Equal(28, face.ActualWidth, 0.1);
+            Assert.Equal(28, face.ActualHeight, 0.1);
+        });
+        foreach (var order in new[] { view.StrategyOrder, view.BondOrder, view.OperatorOrder })
+        {
+            Assert.Equal(0, order.SelectedIndex);
+            order.SelectedIndex = 1;
+            Pump(panel);
+            var header = (DockPanel)order.Parent;
+            Assert.Equal(((ListBoxItem)order.SelectedItem).Content, header.Children.OfType<TextBlock>().Single().Text);
+            AssertWithin(root, order);
+        }
+        view.Operators.BringIntoView();
+        Capture("strongest");
+        CheckMetrics();
+        Assert.Equal("众志合一", Descendants<TextBlock>(view.Strategies).First(t => t.Text is "幻画为真" or "众志合一").Text);
+        Assert.Equal("精准", Descendants<TextBlock>(view.Bonds).First(t => t.Text is "乌萨斯" or "精准").Text);
+        Assert.Contains(Descendants<TextBlock>(view.Operators), t => t.Text == "胜率 100%");
+        Click(Descendants<Button>(view.Bonds).First());
+        Assert.True(view.DetailsCard.IsVisible);
+        Click(view.BackButton);
+        view.SectionTabs.SelectedIndex = 1;
+        var records = Capture("records");
+        AssertWithin(root, view.StrategyFilter);
+        AssertWithin(root, view.CountText);
+        Assert.Equal("全部策略", view.StrategyFilter.Text);
+        Assert.True(view.Status.IsVisible);
+        var match = MatchCards(view).First();
+        var next = MatchCards(view).Skip(1).First();
+        var rounds = new[] { match, next }.Select(card => Descendants<TextBlock>(card)
+            .Single(t => t.Text.EndsWith(" 回合", StringComparison.Ordinal))).ToArray();
+        Assert.Equal(["15 回合", "9 回合"], rounds.Select(t => t.Text));
+        Assert.Equal(48, rounds[0].ActualWidth, 0.1);
+        Assert.Equal(rounds[0].ActualWidth, rounds[1].ActualWidth, 0.1);
+        Assert.Equal(Left(Descendants<Image>(match).Single(i => i.Name == "LabelImage")),
+            Left(Descendants<Image>(next).Single(i => i.Name == "LabelImage")), 0.1);
+        Assert.Equal(Left(Descendants<TextBlock>(match).Single(t => t.Text == "众志合一")),
+            Left(Descendants<TextBlock>(next).Single(t => t.Text == "众志合一")), 0.1);
+        var result = Descendants<TextBlock>(match).Single(t => t.Text == "模拟完成");
+        VerifyContrast(contrasts, "result", records, result, root, result.Foreground, new Point(-2, 1));
+        AssertWithin(root, match);
+        var slots = Descendants<Border>(match).Where(b => b.Name == "Slot").ToArray();
+        Assert.Equal(8, slots.Length);
+        AvatarStripAssertions.Check(slots, 8);
+        Assert.All(slots, slot => Assert.Equal(new CornerRadius(0), slot.CornerRadius));
+        Assert.Contains(slots, b => b.BorderThickness == new Thickness(1.5));
+        Assert.Contains(Descendants<Border>(match), b => b.Name == "Elite" && b.IsVisible);
+        Assert.Contains(Descendants<CovenantIcon>(match), icon => icon.Covenant == "乌萨斯");
+        Click(Descendants<Button>(match).Single(b => Equals(b.Content, "☆")));
+        Pump(panel);
+        match = MatchCards(view).First();
+        Assert.Contains(Descendants<Button>(match), b => Equals(b.Content, "★"));
+        Click(match);
+        var details = Capture("details");
+        var badges = Descendants<Border>(view.DetailsCard).Where(b => b.Name == "Tier" && b.IsVisible).ToArray();
+        var frames = Descendants<Border>(view.DetailsCard).Where(b => b.Name == "Slot" || view.EquipmentIcons.IsAncestorOf(b) && b.Width == 40).ToArray();
+        Assert.Contains(frames, b => b.Name == "Slot");
+        Assert.Contains(frames, b => b.Width == 40);
+        Assert.All(frames, b => Assert.Equal(new CornerRadius(0), b.CornerRadius));
+        Assert.Contains(badges, b => view.EquipmentIcons.IsAncestorOf(b));
+        Assert.Contains(badges, b => !view.EquipmentIcons.IsAncestorOf(b));
+        Assert.All(badges, badge =>
+        {
+            Assert.Equal(new Thickness(0), badge.Margin);
+            Assert.Equal(new Thickness(0), badge.BorderThickness);
+            Assert.Equal(new CornerRadius(0), badge.CornerRadius);
+            Assert.Equal(new Point(), badge.TranslatePoint(new Point(), (Grid)badge.Parent));
+        });
+        var import = Descendants<Button>(view.DetailsCard).Single(b => Equals(b.Content, "导入到我的阵容"));
+        VerifyContrast(contrasts, "import", details, import, root, import.Foreground, new Point(8, 8));
+        File.WriteAllText(Path.Combine(folder.FullName, $"contrast-{theme}-{night}.json"), JsonSerializer.Serialize(contrasts));
+        Assert.False(view.MemberDetails.IsExpanded);
+        Assert.All(Descendants<Button>(view.DetailsCard), button => AssertWithin(view.DetailsCard, button));
+        view.MemberDetails.IsExpanded = true;
+        view.DetailsScroll.ScrollToBottom();
+        Capture("expanded");
+        Assert.True(view.DetailsScroll.ScrollableHeight > 0);
+        Assert.Contains(Descendants<TextBlock>(view.MemberDetails), text => text.Text == "体能强化");
+        Click(view.BackButton);
+        Assert.False(view.DetailsCard.IsVisible);
+        Assert.Equal(1, view.SectionTabs.SelectedIndex);
+        Click(MatchCards(view).Skip(1).First());
+        Capture("interrupted");
+        Assert.Contains(Descendants<TextBlock>(view.DetailsCard), t => t.Text == "最终阵容");
+    }, $"HistoryCards-{theme}-{night}");
+
+    [Fact]
+    public Task StrategyCombinesWithModeResultAndFavoritesAndTracksPhase() => ui.RunAsync(() =>
+    {
+        using var fixture = new SidebarFixture();
+        var solo = fixture.Cache.Read("fixture").Single(r => r.Id == "solo");
+        fixture.Cache.MergeAndSave("fixture", [
+            solo with { Id = "other", StrategyId = "other", IsFavorite = true },
+            solo with { Id = "missing", StrategyId = "" }
+        ]);
+        fixture.OpenHistory();
+        var view = fixture.Panel.HistoryView;
+        Assert.Equal(["全部策略", "众志合一（2 场）", "other（1 场）"], view.StrategyFilter.Items.Cast<HistoryChoice>().Select(s => s.Label));
+        view.StrategyFilter.SelectedValue = "core";
+        Assert.Equal("显示 2 / 4 局", view.CountText.Text);
+        view.ModeFilter.SelectedIndex = 2;
+        Assert.Single(view.Cards.Items);
+        view.ResultFilter.SelectedIndex = 2;
+        Assert.Empty(view.Cards.Items);
+        view.ResultFilter.SelectedIndex = 1;
+        Assert.Single(view.Cards.Items);
+        view.ResultFilter.SelectedIndex = 3;
+        Assert.Empty(view.Cards.Items);
+        view.StrategyFilter.SelectedValue = "other";
+        Assert.Single(view.Cards.Items);
+        view.PhaseFilter.SelectedValue = "P0";
+        Assert.Equal("other", view.StrategyFilter.SelectedValue);
+        view.PhaseFilter.SelectedValue = "P1";
+        Assert.Equal("", view.StrategyFilter.SelectedValue);
+        Assert.Equal("显示 0 / 1 局", view.CountText.Text);
+    }, nameof(StrategyCombinesWithModeResultAndFavoritesAndTracksPhase));
+
+    [Fact]
+    public Task AutoSyncRefreshesOpenDetailsWhenUpdatedMatchLeavesFilter() => ui.RunAsync(() =>
+    {
+        using var fixture = new SidebarFixture();
+        var cached = fixture.Cache.Read("fixture").Single(r => r.Id == "solo");
+        fixture.Cache.MergeAndSave("fixture", [cached with { Id = "synced", Success = false, Kills = 1 }]);
+        using var http = new HttpClient(new CatalogueFixture());
+        var (session, web) = fixture.StartBrowser(http, useEditor: false);
+        Execute(web, "localStorage.setItem('fixture-account', 'fixture')");
+        Complete(session.RestoreAccountAsync());
+        CoreWebView2Deferral? pending = null;
+        web.WebResourceRequested += (_, e) =>
+        {
+            if (new Uri(e.Request.Uri).AbsolutePath.EndsWith("/history-log", StringComparison.Ordinal))
+                pending = e.GetDeferral();
+        };
+        fixture.OpenHistory();
+        var view = fixture.Panel.HistoryView;
+        WaitFor(() => pending != null);
+        view.StrategyFilter.SelectedValue = "core";
+        view.ModeFilter.SelectedIndex = 2;
+        view.ResultFilter.SelectedIndex = 2;
+        Pump(fixture.Panel);
+        Click(Assert.Single(MatchCards(view)));
+        Pump(fixture.Panel);
+        Assert.True(view.DetailsCard.IsVisible);
+        string Kills() => Descendants<TextBlock>(view.DetailsCard)
+            .SelectMany(t => t.Inlines.OfType<System.Windows.Documents.Run>())
+            .Single(run => run.GetBindingExpression(System.Windows.Documents.Run.TextProperty)?.ParentBinding.Path.Path == "Kills").Text;
+        Assert.Equal("1", Kills());
+        view.MemberDetails.IsExpanded = true;
+        pending!.Complete();
+        WaitFor(() => view.AccountAction.IsEnabled);
+        Pump(fixture.Panel);
+        Assert.Contains("同步完成", view.Status.Text);
+        Assert.True(view.DetailsCard.IsVisible);
+        Assert.True(view.MemberDetails.IsExpanded);
+        Assert.Equal("73", Kills());
+        Assert.Equal("core", view.StrategyFilter.SelectedValue);
+        Assert.Empty(view.Cards.Items);
+        view.PhaseFilter.SelectedValue = "P1";
+        Assert.False(view.DetailsCard.IsVisible);
+    }, nameof(AutoSyncRefreshesOpenDetailsWhenUpdatedMatchLeavesFilter));
+
     internal static void VerifyStunt(int elites, string grade)
     {
         using var fixture = new SidebarFixture();
@@ -401,13 +684,14 @@ internal static class SklandHistoryViewTests
             Assert.True(track.Thumb.ActualHeight > 0 && fill.ActualWidth == rail.ActualWidth,
                 $"Thumb {track.Thumb.RenderSize}, fill {fill.RenderSize}, rail {rail.RenderSize}, brush {fill.Background}");
             var right = firstCard.TranslatePoint(new Point(firstCard.ActualWidth, 0), view).X;
-            var left = bar.TranslatePoint(new Point(), view).X;
-            Assert.InRange(left - right, 4, 6);
+            Assert.InRange(view.ActualWidth - right, 9, 11);
+            Assert.InRange(rail.TranslatePoint(new Point(), view).X - right, 1, 3);
             var edgeGap = view.ActualWidth - bar.TranslatePoint(new Point(bar.ActualWidth, 0), view).X;
             Assert.InRange(edgeGap, 1, 3);
             var dragState = typeof(Thumb).GetProperty(nameof(Thumb.IsDragging))!;
             dragState.SetValue(track.Thumb, true);
             WaitFor(() => Math.Abs(rail.ActualWidth - 8) < .01 && Math.Abs(fill.ActualWidth - 8) < .01);
+            Assert.True(rail.TranslatePoint(new Point(), view).X >= right);
             Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-scrollbar.png"));
             dragState.SetValue(track.Thumb, false);
             var scroller = Descendants<ScrollViewer>(view.Cards).Single();
@@ -877,7 +1161,9 @@ internal static class SklandHistoryViewTests
             Panel = new SidePanelWindow(operatorVm, new EquipmentBrowseViewModel(), new TrackingViewModel(), new GameStateViewModel(),
                 new BanViewModel(), new EnemyViewModel(), lineups, new LineupShareService(calculator.EquipmentRules, Path.Combine(folder.FullName, "share")),
                 operators, [new() { Name = "人事部文档", Tier = 4, IconPath = "icons/equipment/人事部文档.png" }],
-                [new() { Id = "core", Name = "众志合一", IconPath = "icons/strategies/band_amiya.png" }],
+                [new() { Id = "core", Name = "众志合一", IconPath = "icons/strategies/band_amiya.png" },
+                 new() { Id = "band_copy", Name = "幻画为真", IconPath = "icons/strategies/band_copy.png" },
+                 new() { Id = "band_bonus", Name = "二重奏", IconPath = "icons/strategies/band_bonus.png" }],
                 new SettingsManager(folder.FullName), GameShopTheme.Terminal, new SidePanelPositionSettings { FreeMovement = true },
                 covenants: calculator.AllCovenants)
             { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = 480, Top = 30, MaxWidth = 420, Width = 360,
@@ -885,7 +1171,7 @@ internal static class SklandHistoryViewTests
             var bossData = new BossDataService();
             Task.Run(() => bossData.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data"))).GetAwaiter().GetResult();
             Panel.SetCodexBosses(bossData.Bosses);
-            Cache = new SklandHistoryCache(Path.Combine(folder.FullName, "skland-history.json"));
+            Cache = new SklandHistoryCache(Path.Combine(folder.FullName, "data", "skland-history.json"));
             var solo = SklandHistoryServiceTests.Row("solo", "SINGLE") with
             {
                 StartTime = DateTimeOffset.Parse("2026-12-01T15:41:00+08:00"), EndTime = DateTimeOffset.Parse("2026-12-02T04:44:00+08:00"), Operators = [new("角峰", true, "skchr_yak_1", "uniequip_002_yak") { EquipmentIds = ["人事部文档"] },
@@ -919,7 +1205,7 @@ internal static class SklandHistoryViewTests
 
         public (SklandSessionWindow Session, CoreWebView2 Web) StartBrowser(HttpClient http, bool useEditor)
         {
-            Panel.SklandView.Configure(new SklandGuideCatalogue(http), () => 1, (_, _) => "", _ => Task.CompletedTask, (_, _) => null);
+            Panel.SklandView.Configure(new SklandGuideCatalogue(http), () => 1, (_, _) => new(""), _ => Task.CompletedTask, (_, _) => null);
             var profile = Path.Combine(folder.FullName, "Browser");
             var session = new SklandSessionWindow(Panel, profile) { Left = -20000, Top = -20000,
                 WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false, Opacity = 0 };

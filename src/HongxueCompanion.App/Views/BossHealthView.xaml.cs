@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 
@@ -6,6 +7,15 @@ namespace HongxueCompanion.App.Views;
 
 public partial class BossHealthView : UserControl
 {
+    public static readonly DependencyProperty ShowFeaturedHpProperty = DependencyProperty.Register(
+        nameof(ShowFeaturedHp), typeof(bool), typeof(BossHealthView), new PropertyMetadata(true));
+
+    public bool ShowFeaturedHp
+    {
+        get => (bool)GetValue(ShowFeaturedHpProperty);
+        set => SetValue(ShowFeaturedHpProperty, value);
+    }
+
     public BossHealthView() => InitializeComponent();
 }
 

@@ -81,8 +81,8 @@ public sealed class GameConnectionTests : IDisposable
         };
         await manager.SaveGameConnectionAsync(expected);
         (await manager.LoadGameConnectionAsync()).Should().Be(expected);
-        File.Exists(Path.Combine(_directory, "game-connection.json.tmp")).Should().BeFalse();
-        await File.WriteAllTextAsync(Path.Combine(_directory, "game-connection.json"), """
+        Directory.GetFiles(_directory, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
+        await File.WriteAllTextAsync(Path.Combine(_directory, "settings", "game-connection.json"), """
             {"Source":"Adb","Emulator":"MuMu","PreferMuMuEnhancedCapture":true}
             """);
         var legacy = await manager.LoadGameConnectionAsync();
@@ -98,8 +98,8 @@ public sealed class GameConnectionTests : IDisposable
     [InlineData("{\"AdbPath\":null}")]
     public async Task InvalidSettingsFallBackToPc(string json)
     {
-        Directory.CreateDirectory(_directory);
-        await File.WriteAllTextAsync(Path.Combine(_directory, "game-connection.json"), json);
+        Directory.CreateDirectory(Path.Combine(_directory, "settings"));
+        await File.WriteAllTextAsync(Path.Combine(_directory, "settings", "game-connection.json"), json);
         (await new SettingsManager(_directory).LoadGameConnectionAsync()).Source.Should().Be(GameCaptureSource.Pc);
     }
 

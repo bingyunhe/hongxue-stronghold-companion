@@ -48,6 +48,9 @@ public partial class SklandHistoryView : UserControl
             e.Handled = true;
         };
         Chart.MatchSelected += OpenMatch;
+        StrategyOrder.SelectionChanged += (_, _) => RefreshStrategies();
+        BondOrder.SelectionChanged += (_, _) => RefreshBonds();
+        OperatorOrder.SelectionChanged += (_, _) => RefreshOperators();
         Unloaded += (_, _) => CloseDetails();
     }
 
@@ -123,17 +126,23 @@ public partial class SklandHistoryView : UserControl
             archiveAccount = snapshot.Account;
             profile = snapshot.Profile;
             records = snapshot.Records;
-            Status.Text = account is null && records.Length > 0 ? "正在查看上次账号的本地存档" : "";
+            SetStatus(account is null && records.Length > 0 ? "正在查看上次账号的本地存档" : "");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             archiveAccount = null;
             profile = null;
             records = [];
-            Status.Text = "无法读取本地战绩存档。" + ex.Message;
+            SetStatus("无法读取本地战绩存档。" + ex.Message);
         }
         CloseDetails();
         RefreshScope();
+    }
+
+    private void SetStatus(string message, bool synced = false)
+    {
+        Status.Text = message;
+        SyncBadge.Visibility = synced ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateAccountButton()
@@ -161,33 +170,33 @@ public partial class SklandHistoryView : UserControl
         {
             if (browse.SignedSession == null && interactive)
             {
-                Status.Text = "正在连接森空岛…";
+                SetStatus("正在连接森空岛…");
                 if (!await browse.ConnectAsync())
                 {
-                    Status.Text = "未完成登录。" + browse.Status.Text;
+                    SetStatus("未完成登录。" + browse.Status.Text);
                     return;
                 }
             }
             if (browse.SignedSession is not { AccountId: { } owner } session) return;
             revision = accountRevision;
             syncAttemptedThisSession = true;
-            if (interactive) Status.Text = "正在读取森空岛战绩…";
+            if (interactive) SetStatus("正在读取森空岛战绩…");
             var fetched = await session.LoadHistoryAsync(owner);
             if (accountRevision != revision || browse.SignedSession?.AccountId != owner) return;
             var updated = new SklandHistoryAccount(session.Nickname ?? "", session.AvatarUrl, DateTimeOffset.Now);
             records = cache.MergeAndSave(owner, fetched, updated);
             profile = updated;
             archiveAccount = owner;
-            RefreshScope();
-            Status.Text = $"同步完成 · 读取 {fetched.Length} 局";
+            RefreshScope(preserveDetails: true);
+            SetStatus($"同步完成 · 读取 {fetched.Length} 局", synced: true);
         }
         catch (TimeoutException)
         {
-            if (revision == accountRevision) Status.Text = records.Length == 0 ? "同步战绩超时，请重试。" : "本次同步超时，已保留本地战绩。";
+            if (revision == accountRevision) SetStatus(records.Length == 0 ? "同步战绩超时，请重试。" : "本次同步超时，已保留本地战绩。");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or COMException)
         {
-            if (revision == accountRevision) Status.Text = (records.Length == 0 ? "同步失败。" : "同步失败，已保留本地战绩。") + ex.Message;
+            if (revision == accountRevision) SetStatus((records.Length == 0 ? "同步失败。" : "同步失败，已保留本地战绩。") + ex.Message);
         }
         finally
         {
@@ -197,7 +206,7 @@ public partial class SklandHistoryView : UserControl
         await TryAutoSyncAsync();
     }
 
-    private void RefreshScope()
+    private void RefreshScope(bool preserveDetails = false)
     {
         updatingScope = true;
         var selected = SeasonFilter.SelectedValue as string;
@@ -206,7 +215,7 @@ public partial class SklandHistoryView : UserControl
         SeasonFilter.ItemsSource = seasons.Select(id => new HistoryChoice(id, id == SklandSeasonStatistics.SequenceOne ? "规程·序列I" : id)).ToArray();
         SeasonFilter.SelectedValue = selected != null && seasons.Contains(selected) ? selected : seasons[0];
         updatingScope = false;
-        RefreshPhases();
+        RefreshPhases(preserveDetails);
         var nickname = browse.SignedSession?.Nickname ?? profile?.Nickname;
         Nickname.Text = !string.IsNullOrWhiteSpace(nickname) ? nickname : archiveAccount != null ? "本地战绩账号" : "森空岛账号";
         AvatarInitial.Text = System.Globalization.StringInfo.GetNextTextElement(Nickname.Text);
@@ -221,7 +230,7 @@ public partial class SklandHistoryView : UserControl
         if (!updatingScope && service != null) RefreshPhases();
     }
 
-    private void RefreshPhases()
+    private void RefreshPhases(bool preserveDetails = false)
     {
         updatingScope = true;
         var phase = PhaseFilter.SelectedValue as string;
@@ -229,7 +238,7 @@ public partial class SklandHistoryView : UserControl
         PhaseFilter.ItemsSource = phases;
         PhaseFilter.SelectedValue = phases.Any(p => p.Id == phase) ? phase : "";
         updatingScope = false;
-        RefreshPage();
+        RefreshPage(preserveDetails);
     }
 
     private void OnSectionChanged(object sender, SelectionChangedEventArgs e)
@@ -248,19 +257,34 @@ public partial class SklandHistoryView : UserControl
         else ApplyRecordFilters();
     }
 
-    private void RefreshPage()
+    private void RefreshPage(bool preserveDetails = false)
     {
         scoped = records.Where(row => SklandSeasonStatistics.InPhase(row, (string)SeasonFilter.SelectedValue,
             (string)PhaseFilter.SelectedValue)).ToArray();
-        CloseDetails();
-        ApplyRecordFilters();
+        if (preserveDetails && DetailsCard.IsVisible && DetailsCard.DataContext is HistoryCard active
+            && records.FirstOrDefault(r => r.Id == active.Record.Id) is { } updated)
+            DetailsCard.DataContext = Card(updated);
+        else
+            CloseDetails();
+
+        var selected = StrategyFilter.SelectedValue as string;
+        List<HistoryChoice> strategies = [new("", "全部策略")];
+        strategies.AddRange(scoped.Where(r => r.StrategyId.Length > 0).GroupBy(r => r.StrategyId)
+            .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new HistoryChoice(g.Key, $"{service!.StrategyName(g.Key)}（{g.Count()} 场）")));
+        updatingScope = true;
+        StrategyFilter.ItemsSource = strategies;
+        StrategyFilter.SelectedValue = strategies.Any(s => s.Id == selected) ? selected : "";
+        updatingScope = false;
+        ApplyRecordFilters(preserveDetails);
         RefreshSeason();
     }
 
     private HistoryCard Card(SklandHistoryRecord row) => new(row, service!, loadout, bosses(), covenants());
 
-    private void ApplyRecordFilters()
+    private void ApplyRecordFilters(bool preserveDetails = false)
     {
+        var strategy = StrategyFilter.SelectedValue as string;
         var filtered = scoped.Where(row => ModeFilter.SelectedIndex switch
         {
             1 => row.Mode == SklandHistoryMode.Cooperative,
@@ -270,8 +294,8 @@ public partial class SklandHistoryView : UserControl
         }).Where(row => ResultFilter.SelectedIndex switch
         {
             1 => row.Success, 2 => !row.Success, 3 => row.IsFavorite, _ => true
-        }).Select(Card).ToArray();
-        if (SectionTabs.SelectedIndex == 1 && DetailsCard.DataContext is HistoryCard current
+        }).Where(row => string.IsNullOrEmpty(strategy) || row.StrategyId == strategy).Select(Card).ToArray();
+        if (!preserveDetails && SectionTabs.SelectedIndex == 1 && DetailsCard.DataContext is HistoryCard current
             && !filtered.Any(card => card.Record.Id == current.Record.Id)) CloseDetails();
         Cards.ItemsSource = filtered;
         CountText.Text = $"显示 {filtered.Length} / {scoped.Length} 局";
@@ -287,11 +311,11 @@ public partial class SklandHistoryView : UserControl
             records = cache.ToggleFavorite(archiveAccount!, card.Record.Id);
             scoped = scoped.Select(row => row.Id == card.Record.Id ? records.First(r => r.Id == row.Id) : row).ToArray();
             if (DetailsCard.DataContext is HistoryCard active && active.Record.Id == card.Record.Id)
-                DetailsCard.DataContext = Card(scoped.First(r => r.Id == card.Record.Id));
+                DetailsCard.DataContext = Card(records.First(r => r.Id == card.Record.Id));
             ApplyRecordFilters();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        { Status.Text = "收藏保存失败。" + ex.Message; }
+        { SetStatus("收藏保存失败。" + ex.Message); }
     }
 
     private async void OnImport(object sender, RoutedEventArgs e)
@@ -306,7 +330,7 @@ public partial class SklandHistoryView : UserControl
         var card = (HistoryCard)((FrameworkElement)sender).DataContext;
         var draft = service!.ToLineupDraft(card.Record);
         draft.Lineup.Id = "skland-history-" + card.Record.Id;
-        Status.Text = draft.Notice;
+        SetStatus(draft.Notice);
         await publish(draft.Lineup);
     }
 
@@ -437,7 +461,7 @@ public partial class SklandHistoryView : UserControl
         public string Mode => Record.Mode switch
         {
             SklandHistoryMode.Solo => "单人",
-            SklandHistoryMode.Cooperative => "联机",
+            SklandHistoryMode.Cooperative => "多人",
             _ => "模式未知"
         };
         public string Round => Record.PassRound?.ToString() ?? "—";
@@ -452,7 +476,8 @@ public partial class SklandHistoryView : UserControl
         public string Version => SklandSeasonStatistics.RecordVersionName(Record);
         public string Star => Record.IsFavorite ? "★" : "☆";
         public string FavoriteLabel => Record.IsFavorite ? "已收藏" : "收藏";
-        public string Stats => $"花费金币 {Record.CoinSpent?.ToString() ?? "—"}  ·  击杀 {Record.Kills?.ToString() ?? "—"}";
+        public string Coins => Record.CoinSpent?.ToString() ?? "—";
+        public string Kills => Record.Kills?.ToString() ?? "—";
         public string SquadTitle => Record.Success ? "通关干员" : "最终阵容";
 
         private static readonly string[] TierBadges = ["I", "II", "III", "IV", "V", "VI"];

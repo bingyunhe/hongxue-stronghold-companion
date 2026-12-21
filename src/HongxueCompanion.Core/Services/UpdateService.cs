@@ -53,8 +53,12 @@ public partial class UpdateService
     private const string ChecksumsAssetName = "SHA256SUMS.txt";
     private const string AppExecutableName = "ASPAssistant.App.exe";
 
+    private static volatile Uri? _customProxy;
+    internal static Uri? CustomProxy => _customProxy;
+    public static void SetCustomProxy(Uri? proxy) => _customProxy = proxy;
+
     private static readonly HttpClient SharedHttp =
-        SystemProxyHttpClient.Create(TimeSpan.FromSeconds(30), "HongxueStrongholdCompanion-Updater/1.0");
+        SystemProxyHttpClient.Create(TimeSpan.FromSeconds(30), "HongxueStrongholdCompanion-Updater/1.0", () => _customProxy);
 
     private readonly HttpClient _http;
 

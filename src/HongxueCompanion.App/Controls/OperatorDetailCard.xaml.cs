@@ -233,24 +233,35 @@ public partial class OperatorDetailCard : UserControl
         AddComparison(TextSections, normal, elite ?? normal);
     }
 
-    private void AddComparison(StackPanel panel, string normal, string elite)
+    private void AddComparison(StackPanel panel, string normal, string elite, TextBlock? skillText = null)
     {
-        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 19 };
+        var text = skillText ?? new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 19 };
+        text.Inlines.Clear();
         if (Mode.SelectedIndex != 0 || normal == elite)
         {
-            TooltipText.AppendWithBadges(text, Mode.SelectedIndex == 2 ? elite : normal, comparing: false);
+            var description = Mode.SelectedIndex == 2 ? elite : normal;
+            if (skillText != null) text.Text = description;
+            else TooltipText.AppendWithBadges(text, description, comparing: false);
             panel.Children.Add(text);
             return;
         }
 
-        var parts = InlineDiffFormatter.Format(normal, elite);
-        if (parts == null)
+        var comparison = InlineDiffFormatter.FormatRich(normal, elite);
+        if (comparison == null)
         {
             AddRow(normal, false);
             AddRow(elite, true);
             return;
         }
-        foreach (var part in parts)
+        if (comparison.Addition != null)
+        {
+            panel.Children.Add(new ContentPresenter
+            {
+                Content = comparison, ContentTemplate = (DataTemplate)FindResource("EliteAddition")
+            });
+            if (comparison.IsUnlock) return;
+        }
+        foreach (var part in comparison.Body)
         {
             if (part.IsElite) AppendElite(text, part.Text);
             else TooltipText.AppendWithBadges(text, part.Text, comparing: true);
@@ -324,7 +335,8 @@ public partial class OperatorDetailCard : UserControl
         SkillIcon.Source = _markers.Count == 0 ? Icon(option?.Id ?? CurrentOperator.Details?.SkillId) : null;
         SkillIcon.Visibility = Visible(SkillIcon.Source is not null);
         Compare(SkillCost, normal.CostText, elite.CostText);
-        Compare(SkillText, normal.Description, elite.Description);
+        SkillDescription.Children.Clear();
+        AddComparison(SkillDescription, normal.Description, elite.Description, SkillText);
         for (int i = 0; i < _markers.Count; i++)
             _markers[i].Visibility = i == _defaultIndex ? Visibility.Visible : Visibility.Hidden;
         SetDefault.Content = index == _defaultIndex ? "✓ 已默认" : "设为默认";

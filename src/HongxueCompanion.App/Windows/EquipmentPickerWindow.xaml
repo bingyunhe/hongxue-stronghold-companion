@@ -106,10 +106,10 @@
                 </DockPanel>
                 <WrapPanel x:Name="CategoryChips" DockPanel.Dock="Top" Margin="0,0,0,9" />
                 <Grid>
-                    <ListBox x:Name="ItemsList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                    <ListBox x:Name="ItemsList" Style="{StaticResource SidePanelCardList}" Margin="0,0,-10,0"
                              SelectionMode="Single" PreviewMouseLeftButtonUp="OnItemClick" MouseDoubleClick="OnItemDoubleClick">
                         <ListBox.ItemsPanel>
-                            <ItemsPanelTemplate><UniformGrid Columns="2" VerticalAlignment="Top" /></ItemsPanelTemplate>
+                            <ItemsPanelTemplate><UniformGrid Columns="2" VerticalAlignment="Top" Margin="0,0,-6,0" /></ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem" BasedOn="{StaticResource ClickableListBoxItemBase}">

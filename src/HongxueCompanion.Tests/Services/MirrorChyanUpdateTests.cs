@@ -334,11 +334,12 @@ public class MirrorChyanUpdateTests
         var directory = Directory.CreateTempSubdirectory("mirror-settings-").FullName;
         try
         {
-            var store = new MirrorChyanCdkStore(directory);
+            var settings = new SettingsManager(directory);
+            var store = new MirrorChyanCdkStore(settings.PreferencesDirectory);
             (await store.LoadAsync()).Should().BeNull();
             await store.SaveAsync($" {Cdk} ");
-            (await new MirrorChyanCdkStore(directory).LoadAsync()).Should().Be(Cdk);
-            Encoding.Latin1.GetString(File.ReadAllBytes(Path.Combine(directory, "mirrorchyan.cdk"))).Should().NotContain(Cdk);
+            (await new MirrorChyanCdkStore(settings.PreferencesDirectory).LoadAsync()).Should().Be(Cdk);
+            Encoding.Latin1.GetString(File.ReadAllBytes(Path.Combine(directory, "settings", "mirrorchyan.cdk"))).Should().NotContain(Cdk);
             var archive = Path.Combine(directory, "settings.zip");
             ConfigurationArchive.Export(directory, archive, ConfigurationScope.Full);
             using var zip = ZipFile.OpenRead(archive);

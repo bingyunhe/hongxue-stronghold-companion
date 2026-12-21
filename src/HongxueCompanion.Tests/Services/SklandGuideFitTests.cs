@@ -54,6 +54,11 @@ public class SklandGuideFitTests
         bans.SetCovenantBans([], new HashSet<string> { "不屈" });
         bans.SetBans(["禁用"]);
         run.CarriedCustom.Add(new("自选甲",5));
+        var report = SklandGuideFit.Analyze(guide, first, ops, bans, PlannerStrategy.Other, true, run);
+        Assert.Equal("整篇攻略　3/8 人可用", report.Available);
+        Assert.Equal("1 人待确认", report.Pending);
+        Assert.Equal("自选未携带 1 人", report.Missing);
+        Assert.Contains("其他阶段拿不到", report.Details);
         Fit(true).Should().Contain("整篇攻略　3/8 人可用").And.Contain("本阶段　3/6 人可用")
             .And.Contain("已持有　已买").And.Contain("可购买　普通").And.Contain("自选已携带，可购买　自选甲")
             .And.Contain("自选未携带　自选乙").And.Contain("干员被禁　禁用").And.Contain("本地未收录　未知")

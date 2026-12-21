@@ -48,6 +48,10 @@ internal static class FeedbackViewTests
                 T Get<T>(string name) where T : FrameworkElement => (T)dialog.FindName(name);
                 var root = (FrameworkElement)dialog.Content;
                 var tabs = Get<TabControl>("FeedbackTabs");
+                var scrollStyle = dialog.FindResource("SidePanelScrollViewer");
+                Assert.Same(scrollStyle, dialog.RecordsControls.Style);
+                Assert.Same(scrollStyle, Assert.IsType<ScrollViewer>(dialog.GameChecks.Parent).Style);
+                Assert.Same(scrollStyle, Assert.IsType<ScrollViewer>(((TabItem)tabs.Items[1]).Content).Style);
                 var export = Get<Button>("ExportButton");
                 Get<Button>("GuideButton").Content.Should().Be("不知道怎么描述问题");
                 VerifyFooter();
@@ -314,7 +318,7 @@ internal static class FeedbackViewTests
             about.BringIntoView(); Pump();
             ((FrameworkElement)panel.FindName("FeedbackButton")).BringIntoView(); Pump();
             var title = (TextBlock)panel.FindName("FeedbackTitle");
-            Ratio(((SolidColorBrush)title.Foreground).Color, Composite(((SolidColorBrush)((Border)((StackPanel)title.Parent).Parent).Background).Color,
+            Ratio(((SolidColorBrush)title.Foreground).Color, Composite(((SolidColorBrush)((Border)((DockPanel)((StackPanel)title.Parent).Parent).Parent).Background).Color,
                 ((SolidColorBrush)panel.FindResource("PanelBackgroundBrush")).Color)).Should().BeGreaterThanOrEqualTo(4.5);
             var link = (System.Windows.Documents.Hyperlink)panel.FindName("QqGroupLink");
             link.NavigateUri.Scheme.Should().Be("mqqapi");

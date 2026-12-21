@@ -22,11 +22,130 @@
         <DataTemplate x:Key="GuideNameOnly">
             <Border Style="{StaticResource SettingsCard}"><TextBlock Text="{Binding}" Foreground="{DynamicResource TextPrimaryBrush}"/></Border>
         </DataTemplate>
+        <DataTemplate x:Key="GuideBondDetails">
+            <DockPanel>
+                <Border DockPanel.Dock="Bottom" Background="{DynamicResource CardBackgroundBrush}" CornerRadius="6" Padding="9,5">
+                    <TextBlock Text="数字为干员直出人数，不含转职装备加成。" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                </Border>
+                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ScrollableCovenantDetails}"/>
+            </DockPanel>
+        </DataTemplate>
+        <Style x:Key="GuideSecondary" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="GuideHeading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style x:Key="GuideMark" TargetType="Border">
+            <Setter Property="Width" Value="3"/>
+            <Setter Property="Height" Value="11"/>
+            <Setter Property="CornerRadius" Value="1.5"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Background" Value="{DynamicResource AccentSolidBrush}"/>
+        </Style>
+        <Style x:Key="GuideSection" TargetType="Border" BasedOn="{StaticResource SettingsCard}">
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="Padding" Value="10,9"/>
+        </Style>
+        <Style x:Key="GuideTab" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
+            <Setter Property="Padding" Value="2,4,2,6"/>
+            <Setter Property="Margin" Value="0,0,12,0"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToggleButton">
+                <Grid Background="Transparent">
+                    <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Border x:Name="Indicator" Background="{DynamicResource TabActiveBarBrush}" Height="2" VerticalAlignment="Bottom" Visibility="Hidden"/>
+                </Grid>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/></Trigger>
+                    <Trigger Property="IsChecked" Value="True">
+                        <Setter Property="Foreground" Value="{DynamicResource PanelTabActiveBrush}"/>
+                        <Setter Property="FontWeight" Value="Bold"/>
+                        <Setter TargetName="Indicator" Property="Visibility" Value="Visible"/>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <Style x:Key="GuideAction" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+            <Setter Property="Padding" Value="6,0"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+                <Border x:Name="Frame" CornerRadius="6" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource NeutralHoverBrush}"/></Trigger>
+                    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Background" Value="{DynamicResource NeutralPressedBrush}"/></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}"/></Trigger>
+                    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Opacity" Value="0.55"/></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <Style x:Key="Reaction" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+                <Border Background="{TemplateBinding Background}" CornerRadius="12" BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="1" Padding="7,3">
+                    <ContentPresenter VerticalAlignment="Center"/>
+                </Border>
+            </ControlTemplate></Setter.Value></Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource CardHoverBrush}"/></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger>
+                <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.75"/></Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ActiveReaction" TargetType="Button" BasedOn="{StaticResource Reaction}">
+            <Setter Property="Background" Value="{DynamicResource AccentTintBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <DataTemplate x:Key="GuideAvatar">
+            <Grid>
+                <Border CornerRadius="0" Background="{DynamicResource SectionBackgroundBrush}"/>
+                <Border CornerRadius="0">
+                    <Border.Background><ImageBrush ImageSource="{Binding Name, Converter={StaticResource Icon}, ConverterParameter=operators}" Stretch="UniformToFill"/></Border.Background>
+                </Border>
+            </Grid>
+        </DataTemplate>
         <DataTemplate x:Key="Portrait">
-            <StackPanel Width="55" Background="Transparent" Margin="0,2,2,5" Tag="Operator" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
-                <Image Width="32" Height="32" Source="{Binding Name, Converter={StaticResource Icon}, ConverterParameter=operators}"/>
-                <TextBlock Text="{Binding Name}" TextAlignment="Center" FontSize="11" TextWrapping="Wrap"/>
+            <StackPanel Background="Transparent" Margin="3,2,3,5" Tag="Operator" ToolTip="{StaticResource GuideDetailsTip}"
+                        ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
+                <Grid Height="{Binding ActualWidth, RelativeSource={RelativeSource Self}}">
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource GuideAvatar}"/>
+                    <Border x:Name="TierBadge" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            Background="{DynamicResource TierAvatarBackgroundBrush}" CornerRadius="0" Padding="2,0">
+                        <TextBlock x:Name="TierText" FontSize="9" FontWeight="Bold" Text="{Binding Tier, Converter={StaticResource DetailsTierToRoman}}"
+                                   Style="{StaticResource TierAvatarText}"/>
+                    </Border>
+                </Grid>
+                <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextAlignment="Center" FontSize="10.5"
+                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
             </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsCustom}" Value="True">
+                    <Setter TargetName="TierBadge" Property="Background" Value="{DynamicResource AccentSolidBrush}"/>
+                    <Setter TargetName="TierText" Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+                    <Setter TargetName="TierText" Property="Text" Value="自选"/>
+                    <Setter TargetName="TierText" Property="FontSize" Value="8"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
         <Style x:Key="GuideChip" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
             <Setter Property="Margin" Value="0,0,4,0"/><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
@@ -46,61 +165,127 @@
         <Style x:Key="GuideCard" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-                <Border x:Name="Frame" Style="{StaticResource SettingsCard}"><ContentPresenter/></Border>
+                <Border x:Name="Frame" Style="{StaticResource GuideSection}"><ContentPresenter/></Border>
                 <ControlTemplate.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
-                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}"/></Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}"/></Trigger>
                 </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
         </Style>
         <DataTemplate x:Key="GuideTitle">
-            <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding SeasonVersion}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="6,2"/>
-                <Image DockPanel.Dock="Left" Width="29" Height="29" Margin="0,0,7,0" Tag="Strategy" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000" Source="{Binding Primary.Id, Converter={StaticResource Icon}, ConverterParameter=strategies}"/>
-                <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+            <DockPanel>
+                <Border DockPanel.Dock="Right" Margin="5,0,0,0" VerticalAlignment="Center" Padding="6,2"
+                        Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="9">
+                    <TextBlock Text="{Binding SeasonVersion}" FontSize="9.5" Style="{StaticResource GuideSecondary}"/>
+                </Border>
+                <Image DockPanel.Dock="Left" Width="28" Height="28" Margin="0,0,7,0" Tag="Strategy" ToolTip="{StaticResource GuideDetailsTip}"
+                       ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0"
+                       ToolTipService.ShowDuration="60000" Source="{Binding Primary.Id, Converter={StaticResource Icon}, ConverterParameter=strategies}"/>
+                <TextBlock Text="{Binding Title}" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Center"/>
             </DockPanel>
         </DataTemplate>
         <DataTemplate x:Key="Bond">
-            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="5" Tag="Covenant" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="{x:Static controls:PanelToolTip.CovenantInitialDelay}" ToolTipService.BetweenShowDelay="{x:Static controls:PanelToolTip.CovenantSwitchInterval}" ToolTipService.ShowDuration="60000" Padding="6,2" Margin="0,2,4,2">
-                <StackPanel Orientation="Horizontal"><controls:CovenantIcon Covenant="{Binding}" Width="16" Height="16" Margin="0,0,4,0"/>
-                    <TextBlock Text="{Binding}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11" VerticalAlignment="Center"/>
+            <Grid x:Name="Chip" Margin="0,2,4,2">
+                <Border x:Name="Badge" DataContext="{Binding Name}" Tag="Covenant" ToolTip="{StaticResource GuideDetailsTip}"
+                        ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="{x:Static controls:PanelToolTip.CovenantInitialDelay}"
+                        ToolTipService.BetweenShowDelay="{x:Static controls:PanelToolTip.CovenantSwitchInterval}" ToolTipService.ShowDuration="60000"
+                        Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="12" Padding="6,2">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock x:Name="BondName" Text="{Binding}" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                        <Border x:Name="Number" Background="{DynamicResource CardBackgroundBrush}" Margin="4,0,0,0" CornerRadius="8" Padding="3,0" MinWidth="15">
+                            <TextBlock x:Name="BondCount" Text="{Binding DataContext.Count, ElementName=Chip}" TextAlignment="Center"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" FontSize="10" FontWeight="Bold"/>
+                        </Border>
+                    </StackPanel>
+                </Border>
+                <Rectangle x:Name="Inferred" Stroke="{DynamicResource AccentBorderBrush}" StrokeDashArray="3 2"
+                           RadiusX="12" RadiusY="12" IsHitTestVisible="False" Visibility="Collapsed"/>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsCore}" Value="True">
+                    <Setter TargetName="Badge" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
+                    <Setter TargetName="Badge" Property="Background" Value="{DynamicResource AccentTintBrush}"/>
+                    <Setter TargetName="BondName" Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                    <Setter TargetName="Number" Property="Background" Value="{DynamicResource AccentSolidBrush}"/>
+                    <Setter TargetName="BondCount" Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Count}" Value="0"><Setter TargetName="Number" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <DataTrigger Binding="{Binding IsInferred}" Value="True">
+                    <Setter TargetName="Badge" Property="BorderBrush" Value="Transparent"/>
+                    <Setter TargetName="Badge" Property="controls:PanelToolTip.Note" Value="原帖未标注，按本阶段干员推算"/>
+                    <Setter TargetName="Inferred" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <Style x:Key="GuideBonds" TargetType="ItemsControl">
+            <Setter Property="ItemsPanel" Value="{StaticResource Flow}"/>
+            <Setter Property="ItemTemplate" Value="{StaticResource Bond}"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ItemsControl">
+                <WrapPanel>
+                    <ItemsPresenter/>
+                    <TextBlock x:Name="Hint" Text="（按干员推算）" Style="{StaticResource GuideSecondary}" Visibility="Collapsed"/>
+                </WrapPanel>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="Tag" Value="Inferred"><Setter TargetName="Hint" Property="Visibility" Value="Visible"/></Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <DataTemplate x:Key="Gear">
+            <Border CornerRadius="6" Margin="0,2,5,2" Padding="7,2" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
+                <StackPanel Orientation="Horizontal" Background="Transparent" Tag="Equipment" ToolTip="{StaticResource GuideDetailsTip}"
+                            ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
+                    <Image Width="19" Height="19" Source="{Binding Converter={StaticResource Icon}, ConverterParameter=equipment}"/>
+                    <TextBlock Text="{Binding}" VerticalAlignment="Center" Margin="4,0,0,0" FontSize="11"/>
                 </StackPanel>
             </Border>
         </DataTemplate>
-        <DataTemplate x:Key="Gear">
-            <StackPanel Orientation="Horizontal" Background="Transparent" Tag="Equipment" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000" Margin="0,2,8,3">
-                <Image Width="22" Height="22" Source="{Binding Converter={StaticResource Icon}, ConverterParameter=equipment}"/>
-                <TextBlock Text="{Binding}" VerticalAlignment="Center" Margin="3,0,0,0"/>
-            </StackPanel>
-        </DataTemplate>
+        <Style x:Key="FitPill" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource AccentTintBrush}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="TextElement.FontSize" Value="10.5"/>
+            <Setter Property="TextElement.FontWeight" Value="SemiBold"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="7,2"/>
+            <Setter Property="Margin" Value="0,0,5,5"/>
+            <Style.Triggers><DataTrigger Binding="{Binding}" Value="">
+                <Setter Property="Visibility" Value="Collapsed"/>
+            </DataTrigger></Style.Triggers>
+        </Style>
     </UserControl.Resources>
     <Grid Margin="10,7,0,7">
         <DockPanel x:Name="Square">
             <StackPanel DockPanel.Dock="Top" Margin="0,0,10,0">
-                <DockPanel>
-                    <Button x:Name="Refresh" DockPanel.Dock="Right" Content="刷新" Click="OnRefresh" Style="{StaticResource SmallActionButton}"/>
-                    <Button x:Name="Account" DockPanel.Dock="Right" Content="登录" Click="OnAccount" Style="{StaticResource SmallActionButton}" Margin="3,0"/>
-                    <StackPanel Orientation="Horizontal">
-                        <ToggleButton x:Name="PublicTab" Content="攻略广场" Tag="square" IsChecked="True" Style="{StaticResource GuideChip}" Click="OnSection"/>
-                        <ToggleButton x:Name="SavedTab" Content="我的收藏" Tag="collected" Style="{StaticResource GuideChip}" Click="OnSection"/>
-                        <ToggleButton x:Name="OwnTab" Content="我发布的" Tag="published" Style="{StaticResource GuideChip}" Click="OnSection"/>
-                        <Button x:Name="GuideSite" Content="攻略站 ↗" ToolTip="打开森空岛卫戍协议攻略站" Style="{StaticResource SmallActionButton}"
-                                Foreground="{DynamicResource AccentBrush}" BorderThickness="0" Padding="5,0" VerticalAlignment="Center" Click="OnGuideSite"/>
-                    </StackPanel>
-                </DockPanel>
+                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+                    <DockPanel>
+                        <Button x:Name="Refresh" DockPanel.Dock="Right" Content="↻" Padding="5,0" MinWidth="24" ToolTip="刷新" AutomationProperties.Name="刷新"
+                                Click="OnRefresh" Style="{StaticResource GuideAction}"/>
+                        <Button x:Name="Account" DockPanel.Dock="Right" Content="登录" Click="OnAccount" Style="{StaticResource GuideAction}" Margin="5,0,5,4"/>
+                        <Button x:Name="GuideSite" DockPanel.Dock="Right" Content="攻略站 ↗" ToolTip="打开森空岛卫戍协议攻略站" Style="{StaticResource GuideAction}"
+                                Foreground="{DynamicResource AccentBrush}" Background="Transparent" BorderBrush="Transparent" FontWeight="SemiBold" Padding="1,0" Click="OnGuideSite"/>
+                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <ToggleButton x:Name="PublicTab" Content="攻略广场" Tag="square" IsChecked="True" Style="{StaticResource GuideTab}" Click="OnSection"/>
+                            <ToggleButton x:Name="SavedTab" Content="我的收藏" Tag="collected" Style="{StaticResource GuideTab}" Click="OnSection"/>
+                            <ToggleButton x:Name="OwnTab" Content="我发布的" Tag="published" Style="{StaticResource GuideTab}" Click="OnSection"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
                 <DockPanel Margin="0,7,0,3">
-                    <Button x:Name="FilterButton" DockPanel.Dock="Right" Content="筛选" Style="{StaticResource SmallActionButton}" Margin="5,0,0,0" Click="OnFilters"/>
-                    <ListBox x:Name="SortOrder" DockPanel.Dock="Right" SelectedIndex="0" Style="{StaticResource SegmentedListBox}"
+                    <Button x:Name="FilterButton" Height="27" DockPanel.Dock="Right" Content="筛选" Style="{StaticResource SmallActionButton}" Margin="5,0,0,0" Click="OnFilters"/>
+                    <ListBox x:Name="SortOrder" Height="27" DockPanel.Dock="Right" SelectedIndex="0" Style="{StaticResource SegmentedListBox}"
                              Margin="4,0,0,0" SelectionChanged="OnSortChanged" AutomationProperties.Name="攻略排序">
                         <ListBoxItem Content="热门"/><ListBoxItem Content="最新"/>
                     </ListBox>
                     <Grid>
-                        <TextBox x:Name="Search" Style="{StaticResource CompactSingleLineTextBox}" TextChanged="OnSearch" AutomationProperties.Name="搜索攻略标题"/>
+                        <TextBox x:Name="Search" Style="{StaticResource CompactSingleLineTextBox}" Height="27" MinHeight="27"
+                                 TextChanged="OnSearch" AutomationProperties.Name="搜索攻略标题">
+                            <TextBox.Resources><CornerRadius x:Key="RowCornerRadius">7</CornerRadius></TextBox.Resources>
+                        </TextBox>
                         <TextBlock x:Name="SearchHint" Text="搜索攻略标题" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{DynamicResource TextSecondaryBrush}">
                             <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                         </TextBlock>
                     </Grid>
                 </DockPanel>
-                <ScrollViewer x:Name="Filters" Visibility="Collapsed" MaxHeight="260" VerticalScrollBarVisibility="Auto" Margin="0,4">
+                <ScrollViewer x:Name="Filters" Visibility="Collapsed" MaxHeight="260" Style="{StaticResource SidePanelScrollViewer}" Margin="0,4">
                     <Border Style="{StaticResource SettingsCard}"><StackPanel>
                         <DockPanel><Button x:Name="ClearFilters" DockPanel.Dock="Right" Content="清空" Style="{StaticResource SmallActionButton}" Click="OnClearFilters"/>
                             <TextBlock Text="攻略筛选" FontWeight="Bold" VerticalAlignment="Center"/></DockPanel>
@@ -125,94 +310,157 @@
                         </StackPanel>
                     </StackPanel></Border>
                 </ScrollViewer>
-                <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="2,4" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                <TextBlock x:Name="CountText" TextWrapping="Wrap" Margin="2,0,0,4"/>
+                <DockPanel Margin="1,2,0,6">
+                    <TextBlock x:Name="CountText" DockPanel.Dock="Right" MaxWidth="153" TextWrapping="Wrap" Margin="6,0,0,0" Style="{StaticResource GuideSecondary}"/>
+                    <TextBlock x:Name="Status" TextWrapping="Wrap" Style="{StaticResource GuideSecondary}"/>
+                </DockPanel>
                 <Button x:Name="ClearEmpty" Content="清除筛选" HorizontalAlignment="Left" Style="{StaticResource SmallActionButton}" Visibility="Collapsed" Click="OnClearEmpty"/>
             </StackPanel>
             <ScrollViewer x:Name="ListScroll" Style="{StaticResource SidePanelScrollViewer}">
                 <StackPanel>
                     <ItemsControl x:Name="Cards"><ItemsControl.ItemTemplate><DataTemplate>
-                        <Button Style="{StaticResource GuideCard}" Click="OnOpen" Margin="0,0,0,6" AutomationProperties.Name="{Binding Title}"><StackPanel>
-                            <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource GuideTitle}"/>
-                            <ItemsControl Margin="0,4" ItemsSource="{Binding Formation.Bonds}" ItemsPanel="{StaticResource Flow}" ItemTemplate="{StaticResource Bond}"/>
-                            <ItemsControl ItemsSource="{Binding Portraits}" ItemsPanel="{StaticResource Flow}">
-                                <ItemsControl.ItemTemplate><DataTemplate><Grid Width="29" Height="31" Margin="0,0,3,2" Background="Transparent" Tag="Operator" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
-                                    <Image Source="{Binding Name, Converter={StaticResource Icon}, ConverterParameter=operators}"/>
-                                    <Viewbox Width="15" Height="14" HorizontalAlignment="Left" VerticalAlignment="Top">
-                                        <Border Background="{DynamicResource CardBackgroundBrush}" CornerRadius="4"><ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource TrackingTierBadge}"/></Border>
-                                    </Viewbox>
-                                </Grid></DataTemplate></ItemsControl.ItemTemplate>
+                        <Button Style="{StaticResource GuideCard}" Click="OnOpen" AutomationProperties.Name="{Binding Title}"><StackPanel>
+                            <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource GuideTitle}" TextElement.FontSize="13"/>
+                            <ItemsControl Margin="0,5" DataContext="{Binding Formation}" Loaded="OnCardBondsLoaded" Style="{StaticResource GuideBonds}"/>
+                            <ItemsControl ItemsSource="{Binding Portraits}" ItemsPanel="{StaticResource Flow}" Margin="0,0,-4,0">
+                                <ItemsControl.ItemTemplate><DataTemplate>
+                                    <Grid Width="32" Height="32" Margin="0,0,4,4" Background="Transparent" Tag="Operator" ToolTip="{StaticResource GuideDetailsTip}"
+                                          ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
+                                        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource GuideAvatar}"/>
+                                    </Grid>
+                                </DataTemplate></ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource LineBrush}" Padding="0,6,0,0" Margin="0,5,0,0"><DockPanel>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
-                                            IsEnabled="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
-                                    <Button Content="{Binding CollectLabel}" Tag="collected" Click="OnReaction" Style="{StaticResource SmallActionButton}" ToolTip="收藏或取消收藏"/>
-                                    <Button Content="{Binding LikeLabel}" Tag="liked" Click="OnReaction" Style="{StaticResource SmallActionButton}" Margin="4,0,0,0" ToolTip="点赞或取消点赞"/>
-                                </StackPanel>
-                                <WrapPanel VerticalAlignment="Center" Margin="0,0,6,0">
-                                    <TextBlock Text="{Binding Author}" FontSize="10" FontWeight="SemiBold" Margin="0,0,4,0"/>
-                                    <TextBlock Text="{Binding Published}" FontSize="10" ToolTip="发布时间（北京时间）" Margin="0,0,4,0"/>
-                                    <TextBlock Text="{Binding Phase}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <TextBlock Text="{Binding ReviewStatus}" FontSize="10" Margin="3,0,0,0">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding ReviewStatus}" Value="">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </WrapPanel>
-                            </DockPanel></Border>
+                            <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource LineBrush}" Padding="0,6,0,0" Margin="0,4,0,0">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                                IsEnabled="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
+                                        <Button x:Name="Collect" Content="{Binding CollectLabel}" Tag="collected" Click="OnReaction" Style="{StaticResource Reaction}" ToolTip="收藏或取消收藏"/>
+                                        <Button x:Name="Like" Content="{Binding LikeLabel}" Tag="liked" Click="OnReaction" Style="{StaticResource Reaction}" Margin="4,0,0,0" ToolTip="点赞或取消点赞"/>
+                                    </StackPanel>
+                                    <WrapPanel VerticalAlignment="Center" Margin="0,0,5,0">
+                                        <TextBlock Text="{Binding Author}" FontSize="10.5" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,5,0"/>
+                                        <TextBlock Text="{Binding ShortPublished}" Style="{StaticResource GuideSecondary}" ToolTip="{Binding Published}" ToolTipService.ShowDuration="10000"/>
+                                        <TextBlock Text="{Binding ReviewStatus}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" Margin="3,0,0,0"/>
+                                    </WrapPanel>
+                                </DockPanel>
+                            </Border>
                         </StackPanel></Button>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsCollected}" Value="True"><Setter TargetName="Collect" Property="Style" Value="{StaticResource ActiveReaction}"/></DataTrigger>
+                            <DataTrigger Binding="{Binding IsLiked}" Value="True"><Setter TargetName="Like" Property="Style" Value="{StaticResource ActiveReaction}"/></DataTrigger>
+                        </DataTemplate.Triggers>
                     </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
                     <Button x:Name="More" Visibility="Collapsed" Content="下一页" Style="{StaticResource SmallActionButton}" Click="OnMore"/>
                 </StackPanel>
             </ScrollViewer>
         </DockPanel>
         <DockPanel x:Name="Detail" Visibility="Collapsed">
-            <Button x:Name="Back" DockPanel.Dock="Top" HorizontalAlignment="Left" Content="‹  攻略广场" Style="{StaticResource SmallActionButton}" Click="OnBack"/>
-            <StackPanel DockPanel.Dock="Bottom" Margin="0,5,10,0">
-                <TextBlock x:Name="ImportMessage" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                <Button x:Name="Import" Content="导入完整攻略" Style="{StaticResource DialogPrimaryButton}" Click="OnImport"/>
-            </StackPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,10,7">
+                <Button x:Name="Back" HorizontalAlignment="Left" Content="‹  攻略广场" Style="{StaticResource SmallActionButton}" Click="OnBack"/>
+                <Button x:Name="OpenOriginalButton" DockPanel.Dock="Right" Content="森空岛原帖 ↗" Click="OnOpenOriginal"
+                        Style="{StaticResource SmallActionButton}" Background="{DynamicResource AccentSoftBrush}"
+                        BorderBrush="{DynamicResource AccentBorderBrush}" Foreground="{DynamicResource AccentBrush}"/>
+                <Button x:Name="CopyLinkButton" Content="复制链接" Click="OnCopyLink" Style="{StaticResource SmallActionButton}" Margin="0,0,5,0" HorizontalAlignment="Right"/>
+            </DockPanel>
+            <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderBrush}" Margin="0,5,10,0" Padding="0,7,0,0">
+                <StackPanel>
+                    <TextBlock x:Name="ImportMessage" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" AutomationProperties.LiveSetting="Polite">
+                        <TextBlock.Style><Style TargetType="TextBlock">
+                            <Setter Property="Margin" Value="0,0,0,5"/>
+                            <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+                        </Style></TextBlock.Style>
+                    </TextBlock>
+                    <Button x:Name="Import" Content="导入完整攻略" Style="{StaticResource DialogPrimaryButton}" Click="OnImport"/>
+                </StackPanel>
+            </Border>
             <ScrollViewer x:Name="StageScroll" Style="{StaticResource SidePanelScrollViewer}">
                 <StackPanel>
-                    <ContentPresenter Margin="0,7" Content="{Binding}" ContentTemplate="{StaticResource GuideTitle}"/>
-                    <WrapPanel><TextBlock Text="{Binding Author}" Margin="0,0,7,0"/><TextBlock Text="{Binding Phase}"/></WrapPanel>
-                    <Border Style="{StaticResource SettingsCard}" Margin="0,7"><Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <StackPanel x:Name="AlternatePanel" Width="143" Margin="0,0,7,0">
-                            <TextBlock Text="备选策略" FontWeight="Bold"/>
-                            <ItemsControl ItemsSource="{Binding Alternatives}" ItemsPanel="{StaticResource Flow}">
-                                <ItemsControl.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal" Background="Transparent" Tag="Strategy" ToolTip="{StaticResource GuideDetailsTip}" ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000" Margin="0,3,5,1">
-                                    <Image Width="18" Height="18" Source="{Binding Id, Converter={StaticResource Icon}, ConverterParameter=strategies}"/>
-                                    <TextBlock Text="{Binding Name}" FontSize="11" VerticalAlignment="Center" Margin="2,0,0,0"/>
-                                </StackPanel></DataTemplate></ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock Text="适用范围" FontWeight="Bold"/>
-                            <TextBlock x:Name="ScopeText" SizeChanged="OnScopeSizeChanged" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                            <Button x:Name="ScopeToggle" Click="OnScopeToggle" HorizontalAlignment="Left" Style="{StaticResource SmallActionButton}"/>
-                        </StackPanel>
-                    </Grid></Border>
+                    <Border Style="{StaticResource GuideSection}" Padding="0">
+                        <Grid>
+                            <Border Background="{DynamicResource AccentSolidBrush}" Width="3" HorizontalAlignment="Left" Margin="0,6" CornerRadius="1.5"/>
+                            <StackPanel Margin="13,9,10,9">
+                                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource GuideTitle}" TextElement.FontSize="14"/>
+                                <WrapPanel Margin="0,5,0,7">
+                                    <TextBlock Text="{Binding Author}" FontSize="11" TextWrapping="Wrap" FontWeight="Bold" Margin="0,0,7,0"/>
+                                    <TextBlock Text="{Binding Phase}" Style="{StaticResource GuideSecondary}" Margin="0,0,7,0"/>
+                                    <TextBlock Text="{Binding CollectLabel}" Style="{StaticResource GuideSecondary}" Margin="0,0,7,0"/>
+                                    <TextBlock Text="{Binding LikeLabel}" Style="{StaticResource GuideSecondary}"/>
+                                </WrapPanel>
+                                <Border Height="1" Background="{DynamicResource LineBrush}"/>
+                                <DockPanel x:Name="AlternatePanel" Margin="0,6,0,0">
+                                    <TextBlock Text="备选策略" Style="{StaticResource GuideSecondary}" Margin="0,0,7,0"/>
+                                    <ItemsControl ItemsSource="{Binding Alternatives}" ItemsPanel="{StaticResource Flow}">
+                                        <ItemsControl.ItemTemplate><DataTemplate>
+                                            <StackPanel Orientation="Horizontal" Background="Transparent" Tag="Strategy" ToolTip="{StaticResource GuideDetailsTip}"
+                                                        ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0"
+                                                        ToolTipService.ShowDuration="60000" Margin="0,2,5,1">
+                                                <Image Width="18" Height="18" Source="{Binding Id, Converter={StaticResource Icon}, ConverterParameter=strategies}"/>
+                                                <TextBlock Text="{Binding Name}" FontSize="11" VerticalAlignment="Center" Margin="3,0,0,0"/>
+                                            </StackPanel>
+                                        </DataTemplate></ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </DockPanel>
+                                <TextBlock Text="适用范围" FontSize="11" FontWeight="Bold" Margin="0,7,0,2"/>
+                                <TextBlock x:Name="ScopeText" SizeChanged="OnScopeSizeChanged" TextWrapping="Wrap" FontSize="11.5" LineHeight="18"/>
+                                <Button x:Name="ScopeToggle" Click="OnScopeToggle" HorizontalAlignment="Left" Margin="0,3,0,0" Style="{StaticResource SmallActionButton}"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                     <ListBox x:Name="Stages" AutomationProperties.Name="攻略阶段" Margin="0,0,0,7" Style="{StaticResource SegmentedListBox}"
                         ItemContainerStyle="{StaticResource SegmentedItem}" DisplayMemberPath="Name" ItemsPanel="{StaticResource Flow}" SelectionChanged="OnStage"/>
-                    <Border Style="{StaticResource SettingsCard}" Margin="0,0,0,7">
-                        <StackPanel><TextBlock Text="本局适配" FontWeight="Bold" />
-                            <TextBlock x:Name="Fit" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource SettingsCard}"><StackPanel x:Name="StagePanel">
-                    <TextBlock Text="阶段推荐干员" FontWeight="Bold"/><ItemsControl ItemsSource="{Binding Portraits}" ItemsPanel="{StaticResource Flow}" ItemTemplate="{StaticResource Portrait}"/>
-                    <TextBlock Text="攻略达成的盟约" Style="{StaticResource SettingsCaption}"/><ItemsControl ItemsSource="{Binding Bonds}" ItemsPanel="{StaticResource Flow}" ItemTemplate="{StaticResource Bond}"/>
-                    <TextBlock x:Name="BondStatus" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                    <TextBlock Text="阶段推荐装备" Style="{StaticResource SettingsCaption}"/><ItemsControl ItemsSource="{Binding Equipment}" ItemsPanel="{StaticResource Flow}" ItemTemplate="{StaticResource Gear}"/>
-                    <TextBlock x:Name="GearStatus" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                    <TextBlock Text="运营讲解" Style="{StaticResource SettingsCaption}"/><TextBlock Text="{Binding Notes}" TextWrapping="Wrap"/>
+                    <Border Style="{StaticResource GuideSection}"><StackPanel>
+                        <DockPanel Margin="0,0,0,5">
+                            <Border Style="{StaticResource GuideMark}"/>
+                            <TextBlock Text="本局适配" Style="{StaticResource GuideHeading}"/>
+                        </DockPanel>
+                        <WrapPanel x:Name="FitSummary">
+                            <Border Style="{StaticResource FitPill}" DataContext="{Binding Available}" Background="{DynamicResource SuccessTintBrush}" TextElement.Foreground="{DynamicResource SuccessTextBrush}">
+                                <TextBlock Text="{Binding}"/>
+                            </Border>
+                            <Border Style="{StaticResource FitPill}" DataContext="{Binding Pending}"><TextBlock Text="{Binding}"/></Border>
+                            <Border Style="{StaticResource FitPill}" DataContext="{Binding Missing}" Background="{DynamicResource WarningTintBrush}" TextElement.Foreground="{DynamicResource WarningTextBrush}">
+                                <TextBlock Text="{Binding}"/>
+                            </Border>
+                        </WrapPanel>
+                        <TextBlock x:Name="Fit" FontSize="11.5" LineHeight="18" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    </StackPanel></Border>
+                    <Border Style="{StaticResource GuideSection}"><StackPanel x:Name="StagePanel">
+                        <DockPanel Margin="0,0,0,5">
+                            <Border Style="{StaticResource GuideMark}"/>
+                            <TextBlock Text="阶段推荐干员" Style="{StaticResource GuideHeading}"/>
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding Portraits}" ItemTemplate="{StaticResource Portrait}" Margin="-3,0">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="5"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                        <DockPanel Margin="0,9,0,5">
+                            <Border Style="{StaticResource GuideMark}"/>
+                            <TextBlock Text="攻略达成的盟约" Style="{StaticResource GuideHeading}"/>
+                        </DockPanel>
+                        <ItemsControl x:Name="StageBonds" Style="{StaticResource GuideBonds}"/>
+                        <TextBlock x:Name="BondStatus" Text="此阶段未列出盟约" Foreground="{DynamicResource TextSecondaryBrush}">
+                            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource GuideSecondary}">
+                                <Style.Triggers><DataTrigger Binding="{Binding HasItems, ElementName=StageBonds}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger></Style.Triggers>
+                            </Style></TextBlock.Style>
+                        </TextBlock>
+                        <DockPanel Margin="0,9,0,5">
+                            <Border Style="{StaticResource GuideMark}"/>
+                            <TextBlock Text="阶段推荐装备" Style="{StaticResource GuideHeading}"/>
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding Equipment}" ItemsPanel="{StaticResource Flow}" ItemTemplate="{StaticResource Gear}"/>
+                        <TextBlock x:Name="GearStatus">
+                            <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource GuideSecondary}">
+                                <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+                            </Style></TextBlock.Style>
+                        </TextBlock>
+                        <DockPanel Margin="0,9,0,5">
+                            <Border Style="{StaticResource GuideMark}"/>
+                            <TextBlock Text="运营讲解" Style="{StaticResource GuideHeading}"/>
+                        </DockPanel>
+                        <Border Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="7" Padding="10,8">
+                            <TextBlock Text="{Binding Notes}" TextWrapping="Wrap" LineHeight="19" FontSize="12"/>
+                        </Border>
                     </StackPanel></Border>
                 </StackPanel>
             </ScrollViewer>

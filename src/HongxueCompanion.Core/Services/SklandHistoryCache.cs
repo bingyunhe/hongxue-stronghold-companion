@@ -76,16 +76,22 @@ public sealed class SklandHistoryCache(string path)
         try
         {
             using var file = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            var archive = JsonSerializer.Deserialize<Archive>(file);
-            if (archive?.Accounts == null || archive.Accounts.Values.Any(records => records == null
-                || records.Any(record => record == null || string.IsNullOrWhiteSpace(record.Id) || record.Operators == null
-                    || record.EquipmentIds == null || record.Covenants == null || record.Bosses == null)))
-                throw new InvalidDataException("本地森空岛历史战绩存档结构无效。");
-            return archive;
+            return Validate(JsonSerializer.Deserialize<Archive>(file));
         }
         catch (FileNotFoundException) { return new(null, []); }
         catch (DirectoryNotFoundException) { return new(null, []); }
         catch (JsonException ex) { throw new InvalidDataException("本地森空岛历史战绩存档无法读取。", ex); }
+    }
+
+    internal static void ValidateArchive(byte[] bytes) => Validate(JsonSerializer.Deserialize<Archive>(bytes));
+
+    private static Archive Validate(Archive? archive)
+    {
+        if (archive?.Accounts == null || archive.Accounts.Values.Any(records => records == null
+            || records.Any(record => record == null || string.IsNullOrWhiteSpace(record.Id) || record.Operators == null
+                || record.EquipmentIds == null || record.Covenants == null || record.Bosses == null)))
+            throw new InvalidDataException("本地森空岛历史战绩存档结构无效。");
+        return archive;
     }
 
     private void Save(Archive archive)

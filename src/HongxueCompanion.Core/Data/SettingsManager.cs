@@ -9,12 +9,13 @@ namespace HongxueCompanion.Core.Data;
 public class SettingsManager
 {
     private const string OperatorFilterSectionsFile = "operator-filter-sections.json";
-    private readonly string _settingsDir;
-    public string DirectoryPath => Path.GetFullPath(_settingsDir);
+    public string DirectoryPath { get; }
+    public string DataDirectory => Path.Combine(DirectoryPath, "data");
+    public string PreferencesDirectory => Path.Combine(DirectoryPath, "settings");
+    private string Backup(string name) => ProfileLayout.BackupPath(DirectoryPath, name);
     private readonly SemaphoreSlim _sidePanelPositionLock = new(1, 1);
     private readonly SemaphoreSlim _trackingLock = new(1, 1);
     private readonly SemaphoreSlim _deployPoolLock = new(1, 1);
-    private readonly SemaphoreSlim _gameConnectionLock = new(1, 1);
     private readonly SemaphoreSlim _customSelectionLock = new(1, 1);
     private readonly SemaphoreSlim _preferenceLock = new(1, 1);
     public string? DeployPoolRecoveryNotice { get; private set; }
@@ -29,16 +30,16 @@ public class SettingsManager
         PropertyNameCaseInsensitive = true
     };
 
-    public SettingsManager(string settingsDir)
-    {
-        _settingsDir = settingsDir;
-    }
+    public SettingsManager(string settingsDir) => DirectoryPath = UserSettingsDirectory.PrepareProfile(settingsDir);
+
+    public SettingsManager(string appDataDirectory, string? overrideDirectory)
+        => DirectoryPath = UserSettingsDirectory.Prepare(appDataDirectory, overrideDirectory);
 
     public async Task<MainWindowCloseBehavior> LoadMainWindowCloseBehaviorAsync()
     {
         try
         {
-            var json = await File.ReadAllTextAsync(Path.Combine(_settingsDir, "close-behavior.json"));
+            var json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "close-behavior.json"));
             return JsonSerializer.Deserialize<string>(json) switch
             {
                 nameof(MainWindowCloseBehavior.Ask) => MainWindowCloseBehavior.Ask,
@@ -61,11 +62,43 @@ public class SettingsManager
     public Task SaveMainWindowCloseBehaviorAsync(MainWindowCloseBehavior behavior)
         => SavePreferenceAsync("close-behavior.json", JsonSerializer.Serialize(behavior.ToString()));
 
+    internal static Uri? ParseUpdateProxy(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (DynamicSystemProxy.TryParseProxy(text, out var proxy)) return proxy;
+        throw new InvalidDataException("更新代理地址无效。");
+    }
+
+    public async Task<Uri?> LoadUpdateProxyAsync()
+    {
+        try
+        {
+            var json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "update-proxy.json"));
+            return ParseUpdateProxy(JsonSerializer.Deserialize<string>(json) ?? throw new JsonException("更新代理配置为空。"));
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            AppLogger.Warn("Settings", $"更新代理读取失败，将跟随系统代理：{ex.Message}");
+            return null;
+        }
+    }
+
+    public async Task<Uri?> SaveUpdateProxyAsync(string? proxyText)
+    {
+        var proxy = ParseUpdateProxy(proxyText);
+        await SavePreferenceAsync("update-proxy.json", JsonSerializer.Serialize(proxy?.OriginalString ?? ""));
+        return proxy;
+    }
+
     public async Task<OperatorFilterSections> LoadOperatorFilterSectionsAsync()
     {
         try
         {
-            var json = await File.ReadAllTextAsync(Path.Combine(_settingsDir, OperatorFilterSectionsFile));
+            var json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, OperatorFilterSectionsFile));
             return JsonSerializer.Deserialize<OperatorFilterSections>(json, JsonOptions)
                 ?? throw new JsonException("图鉴筛选区设置为空");
         }
@@ -87,7 +120,7 @@ public class SettingsManager
     {
         try
         {
-            var json = await File.ReadAllTextAsync(Path.Combine(_settingsDir, "game-start.json"));
+            var json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "game-start.json"));
             var settings = JsonSerializer.Deserialize<GameStartSettings>(json, JsonOptions);
             if (settings is null || !Enum.IsDefined(settings.WithLineups) || !Enum.IsDefined(settings.WithoutLineups)
                 || !Enum.IsDefined(settings.FixedTarget))
@@ -108,7 +141,7 @@ public class SettingsManager
     {
         try
         {
-            var json = await File.ReadAllTextAsync(Path.Combine(_settingsDir, "game-connection.json"));
+            var json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "game-connection.json"));
             var settings = JsonSerializer.Deserialize<GameConnectionSettings>(json, JsonOptions);
             if (settings is null || !Enum.IsDefined(settings.Source)
                 || settings.AdbPath is null || settings.AdbSerial is null || settings.WindowTitle is null
@@ -123,23 +156,12 @@ public class SettingsManager
         }
     }
 
-    public async Task SaveGameConnectionAsync(GameConnectionSettings settings)
-    {
-        await _gameConnectionLock.WaitAsync();
-        try
-        {
-            Directory.CreateDirectory(_settingsDir);
-            var path = Path.Combine(_settingsDir, "game-connection.json");
-            await File.WriteAllTextAsync(path + ".tmp", JsonSerializer.Serialize(settings, JsonOptions));
-            if (File.Exists(path)) File.Copy(path, path + ".bak", overwrite: true);
-            File.Move(path + ".tmp", path, overwrite: true);
-        }
-        finally { _gameConnectionLock.Release(); }
-    }
+    public Task SaveGameConnectionAsync(GameConnectionSettings settings)
+        => SavePreferenceAsync("game-connection.json", JsonSerializer.Serialize(settings, JsonOptions));
 
     public async Task<bool> LoadLightThemeAsync()
     {
-        var path = Path.Combine(_settingsDir, "light-theme.json");
+        var path = Path.Combine(PreferencesDirectory, "light-theme.json");
         if (!File.Exists(path)) return false;
         return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(path));
     }
@@ -150,11 +172,16 @@ public class SettingsManager
     public async Task<List<CustomRosterEntry>> LoadCustomRosterAsync()
     {
         string json;
-        try { json = await File.ReadAllTextAsync(Path.Combine(_settingsDir, "custom-operators.json")); }
+        try { json = await File.ReadAllTextAsync(Path.Combine(DataDirectory, "custom-operators.json")); }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return []; }
         using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.ValueKind != JsonValueKind.Array) throw new JsonException("自选干员配置需要数组");
-        var entries = doc.RootElement.EnumerateArray().Select(item => item.ValueKind switch
+        return ParseCustomRoster(doc.RootElement);
+    }
+
+    internal static List<CustomRosterEntry> ParseCustomRoster(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Array) throw new JsonException("自选干员配置需要数组");
+        var entries = root.EnumerateArray().Select(item => item.ValueKind switch
         {
             JsonValueKind.String => new CustomRosterEntry(item.GetString()!),
             JsonValueKind.Object => item.Deserialize<CustomRosterEntry>(JsonOptions)!,
@@ -181,25 +208,8 @@ public class SettingsManager
         return SaveCustomSelectionJsonAsync(JsonSerializer.Serialize(entries, JsonOptions));
     }
 
-    private async Task SaveCustomSelectionJsonAsync(string json)
-    {
-        await _customSelectionLock.WaitAsync();
-        var path = Path.GetFullPath(Path.Combine(_settingsDir, "custom-operators.json"));
-        var temporary = path + $".{Guid.NewGuid():N}.tmp";
-        try
-        {
-            Directory.CreateDirectory(_settingsDir);
-            try
-            {
-                await File.WriteAllTextAsync(temporary, json);
-                try { File.Copy(path, path + ".bak", true); }
-                catch (FileNotFoundException) { /* No earlier selection on first save. */ }
-                File.Move(temporary, path, true);
-            }
-            finally { File.Delete(temporary); }
-        }
-        finally { _customSelectionLock.Release(); }
-    }
+    private Task SaveCustomSelectionJsonAsync(string json)
+        => SaveFileAsync(_customSelectionLock, Path.Combine(DataDirectory, "custom-operators.json"), json);
 
     public async Task SaveLightThemeAsync(bool isLight)
     {
@@ -212,7 +222,7 @@ public class SettingsManager
     /// </summary>
     public async Task<SidebarAppearance> LoadSidebarAppearanceAsync()
     {
-        var path = Path.Combine(_settingsDir, "appearance.json");
+        var path = Path.Combine(PreferencesDirectory, "appearance.json");
         try
         {
             if (File.Exists(path))
@@ -236,7 +246,7 @@ public class SettingsManager
             return new SidebarAppearance();
         }
         // Older installs followed the 模式主题 with 终端 at night unless light-theme.json said otherwise.
-        if (File.Exists(Path.Combine(_settingsDir, "light-theme.json")))
+        if (File.Exists(Path.Combine(PreferencesDirectory, "light-theme.json")))
             return new SidebarAppearance
             {
                 FollowModeTheme = true,
@@ -253,7 +263,7 @@ public class SettingsManager
     /// <summary>The saved level, or null when there is none or it is older than <see cref="TerminalLevelMaxAge"/>.</summary>
     public async Task<int?> LoadTerminalLevelAsync(DateTime? nowUtc = null)
     {
-        var path = Path.Combine(_settingsDir, "terminal-level.json");
+        var path = Path.Combine(PreferencesDirectory, "terminal-level.json");
         try
         {
             if (!File.Exists(path)) return null;
@@ -288,7 +298,7 @@ public class SettingsManager
 
     public async Task<GameShopTheme?> LoadGameShopThemeAsync()
     {
-        var path = Path.Combine(_settingsDir, "game-theme.json");
+        var path = Path.Combine(PreferencesDirectory, "game-theme.json");
         try
         {
             var theme = JsonSerializer.Deserialize<GameShopTheme>(await File.ReadAllTextAsync(path), ThemeJsonOptions);
@@ -311,7 +321,7 @@ public class SettingsManager
     {
         try
         {
-            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(_settingsDir, "game-theme-auto.json")));
+            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "game-theme-auto.json")));
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -331,7 +341,7 @@ public class SettingsManager
 
     public async Task<bool> LoadTrackMultipleLineupsAsync()
     {
-        var path = Path.Combine(_settingsDir, "multiple-lineups.json");
+        var path = Path.Combine(PreferencesDirectory, "multiple-lineups.json");
         if (!File.Exists(path)) return false;
         return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(path));
     }
@@ -345,7 +355,7 @@ public class SettingsManager
     {
         try
         {
-            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(_settingsDir, "automatic-purchases.json")));
+            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "automatic-purchases.json")));
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -362,7 +372,7 @@ public class SettingsManager
     {
         try
         {
-            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(_settingsDir, "automatic-round-enemies.json")));
+            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "automatic-round-enemies.json")));
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -382,7 +392,7 @@ public class SettingsManager
     {
         try
         {
-            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(_settingsDir, "startup-information.json")));
+            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "startup-information.json")));
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -403,7 +413,7 @@ public class SettingsManager
         try
         {
             return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(
-                Path.Combine(_settingsDir, "automatic-current-run-filters.json")));
+                Path.Combine(PreferencesDirectory, "automatic-current-run-filters.json")));
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -422,7 +432,7 @@ public class SettingsManager
     /// <summary>Draw deployable cells over the game board.</summary>
     public async Task<bool> LoadShowBoardOverlayAsync()
     {
-        var path = Path.Combine(_settingsDir, "board-overlay.json");
+        var path = Path.Combine(PreferencesDirectory, "board-overlay.json");
         if (!File.Exists(path)) return false;
         try { return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(path)); }
         catch (JsonException) { return false; }
@@ -430,7 +440,7 @@ public class SettingsManager
 
     public async Task<bool> LoadShowEnemyRoutesAsync()
     {
-        var path = Path.Combine(_settingsDir, "enemy-route-overlay.json");
+        var path = Path.Combine(PreferencesDirectory, "enemy-route-overlay.json");
         if (!File.Exists(path)) return false;
         try { return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(path)); }
         catch (JsonException) { return false; }
@@ -446,20 +456,24 @@ public class SettingsManager
 
     public async Task<DeployPoolState> LoadDeployPoolAsync()
     {
-        var path = Path.Combine(_settingsDir, "deploy-pool.json");
+        var path = Path.Combine(DataDirectory, "deploy-pool.json");
         string json;
         try { json = await File.ReadAllTextAsync(path); }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(); }
         try { return ParseDeployPool(json); }
         catch (JsonException)
         {
-            var preserved = Path.Combine(_settingsDir, $"deploy-pool.corrupt-{Guid.NewGuid():N}.json");
+            var preserved = Backup($"deploy-pool.corrupt-{Guid.NewGuid():N}.json");
             File.Copy(path, preserved);
             DeployPoolState recovered;
             string backup;
             try
             {
-                backup = await File.ReadAllTextAsync(path + ".bak");
+                var backupPath = Backup("deploy-pool.json.bak");
+                if (!File.Exists(backupPath))
+                    backupPath = File.Exists(path + ".bak") ? path + ".bak" : Path.Combine(DirectoryPath, "deploy-pool.json.bak");
+                ProfileLayout.RejectLink(backupPath);
+                backup = await File.ReadAllTextAsync(backupPath);
                 recovered = ParseDeployPool(backup);
             }
             catch (Exception ex) when (ex is FileNotFoundException or JsonException)
@@ -499,31 +513,18 @@ public class SettingsManager
         return state;
     }
 
-    public async Task SaveDeployPoolAsync(DeployPoolState state)
-    {
-        var json = JsonSerializer.Serialize(state, JsonOptions);
-        Directory.CreateDirectory(_settingsDir);
-        var path = Path.Combine(_settingsDir, "deploy-pool.json");
-        await _deployPoolLock.WaitAsync();
-        var temporary = path + $".{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await File.WriteAllTextAsync(temporary, json);
-            try { File.Copy(path, path + ".bak", true); }
-            catch (FileNotFoundException) { }
-            File.Move(temporary, path, true);
-        }
-        finally { File.Delete(temporary); _deployPoolLock.Release(); }
-    }
+    public Task SaveDeployPoolAsync(DeployPoolState state)
+        => SaveFileAsync(_deployPoolLock, Path.Combine(DataDirectory, "deploy-pool.json"), JsonSerializer.Serialize(state, JsonOptions));
 
     public Task<AssistantHotkey?> LoadAssistantHotkeyAsync() => LoadHotkeyAsync("assistant-hotkey.json", null);
     public Task<AssistantHotkey?> LoadRecognitionHotkeyAsync() => LoadHotkeyAsync("recognition-hotkey.json", new(6, 0xBF));
     public Task<AssistantHotkey?> LoadGuideHotkeyAsync() => LoadHotkeyAsync("guide-hotkey.json", null);
+    public Task<AssistantHotkey?> LoadEnemyHotkeyAsync() => LoadHotkeyAsync("enemy-hotkey.json", null);
 
     private async Task<AssistantHotkey?> LoadHotkeyAsync(string file, AssistantHotkey? initial)
     {
         string json;
-        try { json = await File.ReadAllTextAsync(Path.Combine(_settingsDir, file)); }
+        try { json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, file)); }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return initial; }
         var hotkey = JsonSerializer.Deserialize<AssistantHotkey?>(json, JsonOptions);
         if (hotkey?.ConflictReason() is { } reason) throw new JsonException(reason);
@@ -533,12 +534,13 @@ public class SettingsManager
     public Task SaveAssistantHotkeyAsync(AssistantHotkey? key) => SaveHotkeyAsync("assistant-hotkey.json", key);
     public Task SaveRecognitionHotkeyAsync(AssistantHotkey? key) => SaveHotkeyAsync("recognition-hotkey.json", key);
     public Task SaveGuideHotkeyAsync(AssistantHotkey? key) => SaveHotkeyAsync("guide-hotkey.json", key);
+    public Task SaveEnemyHotkeyAsync(AssistantHotkey? hotkey) => SaveHotkeyAsync("enemy-hotkey.json", hotkey);
 
     public GuideWindowSettings LoadGuideWindow()
     {
         try
         {
-            var value = JsonSerializer.Deserialize<GuideWindowSettings>(File.ReadAllText(Path.Combine(_settingsDir, "guide-window.json")));
+            var value = JsonSerializer.Deserialize<GuideWindowSettings>(File.ReadAllText(Path.Combine(PreferencesDirectory, "guide-window.json")));
             if (value is { Width: >= 300 and <= 16000, Height: >= 240 and <= 16000, FontSize: >= 12 and <= 32 }) return value;
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { }
@@ -552,23 +554,27 @@ public class SettingsManager
     private Task SaveHotkeyAsync(string fileName, AssistantHotkey? hotkey)
         => SavePreferenceAsync(fileName, JsonSerializer.Serialize(hotkey, JsonOptions));
 
-    private async Task SavePreferenceAsync(string fileName, string content)
+    private Task SavePreferenceAsync(string fileName, string content)
+        => SaveFileAsync(_preferenceLock, Path.Combine(PreferencesDirectory, fileName), content);
+
+    private async Task SaveFileAsync(SemaphoreSlim gate, string path, string content, bool keepBackup = true)
     {
-        await _preferenceLock.WaitAsync();
-        var path = Path.Combine(_settingsDir, fileName);
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
+        await gate.WaitAsync();
         try
         {
-            Directory.CreateDirectory(_settingsDir);
             await File.WriteAllTextAsync(temporary, content);
-            try { File.Copy(path, path + ".bak", true); }
-            catch (FileNotFoundException) { }
+            if (keepBackup)
+            {
+                try { File.Copy(path, Backup(Path.GetFileName(path) + ".bak"), true); }
+                catch (FileNotFoundException) { /* First save. */ }
+            }
             File.Move(temporary, path, true);
         }
         finally
         {
             try { File.Delete(temporary); }
-            finally { _preferenceLock.Release(); }
+            finally { gate.Release(); }
         }
     }
 
@@ -577,7 +583,7 @@ public class SettingsManager
         string json;
         try
         {
-            json = await File.ReadAllTextAsync(Path.Combine(_settingsDir, "side-panel-position.json"));
+            json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "side-panel-position.json"));
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -596,18 +602,12 @@ public class SettingsManager
         return settings;
     }
 
-    public async Task SaveSidePanelPositionAsync(SidePanelPositionSettings settings)
-    {
-        await _sidePanelPositionLock.WaitAsync();
-        try
-        {
-            Directory.CreateDirectory(_settingsDir);
-            var path = Path.Combine(_settingsDir, "side-panel-position.json");
-            await File.WriteAllTextAsync(path + ".tmp", JsonSerializer.Serialize(settings, JsonOptions));
-            File.Move(path + ".tmp", path, overwrite: true);
-        }
-        finally { _sidePanelPositionLock.Release(); }
-    }
+    public Task SaveSidePanelPositionAsync(SidePanelPositionSettings settings)
+        => SaveFileAsync(_sidePanelPositionLock, Path.Combine(PreferencesDirectory, "side-panel-position.json"),
+            JsonSerializer.Serialize(settings, JsonOptions), keepBackup: false);
+
+    public void BackupTrackingBeforeStageMigration()
+        => File.Copy(Path.Combine(DataDirectory, "tracking.json"), Backup($"tracking.pre-stages-{Guid.NewGuid():N}.bak"));
 
     public Task SaveTrackingEntriesAsync(List<TrackingEntry> entries)
         => SaveTrackingStateAsync(new TrackingState { Entries = entries });
@@ -615,8 +615,7 @@ public class SettingsManager
     public async Task SaveTrackingStateAsync(TrackingState state)
     {
         var json = JsonSerializer.Serialize(state, JsonOptions);
-        Directory.CreateDirectory(_settingsDir);
-        var path = Path.Combine(_settingsDir, "tracking.json");
+        var path = Path.Combine(DataDirectory, "tracking.json");
         await _trackingLock.WaitAsync();
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
         try
@@ -625,14 +624,18 @@ public class SettingsManager
             {
                 var previous = await File.ReadAllTextAsync(path);
                 if (previous.TrimStart().StartsWith("[", StringComparison.Ordinal))
-                    File.Copy(path, path + $".pre-sources-{Guid.NewGuid():N}.bak");
-                File.Copy(path, path + ".bak", true);
+                    File.Copy(path, Backup($"tracking.json.pre-sources-{Guid.NewGuid():N}.bak"));
+                File.Copy(path, Backup("tracking.json.bak"), true);
             }
             catch (FileNotFoundException) { }
             await File.WriteAllTextAsync(temporary, json);
             File.Move(temporary, path, true);
         }
-        finally { File.Delete(temporary); _trackingLock.Release(); }
+        finally
+        {
+            try { File.Delete(temporary); }
+            finally { _trackingLock.Release(); }
+        }
     }
 
     public async Task<List<TrackingEntry>> LoadTrackingEntriesAsync(LineupEquipmentService equipmentRules)
@@ -668,7 +671,7 @@ public class SettingsManager
 
     public async Task<TrackingState> LoadTrackingStateAsync(LineupEquipmentService equipmentRules)
     {
-        var path = Path.Combine(_settingsDir, "tracking.json");
+        var path = Path.Combine(DataDirectory, "tracking.json");
         string json;
         try { json = await File.ReadAllTextAsync(path); }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(); }
@@ -714,7 +717,7 @@ public class SettingsManager
             foreach (var name in entries.Where(e => e.Type == TrackingType.Operator && !e.IsAcquired).SelectMany(e => e.Equipments).Distinct().ToList())
                 if (!entries.Any(e => e.Type == TrackingType.Equipment && e.Name == name))
                     entries.Add(new TrackingEntry { Name = name, Type = TrackingType.Equipment, IsManual = false });
-            File.Copy(path, path + $".pre-equipment-{Guid.NewGuid():N}.bak");
+            File.Copy(path, Backup($"tracking.json.pre-equipment-{Guid.NewGuid():N}.bak"));
             await SaveTrackingStateAsync(state);
         }
         return state;
@@ -722,7 +725,7 @@ public class SettingsManager
 
     public async Task<string?> LoadSkippedVersionAsync()
     {
-        var path = Path.Combine(_settingsDir, "skipped_version.txt");
+        var path = Path.Combine(PreferencesDirectory, "skipped_version.txt");
         if (!File.Exists(path))
             return null;
 

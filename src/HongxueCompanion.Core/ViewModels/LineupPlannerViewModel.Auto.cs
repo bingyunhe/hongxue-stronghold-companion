@@ -60,7 +60,6 @@ public sealed class AutoPlanItem
 
 public partial class LineupPlannerViewModel
 {
-    private readonly AutoPlanner _autoPlanner;
     private CancellationTokenSource? _autoCts;
     private AutoPlanRequest? _autoRequest;
     private IReadOnlyList<AutoPlanCandidate> _unrankedCandidates = [];
@@ -126,9 +125,11 @@ public partial class LineupPlannerViewModel
         return null;
     }
 
+    internal static string StrategyName(PlannerStrategy strategy) => AvailableStrategies.Single(s => s.Strategy == strategy).Name;
+
     internal static string FormatAutoRouteContext(AutoPlanRoute plan, AutoRouteConditions conditions)
     {
-        return $"生成背景：{plan.Candidate.MainCovenant} · {AutoPlanStyles.Name(plan.Style)} · {conditions.People}人 · {AvailableStrategies.Single(s => s.Strategy == conditions.Strategy).Name}\n"
+        return $"生成背景：{plan.Candidate.MainCovenant} · {AutoPlanStyles.Name(plan.Style)} · {conditions.People}人 · {StrategyName(conditions.Strategy)}\n"
             + $"推荐理由：{plan.Candidate.StyleReason}\n"
             + $"当时禁用盟约：{(conditions.BannedCovenants.Length == 0 ? "无" : string.Join("、", conditions.BannedCovenants))}；"
             + $"禁用干员：{(conditions.BannedOperators.Length == 0 ? "无" : string.Join("、", conditions.BannedOperators))}"
@@ -164,15 +165,17 @@ public partial class LineupPlannerViewModel
             .Concat(plan.Route.Stages.SelectMany(s => s.Definition.Required.Concat(s.Definition.SmallGoals ?? [])))
             .Any(g => _banVm.MissingCovenants.Contains(g.Name))) issues.Add("原路线含本局未出现的盟约");
         var routeOperators = plan.Route.Stages.SelectMany(stage => stage.Operators).ToList();
-        if (routeOperators.Any(item => _operatorByName.TryGetValue(item.Name, out var op) && op.IsCustom && op.Tier != item.Tier))
+        // Saved route warnings describe the actual run, independent of the search scope.
+        var current = _sourceOperators.DistinctBy(o => o.Name).ToDictionary(o => o.Name);
+        if (routeOperators.Any(item => current.TryGetValue(item.Name, out var op) && op.IsCustom && op.Tier != item.Tier))
             issues.Add("自选干员等阶已变化");
         if (routeOperators.Select(item => item.Name).Concat(plan.Candidate.Final.Operators.Select(item => item.Name)).Distinct()
-            .Select(name => _operatorByName.GetValueOrDefault(name)).OfType<Operator>()
+            .Select(name => current.GetValueOrDefault(name)).OfType<Operator>()
             .Where(op => op.IsCustom).GroupBy(op => op.Tier).Any(group => group.Count() > 2))
             issues.Add("原路线超出同阶自选携带上限");
         var unavailable = plan.Route.Stages.SelectMany(s => s.Operators).Select(o => o.Name)
             .Concat(plan.Candidate.Final.Operators.Select(o => o.Name)).Distinct(StringComparer.Ordinal)
-            .Where(name => _banVm.BannedNames.Contains(name) || _operatorByName.TryGetValue(name, out var op)
+            .Where(name => _banVm.BannedNames.Contains(name) || current.TryGetValue(name, out var op)
                 && (!op.IsAvailableForPlanning || CovenantBanRules.HasMissingCovenant(op, _banVm.MissingCovenants) || archive.Conditions.ExcludeMixedBannedOperators && _planner.IsExcludedByBans(op, banned)))
             .ToList();
         if (banned.Contains(plan.Candidate.MainCovenant)) issues.Add($"本局禁用主盟约{plan.Candidate.MainCovenant}");
@@ -218,7 +221,7 @@ public partial class LineupPlannerViewModel
     private void RefreshAutoAdvice()
     {
         if (!IsActive || !_autoAdviceDirty || _savedAutoBlocked || _currentAutoRoute is not { } plan) return;
-        var advice = _autoPlanner.Advise(plan.Route, plan.Style, plan.Candidate, _autoRunState);
+        var advice = _pool.Auto.Advise(plan.Route, plan.Style, plan.Candidate, _autoRunState);
         for (var i = 0; i < RouteStages.Count; i++) RouteStages[i].Advice = advice[i];
         _autoAdviceDirty = false;
     }
@@ -250,11 +253,8 @@ public partial class LineupPlannerViewModel
         RepairSource = state.RepairSource;
         _repairTargets = state.Targets;
         _repairBanned = state.Banned;
-        LockedOperators.Clear();
-        foreach (var name in state.Locks.Where(name => _operatorByName[name].IsAvailableForPlanning)) LockedOperators.Add(new(_operatorByName[name], RemoveLocked));
-        RefreshLockedOperators();
+        RestoreLocks(state.Locks);
         LockSearchText = "";
-        OnPropertyChanged(nameof(HasLocked));
     }
 
     [RelayCommand]
@@ -356,7 +356,8 @@ public partial class LineupPlannerViewModel
         {
             if (DebounceMilliseconds > 0) await Task.Delay(DebounceMilliseconds, cts.Token);
             var watch = Stopwatch.StartNew();
-            var result = await Task.Run(() => _autoPlanner.Plan(request, cts.Token), cts.Token);
+            var planner = _pool.Auto;
+            var result = await Task.Run(() => planner.Plan(request, cts.Token), cts.Token);
             if (cts.IsCancellationRequested || !ReferenceEquals(_autoCts, cts)) return;
             _autoRequest = request;
             _unrankedCandidates = result.Candidates;
@@ -387,7 +388,8 @@ public partial class LineupPlannerViewModel
         var request = _autoRequest!;
         try
         {
-            var plan = await Task.Run(() => _autoPlanner.PlanRoute(candidate, choice.Style, request, cts.Token), cts.Token);
+            var planner = _pool.Auto;
+            var plan = await Task.Run(() => planner.PlanRoute(candidate, choice.Style, request, cts.Token), cts.Token);
             if (cts.IsCancellationRequested || !ReferenceEquals(_routeCts, cts)) return;
             foreach (var (stage, index) in plan.Route.Stages.Select((stage, index) => (stage, index)))
             {
@@ -411,7 +413,7 @@ public partial class LineupPlannerViewModel
     private AutoPlanItem BuildAutoItem(AutoPlanCandidate candidate, int rank, string bossNote)
     {
         var final = candidate.Final;
-        var subtitle = $"{final.People} 人" + (final.Transforms > 0 ? $" · {final.Transforms} 转" : "") + $" · 附加盟约 {final.AdditionalScore} 分";
+        var subtitle = $"{final.People} 人" + (final.Transforms > 0 ? $" · {final.Transforms} 转" : "") + $" · 附加 {final.AdditionalScore} 分";
         var stackers = candidate.Stackers.Count == 0 ? "没有专属叠层手"
             : "叠层手：" + string.Join(" · ", candidate.Stackers.Select(s => $"{s.Name} {RomanOf(s.Tier)}"));
         return new AutoPlanItem(candidate, rank, BuildItem(final, rank - 1))

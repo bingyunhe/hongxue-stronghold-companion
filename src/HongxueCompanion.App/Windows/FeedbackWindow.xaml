@@ -83,7 +83,7 @@
                             <ColumnDefinition Width="10"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <ScrollViewer x:Name="RecordsControls" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer x:Name="RecordsControls" Style="{StaticResource SidePanelScrollViewer}">
                             <StackPanel Margin="0,0,4,0">
                                 <Border Style="{StaticResource FeedbackSection}">
                                     <StackPanel>
@@ -97,7 +97,7 @@
                                             </WrapPanel>
                                             <StackPanel x:Name="GamePicker" Visibility="Collapsed" Margin="0,0,0,6">
                                                 <Button Content="全选" HorizontalAlignment="Left" Click="OnSelectAllGames" Style="{StaticResource SmallActionButton}"/>
-                                                <ScrollViewer MaxHeight="90" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                <ScrollViewer MaxHeight="90" Style="{StaticResource SidePanelScrollViewer}">
                                                     <StackPanel x:Name="GameChecks"/>
                                                 </ScrollViewer>
                                             </StackPanel>
@@ -152,7 +152,7 @@
                     </Grid>
                 </TabItem>
                 <TabItem Header="问题与建议">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="4,8,4,4">
+                    <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" Margin="4,8,4,4">
                         <Border Style="{StaticResource FeedbackSection}">
                             <StackPanel>
                                 <TextBlock Text="问题类型" Style="{StaticResource FeedbackLabel}"/>

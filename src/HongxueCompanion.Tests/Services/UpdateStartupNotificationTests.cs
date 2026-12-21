@@ -34,7 +34,9 @@ public class UpdateStartupNotificationTests
             File.ReadAllBytes(path).Take(3).Should().Equal(new byte[] { 0xef, 0xbb, 0xbf });
             notification.ReportFailure("后续异常不改变启动结果");
             File.ReadAllText(path).Should().Be(expected);
-            File.Exists(path + ".tmp").Should().BeFalse();
+            new UpdateStartupNotification(path).ReportFailure("已有结果");
+            File.ReadAllText(path).Should().Be(expected);
+            Directory.GetFiles(root, "*.tmp").Should().BeEmpty();
         }
         finally
         {

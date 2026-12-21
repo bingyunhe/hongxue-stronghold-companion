@@ -445,7 +445,7 @@ public partial class ThemeAndHighlightTests
     [InlineData(false, 1.5)]
     [InlineData(true, 1.0)]
     [InlineData(true, 1.5)]
-    public Task OverlayOptionsKeepTwoRowsAcrossHints(bool night, double scale) => ui.RunAsync(() =>
+    public Task OverlayOptionsKeepOneRowAcrossHints(bool night, double scale) => ui.RunAsync(() =>
     {
         ThemeManager.Apply(GameShopTheme.Closure, night);
         var maps = GarrisonBoardStore.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data")).GetAwaiter().GetResult()!;
@@ -495,7 +495,11 @@ public partial class ThemeAndHighlightTests
             Assert.Equal(text, hint.Text);
             Assert.InRange(Math.Abs(footer.ActualHeight - height), 0, .1);
             Assert.InRange(Math.Abs(routes.TranslatePoint(new Point(), footer).Y - routeTop), 0, .1);
-            Assert.True(routeTop >= placements.TranslatePoint(new Point(), footer).Y + placements.ActualHeight);
+            Assert.InRange(Math.Abs(routeTop - placements.TranslatePoint(new Point(), footer).Y), 0, .1);
+            Assert.True(routes.TranslatePoint(new Point(), footer).X >= placements.TranslatePoint(new Point(), footer).X + placements.ActualWidth);
+            Assert.Same(hint, placements.ToolTip);
+            hint.Measure(new Size(footer.ActualWidth, double.PositiveInfinity));
+            hint.Arrange(new Rect(hint.DesiredSize));
             var glyphs = new FormattedText(text, System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
                 FlowDirection.LeftToRight, new Typeface(hint.FontFamily, hint.FontStyle, hint.FontWeight, hint.FontStretch),
                 hint.FontSize, hint.Foreground, VisualTreeHelper.GetDpi(hint).PixelsPerDip);
@@ -508,7 +512,7 @@ public partial class ThemeAndHighlightTests
             using var file = File.Create(Path.Combine(output, $"{night}-{scale * 100:F0}-{state}.png"));
             png.Save(file);
         }
-    }, $"{nameof(OverlayOptionsKeepTwoRowsAcrossHints)}-{night}-{scale}");
+    }, $"{nameof(OverlayOptionsKeepOneRowAcrossHints)}-{night}-{scale}");
 
     [Theory]
     [InlineData(false)]

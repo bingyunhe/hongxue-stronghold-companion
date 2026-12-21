@@ -13,7 +13,7 @@ namespace HongxueCompanion.App.Windows;
 
 public partial class SidePanelWindow
 {
-    private enum HotkeyAction { Assistant, Recognition, Guide }
+    private enum HotkeyAction { Assistant, Recognition, Guide, Enemy }
     private sealed class Shortcut(int first, int second, string label)
     {
         public int Id = first;
@@ -25,12 +25,15 @@ public partial class SidePanelWindow
     private readonly Dictionary<HotkeyAction, Shortcut> _shortcuts = new()
     {
         [HotkeyAction.Assistant] = new(0x4154, 0x4155, "隐藏 / 显示助手"),
-        [HotkeyAction.Recognition] = new(HotkeyIdManualScan, 0x4156, "快速识别"),
+        [HotkeyAction.Recognition] = new(HotkeyIdManualScan, 0x4156, "截屏录入"),
+        [HotkeyAction.Enemy] = new(0x4159, 0x415A, "识别小怪"),
         [HotkeyAction.Guide] = new(0x4157, 0x4158, "隐藏 / 显示攻略讲解")
     };
     internal int AssistantShortcutId => _shortcuts[HotkeyAction.Assistant].Id;
     internal int GuideShortcutId => _shortcuts[HotkeyAction.Guide].Id;
     internal int RecognitionShortcutId => _shortcuts[HotkeyAction.Recognition].Id;
+    internal int EnemyShortcutId => _shortcuts[HotkeyAction.Enemy].Id;
+    internal string? GuideHotkeyText => _shortcuts[HotkeyAction.Guide].Key is { } key ? HotkeyText(key) : null;
     private bool _savingHotkey;
     public bool IsAssistantHidden { get; internal set; }
     public event Action? ToggleAssistantVisibilityRequested;
@@ -39,12 +42,14 @@ public partial class SidePanelWindow
     {
         HotkeyAction.Assistant => (AssistantHotkeyBox, AssistantHotkeyStatus, ClearHotkeyButton),
         HotkeyAction.Recognition => (RecognitionHotkeyBox, RecognitionHotkeyStatus, ClearRecognitionHotkeyButton),
+        HotkeyAction.Enemy => (EnemyHotkeyBox, EnemyHotkeyStatus, ClearEnemyHotkeyButton),
         _ => (GuideHotkeyBox, GuideHotkeyStatus, ClearGuideHotkeyButton)
     };
 
     public Task InitAssistantHotkeyAsync() => InitHotkeyAsync(HotkeyAction.Assistant);
     public Task InitRecognitionHotkeyAsync() => InitHotkeyAsync(HotkeyAction.Recognition);
     public Task InitGuideHotkeyAsync() => InitHotkeyAsync(HotkeyAction.Guide);
+    public Task InitEnemyHotkeyAsync() => InitHotkeyAsync(HotkeyAction.Enemy);
 
     private string? Conflict(HotkeyAction action, AssistantHotkey? key)
     {
@@ -63,10 +68,10 @@ public partial class SidePanelWindow
             {
                 HotkeyAction.Assistant => _settingsManager.LoadAssistantHotkeyAsync(),
                 HotkeyAction.Recognition => _settingsManager.LoadRecognitionHotkeyAsync(),
+                HotkeyAction.Enemy => _settingsManager.LoadEnemyHotkeyAsync(),
                 _ => _settingsManager.LoadGuideHotkeyAsync()
             });
             box.Text = hotkey is null ? "未设置（点击录入）" : HotkeyText(hotkey);
-            if (action == HotkeyAction.Recognition) RunBanView.SetRecognitionHotkeyText(null);
             status.Visibility = Visibility.Collapsed;
             if (hotkey is null) return;
             var shortcut = _shortcuts[action];
@@ -74,7 +79,6 @@ public partial class SidePanelWindow
             if (error is null && TryRegisterHotkey(hotkey, shortcut.Id, out error))
             {
                 shortcut.Key = hotkey;
-                if (action == HotkeyAction.Recognition) RunBanView.SetRecognitionHotkeyText(HotkeyText(hotkey));
                 status.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
                 status.Text = "快捷键已启用";
                 return;
@@ -91,6 +95,14 @@ public partial class SidePanelWindow
             status.Text = $"无法读取快捷键：{ex.Message}，请重新设置";
             AppLogger.Warn("Hotkey", status.Text);
         }
+        finally { RefreshHotkeyHint(action); }
+    }
+
+    private void RefreshHotkeyHint(HotkeyAction action)
+    {
+        if (action == HotkeyAction.Guide) _trackingGuide?.RefreshHotkey();
+        if (action == HotkeyAction.Recognition)
+            RunBanView.SetRecognitionHotkeyText(_shortcuts[action].Key is { } key ? HotkeyText(key) : null);
     }
 
     private bool TryRegisterHotkey(AssistantHotkey hotkey, int id, out string? error)
@@ -106,7 +118,8 @@ public partial class SidePanelWindow
     private async void OnHotkeyKeyDown(object sender, KeyEventArgs e)
     {
         var action = sender == AssistantHotkeyBox ? HotkeyAction.Assistant :
-            sender == RecognitionHotkeyBox ? HotkeyAction.Recognition : HotkeyAction.Guide;
+            sender == RecognitionHotkeyBox ? HotkeyAction.Recognition :
+            sender == EnemyHotkeyBox ? HotkeyAction.Enemy : HotkeyAction.Guide;
         e.Handled = true;
         if (_savingHotkey || e.IsRepeat) return;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
@@ -123,9 +136,11 @@ public partial class SidePanelWindow
     private async void OnClearAssistantHotkey(object sender, RoutedEventArgs e) => await SaveAssistantHotkeyAsync(null);
     private async void OnClearRecognitionHotkey(object sender, RoutedEventArgs e) => await SaveRecognitionHotkeyAsync(null);
     private async void OnClearGuideHotkey(object sender, RoutedEventArgs e) => await SaveGuideHotkeyAsync(null);
+    private async void OnClearEnemyHotkey(object sender, RoutedEventArgs e) => await SaveEnemyHotkeyAsync(null);
     internal Task SaveAssistantHotkeyAsync(AssistantHotkey? key) => SaveHotkeyAsync(key, HotkeyAction.Assistant);
     internal Task SaveRecognitionHotkeyAsync(AssistantHotkey? key) => SaveHotkeyAsync(key, HotkeyAction.Recognition);
     internal Task SaveGuideHotkeyAsync(AssistantHotkey? key) => SaveHotkeyAsync(key, HotkeyAction.Guide);
+    internal Task SaveEnemyHotkeyAsync(AssistantHotkey? key) => SaveHotkeyAsync(key, HotkeyAction.Enemy);
 
     private async Task SaveHotkeyAsync(AssistantHotkey? hotkey, HotkeyAction action)
     {
@@ -149,12 +164,13 @@ public partial class SidePanelWindow
             {
                 HotkeyAction.Assistant => _settingsManager.SaveAssistantHotkeyAsync(hotkey),
                 HotkeyAction.Recognition => _settingsManager.SaveRecognitionHotkeyAsync(hotkey),
+                HotkeyAction.Enemy => _settingsManager.SaveEnemyHotkeyAsync(hotkey),
                 _ => _settingsManager.SaveGuideHotkeyAsync(hotkey)
             });
             ReleaseHotkey(action);
             shortcut.UseNextId();
             shortcut.Key = hotkey;
-            if (action == HotkeyAction.Recognition) RunBanView.SetRecognitionHotkeyText(hotkey is null ? null : HotkeyText(hotkey));
+            RefreshHotkeyHint(action);
             box.Text = hotkey is null ? "未设置（点击录入）" : HotkeyText(hotkey);
             status.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             status.Visibility = Visibility.Collapsed;
@@ -208,6 +224,10 @@ public partial class SidePanelWindow
                 case HotkeyAction.Assistant: ToggleAssistantVisibilityRequested?.Invoke(); break;
                 case HotkeyAction.Recognition: ManualScanRequested?.Invoke(); break;
                 case HotkeyAction.Guide: ShowTrackingGuide(toggle: true); break;
+                case HotkeyAction.Enemy:
+                    var read = EnemyVm.RequestRoundEnemyReadCommand;
+                    if (read.CanExecute(null)) read.Execute(null);
+                    break;
             }
             return true;
         }
@@ -217,6 +237,7 @@ public partial class SidePanelWindow
     public void ReleaseAssistantHotkey() => ReleaseHotkey(HotkeyAction.Assistant);
     public void ReleaseRecognitionHotkey() => ReleaseHotkey(HotkeyAction.Recognition);
     public void ReleaseGuideHotkey() => ReleaseHotkey(HotkeyAction.Guide);
+    public void ReleaseEnemyHotkey() => ReleaseHotkey(HotkeyAction.Enemy);
     private void ReleaseHotkey(HotkeyAction action)
     {
         var shortcut = _shortcuts[action];

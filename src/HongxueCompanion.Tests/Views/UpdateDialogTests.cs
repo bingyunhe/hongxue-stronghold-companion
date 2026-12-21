@@ -15,6 +15,8 @@ namespace HongxueCompanion.Tests.Views;
 public sealed class UpdateDialogTests(WpfTestHost ui)
 {
     [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
     [InlineData(GameShopTheme.Ursus, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     public Task RendersScrollableNotesAndShortcuts(GameShopTheme theme, bool night) => ui.RunAsync(() =>
@@ -27,6 +29,10 @@ public sealed class UpdateDialogTests(WpfTestHost ui)
         var dialog = new UpdateDialog(info, opened.Add) { ShowActivated = false, Opacity = 0, Left = -20000, Top = -20000 };
         try
         {
+            Assert.NotEmpty(dialog.CurrentVersionText.Text);
+            Assert.Equal(info.Version, dialog.LatestVersionText.Text);
+            // Pair the fixture with its preceding release instead of displaying the test host's version.
+            dialog.CurrentVersionText.Text = "1.10.2";
             dialog.Show();
             Pump();
             var host = dialog.ReleaseNotesHost;
@@ -38,6 +44,10 @@ public sealed class UpdateDialogTests(WpfTestHost ui)
             body.LineHeight.Should().Be(18);
             Save(dialog, Path.Combine(TestOutput.Directory, $"update-dialog-{theme}-{night}.png"));
             var scroll = Descendants<ScrollViewer>(dialog).Single();
+            Assert.Same(dialog.FindResource("SidePanelScrollViewer"), scroll.Style);
+            var actionsRow = Assert.IsType<DockPanel>(dialog.DownloadActions.Parent);
+            Assert.Same(dialog.FindResource("DialogFooter"), Assert.IsType<Border>(actionsRow.Parent).Style);
+            Assert.Same(dialog.FindResource("SuccessTintBrush"), Assert.IsType<Border>(dialog.LatestVersionText.Parent).Background);
             scroll.ScrollableHeight.Should().BePositive();
             scroll.ScrollToBottom();
             Pump();
@@ -50,4 +60,12 @@ public sealed class UpdateDialogTests(WpfTestHost ui)
         }
         finally { dialog.Close(); }
     }, $"UpdateDialog-{theme}-{night}");
+
+    [Theory]
+    [InlineData(0.75, false)]
+    [InlineData(1.0, false)]
+    [InlineData(1.25, true)]
+    [InlineData(1.5, true)]
+    public Task ProgressAndRetryFit(double scale, bool night) =>
+        ui.RunAsync(() => PageScaleDialogViewTests.VerifyUpdateLayout(scale, night), $"UpdateProgress-{scale}-{night}");
 }

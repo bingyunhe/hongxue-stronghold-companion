@@ -16,9 +16,475 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class LineupFeatureTests
+[Collection("WPF")]
+public sealed class LineupFeatureTests(WpfTestHost ui)
 {
-    public static void Verify()
+    [Fact]
+    public Task LineupCardsPreferFinalOperatorsAndPreviewOtherStagesWhenEmpty() => ui.RunAsync(() =>
+    {
+        var calculator = new CovenantCalculator([], [], new Dictionary<string, string>());
+        var vm = new LineupViewModel(new LineupStore(Path.Combine(TestOutput.Directory, "preview"), calculator.EquipmentRules), calculator);
+        var lineup = new Lineup { Name = "仅有前期", EarlySlots = [new() { OperatorName = "角峰" }] };
+        vm.LoadLineups([lineup]);
+        var view = new LineupListView { DataContext = vm };
+        var host = new Window { Content = view, Width = 376, Height = 520, ShowActivated = false, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000 };
+        try
+        {
+            host.Show();
+            Pump();
+            Assert.Contains(Descendants<TextBlock>(view.LineupItems), t => t.IsVisible && t.Text == "1 人");
+            Assert.Equal("角峰", Assert.Single(Descendants<Avatar>(view.LineupItems), a => a.IsVisible).Text);
+            Assert.Empty(lineup.Slots);
+        }
+        finally { host.Close(); }
+
+        lineup.Slots = [new() { OperatorName = " " }];
+        lineup.EditorStages = [new() { Slots = [new() { OperatorName = "蓝毒" }, new() { OperatorName = "角峰" }] }];
+        lineup.MidSlots = [new() { OperatorName = "阿米娅" }];
+        lineup.SupportSlots = [new() { OperatorName = "蓝毒" }, new() { OperatorName = "鸿雪" }];
+        lineup.SklandGuide = new() { Stages = [new() { Slots = [new() { OperatorName = "铃兰" }] }] };
+        var card = LineupCardItem.From(lineup, null, vm, false, false);
+        Assert.Equal("5 人", card.SizeText);
+        Assert.Equal(["蓝毒", "角峰", "阿米娅", "鸿雪", "铃兰"], card.Avatars.Select(a => a.Name));
+        lineup.Slots.Add(new() { OperatorName = "杰克" });
+        card = LineupCardItem.From(lineup, null, vm, false, false);
+        Assert.Equal("1 人", card.SizeText);
+        Assert.Equal("杰克", Assert.Single(card.Avatars).Name);
+    }, nameof(LineupCardsPreferFinalOperatorsAndPreviewOtherStagesWhenEmpty));
+
+    [Fact]
+    public Task StrategyLimitsCombineWithSearchAndKind() => ui.RunAsync(() =>
+    {
+        var dialog = new StrategyPickerWindow([
+            new() { Id = "A", Name = "先锋甲", Description = "被动效果，第3回合解锁" },
+            new() { Id = "B", Name = "先锋乙", Description = "每回合限1次" },
+            new() { Id = "C", Name = "术师", Description = "每场模拟限2次" },
+            new() { Id = "D", Name = "先锋丙", Description = "每回合限1次，每场模拟限3次" },
+            new() { Id = "E", Name = "先锋丁", Description = "每回合获得1点" }
+        ], []);
+        string Results() => string.Concat(dialog.ItemsList.Items.Cast<StrategyPickRow>().Select(r => r.Id));
+        Assert.Equal("ABCDE", Results());
+        dialog.RoundUnlock.IsChecked = true;
+        Assert.Equal("A", Results());
+        dialog.RoundLimit.IsChecked = true;
+        Assert.Equal("ABD", Results());
+        dialog.RoundUnlock.IsChecked = false;
+        Assert.Equal("BD", Results());
+        dialog.MatchLimit.IsChecked = true;
+        Assert.Equal("BCD", Results());
+        dialog.RoundLimit.IsChecked = false;
+        Assert.Equal("CD", Results());
+        dialog.RoundUnlock.IsChecked = true;
+        Assert.Equal("ACD", Results());
+        dialog.RoundLimit.IsChecked = true;
+        Assert.Equal("ABCD", Results());
+        dialog.SearchBox.Text = "先锋";
+        dialog.KindList.SelectedIndex = 2;
+        Assert.Equal("BD", Results());
+        dialog.KindList.SelectedIndex = 1;
+        Assert.Equal("A", Results());
+        dialog.RoundUnlock.IsChecked = false;
+        Assert.Empty(dialog.ItemsList.Items);
+        Assert.Equal(Visibility.Visible, dialog.EmptyHint.Visibility);
+        dialog.Close();
+    }, nameof(StrategyLimitsCombineWithSearchAndKind));
+
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task LineupPickers(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(theme, night);
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var (covenants, map) = data.LoadCovenantsAsync().GetAwaiter().GetResult();
+        var calculator = new CovenantCalculator(operators, covenants, map);
+        var vm = new LineupEditorViewModel(new Lineup
+        {
+            Slots = [new() { OperatorName = "角峰" }],
+            TargetCovenants = [new() { Name = "谢拉格", Tier = 2 }]
+        }, operators, [], calculator);
+        var scrollStyle = Application.Current.FindResource("SidePanelScrollViewer");
+        void Show(Window window)
+        {
+            window.Width = Math.Min(window.Width, 800);
+            window.Height = Math.Min(window.Height, 600);
+            window.ShowActivated = window.ShowInTaskbar = false;
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Left = window.Top = -20000;
+            window.Show();
+            Pump();
+        }
+        void Capture(Window window) => Save((FrameworkElement)window.Content, $"{theme}-{night}-{window.GetType().Name}");
+        static void AssertFits(TextBlock text)
+        {
+            var probe = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily, FontWeight = text.FontWeight };
+            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.True(text.ActualWidth >= probe.DesiredSize.Width - 0.5, $"{text.Text}: {text.ActualWidth} < {probe.DesiredSize.Width}");
+        }
+        ScrollViewer ListScroll(ListBox list)
+        {
+            var scroll = Assert.IsType<ScrollViewer>(list.Template.FindName("PART_ScrollViewer", list));
+            Assert.Same(scrollStyle, scroll.Style);
+            Assert.True(scroll.ScrollableHeight > 0);
+            return scroll;
+        }
+
+        var context = new OperatorPickerContext("后期 · 第 2 位", "", new HashSet<string> { "角峰" },
+            vm.CountsWith(1, ""), name => vm.CountsWith(1, name), vm.TargetStates, vm.AllCovenants);
+        var picker = new OperatorPickerWindow(operators, "", new HashSet<string>(), context);
+        Show(picker);
+        Assert.Same(scrollStyle, picker.FilterScroll.Style);
+        var list = picker.OperatorsList;
+        var scroll = ListScroll(list);
+        Assert.True(scroll.CanContentScroll && VirtualizingPanel.GetIsVirtualizing(list));
+        var op = operators.Single(o => o.Name == "角峰");
+        list.ScrollIntoView(op);
+        Pump();
+        var disabled = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromItem(op));
+        Assert.False(disabled.IsEnabled);
+        var texts = Descendants<TextBlock>(disabled).ToArray();
+        Assert.Equal(Visibility.Collapsed, texts.Single(t => t.Name == "effect").Visibility);
+        Assert.Equal("已在阵容", texts.Single(t => t.Name == "unavailableReason" && t.IsVisible).Text);
+        Assert.Contains(Descendants<TextBlock>(list), t => t.Name == "effect" && t.IsVisible && t.Text.Length > 0);
+        Assert.Empty(Descendants<CovenantIcon>(list));
+        Assert.Empty(Descendants<CovenantIcon>(picker.GoalPills));
+        Capture(picker);
+        scroll.ScrollToEnd();
+        Pump();
+        Assert.Null(list.ItemContainerGenerator.ContainerFromIndex(0));
+        Assert.NotNull(list.ItemContainerGenerator.ContainerFromIndex(list.Items.Count - 1));
+        picker.Close();
+
+        var candidates = data.LoadCustomOperatorsAsync().GetAwaiter().GetResult();
+        const string longName = "Mechanist(卫戍协议)";
+        var custom = new CustomOperatorSelectionWindow(candidates, [new(longName, 5), new(candidates.First(o => o.Name != longName).Name, 6)]);
+        Show(custom);
+        Assert.Same(custom.FindResource("PickerSearchBox"), custom.SearchBox.Style);
+        Assert.Equal("搜索候选干员名称", custom.SearchBox.Tag);
+        Assert.Same(custom.FindResource("SectionBackgroundBrush"), Assert.IsType<Border>(custom.TierCount.Parent).Background);
+        var cards = custom.ChoicesPanel.Children;
+        var clear = Descendants<Button>(custom).Single(b => Equals(b.Content, "清空选择"));
+        void AssertColumns()
+        {
+            var left = (Border)cards[0];
+            var right = (Border)cards[1];
+            Assert.Equal(left.TranslatePoint(new Point(), custom).Y, right.TranslatePoint(new Point(), custom).Y);
+            Assert.Equal(custom.SearchBox.TranslatePoint(new Point(), custom).X, left.TranslatePoint(new Point(), custom).X, 2);
+            Assert.Equal(clear.TranslatePoint(new Point(clear.ActualWidth, 0), custom).X, right.TranslatePoint(new Point(right.ActualWidth, 0), custom).X, 2);
+            Assert.True(cards[2].TranslatePoint(new Point(), custom).Y > left.TranslatePoint(new Point(), custom).Y);
+        }
+        AssertColumns();
+        Assert.True(Descendants<CheckBox>(cards[0]).Single().IsChecked);
+        var name = Descendants<TextBlock>(cards[0]).Single(t => t.Text == longName);
+        Assert.Equal(TextTrimming.CharacterEllipsis, name.TextTrimming);
+        AssertFits(name);
+        var skills = Assert.Single(Descendants<ComboBox>(cards[0]));
+        Assert.True(skills.IsVisible);
+        Assert.InRange(skills.ActualHeight, 20, 24);
+        Assert.InRange(skills.ActualWidth, 72, 118);
+        Assert.Equal(new CornerRadius(5), Descendants<Border>(skills).Single(b => b.Name == "frame").CornerRadius);
+        var slider = Assert.Single(Descendants<ListBox>(cards[0]));
+        Assert.Equal(24, slider.ActualHeight);
+        Assert.Equal(new CornerRadius(6), Assert.IsType<Border>(VisualTreeHelper.GetChild(slider, 0)).CornerRadius);
+        var selected = Assert.IsType<ListBoxItem>(slider.SelectedItem);
+        Assert.Equal(new CornerRadius(4), Descendants<Border>(selected).Single(b => b.Name == "seg").CornerRadius);
+        Capture(custom);
+        custom.Width = custom.MinWidth;
+        custom.FilterToggle.IsChecked = true;
+        Pump();
+        var sections = Descendants<ScrollViewer>(custom).Where(s => s.TemplatedParent == null).ToArray();
+        Assert.Equal(3, sections.Length);
+        Assert.All(sections, s => Assert.Same(scrollStyle, s.Style));
+        Assert.Equal(Visibility.Collapsed, Assert.IsType<ScrollViewer>(custom.ActiveFilters.Parent).Visibility);
+        AssertColumns();
+        Save((FrameworkElement)custom.Content, $"{theme}-{night}-custom-filters");
+        custom.FilterToggle.IsChecked = false;
+        custom.SearchBox.Text = candidates[0].Name;
+        Pump();
+        Assert.True(custom.ActiveFilters.IsVisible);
+        Assert.Same(candidates[0], Assert.Single(cards.OfType<Border>(), card => card.IsVisible).Tag);
+        custom.Close();
+
+        var target = new TargetPickerWindow(covenants, vm.ComputeLate(), vm.TargetCovenants, vm.HasSecondTier);
+        Show(target);
+        Assert.Same(scrollStyle, Assert.Single(Descendants<ScrollViewer>(target)).Style);
+        var cardStyle = target.FindResource("SettingsCard");
+        var groups = Descendants<Border>(target).Where(b => b.Style == cardStyle).ToArray();
+        Assert.Equal(2, groups.Length);
+        Assert.True(groups[0].IsAncestorOf(target.CoreGrid) && groups[1].IsAncestorOf(target.ExtraGrid));
+        Assert.DoesNotContain(target.CoreGrid.Children.OfType<Button>(), b => Equals(b.Tag, "谢拉格"));
+        var arcane = target.ExtraGrid.Children.OfType<Button>().Single(b => Equals(b.Tag, "奥术"));
+        arcane.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(("奥术", 1), Assert.Single(target.Picked));
+        Capture(target);
+        target.Close();
+
+        var core = covenants.Where(c => c.BondType == "SEASON").Select(c => new TargetCovenant { Name = c.Name, Tier = 1 }).ToList();
+        var extraOnly = new TargetPickerWindow(covenants, vm.ComputeLate(), core, vm.HasSecondTier);
+        Assert.Empty(extraOnly.CoreGrid.Children);
+        Assert.Equal(Visibility.Collapsed, extraOnly.CoreCard.Visibility);
+        Assert.NotEmpty(extraOnly.ExtraGrid.Children);
+        extraOnly.Close();
+        core.AddRange(covenants.Where(c => c.BondType != "SEASON" && c.Name != "绝技").Select(c => new TargetCovenant { Name = c.Name, Tier = 2 }));
+        var full = new TargetPickerWindow(covenants, vm.ComputeLate(), core, vm.HasSecondTier);
+        Show(full);
+        Assert.Empty(full.ExtraGrid.Children);
+        Assert.False(full.CoreCard.IsVisible || full.ExtraCard.IsVisible);
+        Assert.True(full.EmptyHint.IsVisible);
+        Assert.False(full.ConfirmButton.IsEnabled);
+        Save((FrameworkElement)full.Content, $"{theme}-{night}-targets-full");
+        full.Close();
+
+        void SelectFirst(ListBox items)
+        {
+            var viewer = ListScroll(items);
+            viewer.ScrollToEnd();
+            Pump();
+            Assert.True(viewer.VerticalOffset > 0);
+            viewer.ScrollToTop();
+            Pump();
+            var first = Assert.IsType<ListBoxItem>(items.ItemContainerGenerator.ContainerFromIndex(0));
+            first.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Mouse.PreviewMouseUpEvent });
+            Pump();
+        }
+        var (equipment, _) = data.LoadEquipmentAsync().GetAwaiter().GetResult();
+        var gear = new EquipmentPickerWindow(equipment, calculator.EquipmentRules, "角峰 · 装备格 1", null, false) { Height = 600 };
+        EditorRedesignViewTests.Run(gear, true, () =>
+        {
+            var items = gear.ItemsList;
+            SelectFirst(items);
+            Assert.True(((EquipmentPickRow)items.Items[0]).IsSelected);
+            Capture(gear);
+            items.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = Control.MouseDoubleClickEvent, Source = items.ItemContainerGenerator.ContainerFromIndex(1) });
+        });
+        Assert.Equal(((EquipmentPickRow)gear.ItemsList.Items[1]).Name, gear.Result);
+
+        var strategy = new StrategyPickerWindow(data.LoadStrategiesAsync().GetAwaiter().GetResult(), []);
+        Show(strategy);
+        SelectFirst(strategy.ItemsList);
+        Assert.True(((StrategyPickRow)strategy.ItemsList.Items[0]).IsChosen);
+        void AssertStrategyRow()
+        {
+            FrameworkElement[] controls = [strategy.SearchBox, strategy.KindList, strategy.RoundUnlock, strategy.RoundLimit, strategy.MatchLimit];
+            var center = strategy.SearchBox.TranslatePoint(new Point(0, strategy.SearchBox.ActualHeight / 2), strategy).Y;
+            double end = 0;
+            foreach (var control in controls)
+            {
+                var point = control.TranslatePoint(new Point(0, control.ActualHeight / 2), strategy);
+                Assert.InRange(Math.Abs(point.Y - center), 0, 1);
+                Assert.True(point.X >= end);
+                end = point.X + control.ActualWidth;
+                Assert.All(Descendants<TextBlock>(control).Where(t => t.IsVisible), AssertFits);
+            }
+            Assert.True(end <= strategy.ActualWidth);
+        }
+        AssertStrategyRow();
+        Capture(strategy);
+        strategy.Width = strategy.MinWidth;
+        strategy.RoundLimit.IsChecked = true;
+        strategy.MatchLimit.IsChecked = true;
+        Pump();
+        AssertStrategyRow();
+        Save((FrameworkElement)strategy.Content, $"{theme}-{night}-strategy-narrow");
+        strategy.Close();
+    }, $"LineupPickers-{theme}-{night}");
+
+    [Theory]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    [InlineData(GameShopTheme.Ursus, true)]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    public Task NarrowLineupCards(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var ops = data.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var (covenants, equipment) = data.LoadCovenantsAsync().GetAwaiter().GetResult();
+        var calc = new CovenantCalculator(ops, covenants, equipment);
+        var folder = Directory.CreateTempSubdirectory("lineup-cards-");
+        var store = new LineupStore(Path.Combine(folder.FullName, "lineups"), calc.EquipmentRules);
+        var vm = new LineupViewModel(store, calc);
+        string[] names = ["莱塔尼亚", "谢拉格", "伊比利亚", "维多利亚"];
+        var rows = names.Select((name, i) => new Lineup
+        {
+            Name = $"自动 {name} 先小后大 路线", VersionId = i == 1 ? "V3_1" : "V3_1_1", SeasonId = "act3autochess",
+            Slots = [.. ops.Skip(i * 9).Take(9).Select(o => new LineupSlot { OperatorName = o.Name })],
+            TargetCovenants = [new() { Name = name, Tier = 2 }, new() { Name = "奥术", Tier = 2 },
+                new() { Name = "坚守" }, new() { Name = "迅捷" }]
+        }).ToArray();
+        foreach (var row in rows) store.SaveAsync(row).GetAwaiter().GetResult();
+        vm.LoadLineups(rows);
+        var browse = new OperatorBrowseViewModel();
+        browse.LoadOperators(ops);
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var panel = new SidePanelWindow(browse, new(), new(), new(), new(), new(), vm,
+            new(calc.EquipmentRules, Path.Combine(folder.FullName, "share")), ops, [], [], new(folder.FullName),
+            theme, new() { FreeMovement = true }, covenants: covenants)
+        {
+            Width = 376, Height = Math.Min(600, SystemParameters.WorkArea.Height), Opacity = 0,
+            Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false
+        };
+        var view = panel.LineupView;
+        var list = view.LineupItems;
+        var surface = (FrameworkElement)panel.Content;
+        void Capture(string state)
+        {
+            Pump();
+            Save(surface, $"{theme}-{night}-376-{state}");
+        }
+        static void Click(Button button) { button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump(); }
+        T Part<T>(int i, string key) where T : FrameworkElement =>
+            (T)list.ItemTemplate.FindName(key, (ContentPresenter)list.ItemContainerGenerator.ContainerFromIndex(i));
+        void WaitUntil(Func<bool> ready)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            do { Pump(); } while (!ready() && clock.Elapsed < TimeSpan.FromSeconds(5));
+            Assert.True(ready());
+        }
+        try
+        {
+            panel.Show();
+            ThemeManager.Apply(theme, night);
+            panel.ShowLineupsSegment(false);
+            panel.TrackingVm.TrackLineup(rows[0]);
+            WaitUntil(() => ((FrameworkElement)panel.LineupsTab.Content).Opacity >= .999 && view.Opacity >= .999);
+            Capture("normal");
+            Assert.InRange(surface.ActualWidth, 375, 377);
+            Assert.True(Part<Border>(0, "rail").IsVisible);
+            Assert.True(Part<Border>(0, "TrackingPill").IsVisible);
+            Assert.Empty(Descendants<CovenantIcon>(list));
+            var pills = Descendants<TextBlock>(list).Where(t => t.Name == "PillText").ToArray();
+            Assert.NotEmpty(pills);
+            Assert.All(pills, pill => Assert.StartsWith(PanelToolTip.GetCovenant((Border)pill.Parent), pill.Text));
+            Grid[] Portraits() => Descendants<Avatar>(Part<Border>(0, "card")).Select(a => (Grid)a.Parent).ToArray();
+            Assert.Equal(9, Portraits().Length);
+            AvatarStripAssertions.Check(Portraits(), 9);
+            Assert.Same(view.FindResource("WarningTextBrush"), Part<TextBlock>(1, "VersionLabel").Foreground);
+            Assert.NotNull(Part<TextBlock>(1, "VersionLabel").ToolTip);
+            var title = Part<TextBlock>(0, "Title");
+            var start = title.TranslatePoint(new Point(4, 4), view.ListScroll);
+            var target = Part<Border>(1, "card");
+            var above = target.TranslatePoint(new Point(8, 8), view.ListScroll);
+            var below = target.TranslatePoint(new Point(8, target.ActualHeight - 8), view.ListScroll);
+            Assert.False(view.BeginDrag(Part<Button>(0, "track"), start));
+            Assert.True(view.BeginDrag(title, start));
+            Assert.Equal(-1, view.UpdateDrag(start + new Vector(0, 3)));
+            var line = Part<Border>(1, "InsertionLine");
+            Assert.Equal(-1, view.UpdateDrag(above));
+            Assert.False(line.IsVisible);
+            Assert.Equal(1, view.UpdateDrag(below));
+            Assert.Equal(VerticalAlignment.Bottom, line.VerticalAlignment);
+            // Render synchronously before WPF processes the physical mouse's released state.
+            Save(surface, $"{theme}-{night}-376-drag");
+            Assert.True(line.IsVisible);
+            Assert.Equal(2, line.ActualHeight);
+            Assert.Equal(0.55, ((ContentPresenter)list.ItemContainerGenerator.ContainerFromIndex(0)).Opacity);
+            list.ReleaseMouseCapture();
+            Assert.False(line.IsVisible);
+
+            var middleTitle = Part<TextBlock>(1, "Title");
+            var previous = Part<Border>(0, "card");
+            var next = Part<Border>(2, "card");
+            var previousTop = previous.TranslatePoint(new Point(8, 8), view.ListScroll);
+            var previousBottom = previous.TranslatePoint(new Point(8, previous.ActualHeight - 8), view.ListScroll);
+            var nextTop = next.TranslatePoint(new Point(8, 8), view.ListScroll);
+            Assert.True(view.BeginDrag(middleTitle, middleTitle.TranslatePoint(new Point(4, 4), view.ListScroll)));
+            foreach (var unchanged in new[] { previousBottom, above, below, nextTop })
+            {
+                Assert.Equal(0, view.UpdateDrag(previousTop));
+                var previousLine = Part<Border>(0, "InsertionLine");
+                Assert.True(previousLine.IsVisible);
+                Assert.Equal(VerticalAlignment.Top, previousLine.VerticalAlignment);
+                Assert.Equal(-1, view.UpdateDrag(unchanged));
+                Assert.All(Enumerable.Range(0, rows.Length), i => Assert.False(Part<Border>(i, "InsertionLine").IsVisible));
+            }
+            view.FinishDrag(nextTop);
+            Assert.Equal(rows, vm.Lineups);
+
+            Click(view.BulkMode);
+            Assert.False(view.NormalBar.IsVisible);
+            Assert.True(view.BulkBar.IsVisible);
+            Assert.False(view.BulkDelete.IsEnabled);
+            Assert.False(Part<Border>(0, "rail").IsVisible);
+            Assert.DoesNotContain(Descendants<Button>(list), b => b.IsVisible);
+            title = Part<TextBlock>(0, "Title");
+            Assert.False(view.BeginDrag(title, start));
+            var avatar = Descendants<Avatar>(list).First();
+            Capture("unchecked");
+            var card = Part<Border>(0, "card");
+            Rect Bounds(FrameworkElement element) => element.TransformToAncestor(card).TransformBounds(new Rect(element.RenderSize));
+            static Point Pixel(FrameworkElement element)
+            {
+                var p = element.PointToScreen(new Point());
+                return new Point(Math.Round(p.X), Math.Round(p.Y));
+            }
+            var original = (Bounds(title), Bounds(avatar), Pixel(title), Pixel(avatar));
+            var box = Part<CheckBox>(0, "BulkCheck");
+            foreach (var element in new FrameworkElement[] { title, avatar, Part<Border>(0, "card") })
+            {
+                var hit = (DependencyObject)view.InputHitTest(element.TranslatePoint(new Point(5, 5), view));
+                Assert.True(box.IsAncestorOf(hit) || hit == box);
+            }
+            box.IsChecked = true;
+            box.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Capture("checked");
+            Assert.Equal(original, (Bounds(title), Bounds(avatar), Pixel(title), Pixel(avatar)));
+            Assert.True(Part<Border>(0, "rail").IsVisible);
+            Assert.Equal(rows[0], Assert.Single(view.SelectedVisible()));
+            Assert.Equal("删除 (1)", view.BulkDelete.Content);
+            Click(view.BulkAll);
+            Assert.Equal(rows, view.SelectedVisible());
+            Assert.Equal("取消全选", view.BulkAll.Content);
+            Capture("all");
+            Click(view.BulkAll);
+            Assert.Empty(view.SelectedVisible());
+            Assert.Equal("全选", view.BulkAll.Content);
+            Assert.False(view.BulkDelete.IsEnabled);
+            Click(view.BulkCancel);
+            Assert.True(view.NormalBar.IsVisible);
+            Assert.False(view.BulkBar.IsVisible);
+            Assert.True(Part<Border>(0, "rail").IsVisible);
+            Assert.True(view.BeginDrag(Descendants<Avatar>(list).First(), start));
+            view.UpdateDrag(below);
+            view.FinishDrag(below);
+            WaitUntil(() => view.IsEnabled);
+            Assert.Same(rows[1], vm.Lineups[0]);
+            Assert.Equal(vm.Lineups.Select(l => l.Id), Task.Run(store.LoadAllAsync).GetAwaiter().GetResult().Select(l => l.Id));
+            panel.Width = 300;
+            Pump();
+            AvatarStripAssertions.Check(Portraits(), 7);
+            panel.Width = 420;
+            Pump();
+            AvatarStripAssertions.Check(Portraits(), 9);
+            panel.Width = 376;
+            vm.SetRunInfo(_ => false, new HashSet<string> { "莱塔尼亚" });
+            view.ShowRecommendations(LineupAvailabilityFilter.Pending);
+            Capture("missing");
+            Assert.Empty(Descendants<CovenantIcon>(view.BannedCovenantsList));
+            var missing = Assert.Single(Descendants<TextBlock>(view.BannedCovenantsList));
+            Assert.Equal("莱塔尼亚 不完整", missing.Text);
+            Assert.Equal("莱塔尼亚", PanelToolTip.GetCovenant((Border)missing.Parent));
+            panel.ShowLineupsSegment(true);
+            panel.PlannerVm.ShowGoalPageCommand.Execute(null);
+            WaitUntil(() => panel.PlannerView.Opacity >= .999);
+            Assert.Equal("规划阵容", ((ListBoxItem)panel.LineupsSegment.Items[1]).Content);
+            Assert.Equal("设置目标", panel.PlannerView.GoalTabButton.Content);
+            Assert.Equal("设置目标", ((ComboBoxItem)panel.GameStartWithoutLineups.Items[1]).Content);
+            Capture("planner");
+        }
+        finally { panel.Close(); folder.Delete(true); }
+    }, $"LineupCards-{theme}-{night}");
+
+
+    internal static void Verify()
     {
         Operator[] operators = [new() { Name = "荒芜拉普兰德", Tier = 6, CoreCovenants = ["叙拉古"] },
             new() { Name = "角峰", Tier = 1, CoreCovenants = ["谢拉格"] }];
@@ -164,7 +630,7 @@ internal static class LineupFeatureTests
         ThemeManager.Apply(GameShopTheme.Terminal, true);
     }
 
-    public static void VerifyTierMouse()
+    internal static void VerifyTierMouse()
     {
         var ops = Enumerable.Range(0,12).Select(i => new Operator { Name = $"候选{i:D2}", IsCustom = true }).ToList();
         var initial = ops.Take(10).Select((op,i) => new CustomRosterEntry(op.Name, i < 5 ? 5 : 6, Slot: i % 5)).ToList();
@@ -217,7 +683,7 @@ internal static class LineupFeatureTests
         finally { dialog.Close(); }
     }
 
-    public static void VerifyCustomFilterOrder()
+    internal static void VerifyCustomFilterOrder()
     {
         var skill = new CustomSkillOption("selected", new() { Name = "技能甲" }, new(), []);
         var ops = "FEDCBA".Select(c => new Operator { Name = c.ToString(), IsCustom = true, SkillOptions = [skill],
@@ -303,7 +769,48 @@ internal static class LineupFeatureTests
         finally { dialog.Close(); }
     }
 
-    public static void VerifyCustomCarry()
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task CarryAdviceButtonTogglesBanner(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        var folder = Directory.CreateTempSubdirectory("carry-advice-");
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var ops = data.LoadCustomOperatorsAsync().GetAwaiter().GetResult().Take(5).ToList();
+        foreach (var op in ops)
+            op.SetRosterEntry(new(op.Name, 5, op.SkillOptions.First().Id));
+        var calc = new CovenantCalculator(ops, [], new Dictionary<string,string>());
+        var browse = new OperatorBrowseViewModel { SelectedOperatorSource = OperatorSourceFilter.Custom };
+        browse.LoadOperators(ops);
+        var panel = new SidePanelWindow(browse, new(), new(), new(), new(), new(),
+            new(new LineupStore(folder.FullName, calc.EquipmentRules), calc), new(calc.EquipmentRules, folder.FullName),
+            ops, [], [], new(folder.FullName), theme, new() { FreeMovement = true })
+            { Width = 376, Height = 600, Opacity = 0, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            panel.Show();
+            ThemeManager.Apply(theme, night);
+            panel.MainTabs.SelectedItem = panel.CodexTab;
+            WaitForPage((FrameworkElement)panel.CodexTab.Content);
+            var button = Descendants<Button>(panel.OperatorView).Single(b => Equals(b.Content, "开局建议"));
+            Assert.True(button.IsVisible);
+            Assert.Equal("accent", button.Tag);
+            Assert.Equal(376, panel.SidebarRoot.ActualWidth);
+            Assert.False(panel.CarryAdviceBanner.IsVisible);
+            Save(panel.SidebarRoot, $"carry-button-{theme}-{night}-376");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.True(panel.CarryAdviceBanner.IsVisible);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.False(panel.CarryAdviceBanner.IsVisible);
+        }
+        finally { panel.Close(); folder.Delete(true); }
+    }, $"CarryAdviceButton-{theme}-{night}");
+
+    internal static void VerifyCustomCarry()
     {
         var folder = Directory.CreateTempSubdirectory("custom-carry-ui-").FullName;
         var directory = Path.Combine(AppContext.BaseDirectory, "data");
@@ -319,7 +826,7 @@ internal static class LineupFeatureTests
         var panel = new SidePanelWindow(vm, new(), new(), new(), new(), new(),
             new(new LineupStore(Path.Combine(folder,"lineups"),calc.EquipmentRules),calc), new(calc.EquipmentRules,Path.Combine(folder,"share")),
             ops, [], [], new(folder), GameShopTheme.Terminal, new() { FreeMovement = true })
-            { Width = 430, Height = 820, Top = -20000, Left = -20000, ShowActivated = false, ShowInTaskbar = false };
+            { Width = 376, Height = 600, Top = -20000, Left = -20000, ShowActivated = false, ShowInTaskbar = false };
         var state = new DeployPoolState();
         try
         {
@@ -378,16 +885,30 @@ internal static class LineupFeatureTests
             panel.ApplyCustomOpening(new(CustomRosterPage.Choosing, [], []));
             state.CarriedCustom.Should().BeEmpty();
             panel.ApplyCustomOpening(read);
+            var root = (FrameworkElement)panel.Content;
+            var drawer = panel.CarryAdviceBanner;
+            var adviceButton = Descendants<Button>(browse).Single(b => Equals(b.Content, "开局建议"));
+            var catalogue = (FrameworkElement)((TabItem)tabs.SelectedItem).Content;
             foreach (var theme in Enum.GetValues<GameShopTheme>())
             foreach (var night in new[]{false,true})
             {
                 ThemeManager.Apply(theme,night);
-                Pump();
-                var adviceButton = Descendants<Button>(browse).Single(b => Equals(b.Content, "开局建议"));
+                WaitForPage(catalogue);
+                root.ActualWidth.Should().Be(376);
+                drawer.IsVisible.Should().BeFalse();
+                var tabsTop = tabs.TranslatePoint(new Point(), root).Y;
+                Save(root, $"carry-collapsed-{theme}-{night}-376");
                 adviceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Pump();
-                Save((FrameworkElement)panel.Content, $"carry-advice-{theme}-{night}");
-                Descendants<Button>(panel.CarryAdviceBanner).Single(b => Equals(b.Content, "收起")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                drawer.IsVisible.Should().BeTrue();
+                tabs.TranslatePoint(new Point(), root).Y.Should().Be(tabsTop);
+                drawer.TranslatePoint(new Point(), root).Y.Should().BeGreaterThanOrEqualTo(tabsTop + tabs.ActualHeight);
+                panel.StatusTerminalText.Text.Should().Be("终端 ? · 回合 ?");
+                Save(root, $"carry-advice-{theme}-{night}-376");
+                Descendants<Button>(drawer).Single(b => Equals(b.Content, "收起")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump();
+                drawer.IsVisible.Should().BeFalse();
+                tabs.TranslatePoint(new Point(), root).Y.Should().Be(tabsTop);
                 Save(browse, $"roster-{theme}-{night}-catalogue");
                 if (theme == GameShopTheme.Closure)
                 {
@@ -403,7 +924,7 @@ internal static class LineupFeatureTests
                         end.X.Should().BeLessThanOrEqualTo(card.ActualWidth);
                         if (columns != 1) Save(browse,$"roster-{theme}-{night}-280-{columns}");
                     }
-                    panel.Width = 430;
+                    panel.Width = 376;
                     Pump();
                 }
                 var dialog = new CustomOperatorSelectionWindow(ops) {Owner=panel, ShowActivated=false, ShowInTaskbar=false};
@@ -436,14 +957,7 @@ internal static class LineupFeatureTests
                 Save(contents, $"roster-{theme}-{night}-skill");
                 pinned.Close();
                 tabs.SelectedIndex = 1;
-                Pump();
-                var transition = System.Diagnostics.Stopwatch.StartNew();
-                while (panel.TrackingView.Opacity < 0.999 && transition.ElapsedMilliseconds < 1500)
-                {
-                    Thread.Sleep(12);
-                    Pump();
-                }
-                panel.TrackingView.Opacity.Should().BeApproximately(1,0.001);
+                WaitForPage(panel.TrackingView);
                 var purchase = (ItemsControl)panel.TrackingView.FindName("FinalCells");
                 var tiers = Descendants<TextBlock>(purchase).Where(t => t.Text is "Ⅴ" or "Ⅵ").Select(t => t.Text).ToList();
                 tiers.Should().BeEquivalentTo("Ⅴ","Ⅵ");
@@ -451,8 +965,27 @@ internal static class LineupFeatureTests
                 tabs.SelectedItem = panel.FindName("CodexTab");
                 Pump();
             }
+            adviceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            panel.SettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitForPage(panel.SettingsPanel);
+            panel.SettingsPanel.IsVisible.Should().BeTrue();
+            panel.SettingsPanel.TranslatePoint(new Point(0, panel.SettingsPanel.ActualHeight), root).Y.Should()
+                .BeGreaterThanOrEqualTo(drawer.TranslatePoint(new Point(0, drawer.ActualHeight), root).Y);
         }
         finally { panel.Close(); ThemeManager.Apply(GameShopTheme.Terminal,true); }
+    }
+
+    private static void WaitForPage(FrameworkElement page)
+    {
+        Pump();
+        var transition = System.Diagnostics.Stopwatch.StartNew();
+        while ((page.Opacity < 1 || !page.RenderTransform.Value.IsIdentity) && transition.ElapsedMilliseconds < 1500)
+        {
+            Thread.Sleep(12);
+            Pump();
+        }
+        page.Opacity.Should().Be(1);
+        page.RenderTransform.Value.IsIdentity.Should().BeTrue();
     }
 
     private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);

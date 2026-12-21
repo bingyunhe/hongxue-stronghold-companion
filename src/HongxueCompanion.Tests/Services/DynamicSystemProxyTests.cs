@@ -6,8 +6,53 @@ using HongxueCompanion.Core.Services;
 
 namespace HongxueCompanion.Tests.Services;
 
+[Collection("Update environment")]
 public sealed class DynamicSystemProxyTests
 {
+    [Theory]
+    [InlineData(" 127.0.0.1:7890 ", "http://127.0.0.1:7890/")]
+    [InlineData("http://localhost:7890", "http://localhost:7890/")]
+    [InlineData("socks5://127.0.0.1:7891", "socks5://127.0.0.1:7891/")]
+    public void OverrideIsLiveAndIsolatedFromDefaultClients(string input, string expected)
+    {
+        var target = new Uri("https://public.example");
+        WindowsProxySettings Windows() => new("127.0.0.1:8000", null);
+        string? EnvironmentProxy(string name) => name == "HTTPS_PROXY" ? "127.0.0.1:8001" : null;
+        var windows = new DynamicSystemProxy(Windows, _ => null, () => UpdateService.CustomProxy);
+        var environment = new DynamicSystemProxy(Windows, EnvironmentProxy, () => UpdateService.CustomProxy);
+        var bypass = new DynamicSystemProxy(Windows, key => key == "NO_PROXY" ? "*" : null, () => UpdateService.CustomProxy);
+        var sharing = new DynamicSystemProxy(Windows, EnvironmentProxy);
+        var original = UpdateService.CustomProxy;
+        try
+        {
+            Assert.True(DynamicSystemProxy.TryParseProxy(input, out var proxy));
+            UpdateService.SetCustomProxy(proxy);
+            Assert.Equal(expected, windows.GetProxy(target)?.AbsoluteUri);
+            Assert.Equal(expected, environment.GetProxy(target)?.AbsoluteUri);
+            Assert.False(bypass.IsBypassed(target));
+            Assert.Equal("http://127.0.0.1:8001/", sharing.GetProxy(target)?.AbsoluteUri);
+
+            UpdateService.SetCustomProxy(null);
+            Assert.Equal("http://127.0.0.1:8000/", windows.GetProxy(target)?.AbsoluteUri);
+            Assert.Equal("http://127.0.0.1:8001/", environment.GetProxy(target)?.AbsoluteUri);
+            Assert.True(bypass.IsBypassed(target));
+        }
+        finally { UpdateService.SetCustomProxy(original); }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    [InlineData("http://")]
+    [InlineData("not a host")]
+    [InlineData("ftp://127.0.0.1:1080")]
+    [InlineData("socks5://127.0.0.1:65536")]
+    public void RejectsInvalidProxyAddresses(string? input)
+    {
+        Assert.False(DynamicSystemProxy.TryParseProxy(input, out var proxy));
+        Assert.Null(proxy);
+    }
+
     [Theory]
     [InlineData("http://public.example", "http://127.0.0.1:7897/")]
     [InlineData("https://public.example", "http://127.0.0.1:7898/")]

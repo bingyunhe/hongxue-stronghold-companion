@@ -4,10 +4,10 @@ namespace HongxueCompanion.Core.Services;
 
 internal static class SystemProxyHttpClient
 {
-    internal static HttpClient Create(TimeSpan timeout, string userAgent)
+    internal static HttpClient Create(TimeSpan timeout, string userAgent, Func<Uri?>? readCustomProxy = null)
     {
         var client = new HttpClient(CreateHandler(
-            new DynamicSystemProxy(DynamicSystemProxy.ReadWindowsSettings, Environment.GetEnvironmentVariable)))
+            new DynamicSystemProxy(DynamicSystemProxy.ReadWindowsSettings, Environment.GetEnvironmentVariable, readCustomProxy)))
         {
             Timeout = timeout
         };

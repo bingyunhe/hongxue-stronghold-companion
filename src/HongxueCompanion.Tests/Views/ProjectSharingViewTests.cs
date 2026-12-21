@@ -82,12 +82,14 @@ internal static class ProjectSharingViewTests
                 panel.Width = width;
                 panel.UpdateLayout();
                 WaitUntil(() => deploy.OverlayOptions.IsVisible && deploy.EnemyRouteToggle.ActualWidth > 0);
-                var end = deploy.EnemyRouteToggle.TranslatePoint(new Point(deploy.EnemyRouteToggle.ActualWidth,0), deploy);
-                end.X.Should().BeLessThanOrEqualTo(deploy.RecomputeButton.TranslatePoint(new Point(), deploy).X);
+                var route = deploy.EnemyRouteToggle.TransformToAncestor(deploy).TransformBounds(new Rect(deploy.EnemyRouteToggle.RenderSize));
+                var placement = deploy.InGameToggle.TransformToAncestor(deploy).TransformBounds(new Rect(deploy.InGameToggle.RenderSize));
+                var recompute = deploy.RecomputeButton.TransformToAncestor(deploy).TransformBounds(new Rect(deploy.RecomputeButton.RenderSize));
+                route.Top.Should().BeGreaterThanOrEqualTo(recompute.Bottom);
+                route.Top.Should().BeApproximately(placement.Top, 1);
+                route.Left.Should().BeGreaterThanOrEqualTo(placement.Right);
+                route.Right.Should().BeLessThanOrEqualTo(deploy.ActualWidth);
                 Save((FrameworkElement)panel.Content, $"overlay-switches-{theme}-{night}-{width}");
-                var rowOffset = deploy.EnemyRouteToggle.TranslatePoint(new Point(), deploy).Y -
-                    deploy.InGameToggle.TranslatePoint(new Point(), deploy).Y;
-                rowOffset.Should().BeGreaterThan(10);
             }
 
             // Alternate between the settings copy and the deployment copy, including both mixed states.
@@ -144,7 +146,7 @@ internal static class ProjectSharingViewTests
             var originalToggles = toggleNames.Select(name => ((CheckBox)panel.FindName(name)).IsChecked).ToArray();
             var label = (TextBlock)panel.FindName("ProjectAddressText");
             var link = (Hyperlink)panel.FindName("ProjectAddressLink");
-            new TextRange(link.ContentStart, link.ContentEnd).Text.Should().Be("项目地址，欢迎star");
+            new TextRange(link.ContentStart, link.ContentEnd).Text.Should().Be("GitHub 项目地址 · 欢迎 Star");
             link.NavigateUri.AbsoluteUri.Should().Be("https://github.com/bingyunhe/hongxue-stronghold-companion");
             var scroll = Descendants<ScrollViewer>(settings).First();
             var animationVerified = false;
@@ -159,6 +161,11 @@ internal static class ProjectSharingViewTests
                 {
                     categories.SelectedIndex = page;
                     Pump();
+                    var card = Descendants<Border>(pages[page]).First(b => b.Style == panel.FindResource("SettingsCard"));
+                    var edges = card.TransformToAncestor(scroll).TransformBounds(new Rect(card.RenderSize));
+                    edges.Left.Should().BeApproximately(10, .5);
+                    (scroll.ActualWidth - edges.Right).Should().BeApproximately(10, .5);
+                    if (page == 3) VerifyAboutCard(panel, card);
                     var selected = (TabItem)categories.SelectedItem;
                     var indicator = (Border)selected.Template.FindName("accentLine", selected);
                     if (!animationVerified)
@@ -205,6 +212,7 @@ internal static class ProjectSharingViewTests
                     for (int index = 0; index < categories.Items.Count; index++)
                     {
                         var item = (TabItem)categories.Items[index];
+                        item.FocusVisualStyle.Should().BeNull();
                         item.Tag.Should().BeNull();
                         ((ContentPresenter)item.Template.FindName("icon", item)).IsVisible.Should().BeFalse();
                         item.ActualHeight.Should().Be(29);
@@ -303,6 +311,13 @@ internal static class ProjectSharingViewTests
         }
         finally { panel.Close(); }
 
+        VerifyShareLinks(theme, night);
+    }
+
+    internal static void VerifyShareLinks(GameShopTheme theme, bool night)
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        ThemeManager.Apply(theme, night);
         foreach (bool official in new[] { false, true })
         {
             string url = official ? Services.SklandGuideImporterTests.Url : "https://dpaste.com/TEST12345";
@@ -322,6 +337,12 @@ internal static class ProjectSharingViewTests
                 attempts.Should().Be(3);
                 copied.Should().Be(expected);
                 ((TextBox)dialog.FindName("LinkBox")).Text.Should().Be(expected);
+                Assert.Same(dialog.FindResource("DialogPrimaryButton"), dialog.CopyButton.Style);
+                Assert.Equal(DependencyProperty.UnsetValue, dialog.CopyButton.ReadLocalValue(Control.ForegroundProperty));
+                var form = Assert.IsType<Border>(((StackPanel)dialog.LinkBox.Parent).Parent);
+                Assert.Same(dialog.FindResource("SettingsCard"), form.Style);
+                Assert.True(dialog.CopyStatusText.TranslatePoint(new Point(dialog.CopyStatusText.ActualWidth, 0), dialog).X
+                    < dialog.CopyButton.TranslatePoint(new Point(), dialog).X);
                 if (official)
                 {
                     SklandGuideImporter.IsOfficialGuideUrl(copied).Should().BeTrue("the shared text can be pasted directly into guide import");
@@ -333,7 +354,8 @@ internal static class ProjectSharingViewTests
                 {
                     var element = (FrameworkElement)dialog.FindName(name);
                     var foreground = (SolidColorBrush)(element is TextBlock text ? text.Foreground : ((Control)element).Foreground);
-                    var background = (SolidColorBrush)(name is "CopyButton" or "LinkBox" ? ((Control)element).Background : dialog.Background);
+                    var background = (SolidColorBrush)(name is "CopyButton" or "LinkBox" ? ((Control)element).Background
+                        : name == "ShareDescriptionText" ? form.Background : dialog.Background);
                     double ratio = Contrast(foreground.Color, background.Color);
                     ratios[name] = ratio;
                     ratio.Should().BeGreaterThanOrEqualTo(4.5, $"{name} in {theme}, night={night}, originalGuide={official}");
@@ -368,6 +390,31 @@ internal static class ProjectSharingViewTests
             status.Text.Should().Contain("已复制");
         }
         finally { fallback.Close(); }
+    }
+
+    private static void VerifyAboutCard(SidePanelWindow panel, Border card)
+    {
+        Rect Bounds(FrameworkElement element) => element.TransformToAncestor(card).TransformBounds(new Rect(element.RenderSize));
+        var logo = Descendants<Image>(card).Single();
+        logo.Source.Should().BeSameAs(panel.FindResource("AspaLogo"));
+        var avatar = Bounds(logo);
+        avatar.Size.Should().Be(new Size(66, 66));
+        (avatar.Left + avatar.Width / 2).Should().BeApproximately(card.ActualWidth / 2, 1);
+        panel.CurrentVersionText.Text.Should().Be($"v{typeof(SidePanelWindow).Assembly.GetName().Version!.ToString(3)}");
+        var tags = new[] { "干员图鉴", "阵容规划", "商店追踪", "站位模拟" }
+            .Select(name => Bounds(Descendants<TextBlock>(card).Single(t => t.Text == name))).ToArray();
+        foreach (var (left, right) in tags.Zip(tags.Skip(1)))
+        {
+            right.Top.Should().BeApproximately(left.Top, 1);
+            right.Left.Should().BeGreaterThan(left.Right);
+        }
+        tags[0].Left.Should().BeGreaterThan(0);
+        tags[^1].Right.Should().BeLessThan(card.ActualWidth);
+        var history = Bounds(panel.UpdateHistoryButton);
+        var check = Bounds(panel.CheckUpdateButton);
+        Bounds(panel.UpdateStatusText).Right.Should().BeLessThanOrEqualTo(history.Left - 7);
+        (check.Left - history.Right).Should().BeApproximately(6, 1);
+        check.Right.Should().BeLessThan(card.ActualWidth);
     }
 
     private static string OutputDirectory => Path.Combine(TestOutput.Directory, "project-sharing");

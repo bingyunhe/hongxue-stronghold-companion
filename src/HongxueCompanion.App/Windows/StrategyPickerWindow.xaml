@@ -12,6 +12,32 @@
     </WindowChrome.WindowChrome>
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <Style x:Key="LimitChip" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="bg" Padding="{TemplateBinding Padding}" CornerRadius="6" BorderThickness="1"
+                                Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bg" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="bg" Property="Background" Value="{DynamicResource AccentSolidBrush}" />
+                                <Setter TargetName="bg" Property="BorderBrush" Value="{DynamicResource AccentSolidBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="TagSeg" TargetType="ToggleButton" BasedOn="{StaticResource ClickableToggleButtonBase}">
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="FontSize" Value="11" />
@@ -78,15 +104,21 @@
                     </DockPanel>
                 </Border>
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
-                    <ListBox x:Name="KindList" DockPanel.Dock="Right" Margin="8,0,0,0" Style="{StaticResource SegmentedListBox}" SelectionChanged="OnFilterChanged">
+                    <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0" Orientation="Horizontal" VerticalAlignment="Center"
+                                ToggleButton.Checked="OnFilterChanged" ToggleButton.Unchecked="OnFilterChanged">
+                        <ToggleButton x:Name="RoundUnlock" Content="回合解锁" Style="{StaticResource LimitChip}" />
+                        <ToggleButton x:Name="RoundLimit" Content="回合限制" Style="{StaticResource LimitChip}" Margin="4,0" />
+                        <ToggleButton x:Name="MatchLimit" Content="每场限制" Style="{StaticResource LimitChip}" />
+                    </StackPanel>
+                    <ListBox x:Name="KindList" DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center" Style="{StaticResource SegmentedListBox}" SelectionChanged="OnFilterChanged">
                         <ListBoxItem Content="全部" IsSelected="True" />
                         <ListBoxItem Content="被动" />
                         <ListBoxItem Content="主动" />
                     </ListBox>
-                    <TextBox x:Name="SearchBox" Style="{StaticResource PickerSearchBox}" Tag="策略、发起人或首字母，如 jjzs" TextChanged="OnFilterChanged" />
+                    <TextBox x:Name="SearchBox" Style="{StaticResource PickerSearchBox}" Tag="策略、发起人或首字母" ToolTip="策略、发起人或首字母，如 jjzs" TextChanged="OnFilterChanged" />
                 </DockPanel>
                 <Grid>
-                    <ListBox x:Name="ItemsList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                    <ListBox x:Name="ItemsList" Style="{StaticResource SidePanelCardList}" Margin="0,0,-10,0" ScrollViewer.CanContentScroll="True"
                              PreviewMouseLeftButtonUp="OnItemClick">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem" BasedOn="{StaticResource ClickableListBoxItemBase}">
@@ -96,7 +128,7 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
-                                            <Border x:Name="row" Margin="0,0,4,6" MinHeight="64" Padding="10,8,12,8" BorderThickness="1" CornerRadius="{DynamicResource CardCornerRadius}"
+                                            <Border x:Name="row" Margin="0,0,0,6" MinHeight="64" Padding="10,8,12,8" BorderThickness="1" CornerRadius="{DynamicResource CardCornerRadius}"
                                                     Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}">
                                                 <ContentPresenter />
                                             </Border>

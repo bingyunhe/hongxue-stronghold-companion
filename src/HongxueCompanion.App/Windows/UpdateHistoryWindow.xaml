@@ -28,12 +28,13 @@
             </Setter>
         </Style>
         <Style x:Key="HistoryExpander" TargetType="Expander">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Margin" Value="0,0,0,8" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Expander">
                         <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                                BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}">
+                                BorderThickness="1" CornerRadius="{DynamicResource CardCornerRadius}">
                             <DockPanel>
                                 <ToggleButton DockPanel.Dock="Top" Style="{StaticResource HistoryHeader}" Content="{TemplateBinding Header}"
                                               IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" />
@@ -64,7 +65,7 @@
                 <TextBlock x:Name="HintText" Text="点击版本可展开或收起；这里收录随程序提供的正式版本日志。"
                            FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
             </Border>
-            <ScrollViewer x:Name="HistoryScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="12">
+            <ScrollViewer x:Name="HistoryScroll" Style="{StaticResource SidePanelScrollViewer}" Margin="12,12,2,12">
                 <ItemsControl x:Name="HistoryItems" HorizontalContentAlignment="Stretch">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>

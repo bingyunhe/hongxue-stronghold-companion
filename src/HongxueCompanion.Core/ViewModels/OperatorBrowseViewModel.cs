@@ -22,6 +22,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
     public OperatorBrowseViewModel() => _missing = new(OnChipToggled);
 
     private List<Operator> _allOperators = [];
+    private BanScreenResult? _pickerRun;
     [ObservableProperty]
     private OperatorSourceFilter _selectedOperatorSource;
 
@@ -48,7 +49,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
 
     partial void OnSelectedOperatorSourceChanged(OperatorSourceFilter value)
     {
-        LoadOperators(_allOperators);
+        LoadOperators(_allOperators, _pickerRun);
     }
     private Func<string, bool>? _isBannedCheck;
     private Func<string, bool>? _isCovenantBanned;
@@ -203,12 +204,13 @@ public partial class OperatorBrowseViewModel : ObservableObject
     public void LoadOperators(List<Operator> operators, BanScreenResult? pickerRun = null)
     {
         _allOperators = operators;
+        _pickerRun = pickerRun;
         operators = operators.Where(MatchesSource).ToList();
         OnPropertyChanged(nameof(CustomSelectionCount));
         OnPropertyChanged(nameof(CarrySummary));
         OnPropertyChanged(nameof(HasRunInfo));
 
-        AvailableTiers = [null, .. operators.Select(o => o.Tier).Union(_selectedTierFilters).Order().Cast<int?>()];
+        AvailableTiers = [null, .. operators.Where(o => o.Tier > 0).Select(o => o.Tier).Union(_selectedTierFilters).Order().Cast<int?>()];
 
         var coreSet = operators
             .SelectMany(o => o.CoreCovenants)

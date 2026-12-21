@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -21,6 +22,156 @@ namespace HongxueCompanion.Tests.Views;
 public sealed class CodexDecisionTests(WpfTestHost ui)
 {
     private static readonly string Data = Path.Combine(AppContext.BaseDirectory, "data");
+
+    [Fact]
+    public Task HoverCardsUseOverlayScrollbars() => ui.RunAsync(() =>
+    {
+        var style = Application.Current.FindResource("SidePanelScrollViewer");
+        DependencyObject Load(string key) => ((DataTemplate)Application.Current.FindResource(key)).LoadContent();
+        var viewers = new[]
+        {
+            Assert.IsType<ScrollViewer>(new EquipmentCard().Frame.Child),
+            new OperatorDetailCard().BodyScroll,
+            Assert.IsType<ScrollViewer>(Load("ScrollableCovenantDetails")),
+            Descendants<ScrollViewer>(Load("BossDetailsTemplate")).Single(s => s.Name == "BossDetailsScroll"),
+            Descendants<ScrollViewer>(Load("StrategyDetailsBody")).Single(s => s.Name == "StrategyScroll")
+        };
+        Assert.All(viewers, scroll =>
+        {
+            Assert.Same(style, scroll.Style);
+            Assert.Equal(ScrollBarVisibility.Auto, scroll.VerticalScrollBarVisibility);
+            Assert.Equal(ScrollBarVisibility.Disabled, scroll.HorizontalScrollBarVisibility);
+        });
+        Assert.Equal(580, viewers[3].MaxHeight);
+        Assert.Equal(285, viewers[4].MaxHeight);
+    }, nameof(HoverCardsUseOverlayScrollbars));
+
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task CatalogueAt376(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        var store = new JsonDataStore(Data);
+        var operators = store.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var (bonds, jobs) = store.LoadCovenantsAsync().GetAwaiter().GetResult();
+        var (equipment, manual) = store.LoadEquipmentAsync().GetAwaiter().GetResult();
+        var strategies = store.LoadStrategiesAsync().GetAwaiter().GetResult();
+        var bosses = new BossDataService();
+        bosses.LoadAsync(Data).GetAwaiter().GetResult();
+        var calc = new CovenantCalculator(operators, bonds, jobs);
+        var browse = new OperatorBrowseViewModel();
+        browse.LoadOperators(operators);
+        var gear = new EquipmentBrowseViewModel();
+        gear.LoadEquipment(equipment, bonds.Select(b => b.Name), manual, jobs);
+        var dir = Directory.CreateTempSubdirectory("catalogue-").FullName;
+        var panel = new SidePanelWindow(browse, gear, new(), new(), new(), new(),
+            new(new LineupStore(dir, calc.EquipmentRules), calc), new(calc.EquipmentRules, dir),
+            operators, equipment, strategies, new SettingsManager(dir), theme, new() { FreeMovement = true }, covenants: bonds)
+        { Width = 376, Height = 600, Opacity = 0, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
+        var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "catalogue-376")).FullName;
+        void Capture(string page, FrameworkElement content)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            do
+            {
+                Pump();
+                if (content.Opacity == 1 && content.RenderTransform.Value.IsIdentity) break;
+                Thread.Sleep(12);
+            } while (elapsed.ElapsedMilliseconds < 2000);
+            Assert.True(content.IsVisible && content.Opacity == 1 && content.RenderTransform.Value.IsIdentity);
+            Assert.Equal(376, panel.SidebarRoot.ActualWidth, 1);
+            Save(panel, Path.Combine(output, $"{theme}-{night}-376-{page}.png"));
+        }
+        void CheckEdges(IEnumerable<FrameworkElement> cards)
+        {
+            var bounds = cards.Select(card => card.TransformToAncestor(panel.PanelContent)
+                .TransformBounds(new Rect(card.RenderSize))).ToList();
+            Assert.NotEmpty(bounds);
+            Assert.Equal(10, bounds.Min(b => b.Left), 2);
+            Assert.Equal(10, panel.PanelContent.ActualWidth - bounds.Max(b => b.Right), 2);
+        }
+        try
+        {
+            panel.SetCodexBosses(bosses.Bosses);
+            panel.SetCodexTactics(store.LoadTacticsAsync().GetAwaiter().GetResult());
+            panel.Show();
+            ThemeManager.Apply(theme, night);
+            panel.MainTabs.SelectedItem = panel.CodexTab;
+            Capture("operators", panel.OperatorView);
+            Assert.Single(panel.CodexSegment.Items.Cast<ListBoxItem>().Select(i => i.TranslatePoint(new Point(), panel).Y).Distinct());
+            void CheckOperators()
+            {
+                var cards = Descendants<OperatorCard>(panel.OperatorView.OperatorListControl).ToList();
+                CheckEdges(cards.Select(c => c.CardBorder));
+                foreach (var card in cards)
+                {
+                    Assert.Equal(53, card.CardBorder.ActualHeight);
+                    Assert.Empty(Descendants<CovenantIcon>(card.CovenantChips));
+                    var labels = Descendants<TextBlock>(card.CovenantChips).Where(t => t.Name == "chipText").ToArray();
+                    Assert.NotEmpty(labels);
+                    Assert.Equal(card.CovenantChips.Items.Cast<CovenantChipItem>().Select(c => c.Name), labels.Select(t => t.Text));
+                    Assert.All(labels, text =>
+                    {
+                        Assert.True(double.IsNaN(text.LineHeight));
+                        Assert.Equal(VerticalAlignment.Center, text.VerticalAlignment);
+                        Assert.Equal(text.Text, PanelToolTip.GetCovenant((Border)text.Parent));
+                    });
+                    var row = card.CovenantChips.TransformToAncestor(card.CardBorder).TransformBounds(new Rect(card.CovenantChips.RenderSize));
+                    Assert.True(new Rect(card.CardBorder.RenderSize).Contains(row), ((Operator)card.DataContext).Name);
+                }
+            }
+            CheckOperators();
+            panel.OperatorView.LayoutButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Capture("operators-double", panel.OperatorView);
+            CheckOperators();
+            panel.CodexSegment.SelectedIndex = 1;
+            Capture("equipment", panel.EquipmentView);
+            CheckEdges(Descendants<EquipmentCell>(panel.EquipmentView.EquipmentListControl).Select(c => c.CardBorder));
+            panel.CodexSegment.SelectedIndex = 2;
+            Capture("strategy", panel.ReferenceHost);
+            var strategy = Assert.IsType<ReferenceCatalogueView>(panel.ReferenceHost.Content);
+            Assert.Equal(5, Descendants<UniformGrid>(strategy.Entries).First().Columns);
+            CheckEdges(Descendants<Button>(strategy.Entries).Where(b => strategy.Entries.Items.Contains(b.DataContext)));
+            Button[] CheckRows(ReferenceCatalogueView view, bool arrow)
+            {
+                var rows = Descendants<Button>(view.Entries).Where(b => view.Entries.Items.Contains(b.DataContext)).ToArray();
+                CheckEdges(rows);
+                Assert.All(rows, row => Assert.Equal(arrow, Descendants<TextBlock>(row).Any(t => t.Text == "›")));
+                return rows;
+            }
+            panel.CodexSegment.SelectedIndex = 3;
+            Capture("boss", panel.ReferenceHost);
+            var bossRows = CheckRows(Assert.IsType<ReferenceCatalogueView>(panel.ReferenceHost.Content), true);
+            foreach (var row in bossRows)
+            {
+                var boss = Assert.IsType<BossInfo>(bosses.Lookup(AutomationProperties.GetName(row)));
+                var tags = Assert.Single(Descendants<WrapPanel>(row));
+                var pills = Descendants<Border>(tags).ToList();
+                Assert.Equal(new BossPanel(boss).Tags, pills.Select(pill => Assert.IsType<TextBlock>(pill.Child).Text));
+                foreach (var pill in pills)
+                {
+                    Assert.Equal(new CornerRadius(6), pill.CornerRadius);
+                    var bounds = pill.TransformToAncestor(row).TransformBounds(new Rect(pill.RenderSize));
+                    Assert.True(new Rect(row.RenderSize).Contains(bounds), boss.Name);
+                }
+            }
+            panel.CodexSegment.SelectedIndex = 4;
+            Capture("bounty", panel.ReferenceHost);
+            var decision = Assert.IsType<ReferenceCatalogueView>(panel.ReferenceHost.Content);
+            CheckRows(decision, false);
+            decision.DecisionSegment.SelectedIndex = 1;
+            Capture("tactic", panel.ReferenceHost);
+            CheckRows(decision, true);
+        }
+        finally
+        {
+            panel.Close();
+            Directory.Delete(dir, true);
+        }
+    }, $"catalogue-376-{theme}-{night}");
 
     [Fact]
     public async Task AllTacticsAndAidLevels()
@@ -70,6 +221,7 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
     [InlineData(GameShopTheme.Closure, false, 340)]
     [InlineData(GameShopTheme.Closure, true, 280)]
     [InlineData(GameShopTheme.Ursus, false, 350)]
+    [InlineData(GameShopTheme.Terminal, false, 340)]
     [InlineData(GameShopTheme.Terminal, true, 340)]
     public Task FiltersAndDetails(GameShopTheme theme, bool night, int width) => ui.RunAsync(() =>
     {
@@ -143,6 +295,19 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
             Pump();
             Assert.Equal("单击固定", view.PinnedLabel.Text);
             Assert.Equal(288, view.DetailsCard.ActualWidth, 1);
+            foreach (var scroll in Descendants<ScrollViewer>(view.DetailsCard).Where(s => s.IsVisible).Prepend(view.DetailsBody))
+            {
+                var original = scroll.VerticalScrollBarVisibility;
+                scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+                Pump();
+                var width = scroll.ViewportWidth;
+                Assert.True(width > 0);
+                scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Visible;
+                Pump();
+                Assert.Equal(width, scroll.ViewportWidth);
+                scroll.VerticalScrollBarVisibility = original;
+                Pump();
+            }
         }
         Toggle("拖拽", "点击", "回合限制", "每场限制");
         Assert.Equal(strategies.Count(s => (s.Description.Contains("拖拽使用") || s.Description.Contains("点击使用"))
@@ -217,6 +382,9 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
         Pump();
         Assert.Contains(chosen, view.AidOperators.Items.Cast<Operator>());
         Assert.Equal("当前 5 本可随机 · 9 人", view.AidHeading.Text);
+        var portraits = Descendants<Avatar>(view.AidOperators).ToArray();
+        Assert.Equal(9, portraits.Length);
+        Assert.All(portraits, a => Assert.Equal(new CornerRadius(0), a.CornerRadius));
         Capture(view.DetailsCard, "aid5");
         FirstRow().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Pump();

@@ -16,7 +16,8 @@ public class UserSettingsDirectoryTests : IDisposable
     public void NewInstall_UsesDedicatedDirectoryWithoutCreatingLegacyProfile()
     {
         UserSettingsDirectory.Prepare(_root, null).Should().Be(Current);
-        Directory.Exists(Current).Should().BeTrue();
+        Directory.GetDirectories(Current).Select(Path.GetFileName).Should().BeEquivalentTo("settings", "data", "lineups", "backups");
+        Directory.GetFiles(Current).Should().BeEmpty();
         Directory.Exists(Legacy).Should().BeFalse();
     }
 
@@ -43,8 +44,8 @@ public class UserSettingsDirectoryTests : IDisposable
         await store.SaveAsync(first);
         await store.SaveAsync(second);
         await store.SaveOrderAsync([second.Id, first.Id]);
-        File.Copy(Path.Combine(Legacy, "lineups", "first.json"), Path.Combine(Legacy, "lineups", "first.json.pre-equipment-example.bak"));
         var settings = new SettingsManager(Legacy);
+        File.Copy(Path.Combine(Legacy, "lineups", "first.json"), Path.Combine(Legacy, "lineups", "first.json.pre-equipment-example.bak"));
         await settings.SaveTrackingStateAsync(new TrackingState
         {
             Entries = [new() { Name = "角峰", Type = TrackingType.Operator, IsElite = true,
@@ -58,6 +59,10 @@ public class UserSettingsDirectoryTests : IDisposable
         await settings.SaveRecognitionHotkeyAsync(null);
         await settings.SaveCustomOperatorSelectionAsync(["缄默德克萨斯"]);
         await settings.SaveSkippedVersionAsync("v1.8.0");
+        // Recreate a flat ASPAssistant installation using the real serializers.
+        foreach (var folder in new[] { "settings", "data" })
+            foreach (var file in Directory.GetFiles(Path.Combine(Legacy, folder)))
+                File.Move(file, Path.Combine(Legacy, Path.GetFileName(file)));
         await File.WriteAllTextAsync(Path.Combine(Legacy, "tracking.json.pre-sources-example.bak"), "backup bytes");
         await File.WriteAllTextAsync(Path.Combine(Legacy, "tracking.corrupt-example.json"), "preserved diagnostic");
         Directory.CreateDirectory(Path.Combine(Legacy, "share-links"));
@@ -65,7 +70,7 @@ public class UserSettingsDirectoryTests : IDisposable
         var before = Snapshot(Legacy);
 
         UserSettingsDirectory.Prepare(_root, null).Should().Be(Current);
-        Snapshot(Current).Should().BeEquivalentTo(before);
+        Snapshot(Current).Should().BeEquivalentTo(AfterMigration(before));
         Snapshot(Legacy).Should().BeEquivalentTo(before);
         var migrated = await new LineupStore(Path.Combine(Current, "lineups"), EquipmentTestData.Rules).LoadAllAsync();
         migrated.Select(l => l.Id).Should().Equal(second.Id, first.Id);
@@ -86,7 +91,7 @@ public class UserSettingsDirectoryTests : IDisposable
         (await new LineupStore(Path.Combine(Current, "lineups"), EquipmentTestData.Rules).LoadAllAsync())
             .Single(l => l.Id == first.Id).Name.Should().Be("迁移后编辑");
         await new SettingsManager(Current).SaveAutomaticGameThemeAsync(true);
-        (await settings.LoadAutomaticGameThemeAsync()).Should().BeFalse();
+        File.ReadAllText(Path.Combine(Legacy, "game-theme-auto.json")).Should().Be("false");
         Snapshot(Legacy).Should().BeEquivalentTo(before);
     }
 
@@ -104,7 +109,7 @@ public class UserSettingsDirectoryTests : IDisposable
         var entry = state.Entries.Should().ContainSingle().Which;
         entry.Name.Should().Be("角峰");
         entry.Origins.Should().BeEmpty();
-        (await File.ReadAllTextAsync(Path.Combine(Current, "tracking.json"))).Should().Be(json);
+        (await File.ReadAllTextAsync(Path.Combine(Current, "data", "tracking.json"))).Should().Be(json);
         (await File.ReadAllTextAsync(Path.Combine(Legacy, "tracking.json"))).Should().Be(json);
     }
 
@@ -119,7 +124,7 @@ public class UserSettingsDirectoryTests : IDisposable
 
         UserSettingsDirectory.Prepare(_root, null);
 
-        Directory.GetFileSystemEntries(Current).Select(Path.GetFileName).Should().Equal("appearance.json");
+        Snapshot(Current).Keys.Should().Equal(Path.Combine("settings", "appearance.json"));
         Directory.GetFiles(Legacy).Should().HaveCount(7);
         File.Exists(Path.Combine(Legacy, "logs", "aspa.log")).Should().BeTrue();
     }
@@ -135,7 +140,7 @@ public class UserSettingsDirectoryTests : IDisposable
 
         UserSettingsDirectory.Prepare(_root, null);
 
-        Snapshot(Current).Should().BeEquivalentTo(before);
+        Snapshot(Current).Should().BeEquivalentTo(AfterMigration(before));
     }
 
     [Fact]
@@ -150,9 +155,9 @@ public class UserSettingsDirectoryTests : IDisposable
 
         UserSettingsDirectory.Prepare(_root, null).Should().Be(Current);
 
-        File.ReadAllText(Path.Combine(Current, "tracking.json")).Should().Be("new");
-        Snapshot(Current)["tracking.json"].Should().Be(before["tracking.json"]);
-        File.ReadAllText(Path.Combine(Current, "appearance.json")).Should().Be("old-only");
+        File.ReadAllText(Path.Combine(Current, "data", "tracking.json")).Should().Be("new");
+        Snapshot(Current)[Path.Combine("data", "tracking.json")].Should().Be(before["tracking.json"]);
+        File.ReadAllText(Path.Combine(Current, "settings", "appearance.json")).Should().Be("old-only");
     }
 
     [Fact]
@@ -162,12 +167,12 @@ public class UserSettingsDirectoryTests : IDisposable
         File.WriteAllText(Path.Combine(Legacy, "tracking.json"), "copied");
         File.WriteAllText(Path.Combine(Legacy, "appearance.json"), "copied appearance");
         UserSettingsDirectory.Prepare(_root, null);
-        File.Delete(Path.Combine(Current, "tracking.json"));
+        File.Delete(Path.Combine(Current, "data", "tracking.json"));
         using var locked = new FileStream(Path.Combine(Legacy, "appearance.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 
         UserSettingsDirectory.Prepare(_root, null).Should().Be(Current);
 
-        File.ReadAllText(Path.Combine(Current, "tracking.json")).Should().Be("copied");
+        File.ReadAllText(Path.Combine(Current, "data", "tracking.json")).Should().Be("copied");
     }
 
     [Fact]
@@ -213,7 +218,7 @@ public class UserSettingsDirectoryTests : IDisposable
 
         UserSettingsDirectory.Prepare(_root, null);
         (await current.LoadAllAsync()).Should().BeEmpty();
-        File.Exists(Path.Combine(Current, "lineups", "saved.json.deleted.bak")).Should().BeTrue();
+        File.Exists(Path.Combine(Current, "backups", "lineups", "saved.json.deleted.bak")).Should().BeTrue();
         Snapshot(Legacy).Should().BeEquivalentTo(original);
 
         await current.SaveAsync(new() { Id = "saved", Name = "明确恢复的新版本" });
@@ -262,8 +267,8 @@ public class UserSettingsDirectoryTests : IDisposable
             Directory.GetDirectories(_root, "HongxueCompanion-migration-*").Should().BeEmpty();
         }
         UserSettingsDirectory.Prepare(_root, null);
-        File.ReadAllText(Path.Combine(Current, "appearance.json")).Should().Be("new appearance");
-        File.ReadAllText(Path.Combine(Current, "tracking.json")).Should().Be("[]");
+        File.ReadAllText(Path.Combine(Current, "settings", "appearance.json")).Should().Be("new appearance");
+        File.ReadAllText(Path.Combine(Current, "data", "tracking.json")).Should().Be("[]");
     }
 
     [Fact]
@@ -330,7 +335,7 @@ public class UserSettingsDirectoryTests : IDisposable
 
         UserSettingsDirectory.Prepare(_root, null);
 
-        Snapshot(Current).Should().BeEquivalentTo(before);
+        Snapshot(Current).Should().BeEquivalentTo(AfterMigration(before));
     }
 
     [Fact]
@@ -358,7 +363,7 @@ public class UserSettingsDirectoryTests : IDisposable
         UserSettingsDirectory.Prepare(_root, isolated).Should().Be(isolated);
 
         Directory.Exists(Current).Should().BeFalse();
-        Directory.Exists(isolated).Should().BeFalse();
+        Directory.GetFiles(isolated, "*", SearchOption.AllDirectories).Should().BeEmpty();
     }
 
     [Fact]
@@ -372,8 +377,102 @@ public class UserSettingsDirectoryTests : IDisposable
         var paths = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => UserSettingsDirectory.Prepare(_root, null))));
 
         paths.Should().OnlyContain(path => path == Current);
-        Snapshot(Current).Should().BeEquivalentTo(expected);
+        Snapshot(Current).Should().BeEquivalentTo(AfterMigration(expected));
         Directory.GetDirectories(_root, "HongxueCompanion-migration-*").Should().BeEmpty();
+    }
+
+    private static Dictionary<string, string> AfterMigration(Dictionary<string, string> before) =>
+        before.ToDictionary(pair =>
+        {
+            var name = pair.Key.ToLowerInvariant();
+            if (name.EndsWith(".bak") || name.StartsWith("tracking.corrupt-")) return Path.Combine("backups", name);
+            if (name.StartsWith("lineups")) return pair.Key;
+            if (name.StartsWith("share-links") || name is "tracking.json" or "custom-operators.json") return Path.Combine("data", name);
+            return Path.Combine("settings", name);
+        }, pair => pair.Value);
+
+    [Fact]
+    public void FlatProfileRoutesAllManagedFilesAndExistingBackups()
+    {
+        var preferences = new[]
+        {
+            "appearance.json", "assistant-hotkey.json", "automatic-current-run-filters.json", "automatic-purchases.json",
+            "automatic-round-enemies.json", "board-overlay.json", "close-behavior.json", "enemy-hotkey.json",
+            "enemy-route-overlay.json", "game-connection.json", "game-start.json", "game-theme.json", "game-theme-auto.json",
+            "guide-hotkey.json", "guide-window.json", "light-theme.json", "multiple-lineups.json", "operator-filter-sections.json",
+            "purchase-recognition-speed.json", "recognition-hotkey.json", "side-panel-position.json", "skipped_version.txt",
+            "startup-information.json", "terminal-level.json", "update-proxy.json", "mirrorchyan.cdk"
+        };
+        var data = new[] { "custom-operators.json", "deploy-pool.json", "tracking.json", "skland-history.json" };
+        Directory.CreateDirectory(Path.Combine(Current, "lineups", "order"));
+        Directory.CreateDirectory(Path.Combine(Current, "configuration-backups"));
+        Directory.CreateDirectory(Path.Combine(Current, "share-links"));
+        foreach (var name in preferences.Concat(data).Concat(new[] { "lineups/one.json.deleted.bak", "lineups/order/lineups.json.bak",
+                     "configuration-backups/old.zip", "share-links/link.json" }))
+            File.WriteAllBytes(Path.Combine(Current, name), Guid.NewGuid().ToByteArray());
+        var before = Snapshot(Current);
+        _ = new SettingsManager(_root, null);
+        var after = Snapshot(Current);
+        after.Values.Should().BeEquivalentTo(before.Values);
+        foreach (var file in preferences) after[Path.Combine("settings", file)].Should().Be(before[file]);
+        foreach (var file in data) after[Path.Combine("data", file)].Should().Be(before[file]);
+        after[Path.Combine("backups", "lineups", "one.json.deleted.bak")].Should().Be(before[Path.Combine("lineups", "one.json.deleted.bak")]);
+        after[Path.Combine("backups", "lineups", "order", "lineups.json.bak")].Should().Be(before[Path.Combine("lineups", "order", "lineups.json.bak")]);
+        after[Path.Combine("backups", "old.zip")].Should().Be(before[Path.Combine("configuration-backups", "old.zip")]);
+        after[Path.Combine("data", "share-links", "link.json")].Should().Be(before[Path.Combine("share-links", "link.json")]);
+        Directory.GetFileSystemEntries(Current).Select(Path.GetFileName).Should().BeEquivalentTo("settings", "data", "lineups", "backups");
+    }
+
+    [Fact]
+    public void FlatUpgradePreservesEveryByteAndConflictsWithoutRestoringOldValues()
+    {
+        Directory.CreateDirectory(Path.Combine(Current, "settings"));
+        Directory.CreateDirectory(Path.Combine(Current, "backups"));
+        File.WriteAllText(Path.Combine(Current, "settings", "appearance.json"), "preferred");
+        File.WriteAllText(Path.Combine(Current, "backups", "appearance.json.bak"), "latest backup");
+        foreach (var name in new[] { "appearance.json", "guide-window.json", "startup-information.json", "mirrorchyan.cdk",
+            "skland-history.json", "tracking.json", "deploy-pool.json", "custom-operators.json", "tracking.corrupt-old.json",
+            "appearance.json.bak", "deploy-pool.json.bak", "tracking.json.pre-sources-old.bak", "pending-configuration.zip" })
+            File.WriteAllBytes(Path.Combine(Current, name), Guid.NewGuid().ToByteArray());
+        var before = Snapshot(Current);
+        UserSettingsDirectory.Prepare(_root, null);
+        Directory.GetFiles(Current).Should().BeEmpty();
+        var after = Snapshot(Current);
+        after.Values.Should().BeEquivalentTo(before.Values);
+        foreach (var file in new[] { "settings/guide-window.json", "settings/startup-information.json", "settings/mirrorchyan.cdk",
+            "data/skland-history.json", "data/tracking.json", "data/deploy-pool.json", "data/custom-operators.json",
+            "data/pending-configuration.zip", "backups/tracking.corrupt-old.json", "backups/deploy-pool.json.bak",
+            "backups/tracking.json.pre-sources-old.bak" })
+            after[file.Replace('/', Path.DirectorySeparatorChar)].Should().Be(before[Path.GetFileName(file)]);
+        File.ReadAllText(Path.Combine(Current, "settings", "appearance.json")).Should().Be("preferred");
+        File.ReadAllText(Path.Combine(Current, "backups", "appearance.json.bak")).Should().Be("latest backup");
+        Directory.GetFiles(Path.Combine(Current, "backups"), "*.legacy-*.bak").Should().HaveCount(2);
+        _ = new SettingsManager(Current);
+        Snapshot(Current).Should().BeEquivalentTo(after);
+    }
+
+    [Fact]
+    public void CleanupRemovesOnlyExpiredUnlockedTempsAndCanRetry()
+    {
+        foreach (var folder in new[] { "", "settings", "data", "lineups", "lineups/order" })
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(Current, folder));
+            var stale = Path.Combine(dir.FullName, $"guide-window.json.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(stale, "stale");
+            File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddMinutes(-10));
+        }
+        var locked = Path.Combine(Current, "data", "locked.tmp");
+        File.WriteAllText(locked, "locked");
+        File.SetLastWriteTimeUtc(locked, DateTime.UtcNow.AddHours(-1));
+        var fresh = Path.Combine(Current, "settings", "recent.tmp");
+        File.WriteAllText(fresh, "fresh");
+        using (File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            _ = new SettingsManager(Current);
+            Directory.GetFiles(Current, "*.tmp", SearchOption.AllDirectories).Should().BeEquivalentTo(fresh, locked);
+        }
+        UserSettingsDirectory.Prepare(_root, null);
+        Directory.GetFiles(Current, "*.tmp", SearchOption.AllDirectories).Should().Equal(fresh);
     }
 
     private static Dictionary<string, string> Snapshot(string directory) => Directory.GetFiles(directory, "*", SearchOption.AllDirectories)

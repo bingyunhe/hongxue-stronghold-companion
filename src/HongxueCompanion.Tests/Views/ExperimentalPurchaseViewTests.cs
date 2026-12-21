@@ -40,7 +40,7 @@ internal static class ExperimentalPurchaseViewTests
             panel.FindName("PurchaseSpeedSelector").Should().BeNull();
             panel.FindName("PurchaseSpeedControls").Should().BeNull();
             var hint = (TextBlock)panel.FindName("AutomaticPurchaseTrackingHint");
-            hint.Text.Should().Contain("按连接方式与画面状态自动调整识别节奏");
+            hint.Text.Should().Be("商店展开时自动识别已购买的干员与装备，并同步更新购买清单与干员持有状态。");
             toggle.IsChecked.Should().BeFalse(); events.Should().BeEmpty();
             toggle.Style.Should().BeSameAs(peer.Style);
             System.Windows.Automation.AutomationProperties.GetName(toggle).Should().Be("自动标记购买");

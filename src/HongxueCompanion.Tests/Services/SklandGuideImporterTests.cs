@@ -139,16 +139,18 @@ public class SklandGuideImporterTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task NullBondAnnotationsPreserveTheWholeStageAndOtherPages(int index)
+    [InlineData(0, "null")]
+    [InlineData(1, "null")]
+    [InlineData(2, "null")]
+    [InlineData(0, "[]")]
+    [InlineData(1, "{\"seasonBondIds\":null,\"regularBondIds\":null}")]
+    public async Task EmptyBondAnnotationsPreserveTheWholeStageAndOtherPages(int index, string annotations)
     {
         var (operators, strategies) = await CatalogAsync();
         using var originalHttp = new HttpClient(new GuideHandler(Fixture));
         var original = await new SklandGuideImporter(originalHttp, operators, strategies).ImportAsync(Url);
         var json = JsonNode.Parse(Fixture)!;
-        json["data"]!["guide"]!["guide"]!["tabs"]![index]!["activeBonds"] = null;
+        json["data"]!["guide"]!["guide"]!["tabs"]![index]!["activeBonds"] = JsonNode.Parse(annotations);
         using var handler = new GuideHandler(json.ToJsonString());
         using var http = new HttpClient(handler);
         var result = await new SklandGuideImporter(http, operators, strategies).ImportAsync(Url);

@@ -8,7 +8,7 @@ using HongxueCompanion.App.Converters;
 namespace HongxueCompanion.App.Controls;
 
 /// <summary>
-/// Operator / enemy portrait as a rounded square (radius from the theme's <c>AvatarCornerRadius</c>), with the
+/// Operator / enemy portrait as a square (radius from the theme's <c>AvatarCornerRadius</c>), with the
 /// first character as a placeholder and an optional 2px ring drawn just outside (solid or dashed).
 /// </summary>
 public sealed class Avatar : Grid
@@ -26,7 +26,7 @@ public sealed class Avatar : Grid
         nameof(RingDashed), typeof(bool), typeof(Avatar), new PropertyMetadata(false, (d, _) => ((Avatar)d).UpdateRing()));
 
     public static readonly DependencyProperty CornerRadiusProperty = DependencyProperty.Register(
-        nameof(CornerRadius), typeof(CornerRadius), typeof(Avatar), new PropertyMetadata(new CornerRadius(7), (d, _) => ((Avatar)d).UpdateShape()));
+        nameof(CornerRadius), typeof(CornerRadius), typeof(Avatar), new PropertyMetadata(new CornerRadius(0), (d, _) => ((Avatar)d).UpdateShape()));
 
     public static readonly DependencyProperty SmallProperty = DependencyProperty.Register(
         nameof(Small), typeof(bool), typeof(Avatar), new PropertyMetadata(false, (d, _) => ((Avatar)d).BindRadius()));
@@ -43,6 +43,26 @@ public sealed class Avatar : Grid
 
     /// <summary>Uses the smaller radius (for avatars under ~24px).</summary>
     public bool Small { get => (bool)GetValue(SmallProperty); set => SetValue(SmallProperty, value); }
+
+    public UIElement? Badge
+    {
+        get => _photo.Child;
+        set
+        {
+            _photo.Child = value;
+            UpdateShape();
+        }
+    }
+
+    internal double PhotoOpacity
+    {
+        get => _plate.Opacity;
+        set
+        {
+            _plate.Opacity = _initial.Opacity = value;
+            if (_photo.Background is ImageBrush image) image.Opacity = value;
+        }
+    }
 
     private readonly Border _plate = new();
     private readonly TextBlock _initial = new()
@@ -61,7 +81,12 @@ public sealed class Avatar : Grid
         Children.Add(_photo);
         Children.Add(_ring);
         BindRadius();
-        SizeChanged += (_, _) => _initial.FontSize = Math.Max(9, Math.Round(ActualWidth * 0.4));
+        UpdateShape();
+        SizeChanged += (_, _) =>
+        {
+            _initial.FontSize = Math.Max(9, Math.Round(ActualWidth * 0.4));
+            if (Badge != null) UpdateShape();
+        };
     }
 
     private void BindRadius() => SetResourceReference(CornerRadiusProperty, Small ? "AvatarSmallCornerRadius" : "AvatarCornerRadius");
@@ -69,8 +94,11 @@ public sealed class Avatar : Grid
     private void UpdateShape()
     {
         _plate.CornerRadius = CornerRadius;
-        _photo.CornerRadius = CornerRadius;
-        _ring.RadiusX = _ring.RadiusY = CornerRadius.TopLeft + 2;
+        // The photo and badge share one rounded edge. The ring is outside this clip.
+        _photo.CornerRadius = Badge == null ? CornerRadius : default;
+        _photo.Clip = Badge == null || CornerRadius.TopLeft <= 0
+            ? null : new RectangleGeometry(new Rect(RenderSize), CornerRadius.TopLeft, CornerRadius.TopLeft);
+        _ring.RadiusX = _ring.RadiusY = CornerRadius.TopLeft > 0 ? CornerRadius.TopLeft + 1 : 0;
     }
 
     private void UpdateText() => _initial.Text = string.IsNullOrEmpty(Text) ? "" : Text[..1];
@@ -79,7 +107,7 @@ public sealed class Avatar : Grid
     {
         var image = LocalPathToImageConverter.LoadCached(Source);
         _initial.Visibility = image is null ? Visibility.Visible : Visibility.Collapsed;
-        _photo.Background = image is null ? null : new ImageBrush(image) { Stretch = Stretch.UniformToFill };
+        _photo.Background = image is null ? null : new ImageBrush(image) { Stretch = Stretch.UniformToFill, Opacity = PhotoOpacity };
     }
 
     private void UpdateRing()

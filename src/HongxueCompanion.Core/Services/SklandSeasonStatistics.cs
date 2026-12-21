@@ -10,6 +10,7 @@ public sealed record HistoryTotals(int Games, int Completed, int Hidden, int Ord
     public int Rate => Games == 0 ? 0 : (int)Math.Round(100d * Completed / Games, MidpointRounding.AwayFromZero);
 }
 public sealed record HistoryPreference(string Id, int Games, int Completed, SklandHistoryRecord Best, int Layer);
+public sealed record HistoryOperatorPreference(string Id, string Name, int Games, int Completed, int PickRate, int WinRate, SklandHistoryRecord Record);
 public sealed record HistoryLayerPoint(SklandHistoryRecord Record, SklandHistoryCovenant Covenant);
 
 public static class SklandSeasonStatistics
@@ -103,19 +104,53 @@ public static class SklandSeasonStatistics
         return new(games, completed, hidden, ordinary, duration);
     }
 
-    public static HistoryPreference[] Strategies(IEnumerable<SklandHistoryRecord> rows) =>
-        rows.Where(r => r.StrategyId.Length > 0).GroupBy(r => r.StrategyId)
-            .Select(g => new HistoryPreference(g.Key, g.Count(), g.Count(r => r.Success), g.First(), 0))
-            .OrderByDescending(p => p.Games).ThenBy(p => p.Id, StringComparer.Ordinal).Take(5).ToArray();
+    public static HistoryPreference[] Strategies(IEnumerable<SklandHistoryRecord> rows, bool byWinRate = false)
+    {
+        var strategies = rows.Where(r => r.StrategyId.Length > 0).GroupBy(r => r.StrategyId)
+            .Select(g => new HistoryPreference(g.Key, g.Count(), g.Count(r => r.Success), g.First(), 0));
+        return RankByGamesOrWins(strategies, byWinRate);
+    }
 
-    public static HistoryPreference[] Covenants(IEnumerable<SklandHistoryRecord> rows) =>
-        rows.SelectMany(r => r.Covenants.Where(c => c.IsStacking).GroupBy(c => c.Id).Select(g => new HistoryLayerPoint(r, g.MaxBy(c => c.Layer)!)))
+    private static HistoryPreference[] RankByGamesOrWins(IEnumerable<HistoryPreference> entries, bool byWinRate)
+    {
+        static double Rate(HistoryPreference p) => p.Completed / (double)p.Games;
+        var ranked = byWinRate ? entries.OrderByDescending(Rate).ThenByDescending(p => p.Games)
+            : entries.OrderByDescending(p => p.Games).ThenByDescending(Rate);
+        return ranked.ThenBy(p => p.Id, StringComparer.Ordinal).Take(5).ToArray();
+    }
+
+    public static HistoryPreference[] Covenants(IEnumerable<SklandHistoryRecord> rows, bool byMaxLayer = false)
+    {
+        var covenants = rows.SelectMany(r => r.Covenants.Where(c => c.IsStacking).GroupBy(c => c.Id).Select(g => new HistoryLayerPoint(r, g.MaxBy(c => c.Layer)!)))
             .GroupBy(p => p.Covenant.Id).Select(g =>
             {
                 var best = g.OrderByDescending(p => p.Covenant.Layer).ThenByDescending(p => p.Record.PlayedAt)
                     .ThenBy(p => p.Record.Id, StringComparer.Ordinal).First();
                 return new HistoryPreference(g.Key, g.Count(), g.Count(p => p.Record.Success), best.Record, best.Covenant.Layer);
-            }).OrderByDescending(p => p.Games).ThenBy(p => p.Id, StringComparer.Ordinal).Take(5).ToArray();
+            });
+        var ranked = byMaxLayer ? covenants.OrderByDescending(p => p.Layer).ThenByDescending(p => p.Games)
+            : covenants.OrderByDescending(p => p.Games).ThenByDescending(p => p.Layer);
+        return ranked.ThenBy(p => p.Id, StringComparer.Ordinal).Take(5).ToArray();
+    }
+
+    public static HistoryOperatorPreference[] Operators(IEnumerable<SklandHistoryRecord> rows, bool byWinRate = false)
+    {
+        var games = rows.ToArray();
+        var names = new Dictionary<string, string>();
+        foreach (var row in games)
+            foreach (var member in row.Operators)
+                if (row.Names?.Operators.GetValueOrDefault(member.CharId) is { Length: > 0 } name)
+                    names.TryAdd(member.CharId, name);
+
+        var appearances = games.SelectMany(row => row.Operators.Where(m => m.CharId.Length > 0)
+            .Select(m => (m.CharId, Name: names.GetValueOrDefault(m.CharId, m.CharId), Record: row))
+            .DistinctBy(a => a.Name));
+        var entries = appearances.GroupBy(a => a.Name)
+            .Select(g => new HistoryPreference(g.First().CharId, g.Count(), g.Count(a => a.Record.Success), g.First().Record, 0));
+        return RankByGamesOrWins(entries, byWinRate).Select(p =>
+            new HistoryOperatorPreference(p.Id, names.GetValueOrDefault(p.Id, p.Id), p.Games, p.Completed,
+                (int)Math.Round(100d * p.Games / games.Length), (int)Math.Round(100d * p.Completed / p.Games), p.Best)).ToArray();
+    }
 
     public static HistoryLayerPoint[] Layers(IEnumerable<SklandHistoryRecord> rows, string difficulty, string covenant) =>
         rows.Where(r => Difficulty(r) == difficulty && r.PlayedAt.HasValue)

@@ -71,9 +71,16 @@ public sealed class BossDetailsViewTests(WpfTestHost ui)
         Assert.Equal(340, view.DetailsCard.ActualWidth, 1);
         var display = Assert.Single(Descendants<BossHealthView>(view.DetailsCard));
         var scroll = Descendants<ScrollViewer>(view.DetailsCard).Single(s => s.Name == "BossDetailsScroll");
+        Assert.Equal(360, scroll.MaxHeight);
+        var viewportWidth = scroll.ViewportWidth;
+        scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        Pump();
+        Assert.Equal(viewportWidth, scroll.ViewportWidth);
+        scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         enemy.CurrentMode = "规程等级20";
         Pump();
         Assert.Equal("规程等级20", health.CurrentBossHp?.Name);
+        Assert.True(display.ShowFeaturedHp && display.CurrentBossHpCard.IsVisible);
         Assert.Equal(health.CurrentBossHp!.Hp, display.CurrentBossHpText.Text);
         Assert.True(display.HiddenSection.IsVisible);
         Color BrushColor(string key) => ((SolidColorBrush)display.FindResource(key)).Color;
@@ -151,9 +158,18 @@ public sealed class BossDetailsViewTests(WpfTestHost ui)
         host.Width = 280;
         host.Content = run;
         Pump();
-        Assert.Equal(enemy.CurrentBossHp!.Hp, run.HealthView.CurrentBossHpText.Text);
+        Assert.Equal(enemy.CurrentBossHp!.Hp, run.BossHpText.Text);
+        Assert.True(run.BossHpText.IsVisible);
+        Assert.False(run.HealthView.CurrentBossHpCard.IsVisible);
         Assert.True(run.HealthView.HiddenSection.IsVisible);
         Capture(run, "run");
+        enemy.SetHealthLevels([new() { Name = "险境模拟", Group = "multi", Hp = 120000 }]);
+        Pump();
+        Assert.True(run.BossHpText.IsVisible);
+        Assert.Equal("12 万", run.BossHpText.Text);
+        Assert.False(run.HiddenBossHpText.IsVisible);
+        enemy.SetHealthLevels(armor.Hp);
+        Pump();
         Assert.All(Descendants<Viewbox>(run.HealthView).Where(box => box.IsVisible), box =>
             Assert.True(box.ActualWidth >= box.Child.RenderSize.Width * 0.85, "A numeric comparison is too small"));
         var immune = new BossInfo { Name = "测试", Stats = armor.Stats! with { EffectiveControls = [] } };
