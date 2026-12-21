@@ -52,7 +52,7 @@
                             </Trigger>
                             <Trigger Property="Tag" Value="Active">
                                 <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
-                                <Setter Property="Foreground" Value="{DynamicResource PanelTabActiveBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource PlannerTabActiveBrush}" />
                                 <Setter Property="FontWeight" Value="Bold" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -1205,7 +1205,7 @@
         <Border Visibility="{Binding ShowAuto, Converter={StaticResource InverseBoolToVis}}" DockPanel.Dock="Bottom" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
                 BorderThickness="0,1,0,0" Padding="10,8">
             <DockPanel>
-                <Button x:Name="PlannerNavigationButton" DockPanel.Dock="Right" Height="30" Padding="14,0" FontSize="12">
+                <Button x:Name="PlannerNavigationButton" Background="{DynamicResource PlannerNavigationBrush}" DockPanel.Dock="Right" Height="30" Padding="14,0" FontSize="12">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource PlannerPrimaryButton}">
                             <Setter Property="Content" Value="{Binding ViewResultsText}" />

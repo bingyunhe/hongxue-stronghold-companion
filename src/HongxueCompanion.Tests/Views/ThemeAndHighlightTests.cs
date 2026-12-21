@@ -264,7 +264,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
             cost.Text.Should().Be("999");
             mode.Text.Should().Be("规程等级20");
             foreach (var text in new[] { round, money, cost, mode })
-                text.DesiredSize.Width.Should().BeLessThanOrEqualTo(text.ActualWidth + 1);
+                (text.DesiredSize.Width - text.Margin.Left - text.Margin.Right).Should().BeLessThanOrEqualTo(text.ActualWidth + 1);
             var output = Path.Combine(TestOutput.Directory, "shop-economy");
             Directory.CreateDirectory(output);
             var bitmap = new RenderTargetBitmap(width, 900, 96, 96, PixelFormats.Pbgra32);

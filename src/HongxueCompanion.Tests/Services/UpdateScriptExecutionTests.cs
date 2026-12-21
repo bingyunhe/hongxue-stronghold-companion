@@ -102,11 +102,11 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
         await File.WriteAllTextAsync(Path.Combine(profile, "tracking.json"), "[]");
         await File.WriteAllTextAsync(Path.Combine(profile, "lineups", "order", "lineups.json"), "[\"saved\"]");
         var originalSettings = Environment.GetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR");
-        var originalProbe = Environment.GetEnvironmentVariable("HONGXUE_TEST_READ_SETTINGS");
+        var originalProbe = Environment.GetEnvironmentVariable("HONGXUE_TEST_TRACKING_PATH");
         try
         {
             Environment.SetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR", profile);
-            Environment.SetEnvironmentVariable("HONGXUE_TEST_READ_SETTINGS", "1");
+            Environment.SetEnvironmentVariable("HONGXUE_TEST_TRACKING_PATH", "tracking.json");
             var result = await RunUpdateAsync(_root, app, source, shortWait: mode == "no-result");
             result.ExitCode.Should().Be(mode == "ready" ? 0 : 1, result.Output);
             if (mode is "ready" or "no-result")
@@ -131,7 +131,7 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
         finally
         {
             Environment.SetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR", originalSettings);
-            Environment.SetEnvironmentVariable("HONGXUE_TEST_READ_SETTINGS", originalProbe);
+            Environment.SetEnvironmentVariable("HONGXUE_TEST_TRACKING_PATH", originalProbe);
         }
     }
 
@@ -379,10 +379,11 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
                     }
                     File.WriteAllText(Path.Combine(root, "started.log"),
                         File.ReadAllText(Path.Combine(root, "version.txt")) + "|" + Environment.CurrentDirectory);
-                    if (Environment.GetEnvironmentVariable("HONGXUE_TEST_READ_SETTINGS") == "1") {
+                    var trackingPath = Environment.GetEnvironmentVariable("HONGXUE_TEST_TRACKING_PATH");
+                    if (!string.IsNullOrEmpty(trackingPath)) {
                         var profile = Environment.GetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR");
                         File.WriteAllText(Path.Combine(root, "started-settings.log"), profile + "|" +
-                            File.ReadAllText(Path.Combine(profile, "tracking.json")) + "|" +
+                            File.ReadAllText(Path.Combine(profile, trackingPath)) + "|" +
                             File.ReadAllText(Path.Combine(profile, "lineups", "order", "lineups.json")));
                     }
                     if (File.ReadAllText(Path.Combine(root, "version.txt")) == "new") {
@@ -436,11 +437,11 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
             .ToDictionary(path => Path.GetRelativePath(profile, path), File.ReadAllText);
         var (app, source) = await PrepareFilesAsync(_root, "profile-update");
         var originalSettings = Environment.GetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR");
-        var originalProbe = Environment.GetEnvironmentVariable("HONGXUE_TEST_READ_SETTINGS");
+        var originalProbe = Environment.GetEnvironmentVariable("HONGXUE_TEST_TRACKING_PATH");
         try
         {
             Environment.SetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR", profile);
-            Environment.SetEnvironmentVariable("HONGXUE_TEST_READ_SETTINGS", "1");
+            Environment.SetEnvironmentVariable("HONGXUE_TEST_TRACKING_PATH", Path.Combine("data", "tracking.json"));
             var result = await RunUpdateAsync(_root, app, source);
             result.ExitCode.Should().Be(0, result.Output);
             (await File.ReadAllTextAsync(Path.Combine(app, "started-settings.log")))
@@ -452,7 +453,7 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
         finally
         {
             Environment.SetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR", originalSettings);
-            Environment.SetEnvironmentVariable("HONGXUE_TEST_READ_SETTINGS", originalProbe);
+            Environment.SetEnvironmentVariable("HONGXUE_TEST_TRACKING_PATH", originalProbe);
         }
     }
 

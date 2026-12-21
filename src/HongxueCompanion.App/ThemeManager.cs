@@ -57,6 +57,9 @@ public static class ThemeManager
         }
         // Ursus day has a dark main tab bar, while secondary tabs sit directly on the light panel.
         Palette["PanelTabActiveBrush"] = Palette[theme == GameShopTheme.Ursus && !night ? "AccentBrush" : "TabActiveBrush"];
+        var terminalLight = theme == GameShopTheme.Terminal && !night;
+        Palette["PlannerTabActiveBrush"] = Palette[terminalLight ? "AccentBrush" : "PanelTabActiveBrush"];
+        Palette["PlannerNavigationBrush"] = Palette[terminalLight ? "PrimaryActionBrush" : "AccentSolidBrush"];
         Application.Current.Resources.MergedDictionaries[0] = Palette;
         Theme = theme;
         IsNight = night;

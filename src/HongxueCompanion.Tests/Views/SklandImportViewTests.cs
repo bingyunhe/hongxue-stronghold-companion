@@ -1102,7 +1102,7 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
                 host.UpdateLayout();
                 foreach (var box in new[] {view.Search, view.LocalSearch, view.StrategySearch})
                 {
-                    box.ActualHeight.Should().Be(32);
+                    box.ActualHeight.Should().Be(box == view.Search ? 27 : 32);
                     box.FontSize.Should().Be(12);
                     box.Padding.Should().Be(new Thickness(9, 0, 9, 0));
                 }

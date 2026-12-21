@@ -423,8 +423,11 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             UIElement target = card;
             if (!owned)
             {
-                var dock = card.Children.OfType<DockPanel>().Single();
-                target = dock.Children.OfType<Border>().Select(b => b.Child).OfType<StackPanel>()
+                var dock = card.Children.OfType<Border>().Select(b => b.Child).OfType<DockPanel>().Single();
+                var panels = dock.Children.OfType<StackPanel>();
+                var nameRow = panels.SelectMany(p => p.Children.OfType<DockPanel>()).Single();
+                Assert.Equal("灰喉", nameRow.Children.OfType<TextBlock>().Single(t => t.Name == "OperatorName").Text);
+                target = panels.SelectMany(p => p.Children.OfType<Border>()).Select(b => b.Child).OfType<StackPanel>()
                     .SelectMany(p => p.Children.OfType<TextBlock>()).Single(t => t.Text == "−");
             }
             target.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left)

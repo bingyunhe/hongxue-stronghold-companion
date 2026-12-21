@@ -15,7 +15,8 @@ public class StrategySupportSearchTests
     public void StrategyPieceIsFoundWithoutBecomingAnAdditionalLock(string query)
     {
         Operator[] operators = [new() { Name = PlannerStrategies.PithName, RequiredStrategyId = PlannerStrategies.PithId },
-            new() { Name = "Pith(卫戍协议)", IsCustom = true, IsSelectedCustom = true }, new() { Name = "正常干员" }];
+            new() { Name = "Pith(卫戍协议)", IsCustom = true }, new() { Name = "正常干员" }];
+        operators[1].SetRosterEntry(new(operators[1].Name, 5));
         var vm = new LineupPlannerViewModel(new LineupPlanner(operators, []), operators, new(), EquipmentTestData.Rules);
         vm.AddLocked("正常干员").Should().BeTrue();
         vm.LockSearchText = query;

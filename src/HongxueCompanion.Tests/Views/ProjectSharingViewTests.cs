@@ -397,7 +397,7 @@ internal static class ProjectSharingViewTests
         Rect Bounds(FrameworkElement element) => element.TransformToAncestor(card).TransformBounds(new Rect(element.RenderSize));
         var logo = Descendants<Image>(card).Single();
         logo.Source.Should().BeSameAs(panel.FindResource("AspaLogo"));
-        var avatar = Bounds((Border)logo.Parent);
+        var avatar = Bounds(logo);
         avatar.Size.Should().Be(new Size(66, 66));
         (avatar.Left + avatar.Width / 2).Should().BeApproximately(card.ActualWidth / 2, 1);
         panel.CurrentVersionText.Text.Should().Be($"v{typeof(SidePanelWindow).Assembly.GetName().Version!.ToString(3)}");

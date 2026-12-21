@@ -216,7 +216,8 @@ internal static class TrackingStageViewTests
                 var cb = clear.TransformToAncestor(deploy).TransformBounds(new Rect(clear.RenderSize));
                 var ab = add.TransformToAncestor(deploy).TransformBounds(new Rect(add.RenderSize));
                 Assert.True(cb.Left >= ab.Right && Math.Abs(cb.Top - ab.Top) < .1);
-                Assert.True(cb.Right <= overviewBounds.Left + .1 && cb.Width > 20);
+                Assert.True(cb.Right <= deploy.ActualWidth + .1 && cb.Width > 20);
+                Assert.True(cb.Bottom <= overviewBounds.Top + .1);
                 CaptureStage($"{width}-status-stage");
             }
             vm.Economy = new(2, 10, 3, false, null, true); poolAutomatic.IsChecked = true; Layout();

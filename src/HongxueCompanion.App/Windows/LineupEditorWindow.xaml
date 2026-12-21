@@ -513,7 +513,7 @@
                             <StackPanel x:Name="GuideContentHost" Visibility="Collapsed" Margin="0,0,0,10" />
                             <!-- strategy-only piece (暴躁铁皮): outside the 9 places -->
                             <ContentControl x:Name="MechHost" Focusable="False" Margin="0,0,0,10" Visibility="Collapsed" />
-                            <ItemsControl x:Name="SlotsHost" Focusable="False">
+                            <ItemsControl x:Name="SlotsHost" Focusable="False" FontFamily="{Binding FontFamily, RelativeSource={RelativeSource AncestorType=Window}}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <WrapPanel ItemWidth="220" Margin="0,0,-8,0" />
@@ -529,7 +529,7 @@
                         BorderBrush="{DynamicResource LineBrush}" BorderThickness="1,0,0,0">
                     <ScrollViewer Style="{StaticResource SidePanelScrollViewer}">
                         <StackPanel Margin="14,14,14,12">
-                            <StackPanel x:Name="CovenantList" />
+                            <StackPanel x:Name="CovenantList" TextElement.FontFamily="{Binding FontFamily, RelativeSource={RelativeSource AncestorType=Window}}" />
                             <TextBlock x:Name="CovenantEmpty" Text="还没有盟约" FontSize="11" Margin="0,0,0,4"
                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                             <TextBlock Text="策略" Style="{StaticResource FilterSectionTitle}" Margin="0,14,0,8" />

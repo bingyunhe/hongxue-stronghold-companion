@@ -19,25 +19,28 @@ internal static class StrategySupportSearchViewTests
     public static void Verify(GameShopTheme theme, bool night)
     {
         Operator[] operators = [new() { Name = PlannerStrategies.PithName, RequiredStrategyId = PlannerStrategies.PithId, AdditionalCovenants = ["调和"] },
-            new() { Name = "Pith(卫戍协议)", IsCustom = true, IsSelectedCustom = true }, new() { Name = "正常干员" }];
+            new() { Name = "Pith(卫戍协议)", IsCustom = true }, new() { Name = "正常干员" }];
+        operators[1].SetRosterEntry(new(operators[1].Name, 5));
         var vm = new LineupPlannerViewModel(new LineupPlanner(operators, []), operators, new(), EquipmentTestData.Rules);
         var view = new LineupPlannerView { DataContext = vm };
         var host = new Window { Content = view, Height = 950, Left = -20000, Top = -20000, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
         try
         {
             host.Show(); ThemeManager.Apply(theme, night);
+            vm.ShowGoalPageCommand.Execute(null);
+            var goals = (ScrollViewer)view.FindName("GoalScroll");
             foreach (var width in new[] { 280, 360, 400 })
             {
                 host.Width = width; vm.Strategy = PlannerStrategy.Pith;
                 ((TextBox)view.FindName("LockSearchBox")).Text = "盟约辅助"; Pump();
-                var chip = Desc<Button>(view).Single(b => b.Tag is Operator o && o.Name == PlannerStrategies.PithName);
+                var chip = Desc<Button>(goals).Single(b => b.Tag is Operator o && o.Name == PlannerStrategies.PithName);
                 chip.IsEnabled.Should().BeFalse();
                 Desc<TextBlock>(chip).Single(t => t.Text == "策略已包含").IsVisible.Should().BeTrue();
                 chip.ActualWidth.Should().BeLessThanOrEqualTo(width - 20);
                 Save(chip, theme, night, width);
                 vm.AddLocked("盟约辅助").Should().BeFalse();
                 vm.Strategy = PlannerStrategy.Other; Pump();
-                Desc<Button>(view).Any(b => b.Tag is Operator o && o.Name == PlannerStrategies.PithName).Should().BeFalse();
+                Desc<Button>(goals).Any(b => b.Tag is Operator o && o.Name == PlannerStrategies.PithName).Should().BeFalse();
                 vm.LockedOperators.Should().BeEmpty();
             }
             foreach (var selected in new[] { true, false })
