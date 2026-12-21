@@ -7,6 +7,33 @@ namespace HongxueCompanion.Tests.Data;
 
 public class SettingsManagerTests : IDisposable
 {
+    [Fact]
+    public async Task UpdateProxyPersistsOnlyValidValuesAndCanBeCleared()
+    {
+        var path = Path.Combine(_tempDir, "settings", "update-proxy.json");
+        Assert.Null(await _manager.LoadUpdateProxyAsync());
+        await _manager.SaveUpdateProxyAsync(" 127.0.0.1:7890 ");
+        Assert.Equal(new Uri("http://127.0.0.1:7890"), await new SettingsManager(_tempDir).LoadUpdateProxyAsync());
+        await _manager.SaveUpdateProxyAsync("socks5://localhost:1080");
+        var saved = await File.ReadAllTextAsync(path);
+        await Assert.ThrowsAsync<InvalidDataException>(() => _manager.SaveUpdateProxyAsync("ftp://localhost"));
+        Assert.Equal(saved, await File.ReadAllTextAsync(path));
+        Assert.Equal(new Uri("socks5://localhost:1080"), await _manager.LoadUpdateProxyAsync());
+        await _manager.SaveUpdateProxyAsync("  ");
+        Assert.Null(await new SettingsManager(_tempDir).LoadUpdateProxyAsync());
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("123")]
+    [InlineData("\"http://localhost:bad\"")]
+    public async Task CorruptUpdateProxyFallsBackToSystem(string json)
+    {
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "settings", "update-proxy.json"), json);
+        Assert.Null(await _manager.LoadUpdateProxyAsync());
+    }
+
     [Theory]
     [InlineData(null, false, false)]
     [InlineData("{}", false, false)]
@@ -17,7 +44,7 @@ public class SettingsManagerTests : IDisposable
         if (json is not null)
         {
             Directory.CreateDirectory(_tempDir);
-            await File.WriteAllTextAsync(Path.Combine(_tempDir, "operator-filter-sections.json"), json);
+            await File.WriteAllTextAsync(Path.Combine(_tempDir, "settings", "operator-filter-sections.json"), json);
         }
         Assert.Equal(new OperatorFilterSections { TraitCollapsed = trait, TimingCollapsed = timing },
             await _manager.LoadOperatorFilterSectionsAsync());
@@ -61,7 +88,7 @@ public class SettingsManagerTests : IDisposable
     [InlineData("{")]
     public async Task LegacyPurchaseSpeedDoesNotAffectTheAutomaticSwitch(string json)
     {
-        var path = Path.Combine(_tempDir, "purchase-recognition-speed.json");
+        var path = Path.Combine(_tempDir, "settings", "purchase-recognition-speed.json");
         await File.WriteAllTextAsync(path, json);
         (await _manager.LoadAutomaticPurchaseTrackingAsync()).Should().BeFalse();
         await _manager.SaveAutomaticPurchaseTrackingAsync(true);
@@ -91,7 +118,7 @@ public class SettingsManagerTests : IDisposable
     [InlineData("false")]
     public async Task CloseBehavior_InvalidDefaultsToAskWithoutChangingFile(string json)
     {
-        var path = Path.Combine(_tempDir, "close-behavior.json");
+        var path = Path.Combine(_tempDir, "settings", "close-behavior.json");
         await File.WriteAllTextAsync(path, json);
         (await _manager.LoadMainWindowCloseBehaviorAsync()).Should().Be(MainWindowCloseBehavior.Ask);
         File.ReadAllText(path).Should().Be(json);
@@ -110,14 +137,14 @@ public class SettingsManagerTests : IDisposable
         var disabled = settings with { AutoNavigate = false };
         await _manager.SaveGameStartSettingsAsync(disabled);
         (await new SettingsManager(_tempDir).LoadGameStartSettingsAsync()).Should().Be(disabled);
-        File.Exists(Path.Combine(_tempDir, "game-start.json.bak")).Should().BeTrue();
+        File.Exists(Path.Combine(_tempDir, "backups", "game-start.json.bak")).Should().BeTrue();
     }
 
     [Fact]
     public async Task GameStartSettings_ExistingFileDefaultsToAutomaticNavigation()
     {
         Directory.CreateDirectory(_tempDir);
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "game-start.json"),
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "settings", "game-start.json"),
             """{"WithLineups":1,"WithoutLineups":1,"FixedTarget":2}""");
         (await _manager.LoadGameStartSettingsAsync()).Should().Be(new GameStartSettings
         {
@@ -135,7 +162,7 @@ public class SettingsManagerTests : IDisposable
     public async Task GameStartSettings_InvalidFileUsesDefaults(string json)
     {
         Directory.CreateDirectory(_tempDir);
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "game-start.json"), json);
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "settings", "game-start.json"), json);
         (await _manager.LoadGameStartSettingsAsync()).Should().Be(new GameStartSettings());
     }
 
@@ -175,7 +202,7 @@ public class SettingsManagerTests : IDisposable
     public async Task SidebarUiScale_LegacyAppearanceStartsAt100Percent()
     {
         Directory.CreateDirectory(_tempDir);
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "appearance.json"), """{"theme":"Closure","night":{"Closure":true}}""");
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "settings", "appearance.json"), """{"theme":"Closure","night":{"Closure":true}}""");
         var appearance = await _manager.LoadSidebarAppearanceAsync();
         appearance.UiScale.Should().Be(1);
         appearance.Theme.Should().Be(GameShopTheme.Closure);
@@ -209,7 +236,7 @@ public class SettingsManagerTests : IDisposable
     [Fact]
     public async Task DeployPoolRemembersAutomaticFieldRecognitionAfterUpgrade()
     {
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "deploy-pool.json"), """{"owned":["角峰"]}""");
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "data", "deploy-pool.json"), """{"owned":["角峰"]}""");
         var state = await _manager.LoadDeployPoolAsync();
         Assert.False(state.AutomaticLiveField);
         state.AutomaticLiveField = true;
@@ -226,7 +253,7 @@ public class SettingsManagerTests : IDisposable
     [InlineData("{\"counts\":{\"角峰\":-1}}")]
     public async Task DamagedDeployPoolRestoresValidatedBackupAndPreservesOriginal(string damaged)
     {
-        var path = Path.Combine(_tempDir, "deploy-pool.json");
+        var path = Path.Combine(_tempDir, "data", "deploy-pool.json");
         await _manager.SaveDeployPoolAsync(new() { Owned = ["角峰"], Elite = ["角峰"], Counts = new() { ["角峰"] = 2 } });
         var backup = await File.ReadAllTextAsync(path);
         File.Copy(path, path + ".bak");
@@ -239,9 +266,9 @@ public class SettingsManagerTests : IDisposable
         recovered.CountOf("角峰").Should().Be(2);
         File.ReadAllText(path).Should().Be(backup);
         File.ReadAllText(path + ".bak").Should().Be(backup);
-        File.ReadAllText(Directory.GetFiles(_tempDir, "deploy-pool.corrupt-*.json").Single()).Should().Be(damaged);
+        File.ReadAllText(Directory.GetFiles(Path.Combine(_tempDir, "backups"), "deploy-pool.corrupt-*.json").Single()).Should().Be(damaged);
         _manager.DeployPoolRecoveryNotice.Should().Contain("已恢复");
-        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty();
+        Directory.GetFiles(_tempDir, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
         (await new SettingsManager(_tempDir).LoadDeployPoolAsync()).Owned.Should().Equal("角峰");
     }
 
@@ -252,7 +279,7 @@ public class SettingsManagerTests : IDisposable
     [InlineData("truncated")]
     public async Task DamagedDeployPoolWithoutValidBackupStopsLoadingWithoutOverwriting(string? backup)
     {
-        var path = Path.Combine(_tempDir, "deploy-pool.json");
+        var path = Path.Combine(_tempDir, "data", "deploy-pool.json");
         await File.WriteAllTextAsync(path, "broken");
         if (backup is not null) await File.WriteAllTextAsync(path + ".bak", backup);
 
@@ -261,26 +288,69 @@ public class SettingsManagerTests : IDisposable
 
         File.ReadAllText(path).Should().Be("broken");
         if (backup is not null) File.ReadAllText(path + ".bak").Should().Be(backup);
-        File.ReadAllText(Directory.GetFiles(_tempDir, "deploy-pool.corrupt-*.json").Single()).Should().Be("broken");
+        File.ReadAllText(Directory.GetFiles(Path.Combine(_tempDir, "backups"), "deploy-pool.corrupt-*.json").Single()).Should().Be("broken");
     }
 
     [Fact]
     public async Task ValidEmptyDeployPoolDoesNotResurrectAnOlderBackup()
     {
-        var path = Path.Combine(_tempDir, "deploy-pool.json");
+        var path = Path.Combine(_tempDir, "data", "deploy-pool.json");
         (await _manager.LoadDeployPoolAsync()).Owned.Should().BeEmpty();
         await _manager.SaveDeployPoolAsync(new() { Owned = ["角峰"] });
         await _manager.SaveDeployPoolAsync(new());
         (await _manager.LoadDeployPoolAsync()).Owned.Should().BeEmpty();
         _manager.DeployPoolRecoveryNotice.Should().BeNull();
-        Directory.GetFiles(_tempDir, "deploy-pool.corrupt-*.json").Should().BeEmpty();
+        Directory.GetFiles(Path.Combine(_tempDir, "backups"), "deploy-pool.corrupt-*.json").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RollingBackupsAndRecoveryUseTheDedicatedDirectory()
+    {
+        await _manager.SaveDeployPoolAsync(new() { Owned = ["角峰"] });
+        await _manager.SaveDeployPoolAsync(new());
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "deploy-pool.json.bak"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "data", "deploy-pool.json"), "broken");
+        (await _manager.LoadDeployPoolAsync()).Owned.Should().Equal("角峰");
+        await _manager.SaveTrackingStateAsync(new());
+        _manager.BackupTrackingBeforeStageMigration();
+        await _manager.SaveTrackingStateAsync(new());
+        var backups = Path.Combine(_tempDir, "backups");
+        Directory.GetFiles(backups, "tracking.pre-stages-*.bak").Should().ContainSingle();
+        File.Exists(Path.Combine(backups, "tracking.json.bak")).Should().BeTrue();
+        Directory.GetFiles(Path.Combine(_tempDir, "data"), "*.bak").Should().BeEmpty();
+        Directory.GetFiles(Path.Combine(_tempDir, "settings"), "*.bak").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("game-connection.json")]
+    [InlineData("guide-window.json")]
+    [InlineData("side-panel-position.json")]
+    public async Task FailedAtomicMoveLeavesNoTempAndReleasesWriter(string name)
+    {
+        Task Save() => name switch
+        {
+            "game-connection.json" => _manager.SaveGameConnectionAsync(new()),
+            "guide-window.json" => _manager.SaveGuideWindowAsync(new()),
+            _ => _manager.SaveSidePanelPositionAsync(new())
+        };
+        await Save();
+        var path = Path.Combine(_tempDir, "settings", name);
+        var original = File.ReadAllBytes(path);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var error = await Record.ExceptionAsync(Save);
+            Assert.True(error is IOException or UnauthorizedAccessException);
+        }
+        File.ReadAllBytes(path).Should().Equal(original);
+        Directory.GetFiles(_tempDir, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
+        await Save().WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Fact]
     public async Task LockedPreferenceKeepsOriginalAndReleasesSaveLockAfterFailure()
     {
         await _manager.SaveAutomaticPurchaseTrackingAsync(false);
-        var path = Path.Combine(_tempDir, "automatic-purchases.json");
+        var path = Path.Combine(_tempDir, "settings", "automatic-purchases.json");
         using (var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
             Func<Task> save = () => _manager.SaveAutomaticPurchaseTrackingAsync(true);
@@ -288,10 +358,10 @@ public class SettingsManagerTests : IDisposable
             Assert.True(error is IOException or UnauthorizedAccessException, $"Expected a file access failure, got {error}");
             (await _manager.LoadAutomaticPurchaseTrackingAsync()).Should().BeFalse();
         }
-        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty();
+        Directory.GetFiles(_tempDir, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
         await _manager.SaveAutomaticPurchaseTrackingAsync(true).WaitAsync(TimeSpan.FromSeconds(5));
         (await _manager.LoadAutomaticPurchaseTrackingAsync()).Should().BeTrue();
-        File.ReadAllText(path + ".bak").Should().Be("false");
+        File.ReadAllText(Path.Combine(_tempDir, "backups", "automatic-purchases.json.bak")).Should().Be("false");
     }
 
     [Fact]
@@ -299,8 +369,8 @@ public class SettingsManagerTests : IDisposable
     {
         await Task.WhenAll(Enumerable.Range(0, 20).Select(i => _manager.SaveSkippedVersionAsync($"v1.0.{i}")));
         (await _manager.LoadSkippedVersionAsync()).Should().Be("v1.0.19");
-        File.ReadAllText(Path.Combine(_tempDir, "skipped_version.txt.bak")).Should().Be("v1.0.18");
-        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty();
+        File.ReadAllText(Path.Combine(_tempDir, "backups", "skipped_version.txt.bak")).Should().Be("v1.0.18");
+        Directory.GetFiles(_tempDir, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
     }
 
     [Fact]
@@ -334,7 +404,7 @@ public class SettingsManagerTests : IDisposable
             [new() { Name = $"目标{i}", Type = TrackingType.Operator }])));
         var loaded = await _manager.LoadTrackingEntriesAsync(EquipmentTestData.Rules);
         loaded.Should().ContainSingle().Which.Name.Should().Be("目标19");
-        Directory.GetFiles(_tempDir, "*.tmp").Should().BeEmpty();
+        Directory.GetFiles(_tempDir, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
     }
 
     private readonly string _tempDir;
@@ -394,7 +464,7 @@ public class SettingsManagerTests : IDisposable
     [Fact]
     public async Task LegacyTrackingArrayIgnoresStringOriginsAndPreservesStructuredOrigins()
     {
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "tracking.json"), """
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "data", "tracking.json"), """
             [
               {"name":"角峰","type":0,"equipments":["炎国短刀"],"origins":["manual","lineup:abc"]},
               {"name":"炎国短刀","type":1,"origins":["covenant:炎"]},
@@ -423,7 +493,7 @@ public class SettingsManagerTests : IDisposable
     [InlineData("""{"lineups":null}""")]
     public async Task InvalidTrackingStillThrowsJsonException(string json)
     {
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "tracking.json"), json);
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "data", "tracking.json"), json);
         Func<Task> load = () => _manager.LoadTrackingStateAsync(EquipmentTestData.Rules);
         await load.Should().ThrowAsync<System.Text.Json.JsonException>();
     }
@@ -431,7 +501,7 @@ public class SettingsManagerTests : IDisposable
     [Fact]
     public async Task OldTrackingEntriesDefaultToNoPlannedTransformation()
     {
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "tracking.json"), """[{"name":"角峰","type":0}]""");
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "data", "tracking.json"), """[{"name":"角峰","type":0}]""");
         (await _manager.LoadTrackingEntriesAsync(EquipmentTestData.Rules)).Should().ContainSingle().Which.TransformedCovenant.Should().BeNull();
     }
 
@@ -472,7 +542,7 @@ public class SettingsManagerTests : IDisposable
     {
         await _manager.SaveGameShopThemeAsync(theme);
         (await new SettingsManager(_tempDir).LoadGameShopThemeAsync()).Should().Be(theme);
-        (await File.ReadAllTextAsync(Path.Combine(_tempDir, "game-theme.json")))
+        (await File.ReadAllTextAsync(Path.Combine(_tempDir, "settings", "game-theme.json")))
             .Should().Be($"\"{theme}\"");
     }
 
@@ -482,7 +552,7 @@ public class SettingsManagerTests : IDisposable
     [InlineData("99")]
     public async Task InvalidThemePreference_RequiresChoice(string json)
     {
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "game-theme.json"), json);
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "settings", "game-theme.json"), json);
         (await _manager.LoadGameShopThemeAsync()).Should().BeNull();
     }
 
@@ -527,7 +597,7 @@ public class SettingsManagerTests : IDisposable
         };
         await _manager.SaveSidePanelPositionAsync(settings);
         (await new SettingsManager(_tempDir).LoadSidePanelPositionAsync()).Should().Be(settings);
-        File.Exists(Path.Combine(_tempDir, "side-panel-position.json.tmp")).Should().BeFalse();
+        Directory.GetFiles(_tempDir, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
     }
 
     [Fact]
@@ -547,7 +617,7 @@ public class SettingsManagerTests : IDisposable
     [Fact]
     public async Task SidePanelPosition_OldFileKeepsPlacementAndDefaultsForceTopmostOff()
     {
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "side-panel-position.json"),
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "settings", "side-panel-position.json"),
             "{\"freeMovement\":false,\"placement\":{\"left\":-1280,\"top\":150,\"widthDip\":310,\"heightDip\":600}}");
         var settings = await _manager.LoadSidePanelPositionAsync();
         settings.ForceTopmost.Should().BeFalse();
@@ -563,7 +633,7 @@ public class SettingsManagerTests : IDisposable
     [InlineData("{\"Placement\":{\"Left\":0,\"Top\":0,\"WidthDip\":310,\"HeightDip\":-1}}")]
     public async Task SidePanelPosition_RejectsMalformedOrInvalidCoordinates(string json)
     {
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "side-panel-position.json"), json);
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "settings", "side-panel-position.json"), json);
         Func<Task> load = () => _manager.LoadSidePanelPositionAsync();
         await load.Should().ThrowAsync<System.Text.Json.JsonException>();
     }
@@ -603,7 +673,7 @@ public class SettingsManagerTests : IDisposable
     [Fact]
     public async Task TrackingJsonWithoutAcquiredFlagRemainsActive()
     {
-        await File.WriteAllTextAsync(Path.Combine(_tempDir, "tracking.json"),
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "data", "tracking.json"),
             """[{"name":"角峰","type":0,"equipments":[]}]""");
         var loaded = await _manager.LoadTrackingEntriesAsync(EquipmentTestData.Rules);
         loaded.Should().ContainSingle().Which.IsAcquired.Should().BeFalse();

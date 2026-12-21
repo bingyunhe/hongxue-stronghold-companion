@@ -1,7 +1,10 @@
 using System.Net.Http;
 using System.Text.Json;
+using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.Core.Services;
+
+public sealed record SklandGuideBond(string Name, int Count, bool IsCore, bool IsInferred);
 
 public sealed record SklandBrowseStage(string Name, int Type, int Start, int End, string[] Operators,
     string[] Equipment, string[] CoreBonds, string[] ExtraBonds, string Notes)
@@ -11,16 +14,46 @@ public sealed record SklandBrowseStage(string Name, int Type, int Start, int End
     public IEnumerable<string> Bonds => CoreBonds.Concat(ExtraBonds);
     public bool MatchesBonds(string? core, IReadOnlyCollection<string> extra) =>
         (core == null || CoreBonds.Contains(core)) && extra.All(ExtraBonds.Contains);
+
+    public SklandGuideBond[] DescribeBonds(Func<string, Operator?> findOperator, Func<string, CovenantInfo?> findBond)
+    {
+        // Only native memberships count here. Equipment, elites and harmony bonuses are not people.
+        var counts = new Dictionary<string, int>();
+        foreach (var name in Operators.Distinct())
+        {
+            if (findOperator(name) is not { } op) continue;
+            foreach (var bond in op.CoreCovenants.Union(op.AdditionalCovenants))
+                counts[bond] = counts.GetValueOrDefault(bond) + 1;
+        }
+
+        if (CoreBonds.Length + ExtraBonds.Length > 0)
+            return Bonds.Distinct().Select(name =>
+                new SklandGuideBond(name, counts.GetValueOrDefault(name), CoreBonds.Contains(name), false)).ToArray();
+
+        var inferred = new List<SklandGuideBond>();
+        foreach (var (name, count) in counts)
+        {
+            var info = findBond(name);
+            if (info?.ActivateCount is > 0 && count >= info.ActivateCount)
+                inferred.Add(new(name, count, info.BondType == "SEASON", true));
+        }
+        return inferred.OrderByDescending(b => b.IsCore).ThenByDescending(b => b.Count).ToArray();
+    }
 }
 
 public sealed record SklandBrowseStrategy(string Id, string Name);
-public sealed record SklandBrowsePortrait(string Name, int Tier, string? SkillId, string? ModuleId, string? ModuleName);
+public sealed record SklandBrowsePortrait(string Name, int Tier, string? SkillId, string? ModuleId, string? ModuleName)
+{
+    public bool IsCustom => Tier <= 0;
+}
 
 public sealed record SklandBrowseGuide(string Title, string Author, string SeasonName, string Phase, string Published,
     string Collected, string Liked, string Scope, SklandBrowseStrategy[] Strategies, SklandBrowsePortrait[] Portraits,
     SklandBrowseStage[] Stages, JsonElement Item, JsonElement Resources)
 {
     public string Id => Item.GetProperty("guide").GetProperty("guideId").GetString()!;
+    public string OriginalUrl => SklandGuideImporter.GuideUrl(Id);
+    public string ShortPublished => Published.Length == 19 ? Published[5..16] : Published;
     public bool IsCollected { get; init; } = Item.TryGetProperty("rel", out var rel) && rel.GetProperty("collected").GetBoolean();
     public bool IsLiked { get; init; } = Item.TryGetProperty("rel", out var relation) && relation.GetProperty("liked").GetBoolean();
     public string SeasonVersion => $"{SeasonName} · {SklandSeasonStatistics.VersionName(Item.GetProperty("guide").GetProperty("versionId").GetString()!)}";
@@ -135,7 +168,7 @@ public sealed class SklandGuideCatalogue(HttpClient http)
             int start = type == 2 ? tab.GetProperty("startRound").GetInt32() : 0;
             int end = type == 2 ? tab.GetProperty("endRound").GetInt32() : 0;
             var bonds = tab.GetProperty("activeBonds");
-            string[] ReadBonds(string key) => bonds.ValueKind == JsonValueKind.Object && bonds.TryGetProperty(key, out var ids)
+            string[] ReadBonds(string key) => bonds.ValueKind == JsonValueKind.Object && bonds.TryGetProperty(key, out var ids) && ids.ValueKind != JsonValueKind.Null
                 ? ids.EnumerateArray().Select(id => resource.GetProperty("bonds").GetProperty(id.GetString()!).GetProperty("name").GetString()!).ToArray() : [];
             var portraits = tab.GetProperty("recChars").EnumerateArray().Select(entry =>
             {

@@ -4,6 +4,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:converters="clr-namespace:HongxueCompanion.App.Converters"
         xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
+        xmlns:viewModels="clr-namespace:HongxueCompanion.Core.ViewModels;assembly=HongxueCompanion.Core"
         xmlns:local="clr-namespace:HongxueCompanion.App.Windows"
         Title="选择干员" Width="840" Height="690" MinWidth="680" MinHeight="520"
         WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="CanResizeWithGrip"
@@ -21,7 +22,7 @@
             <Setter Property="Margin" Value="0,0,0,7" />
         </Style>
         <Style x:Key="CovPill" TargetType="Border">
-            <Setter Property="CornerRadius" Value="{DynamicResource PillCornerRadius}" />
+            <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="6,0" />
             <Setter Property="Margin" Value="0,0,3,0" />
             <Setter Property="BorderThickness" Value="1" />
@@ -58,7 +59,7 @@
                     <DockPanel Margin="12,12,12,12">
                         <Button x:Name="ResetFiltersButton" DockPanel.Dock="Bottom" Style="{StaticResource DialogSecondaryButton}" Content="重置筛选"
                                 HorizontalAlignment="Stretch" Margin="0,8,0,0" Click="OnResetFiltersClick" />
-                        <ScrollViewer x:Name="FilterScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer x:Name="FilterScroll" Style="{StaticResource SidePanelScrollViewer}" Margin="0,0,-10,0" Padding="0,0,20,0">
                             <StackPanel>
                                 <TextBlock Text="等阶" Style="{StaticResource RailTitle}" />
                                 <ItemsControl ItemsSource="{Binding TierChips}" Focusable="False" Margin="0,0,-4,10">
@@ -98,6 +99,13 @@
                             <ListBoxItem Content="全部" IsSelected="True" />
                             <ListBoxItem x:Name="ScopeTargets" Content="能补目标" />
                         </ListBox>
+                        <ListBox x:Name="SourceList" DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center"
+                                 Style="{StaticResource SegmentedListBox}" SelectedValuePath="Tag"
+                                 SelectedValue="{Binding SelectedOperatorSource, Mode=TwoWay}">
+                            <ListBoxItem Content="全部" Tag="{x:Static viewModels:OperatorSourceFilter.All}" />
+                            <ListBoxItem Content="默认" Tag="{x:Static viewModels:OperatorSourceFilter.Default}" />
+                            <ListBoxItem Content="自选" Tag="{x:Static viewModels:OperatorSourceFilter.Custom}" />
+                        </ListBox>
                         <TextBox x:Name="SearchBox" Style="{StaticResource PickerSearchBox}" Tag="名字或首字母，如 dh"
                                  Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" ToolTip="搜索干员名称或拼音首字母" PreviewKeyDown="OnOperatorKeyDown" />
                     </DockPanel>
@@ -110,10 +118,7 @@
                                     <DataTemplate>
                                         <Border x:Name="pill" controls:PanelToolTip.Covenant="{Binding Name}" Style="{StaticResource CovPill}" Margin="4,0,0,0" Background="{DynamicResource SuccessTintBrush}"
                                                 BorderBrush="{DynamicResource SuccessBorderBrush}">
-                                            <StackPanel Orientation="Horizontal">
-                                                <controls:CovenantIcon Covenant="{Binding Name}" Width="12" Height="12" Margin="0,0,4,0" Opacity="0.85" />
-                                                <TextBlock x:Name="text" Text="{Binding Text}" FontSize="10" FontWeight="Bold" LineHeight="18" Foreground="{DynamicResource SuccessTextBrush}" />
-                                            </StackPanel>
+                                            <TextBlock x:Name="text" Text="{Binding Text}" FontSize="10" FontWeight="Bold" LineHeight="18" Foreground="{DynamicResource SuccessTextBrush}" />
                                         </Border>
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding Reached}" Value="False">
@@ -131,7 +136,7 @@
                         </DockPanel>
                     </Border>
                     <Grid>
-                        <ListBox x:Name="OperatorsList" ItemsSource="{Binding FilteredOperators}" Background="Transparent" BorderThickness="0"
+                        <ListBox x:Name="OperatorsList" ItemsSource="{Binding FilteredOperators}" Style="{StaticResource SidePanelCardList}" Margin="0,0,-10,0"
                                  Foreground="{DynamicResource TextPrimaryBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                  PreviewMouseLeftButtonDown="OnOperatorMouseDown" MouseLeftButtonUp="OnOperatorClick" PreviewKeyDown="OnOperatorKeyDown">
@@ -175,10 +180,8 @@
                                                 <TextBlock x:Name="effect" DockPanel.Dock="Right" Margin="6,0,0,0" FontSize="10" VerticalAlignment="Center"
                                                            DataContext="{Binding Name, Converter={x:Static local:OperatorPickerWindow.EffectOf}}"
                                                            Text="{Binding Text}" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                    <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" FontFamily="{DynamicResource NumberFontFamily}"
+                                                <DockPanel HorizontalAlignment="Left">
+                                                    <TextBlock x:Name="tierLabel" DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center" FontFamily="{DynamicResource NumberFontFamily}"
                                                                FontWeight="Bold" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
                                                         <TextBlock.Style>
                                                             <Style TargetType="TextBlock">
@@ -189,7 +192,13 @@
                                                             </Style>
                                                         </TextBlock.Style>
                                                     </TextBlock>
-                                                </StackPanel>
+                                                    <Border x:Name="unselectedBadge" DockPanel.Dock="Right" Visibility="Collapsed" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                            CornerRadius="5" Padding="6,1" Background="{DynamicResource WarningTintBrush}">
+                                                        <TextBlock Text="自选 · 未加入" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                </DockPanel>
                                             </DockPanel>
                                             <TextBlock x:Name="unavailableReason" Visibility="Collapsed" FontSize="10" Margin="0,3,0,0" TextWrapping="Wrap"
                                                        Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding ToolTip, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"/>
@@ -219,12 +228,24 @@
                                     </DockPanel>
                                     <DataTemplate.Triggers>
                                         <DataTrigger Binding="{Binding IsEnabled, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="False">
+                                            <Setter TargetName="effect" Property="Visibility" Value="Collapsed"/>
                                             <Setter TargetName="rowCovenants" Property="Visibility" Value="Collapsed"/>
                                             <Setter TargetName="unavailableReason" Property="Visibility" Value="Visible"/>
                                         </DataTrigger>
-                                        <DataTrigger Binding="{Binding Tier}" Value="4"><Setter TargetName="bar" Property="Background" Value="{DynamicResource AccentSolidBrush}" /></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tier}" Value="5"><Setter TargetName="bar" Property="Background" Value="{DynamicResource EliteBrush}" /></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tier}" Value="6"><Setter TargetName="bar" Property="Background" Value="{DynamicResource DangerBrush}" /></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="1"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier1Brush}" /></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="2"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier2Brush}" /></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="3"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier3Brush}" /></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="4"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier4Brush}" /></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="5"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier5Brush}" /></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="6"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier6Brush}" /></DataTrigger>
+                                        <DataTrigger Binding="{Binding IsUnselectedCustom}" Value="True">
+                                            <Setter TargetName="bar" Property="Background" Value="{DynamicResource WarningTextBrush}" />
+                                            <Setter TargetName="effect" Property="DockPanel.Dock" Value="Bottom" />
+                                            <Setter TargetName="effect" Property="Margin" Value="0" />
+                                            <Setter TargetName="rowCovenants" Property="Margin" Value="0,1,0,0" />
+                                            <Setter TargetName="tierLabel" Property="Visibility" Value="Collapsed" />
+                                            <Setter TargetName="unselectedBadge" Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding Name, Converter={x:Static local:OperatorPickerWindow.EffectUp}}" Value="True">
                                             <Setter TargetName="effect" Property="Foreground" Value="{DynamicResource SuccessTextBrush}" />
                                             <Setter TargetName="effect" Property="FontWeight" Value="Bold" />

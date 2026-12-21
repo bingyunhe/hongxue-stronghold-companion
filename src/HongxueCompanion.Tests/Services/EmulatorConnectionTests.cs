@@ -331,10 +331,10 @@ public class EmulatorConnectionTests
         try
         {
             await manager.SaveGameConnectionAsync(new());
-            var previous = File.ReadAllText(Path.Combine(folder, "game-connection.json"));
+            var previous = File.ReadAllText(Path.Combine(folder, "settings", "game-connection.json"));
             await manager.SaveGameConnectionAsync(saved);
             (await manager.LoadGameConnectionAsync()).Should().Be(saved);
-            File.ReadAllText(Path.Combine(folder, "game-connection.json.bak")).Should().Be(previous);
+            File.ReadAllText(Path.Combine(folder, "backups", "game-connection.json.bak")).Should().Be(previous);
         }
         finally { Directory.Delete(folder, true); }
     }

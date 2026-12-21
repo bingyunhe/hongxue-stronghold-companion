@@ -301,8 +301,17 @@ public partial class DeployView : UserControl
         if (_hooked is not null) _hooked.CollectionChanged += _trackingHandler;
     }
 
+    private IReadOnlySet<string>? _poolBans;
+
+    internal void SetPoolBans(IReadOnlySet<string> bannedNames)
+    {
+        if (_poolBans?.SetEquals(bannedNames) == true) return;
+        _poolBans = bannedNames;
+        if (_ready && _page == Page.Pool) RefreshPool();
+    }
+
     private IReadOnlyList<DeployPoolGroup> Groups() =>
-        DeployPoolBuilder.Build(_tracking?.DisplayOperators ?? [], _operators, _state);
+        DeployPoolBuilder.Build(_tracking?.DisplayOperators ?? [], _operators, _state, _poolBans ?? _runExcluded);
 
     /// <summary>Owned operators; a duplicated operator gives one candidate per copy (keys 冻河, 冻河#2…).</summary>
     private List<PlacementCandidate> Candidates() => _frozenCandidates ?? _state.Owned.Distinct().Where(_operators.ContainsKey)
@@ -504,8 +513,8 @@ public partial class DeployView : UserControl
     {
         if (Thumbs.TryGetValue(mapId, out var cached)) return cached;
         BitmapImage? img = null;
-        try { img = new BitmapImage(new Uri($"pack://application:,,,/Resources/MapThumbs/{mapId}.jpg")); }
-        catch (Exception) { /* no thumbnail for this map */ }
+        try { img = new BitmapImage(new Uri($"pack://application:,,,/HongxueCompanion;component/Resources/MapThumbs/{mapId}.jpg")); }
+        catch (System.IO.IOException) { /* Maps without artwork still show their name. */ }
         Thumbs[mapId] = img;
         return img;
     }
@@ -807,8 +816,7 @@ public partial class DeployView : UserControl
                 Background = brush,
                 BorderBrush = selected ? (Brush)FindResource("AccentBrush") : brush,
                 BorderThickness = new Thickness(selected ? 2.5 : 2),
-                CornerRadius = new CornerRadius(4),
-                Child = new Avatar { Text = p.Name, Source = _operators.GetValueOrDefault(p.Name)?.IconPath, Small = true, CornerRadius = new CornerRadius(2) },
+                Child = new Avatar { Text = p.Name, Source = _operators.GetValueOrDefault(p.Name)?.IconPath, Small = true },
             });
             cellBox.Children.Add(FacingBar(DisplayFacing(v.Facing), brush));
             if (_pins.ContainsKey(p.Key))
@@ -1445,9 +1453,7 @@ public partial class DeployView : UserControl
         {
             var m = map!;
             var stack = new StackPanel();
-            var img = new Image { Stretch = Stretch.UniformToFill, Height = 64 };
-            try { img.Source = new BitmapImage(new Uri($"pack://application:,,,/Resources/MapThumbs/{m.Id}.jpg")); }
-            catch (Exception) { /* missing thumbnail: name only */ }
+            var img = new Image { Stretch = Stretch.UniformToFill, Height = 64, Source = Thumbnail(m.Id) };
             stack.Children.Add(new Border { CornerRadius = new CornerRadius(3), ClipToBounds = true, Child = img, Background = (Brush)FindResource("SectionBackgroundBrush") });
             stack.Children.Add(Text(m.Name, 11, "TextPrimaryBrush", margin: new Thickness(0, 4, 0, 0)));
             var button = new Button
@@ -1511,7 +1517,7 @@ public partial class DeployView : UserControl
         PoolTrackedCount.Text = $"{tracked.Count(i => i.Owned)}/{tracked.Count}";
         PoolStageRow.Visibility = _tracking.StageChoices.Count > 0 || tracked.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         var trackedShown = tracked.Where(Match).ToList();
-        AddCards(trackedShown, PoolTrackedBody, showTier:true);
+        AddCards(trackedShown, PoolTrackedBody);
         int shown = trackedShown.Count;
         foreach (var g in groups)
         {
@@ -1539,7 +1545,7 @@ public partial class DeployView : UserControl
             if (g.Kind == DeployPoolGroupKind.Extension && !_extensionExpanded && !searching && !_ownedOnly) continue;
             if (g.Kind != DeployPoolGroupKind.Extension)
             {
-                AddCards(items, PoolGroups, showTier:g.Kind==DeployPoolGroupKind.Transition);
+                AddCards(items, PoolGroups);
                 continue;
             }
             // 扩展池: a rail of tier tiles (people per tier, a dot when one is owned); each tile unfolds its tier.
@@ -1567,26 +1573,31 @@ public partial class DeployView : UserControl
             PoolGroups.Children.Add(Text(_poolCovenants.Active ? "没有符合当前条件的干员" : searching ? $"没有找到“{_poolQuery}”，可以用“＋ 添加”加入其他干员" : "还没有已拥有的干员", 11, "TextSecondaryBrush", margin: new Thickness(2, 6, 0, 0)));
     }
 
-    private void AddCards(IReadOnlyList<DeployPoolItem> items, Panel target, bool animate = false, bool showTier = false)
+    private void AddCards(IReadOnlyList<DeployPoolItem> items, Panel target, bool animate = false)
     {
-        var grid = new UniformGrid { Columns = 2 };
-        grid.SizeChanged += (_, e) =>
+        // Size each pair independently so an owned card only expands its own row.
+        int index = 0;
+        foreach (var pair in items.Chunk(2))
         {
-            if (e.WidthChanged) grid.Columns = e.NewSize.Width < 320 ? 1 : 2;
-        };
-        foreach (var item in items)
-        {
-            var card = (FrameworkElement)PoolCard(item,showTier);
-            grid.Children.Add(card);
-            if (animate) RiseIn(card, grid.Children.Count, dy: 4);
+            var row = new UniformGrid { Columns = 2 };
+            row.SizeChanged += (_, e) =>
+            {
+                if (e.WidthChanged) row.Columns = e.NewSize.Width < 320 ? 1 : 2;
+            };
+            foreach (var item in pair)
+            {
+                var card = PoolCard(item);
+                row.Children.Add(card);
+                if (animate) RiseIn(card, ++index, dy: 4);
+            }
+            target.Children.Add(row);
         }
-        target.Children.Add(grid);
     }
 
     private Border TierBadge(int tier)
     {
-        string fg = tier >= 5 ? "EliteBrush" : tier == 4 ? "AccentBrush" : "TextSecondaryBrush";
-        string bg = tier >= 5 ? "EliteTintBrush" : tier == 4 ? "AccentSoftBrush" : "SectionBackgroundBrush";
+        string fg = tier is >= 1 and <= 6 ? $"Tier{tier}Brush" : "TextSecondaryBrush";
+        string bg = tier is >= 1 and <= 6 ? $"Tier{tier}TintBrush" : "SectionBackgroundBrush";
         var t = Text($"{tier} 阶", 11, fg, bold: true);
         t.FontFamily = (FontFamily)FindResource("NumberFontFamily");
         return new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 1, 7, 1), Background = (Brush)FindResource(bg), Child = t };
@@ -1610,35 +1621,21 @@ public partial class DeployView : UserControl
         return tile;
     }
 
-    private UIElement PoolCard(DeployPoolItem item,bool showTier)
+    private Grid PoolCard(DeployPoolItem item)
     {
-        var root = new Grid { Margin = new Thickness(0, 0, 4, 4), Cursor = Cursors.Hand, Height = 40, Background = Brushes.Transparent };
-        root.Children.Add(new Border
+        var root = new Grid { Margin = new Thickness(0, 0, 4, 4), Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Top };
+        var frame = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(4, 5, 4, 5) };
+        frame.SetResourceReference(Border.CornerRadiusProperty, "RowCornerRadius");
+        frame.SetResourceReference(Border.BorderBrushProperty, item.Owned ? "AccentBorderBrush" : "LineBrush");
+        frame.SetResourceReference(Border.BackgroundProperty, item.Owned ? "AccentSoftBrush" : "CardBackgroundBrush");
+        root.Children.Add(frame);
+        var dock = new DockPanel();
+        frame.Child = dock;
+        dock.Children.Add(new Avatar
         {
-            CornerRadius = (CornerRadius)FindResource("RowCornerRadius"), BorderThickness = new Thickness(1),
-            BorderBrush = (Brush)FindResource(item.Owned ? "AccentBorderBrush" : "LineBrush"),
-            Background = item.Owned ? (Brush)FindResource("AccentSoftBrush") : Brushes.Transparent,
+            Width = 28, Height = 28, Text = item.Name, Source = item.Operator?.IconPath,
+            PhotoOpacity = item.Owned ? 1 : 0.55
         });
-        var dock = new DockPanel { Margin = new Thickness(7, 0, 6, 0) };
-        if (showTier && item.Tier is >=1 and <=6)
-            dock.Children.Add(new ContentPresenter { Content=item.Operator, ContentTemplate=(DataTemplate)FindResource("TrackingTierBadge"),
-                VerticalAlignment=VerticalAlignment.Center });
-        dock.Children.Add(new Avatar { Width = 24, Height = 24, Text = item.Name, Source = item.Operator?.IconPath, Small = true, Opacity = item.Owned ? 1 : 0.35, VerticalAlignment = VerticalAlignment.Center });
-
-        if (item.Owned)
-        {
-            var step = new Border { CornerRadius = new CornerRadius(9), Height = 18, Background = (Brush)FindResource("AccentSolidBrush"), VerticalAlignment = VerticalAlignment.Center };
-            var sp = new StackPanel { Orientation = Orientation.Horizontal };
-            sp.Children.Add(StepButton("−", () => ChangeCount(item.Name, -1)));
-            var n = Text(item.Count.ToString(), 11, "OnAccentBrush", bold: true);
-            n.FontFamily = (FontFamily)FindResource("NumberFontFamily");
-            sp.Children.Add(n);
-            if (CanChooseOperator(item.Name)) sp.Children.Add(StepButton("+", () => ChangeCount(item.Name, +1)));
-            step.Child = sp;
-            step.ToolTip = "同名干员可以上场多个";
-            DockPanel.SetDock(step, Dock.Right);
-            dock.Children.Add(step);
-        }
         if (item.Removable)
         {
             var remove = new Button { Width = 18, Height = 18, Padding = new Thickness(0), Margin = new Thickness(0, 0, 3, 0), Tag = FindResource("IconClose"), Style = (Style)FindResource("TitleBarButton"), ToolTip = "从干员池删除", VerticalAlignment = VerticalAlignment.Center };
@@ -1656,20 +1653,22 @@ public partial class DeployView : UserControl
             DockPanel.SetDock(remove, Dock.Right);
             dock.Children.Add(remove);
         }
-        var body = new StackPanel { ClipToBounds = true, Margin = new Thickness(6, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, Opacity = item.Owned ? 1 : 0.5 };
-        var line = new DockPanel();
+        bool selectable = CanChooseOperator(item.Name) && _poolBans?.Contains(item.Name) != true;
         if (item.Owned)
         {
+            var controls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(controls, Dock.Right);
+            dock.Children.Add(controls);
+            var label = new TextBlock { Text = "精", FontSize = 10, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            label.SetResourceReference(TextBlock.ForegroundProperty, item.Elite ? "EliteBrush" : "TextSecondaryBrush");
             var elite = new Border
             {
-                CornerRadius = new CornerRadius(3), Padding = new Thickness(3, 0, 3, 0), Margin = new Thickness(4, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand,
-                Background = item.Elite ? (Brush)FindResource("EliteTintBrush") : Brushes.Transparent,
-                BorderBrush = (Brush)FindResource(item.Elite ? "EliteTintBrush" : "BorderBrush"), BorderThickness = new Thickness(1),
-                Child = new TextBlock { Text = "精", FontSize = 9, FontWeight = item.Elite ? FontWeights.Bold : FontWeights.Normal, Foreground = (Brush)FindResource(item.Elite ? "EliteBrush" : "TextSecondaryBrush") },
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(5, 0, 5, 0), Height = 19, Margin = new Thickness(0, 0, 3, 0),
+                BorderThickness = new Thickness(1), Child = label,
                 ToolTip = item.Elite ? "精锐 · 点一下改回普通" : "普通 · 点一下改成精锐",
-                Opacity = item.Elite ? 1 : 0.7,
             };
+            elite.SetResourceReference(Border.BackgroundProperty, item.Elite ? "EliteTintBrush" : "SectionBackgroundBrush");
+            elite.SetResourceReference(Border.BorderBrushProperty, item.Elite ? "EliteBrush" : "BorderBrush");
             elite.MouseLeftButtonUp += (_, e) =>
             {
                 e.Handled = true;
@@ -1680,24 +1679,35 @@ public partial class DeployView : UserControl
                 RefreshPool();
                 ScheduleReplan();
             };
-            DockPanel.SetDock(elite, Dock.Right);
-            line.Children.Add(elite);
+            controls.Children.Add(elite);
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            buttons.Children.Add(StepButton("−", () => ChangeCount(item.Name, -1)));
+            var quantity = new TextBlock { Text = item.Count.ToString(), Width = 15, FontSize = 12, FontWeight = FontWeights.Bold,
+                TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            quantity.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
+            quantity.SetResourceReference(TextBlock.ForegroundProperty, "OnAccentBrush");
+            buttons.Children.Add(quantity);
+            if (selectable) buttons.Children.Add(StepButton("+", () => ChangeCount(item.Name, 1)));
+            var step = new Border { CornerRadius = new CornerRadius(10), Height = 20, Child = buttons, ToolTip = "同名干员可以上场多个" };
+            step.SetResourceReference(Border.BackgroundProperty, "AccentSolidBrush");
+            controls.Children.Add(step);
         }
-        var name = Text(item.Name, 11, "TextPrimaryBrush", bold: true);
-        name.TextTrimming = TextTrimming.CharacterEllipsis;
-        line.Children.Add(name);
-        body.Children.Add(line);
+        var body = new StackPanel { Margin = new Thickness(5, 0, 3, 0), VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBlock { Name = "OperatorName", Text = item.Name, FontSize = 11.5, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
+        name.SetResourceReference(TextBlock.ForegroundProperty, item.Owned ? "TextPrimaryBrush" : "TextSecondaryBrush");
+        var tier = new TextBlock { DataContext = item.Operator, FontSize = 9.5, Style = (Style)FindResource("OperatorNameTier") };
+        DockPanel.SetDock(tier, Dock.Right);
+        body.Children.Add(new DockPanel { HorizontalAlignment = HorizontalAlignment.Left, Children = { tier, name } });
         if (item.Sub.Length > 0)
         {
-            var subtitle = Text(item.Sub, 9.5, "TextSecondaryBrush");
-            subtitle.TextTrimming = TextTrimming.CharacterEllipsis;
+            var subtitle = new TextBlock { Text = item.Sub, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis };
+            subtitle.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             body.Children.Add(subtitle);
         }
         dock.Children.Add(body);
-        root.Children.Add(dock);
         root.ToolTip = item.Name + (item.Owned ? " · 用 − / + 调整数量" : " · 点击标记已获取");
         if (_bouncePool == item.Name) { Bounce(root); _bouncePool = null; }
-        if (!CanChooseOperator(item.Name))
+        if (!selectable)
         {
             root.ToolTip = item.Owned ? "本局不可选 · 可减少或清除原有记录" : "本局不可选";
             if (!item.Owned) { root.Opacity = .55; root.Cursor = Cursors.Arrow; }
@@ -1710,10 +1720,11 @@ public partial class DeployView : UserControl
     {
         var t = new TextBlock
         {
-            Text = text, Width = 15, TextAlignment = TextAlignment.Center, FontSize = 11, FontWeight = FontWeights.Black,
-            Foreground = (Brush)FindResource("OnAccentBrush"), Opacity = 0.8, VerticalAlignment = VerticalAlignment.Center,
+            Text = text, Width = 17, TextAlignment = TextAlignment.Center, FontSize = 13, FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent, Cursor = Cursors.Hand,
         };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "OnAccentBrush");
         t.MouseLeftButtonUp += (_, e) => { e.Handled = true; click(); };
         return t;
     }

@@ -103,11 +103,21 @@ public partial class TrackingGuideWindow : Window
     private void MinimizeGuide(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void MaximizeGuide(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     private void CloseGuide(object sender, RoutedEventArgs e) => Hide();
+    private void OpenHotkeySettings(object sender, RoutedEventArgs e) => _panel.OpenHotkeySettings();
+
+    internal void RefreshHotkey()
+    {
+        var key = _panel.GuideHotkeyText;
+        GuideHotkeyChip.Content = key is null ? "显隐快捷键：未设置 · 去设置" : $"显隐：{key}";
+        GuideHotkeyChip.ToolTip = key is null ? "点击前往「设置 → 按键」设置显示/隐藏攻略讲解快捷键" : $"按 {key} 可快速显示/隐藏攻略讲解；点击可修改";
+    }
+
     internal void Present(bool toggle)
     {
         _restoreWithPanel = false;
         if (IsVisible && WindowState != WindowState.Minimized && toggle) { Hide(); return; }
         if (WindowState == WindowState.Minimized) { Hide(); WindowState = WindowState.Normal; }
+        RefreshHotkey();
         SyncTracking();
         Show();
         User32.SetWindowLayer(new WindowInteropHelper(this).Handle, Topmost ? new IntPtr(-1) : IntPtr.Zero);
@@ -153,7 +163,7 @@ public partial class TrackingGuideWindow : Window
         foreach (var s in _stages.OrderBy(s => s.IsFinal))
         {
             var button = new Button { Content = s.Name + (same && s.Id == live!.SelectedStageId ? " ●" : ""),
-                Style = (Style)FindResource(s.Id == _stageId ? "DialogPrimaryButton" : "DialogSecondaryButton"), Margin = new Thickness(0,0,3,0) };
+                Style = (Style)FindResource(s.Id == _stageId ? "SelectedStageSegment" : "StageSegment") };
             button.Click += (_, _) => { _stageId = s.Id; _preview = true; Render(); };
             Tabs.Children.Add(button);
         }

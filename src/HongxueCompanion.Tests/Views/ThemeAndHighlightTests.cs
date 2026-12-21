@@ -293,8 +293,8 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         vm.Update(new(boss.Name, ["特训敌人·元素"], []), boss, [new() { TypeName = "元素" }]);
         var view = new EnemyView { DataContext = vm };
         var health = (BossHealthView)view.FindName("HealthView");
-        var current = (Border)health.FindName("CurrentBossHpCard");
-        var currentText = (TextBlock)health.FindName("CurrentBossHpText");
+        var current = view.BossHeaderHp;
+        var currentText = view.BossHpText;
         var other = (Expander)health.FindName("OtherBossHpExpander");
         var items = (ItemsControl)health.FindName("SingleBossHpItems");
         foreach (var theme in Enum.GetValues<GameShopTheme>())
@@ -317,6 +317,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
             vm.RegulationLevel = 7;
             Layout();
             current.Visibility.Should().Be(Visibility.Visible);
+            health.CurrentBossHpCard.Visibility.Should().Be(Visibility.Collapsed);
             currentText.Text.Should().Be(BossHpCell.From(boss.Hp.Single(hp => hp.Mode == "mode_single_7")).Hp);
             other.IsExpanded.Should().BeFalse();
             other.Header.Should().Be("其他难度血量");
@@ -399,12 +400,6 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     [Fact]
     public Task RoundRoutes_GatePlayback()
         => ui.RunAsync(RoundRoutesViewTests.VerifyPlayback, nameof(RoundRoutes_GatePlayback));
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task RoundEnemyCards_MapAndRunInfoShareRecognition(bool night)
-        => ui.RunAsync(() => RoundRoutesViewTests.VerifyRecognitionCards(night), $"{nameof(RoundEnemyCards_MapAndRunInfoShareRecognition)}-{night}");
 
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
@@ -799,16 +794,6 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task Codex_StrategyResizeKeepsLayoutStable(bool night)
         => ui.RunAsync(() => ClearAndLineupSourceViewTests.VerifyStrategyResize(night), $"{nameof(Codex_StrategyResizeKeepsLayoutStable)}-{night}");
 
-    [Theory]
-    [InlineData(GameShopTheme.Terminal, false)]
-    [InlineData(GameShopTheme.Terminal, true)]
-    [InlineData(GameShopTheme.Ursus, false)]
-    [InlineData(GameShopTheme.Ursus, true)]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    public Task RunInfo_BansAndEnemyRemainUsable(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => RunInfoViewTests.Verify(theme, night), $"{nameof(RunInfo_BansAndEnemyRemainUsable)}-{theme}-{night}");
-
     [Fact]
     public Task ClearInputs_PreserveLineupSources() => ui.RunAsync(ClearAndLineupSourceViewTests.Verify, nameof(ClearInputs_PreserveLineupSources));
 
@@ -1050,13 +1035,6 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     [Fact]
     public Task AutoRecommend_FundingAcrossThemes()
         => ui.RunAsync(AutoPlanViewTests.VerifyFunding, nameof(AutoRecommend_FundingAcrossThemes));
-
-    [Theory]
-    [InlineData(GameShopTheme.Terminal, false)]
-    [InlineData(GameShopTheme.Closure, false)]
-    [InlineData(GameShopTheme.Closure, true)]
-    public Task GameStartSettingsAndScaleRestore(GameShopTheme theme, bool night)
-        => ui.RunAsync(() => GameStartSettingsViewTests.Verify(theme, night), $"GameStartSettings-{theme}-{night}");
 
     [Theory]
     [InlineData(false, 1.0)]

@@ -18,9 +18,17 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class GameStartSettingsViewTests
+[Collection("WPF")]
+public sealed class GameStartSettingsViewTests(WpfTestHost ui)
 {
-    public static void VerifyCurrentRunFilterPreference(bool night)
+    [Theory]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    public Task GameStartSettingsAndScaleRestore(GameShopTheme theme, bool night)
+        => ui.RunAsync(() => Verify(theme, night), $"GameStartSettings-{theme}-{night}");
+
+    internal static void VerifyCurrentRunFilterPreference(bool night)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var directory = Directory.CreateTempSubdirectory("current-run-filter-").FullName;
@@ -85,7 +93,7 @@ internal static class GameStartSettingsViewTests
         finally { panel.Close(); Directory.Delete(directory, true); }
     }
 
-    public static void Verify(GameShopTheme theme, bool night)
+    internal static void Verify(GameShopTheme theme, bool night)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var directory = Path.Combine(Path.GetTempPath(), "game-start-" + Guid.NewGuid().ToString("N"));
@@ -101,7 +109,7 @@ internal static class GameStartSettingsViewTests
                 new LineupViewModel(new LineupStore(Path.Combine(directory, "lineups"), calculator.EquipmentRules), calculator),
                 new LineupShareService(calculator.EquipmentRules, Path.Combine(directory, "share")), operators, [], [], settings, theme,
                 new SidePanelPositionSettings(), new LineupPlanner(operators, covenants), covenants, appearance: appearance)
-                { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Height = 800 };
+                { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Height = 600 };
             panel.InitGameStartSettings(navigation);
             panel.Show(); ThemeManager.Apply(theme, night); Pump();
             panel.OperatorBrowseVm.SetAvailableCovenants(["炎"]);
@@ -135,21 +143,22 @@ internal static class GameStartSettingsViewTests
             var settingsView = (Border)panel.FindName("SettingsPanel");
             Wait(() => settingsView.Visibility == Visibility.Collapsed);
             var runTab = (TabItem)panel.FindName("RunInfoTab");
-            ((TabControl)panel.FindName("MainTabs")).SelectedItem = runTab;
+            panel.MainTabs.SelectedIndex = 1;
+            panel.TrackingView.TrackingPageList.SelectedIndex = 2;
             panel.EnemyVm.RoundEnemies = new(1, []);
             Pump();
-            var enemyView = (FrameworkElement)panel.FindName("EnemyView");
+            var mapCard = panel.TrackingView.DeployPage.RoundEnemyPanel;
             // The selected tab's scale viewport can be replaced on the loaded pass.
             // Capture the steady state of the actual visual ancestors after layout.
-            for (DependencyObject? element = enemyView; element is not null && element != panel; element = VisualTreeHelper.GetParent(element))
+            for (DependencyObject? element = mapCard; element is not null && element != panel; element = VisualTreeHelper.GetParent(element))
                 if (element is FrameworkElement ancestor && ancestor.HasAnimatedProperties)
                     ancestor.BeginAnimation(UIElement.OpacityProperty, null);
             Pump();
-            Desc<TextBlock>(enemyView).Should().Contain(t => t.Text.Contains("第 1 回合 · 待确认") && t.IsVisible);
+            Desc<TextBlock>(mapCard).Should().Contain(t => t.Text.Contains("第 1 回合 · 待确认") && t.IsVisible);
             Save(panel, $"{theme}-{night}-round-enemy-pending");
             panel.EnemyVm.RoundEnemies = new(1, ["源石虫", "普通囚犯"]);
             Pump();
-            Desc<TextBlock>(enemyView).Should().Contain(t => t.Text.Contains("源石虫、普通囚犯") && t.IsVisible);
+            Desc<TextBlock>(mapCard).Should().Contain(t => t.Text.Contains("源石虫、普通囚犯") && t.IsVisible);
             Save(panel, $"{theme}-{night}-round-enemy-read");
             OpenSettings(panel);
             var with = (ComboBox)panel.FindName("GameStartWithLineups");
@@ -164,7 +173,7 @@ internal static class GameStartSettingsViewTests
             void Navigate() { panel.NavigateAfterGameStart(); Pump(); }
             autoNavigate.IsChecked.Should().BeTrue();
             with.SelectedIndex.Should().Be(0); without.SelectedIndex.Should().Be(0);
-            File.Exists(Path.Combine(directory, "game-start.json")).Should().BeFalse("initializing controls must not overwrite preferences");
+            File.Exists(Path.Combine(directory, "settings", "game-start.json")).Should().BeFalse("initializing controls must not overwrite preferences");
             var themeList = (ListBox)panel.FindName("GameThemeSelector");
             themeList.Items.Count.Should().Be(3);
             var themeRows = themeList.Items.Cast<ListBoxItem>().ToList();
@@ -190,7 +199,7 @@ internal static class GameStartSettingsViewTests
             Fix(fixedLineups); fixedPlanner.IsChecked.Should().BeFalse();
             ((TextBlock)panel.FindName("GameStartEffectiveTitle")).Text.Should().Contain("待确认");
             Fix(fixedPlanner); fixedLineups.IsChecked.Should().BeFalse();
-            ((TextBlock)panel.FindName("GameStartEffectiveTitle")).Text.Should().Contain("规划 · 目标");
+            ((TextBlock)panel.FindName("GameStartEffectiveTitle")).Text.Should().Contain("规划阵容 · 设置目标");
             card.BringIntoView(); Pump(); Save(panel, $"{theme}-{night}-fixed");
             var usable = new Lineup { Id = "usable", Name = "可用阵容", Slots = [new() { OperatorName = "火2" }, new() { OperatorName = "火3" }, new() { OperatorName = "火4" }], TargetCovenants = [new() { Name = "炎" }] };
             var pending = new Lineup { Id = "pending", Name = "待确认阵容", Slots = [new() { OperatorName = "火1" }, new() { OperatorName = "火2" }, new() { OperatorName = "火3" }], TargetCovenants = [new() { Name = "炎" }] };
@@ -201,6 +210,12 @@ internal static class GameStartSettingsViewTests
             autoNavigate.IsChecked = false;
             autoNavigate.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Saved();
             Complete(settings.LoadGameStartSettingsAsync()).Should().Be(priorRules with { AutoNavigate = false });
+            var options = (StackPanel)panel.FindName("GameStartOptionsPanel");
+            options.Visibility.Should().Be(Visibility.Collapsed);
+            with.IsVisible.Should().BeFalse(); without.IsVisible.Should().BeFalse();
+            autoNavigate.IsVisible.Should().BeTrue();
+            panel.GameStartEffectiveTitle.IsVisible.Should().BeTrue();
+            panel.GameStartEffectiveHint.IsVisible.Should().BeTrue();
             with.IsEnabled.Should().BeFalse(); without.IsEnabled.Should().BeFalse();
             fixedLineups.IsEnabled.Should().BeFalse(); fixedPlanner.IsEnabled.Should().BeFalse();
             fixedPlanner.IsChecked.Should().BeTrue();
@@ -214,10 +229,12 @@ internal static class GameStartSettingsViewTests
             autoNavigate.IsChecked = true;
             autoNavigate.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Saved();
             Complete(settings.LoadGameStartSettingsAsync()).Should().Be(priorRules);
+            options.Visibility.Should().Be(Visibility.Visible);
+            with.IsVisible.Should().BeTrue(); without.IsVisible.Should().BeTrue();
             with.IsEnabled.Should().BeTrue(); without.IsEnabled.Should().BeTrue();
             fixedLineups.IsEnabled.Should().BeTrue(); fixedPlanner.IsEnabled.Should().BeTrue();
             with.SelectedIndex.Should().Be(1); without.SelectedIndex.Should().Be(1);
-            ((TextBlock)panel.FindName("GameStartEffectiveTitle")).Text.Should().Contain("规划 · 目标");
+            ((TextBlock)panel.FindName("GameStartEffectiveTitle")).Text.Should().Contain("规划阵容 · 设置目标");
             Navigate(); Segment().Should().Be(1); panel.PlannerVm.ShowGoals.Should().BeTrue("fixed planning ignores available saved lineups");
             Fix(fixedPlanner); Navigate(); Segment().Should().Be(0);
             panel.LineupVm.SelectedAvailabilityFilter.Should().Be(LineupAvailabilityFilter.Pending);
@@ -288,7 +305,7 @@ internal static class GameStartSettingsViewTests
             }
             Save(panel, $"{theme}-{night}-restored-scale");
             OpenSettings(panel); ((Border)panel.FindName("GameStartCard")).BringIntoView(); Pump();
-            var file = Path.Combine(directory, "game-start.json"); File.Move(file, file + ".saved"); Directory.CreateDirectory(file);
+            var file = Path.Combine(directory, "settings", "game-start.json"); File.Move(file, file + ".saved"); Directory.CreateDirectory(file);
             var fixedButton = (ToggleButton)panel.FindName("GameStartFixLineups"); fixedButton.IsChecked = true;
             fixedButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Wait(() => ((Border)panel.FindName("GameStartCard")).IsEnabled);
             ((TextBlock)panel.FindName("ToastText")).Text.Should().Contain("保存失败");
@@ -298,7 +315,7 @@ internal static class GameStartSettingsViewTests
         finally { current?.Close(); Directory.Delete(directory, true); }
     }
 
-    public static void VerifyAutoNavigateLayout(bool night, double scale)
+    internal static void VerifyAutoNavigateLayout(bool night, double scale)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var directory = Directory.CreateTempSubdirectory("game-start-layout-").FullName;

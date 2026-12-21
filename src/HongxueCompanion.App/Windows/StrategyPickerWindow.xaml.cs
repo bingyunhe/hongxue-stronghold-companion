@@ -85,11 +85,17 @@ public partial class StrategyPickerWindow : Window
         if (_rows is null) return;
         var query = SearchBox.Text;
         var kind = KindList.SelectedIndex;
+        var unlock = RoundUnlock.IsChecked == true;
+        var round = RoundLimit.IsChecked == true;
+        var match = MatchLimit.IsChecked == true;
         _shown.Clear();
         foreach (var row in _rows)
         {
             if (kind == 1 && row.IsActive || kind == 2 && !row.IsActive) continue;
-            if (!SearchMatch.Matches(query, row.Name, row.Initiator) && !row.Strategy.Description.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+            var description = row.Strategy.Description;
+            if ((unlock || round || match) && !(unlock && description.Contains("回合解锁")
+                || round && description.Contains("每回合限") || match && description.Contains("每场模拟限"))) continue;
+            if (!SearchMatch.Matches(query, row.Name, row.Initiator) && !description.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
             _shown.Add(row);
         }
         EmptyHint.Visibility = _shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

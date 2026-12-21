@@ -2,11 +2,35 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
+        xmlns:converters="clr-namespace:HongxueCompanion.App.Converters"
         Title="选择自选干员" Width="620" Height="660" MinWidth="590" MinHeight="440"
         WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource PanelBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
         Icon="{StaticResource AspaLogo}">
     <WindowChrome.WindowChrome><WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" /></WindowChrome.WindowChrome>
+    <Window.Resources>
+        <converters:InverseBoolToVisibilityConverter x:Key="InverseBoolToVis" />
+        <Style x:Key="SkillChoice" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Style.Resources><CornerRadius x:Key="RowCornerRadius">5</CornerRadius></Style.Resources>
+            <Setter Property="Height" Value="22" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Padding" Value="6,1,20,1" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+            <Setter Property="MinWidth" Value="72" />
+            <Setter Property="MaxWidth" Value="118" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style x:Key="TierSegment" TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
+            <Style.Resources><CornerRadius x:Key="RowCornerRadius">4</CornerRadius></Style.Resources>
+            <Setter Property="Padding" Value="7,2" />
+        </Style>
+        <Style x:Key="TierSelection" TargetType="ListBox" BasedOn="{StaticResource SegmentedListBox}">
+            <Style.Resources><CornerRadius x:Key="RowCornerRadius">6</CornerRadius></Style.Resources>
+            <Setter Property="Height" Value="24" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="ItemContainerStyle" Value="{StaticResource TierSegment}" />
+        </Style>
+    </Window.Resources>
     <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
         <DockPanel>
             <Border DockPanel.Dock="Top" Style="{StaticResource DialogTitleBar}" MouseLeftButtonDown="OnTitleBarDrag">
@@ -26,30 +50,20 @@
                 </DockPanel>
             </Border>
             <StackPanel DockPanel.Dock="Top" Margin="12,10,12,8">
-                <TextBlock x:Name="TierCount" Text="Ⅴ阶、Ⅵ阶各最多 6 名" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,8" />
+                <Border Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="{DynamicResource RowCornerRadius}"
+                        Padding="10,6" Margin="0,0,0,8">
+                    <TextBlock x:Name="TierCount" Text="Ⅴ阶、Ⅵ阶各最多 6 名" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                </Border>
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="清空选择" Style="{StaticResource DialogSecondaryButton}" Margin="8,0,0,0" Click="OnClear" />
-                    <Grid>
-                        <TextBox x:Name="SearchBox" Style="{StaticResource CompactSingleLineTextBox}" ToolTip="搜索候选干员名称" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" />
-                        <TextBlock Text="搜索候选干员名称" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="12"
-                                   IsHitTestVisible="False" Foreground="{DynamicResource TextSecondaryBrush}">
-                            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers><DataTrigger Binding="{Binding Text,ElementName=SearchBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                            </Style></TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
+                    <TextBox x:Name="SearchBox" Style="{StaticResource PickerSearchBox}" Tag="搜索候选干员名称" ToolTip="搜索候选干员名称"
+                             Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                 </DockPanel>
                 <DockPanel Margin="0,6,0,0">
                     <ToggleButton x:Name="FilterToggle" DockPanel.Dock="Right" Content="筛选" VerticalAlignment="Top"
                                   Style="{StaticResource FilterTogglePill}" />
-                    <ScrollViewer MaxHeight="62" VerticalScrollBarVisibility="Auto">
-                        <ScrollViewer.Style>
-                            <Style TargetType="ScrollViewer">
-                                <Style.Triggers><DataTrigger Binding="{Binding IsChecked, ElementName=FilterToggle}" Value="True">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                </DataTrigger></Style.Triggers>
-                            </Style>
-                        </ScrollViewer.Style>
+                    <ScrollViewer MaxHeight="62" Style="{StaticResource SidePanelScrollViewer}"
+                                  Visibility="{Binding IsChecked, ElementName=FilterToggle, Converter={StaticResource InverseBoolToVis}}">
                         <ItemsControl x:Name="ActiveFilters" ItemsSource="{Binding ActiveChips}" Focusable="False"
                                       ItemTemplate="{StaticResource FilterTagTemplate}">
                             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -58,7 +72,7 @@
                 </DockPanel>
                 <Border Margin="0,5,0,0" Style="{StaticResource FilterCard}"
                         Visibility="{Binding IsChecked, ElementName=FilterToggle, Converter={StaticResource DetailsBoolToVis}}">
-                    <ScrollViewer MaxHeight="156" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer MaxHeight="156" Style="{StaticResource SidePanelScrollViewer}">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,5">
                                 <ToggleButton DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}" IsChecked="{Binding CoreCovenantMatchAll}" />
@@ -74,9 +88,9 @@
                     </ScrollViewer>
                 </Border>
             </StackPanel>
-            <Grid Margin="12,0,4,8">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <WrapPanel x:Name="ChoicesPanel" />
+            <Grid Margin="12,0,12,8">
+                <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" Margin="0,0,-12,0" Padding="0,0,12,0">
+                    <UniformGrid x:Name="ChoicesPanel" Columns="2" Margin="0,0,-8,0" />
                 </ScrollViewer>
                 <controls:EmptyState x:Name="EmptyHint" Visibility="Collapsed" Icon="{StaticResource IconOperators}"
                                      Title="没有符合条件的干员" Hint="调整搜索或盟约筛选。" />

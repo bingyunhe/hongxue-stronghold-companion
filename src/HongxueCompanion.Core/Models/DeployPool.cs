@@ -82,7 +82,7 @@ public static class DeployPoolBuilder
     /// (so the player rarely needs to search); 其他 = added by hand.
     /// </summary>
     public static IReadOnlyList<DeployPoolGroup> Build(IEnumerable<TrackingEntry> tracked,
-        IReadOnlyDictionary<string, Operator> operators, DeployPoolState state)
+        IReadOnlyDictionary<string, Operator> operators, DeployPoolState state, IReadOnlySet<string>? bannedNames = null)
     {
         var entries = tracked.Where(e => e.Type == TrackingType.Operator).DistinctBy(e => e.Name).ToList();
         var trackedNames = entries.Select(e => e.Name).ToHashSet();
@@ -104,6 +104,7 @@ public static class DeployPoolBuilder
         var extra = state.Extra.Where(n => !trackedNames.Contains(n)).ToHashSet();
         var extension = operators.Values
             .Where(o => o.IsAvailableForSelection && !trackedNames.Contains(o.Name) && !extra.Contains(o.Name)
+                        && (bannedNames == null || !bannedNames.Contains(o.Name) || state.IsOwned(o.Name))
                         && o.CoreCovenants.Concat(o.AdditionalCovenants).Any(finalCovenants.Contains))
             // By tier (the UI splits them into one band per tier), then the ones sharing more covenants first.
             .OrderBy(o => o.Tier)

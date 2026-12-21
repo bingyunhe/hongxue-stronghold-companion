@@ -10,6 +10,143 @@ namespace HongxueCompanion.Tests.ViewModels;
 
 public class LineupPlannerViewModelTests
 {
+    private static Operator[] ConfiguredRoster() => Enumerable.Range(0, 12).Select(i =>
+    {
+        var op = new Operator { Name = $"自选{i:00}", IsCustom = true, CoreCovenants = ["炎"] };
+        op.SetRosterEntry(new(op.Name, i < 6 ? 5 : 6));
+        op.SetRunEntry(false);
+        return op;
+    }).ToArray();
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    [InlineData(4)]
+    public async Task BothPagesPlanWithAllTwelveAndRespectCarryLimits(int offset)
+    {
+        var roster = ConfiguredRoster();
+        roster[0].SetRunEntry(true, new(roster[0].Name, 6));
+        var extra = new Operator { Name = "临时携带", IsCustom = true, CoreCovenants = ["炎"] };
+        extra.SetRunEntry(true, new(extra.Name, 5));
+        var missing = new Operator { Name = "未加入", IsCustom = true, CoreCovenants = ["炎"], Tier = 5 };
+        var operators = Enumerable.Range(1, 9).Select(i => new Operator { Name = $"常规{i}", Tier = 1, CoreCovenants = ["炎"] })
+            .Concat(roster).Append(extra).Append(missing).ToArray();
+        CovenantInfo[] covenants = [new() { Name = "炎", BondType = "SEASON", ActivateCount = 3 }];
+        var vm = new LineupPlannerViewModel(new(operators, covenants), operators, new BanViewModel(), EquipmentTestData.Rules)
+            { DebounceMilliseconds = 0 };
+        Assert.True(vm.HasRunInfo);
+        var required = new[] { roster[offset], roster[offset + 1], roster[offset + 6], roster[offset + 7] };
+        void CheckSearch()
+        {
+            foreach (var op in roster.Append(extra))
+            {
+                vm.LockSearchText = op.Name;
+                Assert.Equal(op.RosterEntry?.Tier ?? op.Tier, Assert.Single(vm.LockSuggestions).Tier);
+            }
+            vm.LockSearchText = missing.Name;
+            Assert.Empty(vm.LockSuggestions);
+            Assert.False(vm.AddLocked(missing.Name));
+        }
+        void CheckTeam(IEnumerable<string> names)
+        {
+            var team = names.ToHashSet();
+            Assert.DoesNotContain(missing.Name, team);
+            Assert.All(required, op => Assert.Contains(op.Name, team));
+            Assert.Equal(4, operators.Count(o => o.IsCustom && team.Contains(o.Name)));
+        }
+        CheckSearch();
+        foreach (var op in required) Assert.True(vm.AddLocked(op.Name));
+        Assert.False(vm.AddLocked(roster[(offset + 2) % 6].Name));
+        Item(vm, "炎").ToggleLevel1Command.Execute(null);
+        vm.IsActive = true;
+        await vm.PendingSearch!;
+        Assert.NotEmpty(vm.VisibleLineups);
+        foreach (var cell in vm.VariantCells.Where(c => c.HasResults))
+        {
+            vm.SelectedVariant = cell;
+            Assert.All(vm.VisibleLineups, item => CheckTeam(item.Source.Operators.Select(o => o.Name)));
+        }
+        await vm.PlanRouteAsync(vm.VisibleLineups[0]);
+        CheckTeam(vm.RouteStages.SelectMany(s => s.Operators).Select(o => o.Name));
+        vm.ShowAutoPageCommand.Execute(null);
+        await vm.PendingAutoPlan!;
+        var plan = Assert.Single(vm.AutoPlans);
+        CheckTeam(plan.Source.Final.Operators.Select(o => o.Name));
+        foreach (var style in plan.Styles)
+        {
+            await vm.PlanAutoRouteAsync(style);
+            CheckTeam(vm.RouteStages.SelectMany(s => s.Operators).Select(o => o.Name));
+        }
+        vm.IsActive = false;
+        vm.ClearLockedCommand.Execute(null);
+        CheckSearch();
+        foreach (var op in required) Assert.True(vm.AddLocked(op.Name));
+        vm.OnlyCurrentRun = true;
+        vm.IsActive = true;
+        await vm.PendingAutoPlan!;
+        var carriedLocks = required.Where(o => o.CarriedThisRun == true).Select(o => o.Name).ToArray();
+        Assert.Equal(carriedLocks, vm.LockedOperators.Select(l => l.Name));
+        Assert.DoesNotContain(Assert.Single(vm.AutoPlans).Source.Final.Operators, o => roster.Skip(1).Any(r => r.Name == o.Name));
+        vm.ShowGoalPageCommand.Execute(null);
+        await vm.PendingSearch!;
+        Assert.Equal(carriedLocks, vm.LockedOperators.Select(l => l.Name));
+        Assert.NotEmpty(vm.VisibleLineups);
+        Assert.DoesNotContain(vm.VisibleLineups.SelectMany(l => l.Source.Operators), o => roster.Skip(1).Any(r => r.Name == o.Name));
+        Assert.Equal(6, roster[0].Tier);
+        Assert.False(roster[1].CarriedThisRun);
+        Assert.Equal(6, Item(vm, "炎").Members.Single(m => m.Name == roster[0].Name).Tier);
+        vm.LockSearchText = roster[1].Name;
+        Assert.Empty(vm.LockSuggestions);
+        vm.OnlyCurrentRun = false;
+        await vm.PendingSearch!;
+        Assert.Equal(roster[1].Name, Assert.Single(vm.LockSuggestions).Name);
+    }
+
+    [Fact]
+    public async Task CustomLimitsAreOptionalAndSharedAcrossRepairedStages()
+    {
+        var roster = ConfiguredRoster();
+        var regular = Enumerable.Range(1, 8).Select(i => new Operator { Name = $"常规{i}", Tier = 1, CoreCovenants = ["炎"] }).ToArray();
+        var operators = regular.Concat(roster).ToArray();
+        CovenantInfo[] covenants = [new() { Name = "炎", BondType = "SEASON", ActivateCount = 3 }];
+        var vm = new LineupPlannerViewModel(new(operators, covenants), operators, new BanViewModel(), EquipmentTestData.Rules)
+            { DebounceMilliseconds = 0 };
+        foreach (var op in regular) Assert.True(vm.AddLocked(op.Name));
+        vm.IsActive = true;
+        vm.ShowAutoPageCommand.Execute(null);
+        await vm.PendingAutoPlan!;
+        Assert.Equal(8, Assert.Single(vm.AutoPlans).Source.Final.Operators.Count);
+        Assert.All(vm.AutoPlans[0].Source.Final.Operators, o => Assert.StartsWith("常规", o.Name));
+        var source = new Lineup
+        {
+            Slots = [new() { OperatorName = "自选00" }, new() { OperatorName = "自选06" }],
+            EarlySlots = [new() { OperatorName = "自选01" }, new() { OperatorName = "自选07" }],
+            MidSlots = [new() { OperatorName = "自选02" }, new() { OperatorName = "自选08" }]
+        };
+        vm.BeginRepair(source, [new() { Name = "炎", Tier = 1 }], []);
+        await vm.PendingSearch!;
+        var item = vm.VisibleLineups.First();
+        await vm.PreviewStageRepairCommand.ExecuteAsync(item);
+        var preview = Assert.IsType<StageRepairPreview>(item.StageRepair);
+        Assert.True(preview.CanSave);
+        var repaired = preview.Lineup;
+        var names = repaired.Slots.Concat(repaired.EarlySlots).Concat(repaired.MidSlots).Select(s => s.OperatorName).ToHashSet();
+        foreach (var tier in new[] { 5, 6 })
+            Assert.InRange(roster.Count(o => o.Tier == tier && names.Contains(o.Name)), 1, 2);
+    }
+
+    [Fact]
+    public void GoalTabShowsSelectedCountUntilCleared()
+    {
+        var (vm, _) = Create();
+        Assert.Equal("设置目标", vm.GoalTabText);
+        Item(vm, "炎").ToggleLevel1Command.Execute(null);
+        Item(vm, "维多利亚").ToggleLevel2Command.Execute(null);
+        Assert.Equal("设置目标 · 已选 2", vm.GoalTabText);
+        vm.ClearGoalsCommand.Execute(null);
+        Assert.Equal("设置目标", vm.GoalTabText);
+    }
+
     [Fact]
     public async Task LimitedSearchDoesNotClaimUnsolvedVariantsAreImpossible()
     {

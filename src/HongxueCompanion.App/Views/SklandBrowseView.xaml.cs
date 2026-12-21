@@ -11,6 +11,7 @@ using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.ViewModels;
 
 namespace HongxueCompanion.App.Views;
 
@@ -19,7 +20,7 @@ public partial class SklandBrowseView : UserControl
     private readonly List<SklandBrowseGuide> guides = [];
     private SklandGuideCatalogue catalogue = null!;
     private Func<int> currentRound = null!;
-    private Func<SklandBrowseGuide, SklandBrowseStage, string> runFit = null!;
+    private Func<SklandBrowseGuide, SklandBrowseStage, SklandFitReport> runFit = null!;
     private Func<SklandBrowseGuide, Task> import = null!;
     private bool loaded;
     private bool loading;
@@ -75,7 +76,9 @@ public partial class SklandBrowseView : UserControl
         SavedTab.IsChecked = section == "collected";
         OwnTab.IsChecked = section == "published";
         SortOrder.Visibility = section == "square" ? Visibility.Visible : Visibility.Collapsed;
-        Refresh.Content = section == "collected" ? favoritesSync != null ? "停止" : "同步收藏" : "刷新";
+        Refresh.Content = section == "collected" ? favoritesSync != null ? "停止" : "同步收藏" : "↻";
+        Refresh.ToolTip = section == "collected" ? Refresh.Content : "刷新";
+        System.Windows.Automation.AutomationProperties.SetName(Refresh, (string)Refresh.ToolTip);
         Refresh.IsEnabled = section == "collected" ? favoritesCancellation?.IsCancellationRequested != true : !loading;
         Cards.Tag = section != "collected" || SignedIn && !accountBusy && !restoringAccount;
         Back.Content = "‹  " + (section == "square" ? "攻略广场" : section == "collected" ? "我的收藏" : "我发布的");
@@ -272,10 +275,31 @@ public partial class SklandBrowseView : UserControl
             ? stage.SkippedEquipment.Contains(name) ? "此装备会销毁，导入时跳过。" : "导入时保留。"
             : kind == "Covenant" ? target is ToggleButton ? "攻略筛选条件" : Detail.IsVisible ? "本阶段攻略标注的盟约" : "攻略成型阵容标注的盟约" : null;
         var template = model == null ? "GuideNameOnly" : kind == "Covenant" ? "ScrollableCovenantDetails" : $"Guide{kind}Details";
+        if (kind == "Covenant" && target is Border)
+        {
+            if (PanelToolTip.GetNote(target) is { } inferred) note = inferred;
+            if (model != null) template = "GuideBondDetails";
+            else content = $"{name}\n数字为干员直出人数，不含转职装备加成。";
+        }
         DetailsTip.Open(target, content, (DataTemplate)FindResource(template), note);
     }
 
-    internal void Configure(SklandGuideCatalogue source, Func<int> round, Func<SklandBrowseGuide, SklandBrowseStage, string> fit,
+    private void OnCardBondsLoaded(object sender, RoutedEventArgs e)
+    {
+        var list = (ItemsControl)sender;
+        ShowBonds(list, list.DataContext as SklandBrowseStage);
+    }
+
+    private void ShowBonds(ItemsControl list, SklandBrowseStage? stage)
+    {
+        var bonds = stage?.DescribeBonds(
+            name => resolveDetails("Operator", name) as Operator,
+            name => (resolveDetails("Covenant", name) as PlannerCovenantItem)?.Info) ?? [];
+        list.ItemsSource = bonds;
+        list.Tag = bonds is [{ IsInferred: true }, ..] ? "Inferred" : null;
+    }
+
+    internal void Configure(SklandGuideCatalogue source, Func<int> round, Func<SklandBrowseGuide, SklandBrowseStage, SklandFitReport> fit,
         Func<SklandBrowseGuide, Task> openEditor, Func<string, string, object?> lookup)
     {
         catalogue = source;
@@ -528,20 +552,42 @@ public partial class SklandBrowseView : UserControl
         bool empty = loaded && visible.Count == 0 && (count > 0 || query.Length > 0 || local.Length > 0);
         ClearEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         CountText.Text = empty ? next != null || local.Length > 0 ? "已加载结果中没有符合条件的攻略" : "当前条件下没有攻略"
-            : $"已加载 {guides.Count} 篇，符合筛选 {visible.Count} 篇";
+            : $"显示 {visible.Count} / {guides.Count} 篇";
     }
 
     private void OnSortChanged(object sender, SelectionChangedEventArgs e) => QueryChanged();
 
-    private void OnGuideSite(object sender, RoutedEventArgs e)
+    private void OnGuideSite(object sender, RoutedEventArgs e) =>
+        OpenBrowser(SklandSessionWindow.Home, Status);
+
+    private void OnOpenOriginal(object sender, RoutedEventArgs e)
+    {
+        ImportMessage.Text = "";
+        OpenBrowser(((SklandBrowseGuide)Detail.DataContext).OriginalUrl, ImportMessage);
+    }
+
+    private void OnCopyLink(object sender, RoutedEventArgs e)
     {
         try
         {
-            using var process = Process.Start(new ProcessStartInfo(SklandSessionWindow.Home) { UseShellExecute = true });
+            Clipboard.SetText(((SklandBrowseGuide)Detail.DataContext).OriginalUrl);
+            ImportMessage.Text = "攻略链接已复制。";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            ImportMessage.Text = "剪贴板正被占用，请再点一次。";
+        }
+    }
+
+    private static void OpenBrowser(string url, TextBlock feedback)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
         catch (Win32Exception)
         {
-            Status.Text = "无法打开森空岛攻略站，请检查系统默认浏览器。";
+            feedback.Text = "无法打开森空岛攻略站，请检查系统默认浏览器。";
         }
     }
 
@@ -605,19 +651,20 @@ public partial class SklandBrowseView : UserControl
 
     internal void RefreshRunFit()
     {
-        if (Detail.IsVisible && Detail.DataContext is SklandBrowseGuide guide && Stages.SelectedItem is SklandBrowseStage stage)
-            Fit.Text = runFit(guide, stage);
+        if (!Detail.IsVisible || Detail.DataContext is not SklandBrowseGuide guide || Stages.SelectedItem is not SklandBrowseStage stage) return;
+        var report = runFit(guide, stage);
+        FitSummary.DataContext = report;
+        Fit.Text = report.Details;
     }
 
     private void OnStage(object sender, SelectionChangedEventArgs e)
     {
         CloseDetails();
         StagePanel.DataContext = Stages.SelectedItem;
+        ShowBonds(StageBonds, Stages.SelectedItem as SklandBrowseStage);
         if (Stages.SelectedItem is not SklandBrowseStage stage) return;
         RefreshRunFit();
         GearStatus.Text = stage.Equipment.Length == 0 ? "此阶段未列出装备" : "";
-        BondStatus.Text = stage.Bonds.Any() ? "" : "此阶段未列出盟约";
-        StageScroll.ScrollToTop();
     }
 
     private void OnBack(object sender, RoutedEventArgs e)
@@ -629,6 +676,7 @@ public partial class SklandBrowseView : UserControl
 
     private async void OnImport(object sender, RoutedEventArgs e)
     {
+        ImportMessage.Text = "";
         Import.IsEnabled = false;
         try { await import((SklandBrowseGuide)Detail.DataContext); }
         catch (InvalidDataException ex) { ImportMessage.Text = ex.Message; }

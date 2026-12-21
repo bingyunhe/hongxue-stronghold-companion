@@ -37,6 +37,25 @@
     <SolidColorBrush x:Key="EliteBrush" Color="#FFD9A93A" />
     <SolidColorBrush x:Key="EliteTintBrush" Color="#1FD9A93A" />
     <SolidColorBrush x:Key="EliteTextBrush" Color="#FFD9A93A" />
+    <SolidColorBrush x:Key="TierAvatarBackgroundBrush" Color="#FF101827" />
+    <SolidColorBrush x:Key="Tier1Brush" Color="#FF94A3B8" />
+    <SolidColorBrush x:Key="Tier1TintBrush" Color="#FF1E293B" />
+    <SolidColorBrush x:Key="TierAvatar1Brush" Color="#FFCBD5E1" />
+    <SolidColorBrush x:Key="Tier2Brush" Color="#FF4ADE80" />
+    <SolidColorBrush x:Key="Tier2TintBrush" Color="#FF132C22" />
+    <SolidColorBrush x:Key="TierAvatar2Brush" Color="#FF6EE7B7" />
+    <SolidColorBrush x:Key="Tier3Brush" Color="#FF38BDF8" />
+    <SolidColorBrush x:Key="Tier3TintBrush" Color="#FF122838" />
+    <SolidColorBrush x:Key="TierAvatar3Brush" Color="#FF60A5FA" />
+    <SolidColorBrush x:Key="Tier4Brush" Color="#FFC084FC" />
+    <SolidColorBrush x:Key="Tier4TintBrush" Color="#FF261B3B" />
+    <SolidColorBrush x:Key="TierAvatar4Brush" Color="#FFC084FC" />
+    <SolidColorBrush x:Key="Tier5Brush" Color="#FFFACC15" />
+    <SolidColorBrush x:Key="Tier5TintBrush" Color="#FF302810" />
+    <SolidColorBrush x:Key="TierAvatar5Brush" Color="#FFFACC15" />
+    <SolidColorBrush x:Key="Tier6Brush" Color="#FFFB7185" />
+    <SolidColorBrush x:Key="Tier6TintBrush" Color="#FF381820" />
+    <SolidColorBrush x:Key="TierAvatar6Brush" Color="#FFFB7185" />
     <SolidColorBrush x:Key="DangerBrush" Color="#FFEE7A6F" />
     <SolidColorBrush x:Key="DangerMutedBrush" Color="#CCE0574B" />
     <SolidColorBrush x:Key="DangerTintBrush" Color="#33E0574B" />
@@ -75,6 +94,9 @@
     <SolidColorBrush x:Key="TitleChipBrush" Color="#FF1F1D1A" />
     <SolidColorBrush x:Key="TitleChipBorderBrush" Color="#FF34302A" />
     <SolidColorBrush x:Key="TitleDecorBrush" Color="#FFC8372A" />
+    <SolidColorBrush x:Key="SettingsActiveBrush" Color="#FFC8372A" />
+    <SolidColorBrush x:Key="GuidePinnedBrush" Color="#FFC8372A" />
+    <SolidColorBrush x:Key="GuidePinnedTextBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="TabBarBackgroundBrush" Color="#FF1A1916" />
     <SolidColorBrush x:Key="TabTextBrush" Color="#FFA39A89" />
     <SolidColorBrush x:Key="TabActiveBrush" Color="#FFF1EADB" />
@@ -87,8 +109,8 @@
     <Color x:Key="RowGradientEndColor">#401F1D1A</Color>
     <CornerRadius x:Key="CardCornerRadius">3</CornerRadius>
     <CornerRadius x:Key="RowCornerRadius">2</CornerRadius>
-    <CornerRadius x:Key="AvatarCornerRadius">2</CornerRadius>
-    <CornerRadius x:Key="AvatarSmallCornerRadius">2</CornerRadius>
+    <CornerRadius x:Key="AvatarCornerRadius">0</CornerRadius>
+    <CornerRadius x:Key="AvatarSmallCornerRadius">0</CornerRadius>
     <CornerRadius x:Key="PillCornerRadius">2</CornerRadius>
     <CornerRadius x:Key="DotCornerRadius">1</CornerRadius>
     <sys:Double x:Key="RowRadiusValue">2</sys:Double>

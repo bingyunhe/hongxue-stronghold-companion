@@ -123,15 +123,15 @@ internal static class CloseBehaviorViewTests
                 var imageName = $"{theme}-{night}-cancel-{percent}";
                 Request("CancelButton", true, false, imageName);
                 panel.IsAssistantHidden.Should().BeFalse();
-                File.Exists(Path.Combine(folder, "close-behavior.json")).Should().BeFalse();
+                File.Exists(Path.Combine(folder, "settings", "close-behavior.json")).Should().BeFalse();
                 evidence[imageName + "-scale"].Should().BeApproximately(percent / 100.0, 0.001);
             }
             slider.Value = 100; Pump();
             Request("escape", true, true, $"{theme}-{night}-escape");
-            File.Exists(Path.Combine(folder, "close-behavior.json")).Should().BeFalse();
+            File.Exists(Path.Combine(folder, "settings", "close-behavior.json")).Should().BeFalse();
             Request("TrayButton", false, false, $"{theme}-{night}-tray");
             panel.IsAssistantHidden.Should().BeTrue();
-            File.Exists(Path.Combine(folder, "close-behavior.json")).Should().BeFalse();
+            File.Exists(Path.Combine(folder, "settings", "close-behavior.json")).Should().BeFalse();
             tray.Restore();
             User32.IsWindowVisible(new WindowInteropHelper(panel).Handle).Should().BeTrue();
             Request("TrayButton", true, true, $"{theme}-{night}-remember");
@@ -175,7 +175,7 @@ internal static class CloseBehaviorViewTests
                 Save((FrameworkElement)VisualTreeHelper.GetParent((DependencyObject)panel.Content), Path.Combine(output, $"{theme}-{night}-tray-error.png"));
             }
             finally { iconField.SetValue(tray, originalIcon); }
-            using (var locked = new FileStream(Path.Combine(folder, "close-behavior.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            using (var locked = new FileStream(Path.Combine(folder, "settings", "close-behavior.json"), FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 selector.SelectedIndex = 2; Wait(() => selector.IsEnabled);
                 close.ToolTip.Should().Be("退出程序（停止后台识别）");

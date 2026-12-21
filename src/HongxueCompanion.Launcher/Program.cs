@@ -99,8 +99,13 @@ namespace HongxueCompanion.Launcher
                     || parts[1].Length != 47 || !parts[1].StartsWith("startup-", StringComparison.Ordinal)
                     || !parts[1].EndsWith(".status", StringComparison.Ordinal)
                     || !Guid.TryParseExact(parts[1].Substring(8, 32), "N", out identifier)) return 1;
-                File.WriteAllText(result + ".tmp", "failed\n" + message, new UTF8Encoding(false));
-                File.Move(result + ".tmp", result);
+                var pendingFile = result + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(pendingFile, "failed\n" + message, new UTF8Encoding(false));
+                    File.Move(pendingFile, result);
+                }
+                finally { File.Delete(pendingFile); }
                 return 1;
             }
 #endif

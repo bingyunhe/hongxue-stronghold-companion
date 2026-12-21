@@ -71,7 +71,7 @@ public partial class EquipmentCell : UserControl
         if (eq.Type == EquipmentType.JobChange) SubText.SetResourceReference(TextBlock.ForegroundProperty, "EliteBrush");
         else SubText.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         TierRail.SetResourceReference(Border.BackgroundProperty,
-            eq.Tier >= 5 ? "EliteBrush" : eq.Tier == 4 ? "AccentSolidBrush" : "BorderBrush");
+            eq.Tier is >= 1 and <= 6 ? $"Tier{eq.Tier}Brush" : "BorderBrush");
         UpdateTrackButton();
     }
 

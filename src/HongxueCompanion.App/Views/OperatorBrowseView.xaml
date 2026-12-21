@@ -133,7 +133,7 @@
                     <TextBlock Text="{Binding CustomSelectionCount, StringFormat=管理自选 · {0}/12}" />
                 </Button>
                 <Button Content="识别自选" x:Name="RecognizeCustomButton" Click="OnRecognizeCustom" Margin="6,0,0,0" />
-                <Button Content="开局建议" Click="OnCarryAdvice" Margin="6,0,0,0" />
+                <Button Content="开局建议" Tag="accent" Click="OnCarryAdvice" Margin="6,0,0,0" />
             </WrapPanel>
         </Grid>
         <!-- 全部 / 本局可用 / 不可用 · 筛选 -->
@@ -261,8 +261,8 @@
                           VirtualizingPanel.ScrollUnit="Pixel">
                 <ItemsControl.Template>
                     <ControlTemplate TargetType="ItemsControl">
-                        <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" CanContentScroll="True" Focusable="False">
-                            <ItemsPresenter Margin="10,0,0,10" />
+                        <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" Padding="0" CanContentScroll="True" Focusable="False">
+                            <ItemsPresenter Margin="10,0,5,10" />
                         </ScrollViewer>
                     </ControlTemplate>
                 </ItemsControl.Template>

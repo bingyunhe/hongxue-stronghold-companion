@@ -180,7 +180,7 @@ public sealed record PlannerCovenantMember(string Name, string IconPath, int Tie
 }
 
 /// <summary>Activated covenant on a result card; <see cref="IsGoal"/> marks the covenants the user planned for.</summary>
-public sealed record PlannerGoalPill(string Name, string Text, bool IsManual, bool IsGoal = false);
+public sealed record PlannerGoalPill(string Name, string Text, bool IsManual, bool IsGoal = false, bool IsCore = false);
 
 public sealed partial class PlannerLineupItem : ObservableObject
 {
@@ -425,14 +425,37 @@ public partial class LineupPlannerViewModel : ObservableObject
         if (Strategy == PlannerStrategy.Mech) RequestRecompute();
     }
 
-    private readonly LineupPlanner _planner;
+    private sealed class PlanningPool
+    {
+        public readonly Operator[] Operators;
+        public readonly Dictionary<string, Operator> ByName;
+        public readonly LineupPlanner Planner;
+        public readonly LineupRoutePlanner Routes;
+        public readonly AutoPlanner Auto;
+
+        public PlanningPool(IReadOnlyList<Operator> source, IReadOnlyList<CovenantInfo> covenants, bool onlyCurrentRun)
+        {
+            HasCarryInfo = source.Any(o => o.IsCustom && o.CarriedThisRun.HasValue);
+            var restrict = onlyCurrentRun && HasCarryInfo;
+            Operators = source.Select(o => o.ForPlanning(restrict)).ToArray();
+            ByName = Operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+            Planner = new LineupPlanner(Operators, covenants);
+            Routes = new LineupRoutePlanner(Operators, covenants);
+            Auto = new AutoPlanner(Planner, Routes, Operators);
+        }
+
+        public bool HasCarryInfo { get; }
+    }
+
+    private PlanningPool _pool;
+    private readonly IReadOnlyList<Operator> _sourceOperators;
+    private LineupPlanner _planner => _pool.Planner;
     private readonly CovenantCalculator _repairCalculator;
-    private readonly LineupRoutePlanner _routePlanner;
     private CancellationTokenSource? _routeCts;
     private readonly BanViewModel _banVm;
-    private readonly IReadOnlyList<Operator> _operators;
+    private IReadOnlyList<Operator> _operators => _pool.Operators;
     private readonly IReadOnlyList<Operator> _strategyOperators;
-    private readonly Dictionary<string, Operator> _operatorByName;
+    private Dictionary<string, Operator> _operatorByName => _pool.ByName;
     private readonly Dictionary<string, string> _allOperatorIcons;
     private IReadOnlySet<string> _availableCovenants = new HashSet<string>();
     private PlannerResult? _lastResult;
@@ -446,17 +469,14 @@ public partial class LineupPlannerViewModel : ObservableObject
     {
         LockCovenants = new(_ => OnLockSearchTextChanged(LockSearchText));
         _equipmentRules = equipmentRules;
-        _planner = planner;
         _repairCalculator = new CovenantCalculator(operators, planner.Covenants,
             equipmentRules.EquipmentToCovenant.ToDictionary(p => p.Key, p => p.Value));
         _banVm = banVm;
         // Strategy-only pieces (“暴躁铁皮”) never appear in the shop pool, so neither planner uses them.
-        _operators = operators.Where(o => o.RequiredStrategyId.Length == 0).ToList();
+        _sourceOperators = operators.Where(o => o.RequiredStrategyId.Length == 0).ToList();
+        _pool = new(_sourceOperators, planner.Covenants, OnlyCurrentRun);
         _strategyOperators = operators.Where(o => o.RequiredStrategyId.Length > 0).ToList();
-        _routePlanner = new LineupRoutePlanner(_operators, planner.Covenants);
-        _autoPlanner = new AutoPlanner(planner, _routePlanner, _operators);
         _autoCatalogStamp = AutoRouteArchive.CatalogStamp(operators, planner.Covenants);
-        _operatorByName = _operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         _allOperatorIcons = operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First().IconPath, StringComparer.Ordinal);
         CovenantDetails = planner.Covenants.Select(c => new PlannerCovenantItem(c, OnToggleLevel,
             _equipmentRules.CanTransformInto(c.Name) && !LineupPlanner.NoTransform.Contains(c.Name))).ToList();
@@ -533,16 +553,13 @@ public partial class LineupPlannerViewModel : ObservableObject
         foreach (var t in targets)
             if (AllCovenants.FirstOrDefault(c => c.Name == t.Name) is { IsBlocked: false } item)
                 item.Level = t.Tier >= 2 && item.CanPlanSecond ? 2 : 1;
-        LockedOperators.Clear();
         var kept = lineup.Slots.Select(s => s.OperatorName)
             .Where(n => n.Length > 0 && !banned.Contains(n) && _operatorByName.ContainsKey(n)).Distinct().ToList();
-        foreach (var name in kept.Take(LineupPlanner.MaxLockedOperators))
-            LockedOperators.Add(new PlannerLockedOperator(_operatorByName[name], RemoveLocked));
-        OnPropertyChanged(nameof(HasLocked));
+        RestoreLocks(kept.Take(LineupPlanner.MaxLockedOperators));
         _repairBanned = [.. banned];
         RepairSource = lineup;
         var goals = string.Join(" · ", AllCovenants.Where(c => c.IsSelected).Select(c => $"{c.Name} {(c.Level == 2 ? "Ⅱ" : "Ⅰ")}"));
-        RepairSummary = $"固定没被禁的 {kept.Count} 人，替补 {banned.Count} 人" + (goals.Length > 0 ? $"；目标盟约保持 {goals}" : "");
+        RepairSummary = $"固定没被禁的 {LockedOperators.Count} 人，替补 {banned.Count} 人" + (goals.Length > 0 ? $"；目标盟约保持 {goals}" : "");
         GoalsChanged();
     }
 
@@ -675,7 +692,7 @@ public partial class LineupPlannerViewModel : ObservableObject
         : IsBusy ? "正在搜索…"
         : HasError ? StatusText
         : "这一组没有可行组合，可以换一格看看，或减少目标、增加转职。";
-    public string GoalTabText => SelectedGoalCount > 0 ? $"目标 · 已选 {SelectedGoalCount}" : "目标";
+    public string GoalTabText => SelectedGoalCount > 0 ? $"设置目标 · 已选 {SelectedGoalCount}" : "设置目标";
     public string ViewResultsText => TotalResults > 0 ? $"查看 {TotalResults} 套 →" : "查看结果 →";
 
     /// <summary>Whether the 规划 tab is on screen. Changes while hidden only mark the results stale.</summary>
@@ -705,7 +722,7 @@ public partial class LineupPlannerViewModel : ObservableObject
 
     partial void OnTotalResultsChanged(int value) => OnPropertyChanged(nameof(ViewResultsText));
 
-    partial void OnOnlyCurrentRunChanged(bool value) => ApplyVisibility();
+    partial void OnOnlyCurrentRunChanged(bool value) => NotifyOperatorSelectionChanged();
 
     partial void OnLockSearchTextChanged(string value)
     {
@@ -834,7 +851,7 @@ public partial class LineupPlannerViewModel : ObservableObject
     public void SetAvailableCovenants(IEnumerable<string> names)
     {
         _availableCovenants = names.ToHashSet(StringComparer.Ordinal);
-        if (_availableCovenants.Count == 0) OnlyCurrentRun = false;
+        if (_availableCovenants.Count == 0 && !_pool.HasCarryInfo) OnlyCurrentRun = false;
         foreach (var c in CovenantDetails) c.IsAvailable = _availableCovenants.Contains(c.Name);
         ApplyVisibility();
         UpdateRunInfo();
@@ -853,14 +870,23 @@ public partial class LineupPlannerViewModel : ObservableObject
 
     public void NotifyOperatorSelectionChanged()
     {
-        foreach (var item in LockedOperators.Where(item => !item.Operator.IsAvailableForPlanning).ToList())
-            LockedOperators.Remove(item);
-        var excess = LockedOperators.Where(item => item.Operator.IsCustom).GroupBy(item => item.Operator.Tier)
-            .SelectMany(group => group.Skip(2)).ToList();
-        foreach (var item in excess) LockedOperators.Remove(item);
-        OnPropertyChanged(nameof(HasLocked));
+        _pool = new(_sourceOperators, _planner.Covenants, OnlyCurrentRun);
+        RestoreLocks(LockedOperators.Select(item => item.Name).ToArray());
         OnLockSearchTextChanged(LockSearchText);
         OnBansChanged();
+    }
+
+    private void RestoreLocks(IEnumerable<string> names)
+    {
+        LockedOperators.Clear();
+        foreach (var name in names)
+        {
+            var op = _operatorByName[name];
+            if (!op.IsAvailableForPlanning) continue;
+            if (op.IsCustom && LockedOperators.Count(l => l.Operator.IsCustom && l.Operator.Tier == op.Tier) >= 2) continue;
+            LockedOperators.Add(new(op, RemoveLocked));
+        }
+        OnPropertyChanged(nameof(HasLocked));
     }
 
     private void ApplyBans()
@@ -917,9 +943,11 @@ public partial class LineupPlannerViewModel : ObservableObject
     private void UpdateRunInfo()
     {
         var banned = AllCovenants.Count(c => c.IsBanned);
-        HasRunInfo = _availableCovenants.Count > 0 || banned > 0;
-        RunInfoText = HasRunInfo
+        var hasCovenants = _availableCovenants.Count > 0 || banned > 0;
+        HasRunInfo = hasCovenants || _pool.HasCarryInfo;
+        RunInfoText = hasCovenants
             ? $"已读取本局盟约 · {banned} 个被 Ban"
+            : _pool.HasCarryInfo ? "已录入本局携带的自选干员"
             : "未录入本局信息 · 开局信息页可截屏录入";
     }
 
@@ -1062,7 +1090,8 @@ public partial class LineupPlannerViewModel : ObservableObject
         };
         try
         {
-            var route = await Task.Run(() => _routePlanner.Plan(request, cts.Token), cts.Token);
+            var routes = _pool.Routes;
+            var route = await Task.Run(() => routes.Plan(request, cts.Token), cts.Token);
             if (!ReferenceEquals(_routeCts, cts)) return;
             for (var i = 0; i < route.Stages.Count; i++)
             {
@@ -1220,7 +1249,8 @@ public partial class LineupPlannerViewModel : ObservableObject
             StatusText = "正在搜索…";
             StatusDetail = "";
             var sw = Stopwatch.StartNew();
-            var result = await Task.Run(() => _planner.Plan(request, token), token);
+            var planner = _pool.Planner;
+            var result = await Task.Run(() => planner.Plan(request, token), token);
             if (token.IsCancellationRequested || !ReferenceEquals(_cts, cts)) return;
             bool noRepairWithSavedEquipment = false;
             if (RepairSource is { } source)
@@ -1427,7 +1457,7 @@ public partial class LineupPlannerViewModel : ObservableObject
 
             // Shown as people, e.g. "乌萨斯 6"
             var text = $"{covenant.Name} {count}";
-            pills.Add(new PlannerGoalPill(covenant.Name, text, false, goalNames.Contains(covenant.Name)));
+            pills.Add(new PlannerGoalPill(covenant.Name, text, false, goalNames.Contains(covenant.Name), covenant.BondType == "SEASON"));
         }
         // Planned-for covenants first, then the rest in their usual order
         return pills.OrderByDescending(p => p.IsGoal).ToList();

@@ -17,15 +17,20 @@ public sealed class ConfigurationArchiveTests : IDisposable
     private string Profile(string name, double scale)
     {
         var path = Path.Combine(_root, name); Directory.CreateDirectory(Path.Combine(path, "lineups", "order"));
-        File.WriteAllText(Path.Combine(path, "appearance.json"), JsonSerializer.Serialize(new SidebarAppearance { UiScale = scale }));
-        File.WriteAllText(Path.Combine(path, "custom-operators.json"), "[\"风絮\"]");
-        File.WriteAllText(Path.Combine(path, "tracking.json"), JsonSerializer.Serialize(new TrackingState { PurchasedEquipment = [name] }));
-        File.WriteAllText(Path.Combine(path, "terminal-level.json"), "{\"Level\":2,\"SavedAtUtc\":\"2026-11-18T00:00:00Z\"}");
+        Directory.CreateDirectory(Path.Combine(path, "settings"));
+        Directory.CreateDirectory(Path.Combine(path, "data"));
+        File.WriteAllText(Path.Combine(path, "settings", "mirrorchyan.cdk"), "excluded");
+        File.WriteAllText(Path.Combine(path, "data", "skland-session.json"), "excluded");
+        File.WriteAllText(Path.Combine(path, "data", "skland-history.json"), JsonSerializer.Serialize(new { LastAccount = name, Accounts = new { } }));
+        File.WriteAllText(Path.Combine(path, "settings", "appearance.json"), JsonSerializer.Serialize(new SidebarAppearance { UiScale = scale }));
+        File.WriteAllText(Path.Combine(path, "data", "custom-operators.json"), "[\"风絮\"]");
+        File.WriteAllText(Path.Combine(path, "data", "tracking.json"), JsonSerializer.Serialize(new TrackingState { PurchasedEquipment = [name] }));
+        File.WriteAllText(Path.Combine(path, "settings", "terminal-level.json"), "{\"Level\":2,\"SavedAtUtc\":\"2026-11-18T00:00:00Z\"}");
         File.WriteAllText(Path.Combine(path, "lineups", "one.json"), JsonSerializer.Serialize(new Lineup { Id = "one", Name = name }));
         File.WriteAllText(Path.Combine(path, "lineups", "order", "lineups.json"), "[\"one\"]");
         File.WriteAllText(Path.Combine(path, "unrelated.txt"), "unrelated personal file");
-        Directory.CreateDirectory(Path.Combine(path, "configuration-backups"));
-        File.WriteAllText(Path.Combine(path, "configuration-backups", "old.zip"), "not included");
+        Directory.CreateDirectory(Path.Combine(path, "backups"));
+        File.WriteAllText(Path.Combine(path, "backups", "old.zip"), "not included");
         return path;
     }
 
@@ -36,7 +41,11 @@ public sealed class ConfigurationArchiveTests : IDisposable
     public void RoundTripKeepsScopeStagesUntilStartupAndBacksUpCurrentData(ConfigurationScope scope)
     {
         var source = Profile("source", 1.25); var destination = Profile("destination", 1);
-        const string filterFile = "automatic-current-run-filters.json";
+        const string proxyFile = "settings/update-proxy.json";
+        const string proxy = "\"socks5://127.0.0.1:1080\"";
+        File.WriteAllText(Path.Combine(source, proxyFile), proxy);
+        File.WriteAllText(Path.Combine(destination, proxyFile), "\"\"");
+        const string filterFile = "settings/automatic-current-run-filters.json";
         File.WriteAllText(Path.Combine(source, filterFile), "true");
         File.WriteAllText(Path.Combine(destination, filterFile), "false");
         var zip = Path.Combine(_root, scope + ".zip");
@@ -44,31 +53,58 @@ public sealed class ConfigurationArchiveTests : IDisposable
         using (var archive = ZipFile.OpenRead(zip))
         {
             archive.Entries.Should().NotContain(entry => entry.FullName.Contains("unrelated") || entry.FullName.Contains("old.zip"));
-            archive.Entries.Any(entry => entry.FullName == "files/tracking.json").Should().Be(scope == ConfigurationScope.Full);
-            archive.Entries.Any(entry => entry.FullName == "files/appearance.json").Should().Be(scope != ConfigurationScope.Lineups);
+            archive.Entries.Should().NotContain(entry => entry.FullName.Contains("mirrorchyan") || entry.FullName.Contains("session"));
+            archive.Entries.Any(entry => entry.FullName == "files/data/skland-history.json").Should().Be(scope == ConfigurationScope.Full);
+            archive.Entries.Any(entry => entry.FullName == "files/data/tracking.json").Should().Be(scope == ConfigurationScope.Full);
+            archive.Entries.Any(entry => entry.FullName == "files/settings/appearance.json").Should().Be(scope != ConfigurationScope.Lineups);
+            archive.Entries.Any(entry => entry.FullName == "files/" + proxyFile).Should().Be(scope != ConfigurationScope.Lineups);
             archive.Entries.Any(entry => entry.FullName == "files/" + filterFile).Should().Be(scope != ConfigurationScope.Lineups);
             archive.Entries.Any(entry => entry.FullName == "files/lineups/one.json").Should().Be(scope != ConfigurationScope.Software);
         }
-        var oldAppearance = File.ReadAllBytes(Path.Combine(destination, "appearance.json"));
+        var oldAppearance = File.ReadAllBytes(Path.Combine(destination, "settings", "appearance.json"));
         ConfigurationArchive.StageImport(destination, zip);
         ConfigurationArchive.HasPendingImport(destination).Should().BeTrue();
-        File.ReadAllBytes(Path.Combine(destination, "appearance.json")).Should().Equal(oldAppearance, "staging must not overwrite live settings");
+        File.ReadAllBytes(Path.Combine(destination, "settings", "appearance.json")).Should().Equal(oldAppearance, "staging must not overwrite live settings");
         var result = ConfigurationArchive.ApplyPending(destination)!;
         result.Succeeded.Should().BeTrue(); ConfigurationArchive.HasPendingImport(destination).Should().BeFalse();
         using (var backup = ZipFile.OpenRead(result.BackupPath!))
         {
-            using var stream = backup.GetEntry("files/appearance.json")!.Open();
+            backup.Entries.Should().NotContain(entry => entry.FullName.Contains("mirrorchyan") || entry.FullName.Contains("session"));
+            using var stream = backup.GetEntry("files/settings/appearance.json")!.Open();
             using var bytes = new MemoryStream(); stream.CopyTo(bytes); bytes.ToArray().Should().Equal(oldAppearance);
         }
-        var appearance = JsonSerializer.Deserialize<SidebarAppearance>(File.ReadAllText(Path.Combine(destination, "appearance.json")))!;
+        var appearance = JsonSerializer.Deserialize<SidebarAppearance>(File.ReadAllText(Path.Combine(destination, "settings", "appearance.json")))!;
         appearance.UiScale.Should().Be(scope == ConfigurationScope.Lineups ? 1 : 1.25);
+        File.ReadAllText(Path.Combine(destination, proxyFile)).Should().Be(scope == ConfigurationScope.Lineups ? "\"\"" : proxy);
         File.ReadAllText(Path.Combine(destination, filterFile)).Should().Be(scope == ConfigurationScope.Lineups ? "false" : "true");
         var lineup = JsonSerializer.Deserialize<Lineup>(File.ReadAllText(Path.Combine(destination, "lineups", "one.json")))!;
         lineup.Name.Should().Be(scope == ConfigurationScope.Software ? "destination" : "source");
-        var tracking = JsonSerializer.Deserialize<TrackingState>(File.ReadAllText(Path.Combine(destination, "tracking.json")))!;
+        var tracking = JsonSerializer.Deserialize<TrackingState>(File.ReadAllText(Path.Combine(destination, "data", "tracking.json")))!;
         tracking.PurchasedEquipment.Should().Equal(scope == ConfigurationScope.Full ? "source" : "destination");
+        Directory.GetFiles(destination).Select(Path.GetFileName).Should().Equal("unrelated.txt");
+        File.ReadAllText(Path.Combine(destination, "data", "skland-history.json")).Should().Contain(scope == ConfigurationScope.Full ? "source" : "destination");
         File.ReadAllText(Path.Combine(destination, "unrelated.txt")).Should().Be("unrelated personal file");
         ConfigurationArchive.ApplyPending(destination).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SoftwareArchiveRestoresEnemyHotkeyAndItsClearedState()
+    {
+        var source = new SettingsManager(Profile("source", 1));
+        var destination = new SettingsManager(Profile("destination", 1));
+        var key = new AssistantHotkey(3, 0x45);
+        Assert.Null(await source.LoadEnemyHotkeyAsync());
+        foreach (var value in new AssistantHotkey?[] { key, null })
+        {
+            await source.SaveEnemyHotkeyAsync(value);
+            var zip = Path.Combine(_root, value is null ? "cleared.zip" : "assigned.zip");
+            ConfigurationArchive.Export(source.DirectoryPath, zip, ConfigurationScope.Software);
+            using (var archive = ZipFile.OpenRead(zip))
+                Assert.NotNull(archive.GetEntry("files/settings/enemy-hotkey.json"));
+            ConfigurationArchive.StageImport(destination.DirectoryPath, zip);
+            Assert.True(ConfigurationArchive.ApplyPending(destination.DirectoryPath)!.Succeeded);
+            Assert.Equal(value, await destination.LoadEnemyHotkeyAsync());
+        }
     }
 
     [Fact]
@@ -81,7 +117,7 @@ public sealed class ConfigurationArchiveTests : IDisposable
 
         ConfigurationArchive.StageImport(destination, package);
         ConfigurationArchive.ApplyPending(destination)!.Succeeded.Should().BeTrue();
-        File.ReadAllText(Path.Combine(destination, "tracking.json")).Should().Be(json);
+        File.ReadAllText(Path.Combine(destination, "data", "tracking.json")).Should().Be(json);
     }
 
     [Theory]
@@ -106,6 +142,13 @@ public sealed class ConfigurationArchiveTests : IDisposable
     }
 
     [Theory]
+    [InlineData("settings/../appearance.json")]
+    [InlineData("settings/mirrorchyan.cdk")]
+    [InlineData("mirrorchyan.cdk")]
+    [InlineData("data/skland-session.json")]
+    [InlineData("settings/custom-operators.json")]
+    [InlineData("data/appearance.json")]
+    [InlineData("backups/appearance.json")]
     [InlineData("../outside.json")]
     [InlineData("lineups/../../outside.json")]
     [InlineData("C:/outside.json")]
@@ -121,6 +164,11 @@ public sealed class ConfigurationArchiveTests : IDisposable
 
     [Theory]
     [InlineData("appearance.json", "{\"UiScale\":\"bad\"}")]
+    [InlineData("update-proxy.json", "false")]
+    [InlineData("update-proxy.json", "\"ftp://localhost\"")]
+    [InlineData("data/skland-history.json", "{}")]
+    [InlineData("settings/startup-information.json", "123")]
+    [InlineData("data/custom-operators.json", "[{\"Name\":\"a\",\"Tier\":3}]")]
     [InlineData("tracking.json", "{\"Entries\":null}")]
     [InlineData("custom-operators.json", "[null]")]
     [InlineData("automatic-purchases.json", "\"yes\"")]
@@ -141,15 +189,15 @@ public sealed class ConfigurationArchiveTests : IDisposable
         var source = Profile("source", 1.25); var destination = Profile("destination", 1);
         var archive = Path.Combine(_root, "source.zip"); ConfigurationArchive.Export(source, archive, ConfigurationScope.Software);
         ConfigurationArchive.StageImport(destination, archive);
-        var pending = File.ReadAllBytes(Path.Combine(destination, "pending-configuration.zip"));
+        var pending = File.ReadAllBytes(Path.Combine(destination, "data", "pending-configuration.zip"));
         using (var zip = ZipFile.Open(archive, ZipArchiveMode.Update))
         {
-            zip.GetEntry("files/appearance.json")!.Delete();
-            using var writer = new StreamWriter(zip.CreateEntry("files/appearance.json").Open()); writer.Write("{}");
+            zip.GetEntry("files/settings/appearance.json")!.Delete();
+            using var writer = new StreamWriter(zip.CreateEntry("files/settings/appearance.json").Open()); writer.Write("{}");
         }
         Action stage = () => ConfigurationArchive.StageImport(destination, archive);
         stage.Should().Throw<InvalidDataException>();
-        File.ReadAllBytes(Path.Combine(destination, "pending-configuration.zip")).Should().Equal(pending);
+        File.ReadAllBytes(Path.Combine(destination, "data", "pending-configuration.zip")).Should().Equal(pending);
     }
 
     [Fact]
@@ -158,16 +206,19 @@ public sealed class ConfigurationArchiveTests : IDisposable
         var source = Profile("source", 1.25); var destination = Profile("destination", 1);
         var archive = Path.Combine(_root, "full.zip"); ConfigurationArchive.Export(source, archive, ConfigurationScope.Full);
         ConfigurationArchive.StageImport(destination, archive);
-        var appearance = File.ReadAllBytes(Path.Combine(destination, "appearance.json"));
-        var trackingPath = Path.Combine(destination, "tracking.json"); File.SetAttributes(trackingPath, FileAttributes.ReadOnly);
+        var appearance = File.ReadAllBytes(Path.Combine(destination, "settings", "appearance.json"));
+        var tracking = File.ReadAllBytes(Path.Combine(destination, "data", "tracking.json"));
+        var readOnlyPath = Path.Combine(destination, "settings", "terminal-level.json"); File.SetAttributes(readOnlyPath, FileAttributes.ReadOnly);
         try
         {
             var result = ConfigurationArchive.ApplyPending(destination)!;
             result.Succeeded.Should().BeFalse(); File.Exists(result.BackupPath).Should().BeTrue();
-            File.ReadAllBytes(Path.Combine(destination, "appearance.json")).Should().Equal(appearance);
+            File.ReadAllBytes(Path.Combine(destination, "settings", "appearance.json")).Should().Equal(appearance);
+            File.ReadAllBytes(Path.Combine(destination, "data", "tracking.json")).Should().Equal(tracking);
+            Directory.GetFiles(destination, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
             ConfigurationArchive.HasPendingImport(destination).Should().BeFalse();
         }
-        finally { File.SetAttributes(trackingPath, FileAttributes.Normal); }
+        finally { File.SetAttributes(readOnlyPath, FileAttributes.Normal); }
     }
 
     [Fact]
@@ -182,12 +233,12 @@ public sealed class ConfigurationArchiveTests : IDisposable
     public void InvalidQueuedPackageIsRetainedWithoutBlockingFutureStartup()
     {
         var destination = Profile("destination", 1);
-        File.WriteAllText(Path.Combine(destination, "pending-configuration.zip"), "not a zip file");
-        var before = File.ReadAllBytes(Path.Combine(destination, "appearance.json"));
+        File.WriteAllText(Path.Combine(destination, "data", "pending-configuration.zip"), "not a zip file");
+        var before = File.ReadAllBytes(Path.Combine(destination, "settings", "appearance.json"));
         ConfigurationArchive.ApplyPending(destination)!.Succeeded.Should().BeFalse();
         ConfigurationArchive.HasPendingImport(destination).Should().BeFalse();
-        File.ReadAllBytes(Path.Combine(destination, "appearance.json")).Should().Equal(before);
-        Directory.GetFiles(Path.Combine(destination, "configuration-backups"), "未应用配置-*.zip").Should().ContainSingle();
+        File.ReadAllBytes(Path.Combine(destination, "settings", "appearance.json")).Should().Equal(before);
+        Directory.GetFiles(Path.Combine(destination, "backups"), "未应用配置-*.zip").Should().ContainSingle();
     }
 
     [Fact]
@@ -215,13 +266,75 @@ public sealed class ConfigurationArchiveTests : IDisposable
         }));
     }
 
-    private static void WritePackage(string path, string relative, string text)
+    [Fact]
+    public async Task LegacyFlatPackageMapsToLayeredPathsAndModernRosterRoundTrips()
     {
-        var bytes = Encoding.UTF8.GetBytes(text);
+        var package = Path.Combine(_root, "legacy.zip");
+        WritePackage(package, "custom-operators.json", "[\"角峰\"]", ("appearance.json", "{\"uiScale\":1.25}"),
+            ("skipped_version.txt", "v1.2.3"), ("tracking.json", "[]"), ("guide-hotkey.json", "null"));
+        var destination = new SettingsManager(Path.Combine(_root, "new"));
+        ConfigurationArchive.StageImport(destination.DirectoryPath, package);
+        ConfigurationArchive.ApplyPending(destination.DirectoryPath)!.Succeeded.Should().BeTrue();
+        (await destination.LoadCustomOperatorSelectionAsync()).Should().Equal("角峰");
+        (await destination.LoadSidebarAppearanceAsync()).UiScale.Should().Be(1.25);
+        (await destination.LoadSkippedVersionAsync()).Should().Be("v1.2.3");
+        Directory.GetFiles(destination.DirectoryPath).Should().BeEmpty();
+        await destination.SaveCustomRosterAsync([new("角峰", 5)]);
+        var layered = Path.Combine(_root, "new.zip");
+        ConfigurationArchive.Export(destination.DirectoryPath, layered, ConfigurationScope.Full);
+        var other = new SettingsManager(Path.Combine(_root, "other"));
+        ConfigurationArchive.StageImport(other.DirectoryPath, layered);
+        ConfigurationArchive.ApplyPending(other.DirectoryPath)!.Succeeded.Should().BeTrue();
+        (await other.LoadCustomRosterAsync()).Single().Tier.Should().Be(5);
+    }
+
+    [Fact]
+    public async Task UpgradeAppliesPreviouslyQueuedFlatPackageAfterBackingUpOriginalProfile()
+    {
+        var root = Directory.CreateDirectory(Path.Combine(_root, "queued")).FullName;
+        File.WriteAllText(Path.Combine(root, "custom-operators.json"), "[\"角峰\"]");
+        WritePackage(Path.Combine(root, "pending-configuration.zip"), "custom-operators.json", "[\"能天使\"]");
+        var settings = new SettingsManager(root);
+        ConfigurationArchive.HasPendingImport(root).Should().BeTrue();
+        var result = ConfigurationArchive.ApplyPending(root)!;
+        result.Succeeded.Should().BeTrue();
+        (await settings.LoadCustomOperatorSelectionAsync()).Should().Equal("能天使");
+        Directory.GetFiles(root).Should().BeEmpty();
+        using var archive = ZipFile.OpenRead(result.BackupPath!);
+        using var reader = new StreamReader(archive.GetEntry("files/data/custom-operators.json")!.Open());
+        reader.ReadToEnd().Should().Be("[\"角峰\"]");
+    }
+
+    [Fact]
+    public void RejectsDuplicateNormalizedTargetsAndZipLinks()
+    {
+        var package = Path.Combine(_root, "both.zip");
+        WritePackage(package, "appearance.json", "{}", ("settings/appearance.json", "{}"));
+        Action stage = () => ConfigurationArchive.StageImport(_root, package);
+        stage.Should().Throw<InvalidDataException>();
+        package = Path.Combine(_root, "link.zip");
+        WritePackage(package, "appearance.json", "{}");
+        using (var zip = ZipFile.Open(package, ZipArchiveMode.Update))
+            zip.GetEntry("files/appearance.json")!.ExternalAttributes = unchecked((int)0xa0000000);
+        stage.Should().Throw<InvalidDataException>();
+        ConfigurationArchive.HasPendingImport(_root).Should().BeFalse();
+    }
+
+    private static void WritePackage(string path, string relative, string text, params (string Path, string Text)[] more)
+    {
+        var files = more.Prepend((Path: relative, Text: text)).Select(file => new
+        {
+            file.Path, Bytes = Encoding.UTF8.GetBytes(file.Text)
+        }).ToArray();
         using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
         using (var writer = new StreamWriter(zip.CreateEntry("configuration-manifest.json").Open()))
-            writer.Write(JsonSerializer.Serialize(new { FormatVersion = 1, Scope = 0, Files = new[] { new { Path = relative, Sha256 = Convert.ToHexString(SHA256.HashData(bytes)) } } }));
-        using var output = zip.CreateEntry("files/" + relative).Open(); output.Write(bytes);
+            writer.Write(JsonSerializer.Serialize(new { FormatVersion = 1, Scope = 0,
+                Files = files.Select(file => new { file.Path, Sha256 = Convert.ToHexString(SHA256.HashData(file.Bytes)) }) }));
+        foreach (var file in files)
+        {
+            using var output = zip.CreateEntry("files/" + file.Path).Open();
+            output.Write(file.Bytes);
+        }
     }
 
     public void Dispose() => Directory.Delete(_root, true);

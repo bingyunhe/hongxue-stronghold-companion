@@ -3,13 +3,38 @@ using System.Text.RegularExpressions;
 namespace HongxueCompanion.Core.Services;
 
 public readonly record struct InlineDiffPart(string Text, bool IsElite = false);
+public sealed record InlineComparison(IReadOnlyList<InlineDiffPart> Body, string? Addition = null, bool IsUnlock = false);
 
 public static partial class InlineDiffFormatter
 {
-    [GeneratedRegex(@"([+-]?[0-9]+(?:\.[0-9]+)?%?)")]
-    private static partial Regex Number();
+    // Each named group represents one family of interchangeable terms.
+    [GeneratedRegex(@"(?<number>[+-]?[0-9]+(?:\.[0-9]+)?%?)" +
+        @"|(?<speed>(?:略微|小幅度|一定程度|较大幅度|大幅度)?缩短)" +
+        @"|(?<force>小力|中等力度|较大力|大力)|(?<range>(?:大幅度)?扩大)" +
+        @"|(?<jump>(?:以短暂间隔)?跳跃)|(?<effect>则?附带)")]
+    private static partial Regex Tokens();
 
     private static bool IsChineseNumber(char value) => "一两二三四五六七八九十".Contains(value);
+
+    public static InlineComparison? FormatRich(string normal, string elite)
+    {
+        if (Format(normal, elite) is { } body) return new(body);
+        if (string.IsNullOrWhiteSpace(normal) || string.IsNullOrWhiteSpace(elite)) return null;
+        if (normal == "未解锁") return new([], elite, IsUnlock: true);
+
+        for (int i = 0; i < elite.Length; i++)
+        {
+            if (elite[i] is not ('；' or '，' or '。' or '\n')) continue;
+            var before = elite[..i].Trim();
+            var after = elite[(i + 1)..].Trim();
+            if (before.Length == 0 || after.Length == 0) continue;
+            if (elite[i] == '。' && normal.EndsWith('。')) before += '。';
+            if (before == normal) return new([new(normal)], after);
+            if (Format(normal, after) is { } suffix) return new(suffix, before);
+            if (Format(normal, before) is { } prefix) return new(prefix, after);
+        }
+        return null;
+    }
 
     /// <summary>Null means the two descriptions need separate lines.</summary>
     public static IReadOnlyList<InlineDiffPart>? Format(string normal, string elite)
@@ -27,18 +52,28 @@ public static partial class InlineDiffFormatter
                 return [new(normal[..(i + 1)]), new($"({elite[i]})", true), new(normal[(i + 1)..])];
             }
         }
-        var left = Number().Split(normal);
-        var right = Number().Split(elite);
-        if (left.Length != right.Length) return null;
+        var left = Tokens().Matches(normal);
+        var right = Tokens().Matches(elite);
+        if (left.Count != right.Count) return null;
 
         var parts = new List<InlineDiffPart>();
-        for (int i = 0; i < left.Length; i++)
+        int start = 0, otherStart = 0;
+        for (int i = 0; i < left.Count; i++)
         {
-            if (left[i].Length > 0) parts.Add(new(left[i]));
-            if (left[i] == right[i]) continue;
-            if (i % 2 == 0 || left[i].EndsWith('%') != right[i].EndsWith('%')) return null;
-            parts.Add(new($"({right[i]})", true));
+            var a = left[i];
+            var b = right[i];
+            if (!normal.AsSpan(start, a.Index - start).SequenceEqual(elite.AsSpan(otherStart, b.Index - otherStart))) return null;
+            if (a.Index > start) parts.Add(new(normal[start..a.Index]));
+            start = a.Index + a.Length;
+            otherStart = b.Index + b.Length;
+            parts.Add(new(a.Value));
+            if (a.Value == b.Value) continue;
+            var category = a.Groups.Values.Skip(1).First(group => group.Success).Name;
+            if (!b.Groups[category].Success || a.Value.EndsWith('%') != b.Value.EndsWith('%')) return null;
+            parts.Add(new($"({b.Value})", true));
         }
+        if (!normal.AsSpan(start).SequenceEqual(elite.AsSpan(otherStart))) return null;
+        if (start < normal.Length) parts.Add(new(normal[start..]));
         return parts;
     }
 }

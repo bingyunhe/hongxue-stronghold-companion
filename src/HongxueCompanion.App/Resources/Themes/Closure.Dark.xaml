@@ -37,6 +37,25 @@
     <SolidColorBrush x:Key="EliteBrush" Color="#FFE2BC5C" />
     <SolidColorBrush x:Key="EliteTintBrush" Color="#1FE2BC5C" />
     <SolidColorBrush x:Key="EliteTextBrush" Color="#FFE2BC5C" />
+    <SolidColorBrush x:Key="TierAvatarBackgroundBrush" Color="#FF101827" />
+    <SolidColorBrush x:Key="Tier1Brush" Color="#FF94A3B8" />
+    <SolidColorBrush x:Key="Tier1TintBrush" Color="#FF1E293B" />
+    <SolidColorBrush x:Key="TierAvatar1Brush" Color="#FFCBD5E1" />
+    <SolidColorBrush x:Key="Tier2Brush" Color="#FF4ADE80" />
+    <SolidColorBrush x:Key="Tier2TintBrush" Color="#FF132C22" />
+    <SolidColorBrush x:Key="TierAvatar2Brush" Color="#FF6EE7B7" />
+    <SolidColorBrush x:Key="Tier3Brush" Color="#FF38BDF8" />
+    <SolidColorBrush x:Key="Tier3TintBrush" Color="#FF122838" />
+    <SolidColorBrush x:Key="TierAvatar3Brush" Color="#FF60A5FA" />
+    <SolidColorBrush x:Key="Tier4Brush" Color="#FFC084FC" />
+    <SolidColorBrush x:Key="Tier4TintBrush" Color="#FF261B3B" />
+    <SolidColorBrush x:Key="TierAvatar4Brush" Color="#FFC084FC" />
+    <SolidColorBrush x:Key="Tier5Brush" Color="#FFFACC15" />
+    <SolidColorBrush x:Key="Tier5TintBrush" Color="#FF302810" />
+    <SolidColorBrush x:Key="TierAvatar5Brush" Color="#FFFACC15" />
+    <SolidColorBrush x:Key="Tier6Brush" Color="#FFFB7185" />
+    <SolidColorBrush x:Key="Tier6TintBrush" Color="#FF381820" />
+    <SolidColorBrush x:Key="TierAvatar6Brush" Color="#FFFB7185" />
     <SolidColorBrush x:Key="DangerBrush" Color="#FFF48C93" />
     <SolidColorBrush x:Key="DangerMutedBrush" Color="#CCEE6B74" />
     <SolidColorBrush x:Key="DangerTintBrush" Color="#33EE6B74" />
@@ -75,6 +94,9 @@
     <SolidColorBrush x:Key="TitleChipBrush" Color="#FF1F1A2C" />
     <SolidColorBrush x:Key="TitleChipBorderBrush" Color="#FF332B48" />
     <SolidColorBrush x:Key="TitleDecorBrush" Color="#FFE58AB8" />
+    <SolidColorBrush x:Key="SettingsActiveBrush" Color="#FFE58AB8" />
+    <SolidColorBrush x:Key="GuidePinnedBrush" Color="#FF9B84F5" />
+    <SolidColorBrush x:Key="GuidePinnedTextBrush" Color="#FF16102E" />
     <SolidColorBrush x:Key="TabBarBackgroundBrush" Color="#FF16131F" />
     <SolidColorBrush x:Key="TabTextBrush" Color="#FFB3ACCD" />
     <SolidColorBrush x:Key="TabActiveBrush" Color="#FFB6A4FF" />
@@ -87,11 +109,11 @@
     <Color x:Key="RowGradientEndColor">#401D1929</Color>
     <CornerRadius x:Key="CardCornerRadius">10</CornerRadius>
     <CornerRadius x:Key="RowCornerRadius">8</CornerRadius>
-    <CornerRadius x:Key="AvatarCornerRadius">7</CornerRadius>
-    <CornerRadius x:Key="AvatarSmallCornerRadius">5</CornerRadius>
+    <CornerRadius x:Key="AvatarCornerRadius">0</CornerRadius>
+    <CornerRadius x:Key="AvatarSmallCornerRadius">0</CornerRadius>
     <CornerRadius x:Key="PillCornerRadius">8</CornerRadius>
     <CornerRadius x:Key="DotCornerRadius">2</CornerRadius>
     <sys:Double x:Key="RowRadiusValue">8</sys:Double>
     <Thickness x:Key="TitleDecorThickness">0,0,0,2</Thickness>
-    <FontFamily x:Key="NumberFontFamily">pack://application:,,,/HongxueCompanion;component/Resources/Fonts/#Silkscreen, Segoe UI, Microsoft YaHei UI</FontFamily>
+    <FontFamily x:Key="NumberFontFamily">pack://application:,,,/HongxueCompanion;component/Resources/Fonts/#Barlow Semi Condensed, Segoe UI, Microsoft YaHei UI</FontFamily>
 </ResourceDictionary>

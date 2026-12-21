@@ -39,6 +39,7 @@
 
         <!-- Large clickable source card: Content = name, Tag = icon path, ToolTip = description (shown inline) -->
         <Style x:Key="SourceCard" TargetType="RadioButton">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="ToolTipService.IsEnabled" Value="False" />
@@ -82,6 +83,7 @@
 
         <!-- Discovered emulator instances: one radio row each -->
         <Style x:Key="DeviceRow" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -144,7 +146,7 @@
                 </DockPanel>
             </Border>
 
-            <ScrollViewer x:Name="ConnectionBody" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="ConnectionBody" Style="{StaticResource SidePanelScrollViewer}" Padding="0">
             <StackPanel Margin="14,10,14,10">
                 <!-- 1. Source -->
                 <TextBlock Text="截图来源" Style="{StaticResource Caption}" Margin="0,0,0,6" />

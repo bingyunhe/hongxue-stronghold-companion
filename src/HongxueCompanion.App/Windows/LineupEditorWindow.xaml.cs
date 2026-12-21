@@ -42,12 +42,19 @@ public partial class LineupEditorWindow : Window
         UpgradeLevelBox.ItemStringFormat = "{0}级";
         UpgradeStartBox.ItemsSource = Enumerable.Range(TerminalUpgradeReminder.MinRound, TerminalUpgradeReminder.MaxRound - TerminalUpgradeReminder.MinRound + 1).ToList();
         UpgradeEndBox.ItemsSource = UpgradeStartBox.ItemsSource;
-        if (vm.AutoRouteContext.Length > 0)
+        if (string.IsNullOrWhiteSpace(vm.AutoRouteContext) && string.IsNullOrWhiteSpace(vm.SourceUrl) && !vm.HasGuide)
+            EditorPageSwitchHost.Visibility = Visibility.Collapsed;
+        if (vm.AutoRouteSource is { } details)
         {
+            AutoRouteSourcePanel.Content = details;
             AutoRouteSourcePanel.Visibility = Visibility.Visible;
-            AutoRouteContextText.Text = vm.AutoRouteContext;
         }
-        if (!string.IsNullOrEmpty(vm.SourceUrl))
+        else if (!string.IsNullOrWhiteSpace(vm.AutoRouteContext))
+        {
+            AutoRouteContextText.Text = vm.AutoRouteContext;
+            AutoRouteContextText.Visibility = Visibility.Visible;
+        }
+        if (!string.IsNullOrWhiteSpace(vm.SourceUrl))
         {
             SourcePanel.Visibility = Visibility.Visible;
             SourceUrlBox.Text = vm.SourceUrl;
@@ -343,7 +350,7 @@ public partial class LineupEditorWindow : Window
         return card;
     }
 
-    /// <summary>Avatar with the tier in its corner, name, 核心, ⋯; covenants (targets stand out) and the chosen tags.</summary>
+    /// <summary>Avatar, name and tier, 核心, ⋯; covenants (targets stand out) and the chosen tags.</summary>
     private Grid Header(int slotIndex, LineupSlot slot, bool isCore)
     {
         var op = _operatorByName.GetValueOrDefault(slot.OperatorName);
@@ -355,16 +362,6 @@ public partial class LineupEditorWindow : Window
         var avatar = new Controls.Avatar { Width = 46, Height = 46, Text = slot.OperatorName, Source = op?.IconPath ?? $"icons/operators/{slot.OperatorName}.png" };
         if (isCore) avatar.SetResourceReference(Controls.Avatar.RingProperty, "EliteBrush");
         avatarBox.Children.Add(avatar);
-        if (op is not null && op.Tier is > 0 and < 7)
-        {
-            var tier = new Border { Padding = new Thickness(4, 0, 4, 0), Margin = new Thickness(-3, 0, 0, -3), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom };
-            tier.SetResourceReference(Border.BackgroundProperty, "TitleBackgroundBrush");
-            tier.SetResourceReference(Border.CornerRadiusProperty, "DotCornerRadius");
-            var tierText = Text(op.IsTierPending ? "待定" : Roman[op.Tier], 10, "TitleTextBrush", bold: true);
-            tierText.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
-            tier.Child = tierText;
-            avatarBox.Children.Add(tier);
-        }
         avatarBox.MouseLeftButtonUp += (_, _) => PickOperator(slotIndex);
         header.Children.Add(avatarBox);
 
@@ -384,6 +381,13 @@ public partial class LineupEditorWindow : Window
         nameRow.Children.Add(more);
         var name = Text(slot.OperatorName, 13, "TextPrimaryBrush", bold: true);
         name.ToolTip = slot.OperatorName;
+        var tier = new TextBlock { DataContext = op, FontSize = 11, Style = (Style)FindResource("OperatorNameTier") };
+        DockPanel.SetDock(tier, Dock.Right);
+        var identity = new DockPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+            Children = { tier, name }
+        };
         if (isCore)
         {
             var badge = Pill("核心", "core");
@@ -394,7 +398,20 @@ public partial class LineupEditorWindow : Window
             DockPanel.SetDock(badge, Dock.Right);
             nameRow.Children.Add(badge);
         }
-        nameRow.Children.Add(name);
+        if (op?.IsUnselectedCustom == true)
+        {
+            var badge = new Border
+            {
+                CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 1, 5, 1),
+                Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = Text("未加入自选", 10, "WarningTextBrush", bold: true),
+                ToolTip = "尚未加入「管理自选」，不影响保存；开局携带前请先在图鉴 → 管理自选 中添加"
+            };
+            badge.SetResourceReference(Border.BackgroundProperty, "WarningTintBrush");
+            avatarBox.Margin = new Thickness(0, 0, 6, 0);
+            nameRow.Children.Add(new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Children = { identity, badge } });
+        }
+        else nameRow.Children.Add(identity);
         info.Children.Add(nameRow);
         var elite = new CheckBox
         {
@@ -750,59 +767,69 @@ public partial class LineupEditorWindow : Window
         }
         StrategyEmpty.Visibility = StrategyList.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var error = _vm.ValidationError;
-        WarningIcon.Visibility = error.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var warning = _vm.ValidationError;
+        if (warning.Length == 0)
+        {
+            var missing = _vm.Slots.Select(s => s.OperatorName).Distinct()
+                .Where(n => _operatorByName.GetValueOrDefault(n)?.IsUnselectedCustom == true).ToArray();
+            if (missing.Length > 0)
+            {
+                var names = string.Join("、", missing.Take(3)) + (missing.Length > 3 ? "等" : "");
+                warning = $"含 {missing.Length} 名未加入自选干员（{names}），不影响保存；开局前请在「管理自选」中添加";
+            }
+        }
+        WarningIcon.Visibility = warning.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         WarningIcon.SetResourceReference(Shape.StrokeProperty, "TransitionTextBrush");
         var empty = LineupEditorViewModel.MaxSlots - _vm.FilledSlotCount;
-        EditorHint.Text = error.Length > 0 ? error
+        EditorHint.Text = warning.Length > 0 ? warning
             : _vm.HasGuide ? $"{_vm.PhaseLabels[_vm.CurrentPhase]} · {_vm.FilledSlotCount} / {LineupEditorViewModel.MaxSlots} 人；追踪使用对应阶段的全部干员"
             : empty > 0 && _vm.FilledSlotCount > 0 ? $"{_vm.PhaseLabels[_vm.CurrentPhase]}还有 {empty} 个空位" : $"正在编辑{_vm.PhaseLabels[_vm.CurrentPhase]} · 列表预览与追踪使用成型阵容";
-        EditorHint.ToolTip = error.Length > 0 ? error : null;
-        EditorHint.TextWrapping = error.Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
-        EditorHint.SetResourceReference(TextBlock.ForegroundProperty, error.Length > 0 ? "TransitionTextBrush" : "TextSecondaryBrush");
+        EditorHint.ToolTip = warning.Length > 0 ? warning : null;
+        EditorHint.TextWrapping = warning.Length > 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        EditorHint.SetResourceReference(TextBlock.ForegroundProperty, warning.Length > 0 ? "TransitionTextBrush" : "TextSecondaryBrush");
     }
 
     private static string? StrategyTagText(LineupStrategySlot slot)
         => slot.Tags.Contains(StrategyTag.阵容核心) ? "核心" : slot.Tags.Contains(StrategyTag.优选) ? "优选" : slot.Tags.Contains(StrategyTag.次选) ? "次选" : null;
 
-    private static Border LevelBadge(string text, bool core, bool reached = true)
+    private static Border CovenantFrame(UIElement content, bool active)
+    {
+        var frame = new Border { Child = content, CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 0, 6) };
+        frame.SetResourceReference(Border.BackgroundProperty, active ? "AccentSoftBrush" : "SectionBackgroundBrush");
+        return frame;
+    }
+
+    private static Border LevelBadge(string text, string brush)
     {
         var badge = new Border { Padding = new Thickness(5, 0, 5, 0), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        badge.SetResourceReference(Border.BackgroundProperty, !reached ? "SectionBackgroundBrush" : core ? "AccentSoftBrush" : "SuccessTintBrush");
-        badge.SetResourceReference(Border.CornerRadiusProperty, "DotCornerRadius");
-        var t = Text(text, 11, !reached ? "TextSecondaryBrush" : core ? "AccentBrush" : "SuccessTextBrush", bold: true);
+        badge.SetResourceReference(Border.BackgroundProperty, "CardBackgroundBrush");
+        badge.CornerRadius = new CornerRadius(6);
+        var t = Text(text, 11, brush, bold: true);
         t.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
         badge.Child = t;
         return badge;
     }
 
-    /// <summary>A target: icon, name, late-game people / needed, the target tier, and a bar towards it.</summary>
+    /// <summary>目标盟约名称、后期人数与需求、目标档位及进度条。</summary>
     private UIElement TargetRow(TargetState state, int phaseCount)
     {
-        var box = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var brush = state.Reached ? "AccentBrush" : "TextSecondaryBrush";
+        var box = new StackPanel();
         var row = new DockPanel();
-        var icon = new Controls.CovenantIcon { Covenant = state.Name, Width = 16, Height = 16, Margin = new Thickness(0, 0, 7, 0), Opacity = 0.85 };
-        DockPanel.SetDock(icon, Dock.Left);
-        row.Children.Add(icon);
-        var right = new StackPanel { Orientation = Orientation.Horizontal };
-        var count = Text(state.Count.ToString(), 15, state.Reached ? "TextPrimaryBrush" : "WarningTextBrush", bold: true);
-        count.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
-        right.Children.Add(count);
-        var need = Text($" / {state.Needed}", 11, "TextSecondaryBrush");
-        need.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
-        right.Children.Add(need);
-        right.Children.Add(LevelBadge(Roman[Math.Clamp(state.Tier, 1, 2)], state.IsCore, state.Reached));
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        right.Children.Add(Text($"{state.Count} / {state.Needed}", 11.5, brush, bold: true));
+        right.Children.Add(LevelBadge(Roman[Math.Clamp(state.Tier, 1, 2)], brush));
         DockPanel.SetDock(right, Dock.Right);
         row.Children.Add(right);
-        row.Children.Add(Text(state.Name, 12, "TextPrimaryBrush", bold: true));
+        row.Children.Add(Text(state.Name, 12, brush, bold: true));
         box.Children.Add(row);
         var track = new Border { Height = 4, Margin = new Thickness(0, 6, 0, 0), CornerRadius = new CornerRadius(2), ClipToBounds = true };
-        track.SetResourceReference(Border.BackgroundProperty, "SectionBackgroundBrush");
+        track.SetResourceReference(Border.BackgroundProperty, "LineBrush");
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Min(state.Count, state.Needed), GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, state.Needed - state.Count), GridUnitType.Star) });
         var fill = new Border { CornerRadius = new CornerRadius(2) };
-        fill.SetResourceReference(Border.BackgroundProperty, !state.Reached ? "WarningBrush" : state.IsCore ? "AccentSolidBrush" : "FinalBrush");
+        fill.SetResourceReference(Border.BackgroundProperty, state.Reached ? "AccentSolidBrush" : "WarningBrush");
         grid.Children.Add(fill);
         track.Child = grid;
         box.Children.Add(track);
@@ -810,10 +837,10 @@ public partial class LineupEditorWindow : Window
         Controls.PanelToolTip.SetNote(box, _vm.CurrentPhase == LineupPhase.后期
             ? $"{state.Label}：需要 {state.Needed} 人，后期 {state.Count} 人"
             : $"{state.Label}：需要 {state.Needed} 人，后期 {state.Count} 人，{_vm.PhaseLabels[_vm.CurrentPhase]} {phaseCount} 人");
-        return box;
+        return CovenantFrame(box, state.Reached);
     }
 
-    /// <summary>A non-target covenant of the phase: icon, people, level (or how many are missing).</summary>
+    /// <summary>当前阶段其他盟约的名称、人数和档位或缺少的人数。</summary>
     private UIElement CovenantRow(CovenantStat stat)
     {
         var isCore = stat.BondType == "SEASON";
@@ -821,22 +848,18 @@ public partial class LineupEditorWindow : Window
         var level = !stat.Activated ? 0
             : isCore ? (stat.Count >= 9 ? 3 : stat.Count >= 6 ? 2 : 1)
             : LineupPlanner.PeopleSecond.Contains(stat.Name) && stat.Count >= 3 ? 2 : 1;
-        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var icon = new Controls.CovenantIcon { Covenant = stat.Name, Width = 16, Height = 16, Margin = new Thickness(0, 0, 7, 0), Opacity = stat.Activated ? 0.85 : 0.35 };
-        DockPanel.SetDock(icon, Dock.Left);
-        row.Children.Add(icon);
+        var brush = stat.Activated ? "AccentBrush" : "TextSecondaryBrush";
+        var row = new DockPanel();
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (stat.Name == CovenantCalculator.StuntName)
-            right.Children.Add(LevelBadge(CovenantCalculator.StuntGrade(stat.Count), false));
+            right.Children.Add(LevelBadge(CovenantCalculator.StuntGrade(stat.Count), brush));
         else
         {
-            var count = Text(stat.Count.ToString(), 13, stat.Activated ? "TextPrimaryBrush" : "TextSecondaryBrush", bold: true);
-            count.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
-            right.Children.Add(count);
-            if (level > 0) right.Children.Add(LevelBadge(Roman[level], isCore));
+            right.Children.Add(Text(stat.Count.ToString(), 11.5, brush, bold: true));
+            if (level > 0) right.Children.Add(LevelBadge(Roman[level], brush));
             else
             {
-                var missing = Text($"差 {Math.Max(1, activate - stat.Count)}", 10, "TextSecondaryBrush");
+                var missing = Text($"差 {Math.Max(1, activate - stat.Count)}", 11.5, "TextSecondaryBrush");
                 missing.Margin = new Thickness(6, 0, 0, 0);
                 right.Children.Add(missing);
             }
@@ -844,11 +867,11 @@ public partial class LineupEditorWindow : Window
         DockPanel.SetDock(right, Dock.Right);
         row.Children.Add(right);
         Controls.PanelToolTip.SetCovenant(row, stat.Name);
-        row.Children.Add(Text(stat.Name, 12, stat.Activated ? "TextPrimaryBrush" : "TextSecondaryBrush", bold: stat.Activated));
-        return row;
+        row.Children.Add(Text(stat.Name, 12, brush, bold: stat.Activated));
+        return CovenantFrame(row, stat.Activated);
     }
 
-    /// <summary>目标盟约 chips: icon, name, Ⅰ / Ⅱ, and how the late-game slots stand against it.</summary>
+    /// <summary>目标盟约芯片显示名称、档位和后期达标情况。</summary>
     private void RefreshTargets()
     {
         TargetChips.Children.Clear();
@@ -866,25 +889,25 @@ public partial class LineupEditorWindow : Window
     private UIElement TargetChip(TargetState state)
     {
         var chip = new Border { Padding = new Thickness(8, 0, 3, 0), Margin = new Thickness(0, 0, 5, 4), BorderThickness = new Thickness(1), Height = 28 };
-        chip.SetResourceReference(Border.CornerRadiusProperty, "RowCornerRadius");
+        chip.CornerRadius = new CornerRadius(6);
         Controls.PanelToolTip.SetCovenant(chip, state.Name);
-        chip.SetResourceReference(Border.BackgroundProperty, state.Reached ? "SuccessTintBrush" : "EliteTintBrush");
-        chip.SetResourceReference(Border.BorderBrushProperty, state.Reached ? "SuccessBorderBrush" : "EliteBrush");
+        var brush = state.Reached ? "AccentBrush" : "TextSecondaryBrush";
+        chip.SetResourceReference(Border.BackgroundProperty, state.Reached ? "AccentSoftBrush" : "SectionBackgroundBrush");
+        chip.SetResourceReference(Border.BorderBrushProperty, state.Reached ? "AccentBorderBrush" : "BorderBrush");
         var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        content.Children.Add(new Controls.CovenantIcon { Covenant = state.Name, Width = 16, Height = 16, Margin = new Thickness(0, 0, 6, 0), Opacity = 0.85 });
-        content.Children.Add(Text(state.Name, 12, "TextPrimaryBrush", bold: true));
+        content.Children.Add(Text(state.Name, 11.5, brush, bold: true));
 
         if (_vm.HasSecondTier(state.Name))
         {
             var seg = new Border { Padding = new Thickness(1), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             seg.SetResourceReference(Border.BackgroundProperty, "SectionBackgroundBrush");
             seg.SetResourceReference(Border.CornerRadiusProperty, "DotCornerRadius");
-            var tiers = new StackPanel { Orientation = Orientation.Horizontal };
+            var tiers = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             foreach (var tier in new[] { 1, 2 })
             {
                 var active = state.Tier == tier;
                 var b = new Button { Content = Roman[tier], Width = 20, Height = 18, FontSize = 11, Padding = new Thickness(0), BorderThickness = new Thickness(0),
-                    FontWeight = active ? FontWeights.Bold : FontWeights.Normal, ToolTip = tier == 2 ? "目标 Ⅱ 档" : "目标 Ⅰ 档" };
+                    VerticalAlignment = VerticalAlignment.Center, FontWeight = active ? FontWeights.Bold : FontWeights.Normal, ToolTip = tier == 2 ? "目标 Ⅱ 档" : "目标 Ⅰ 档" };
                 b.Style = (Style)FindResource("ClickableButtonBase");
                 b.Template = TierButtonTemplate();
                 b.SetResourceReference(FontFamilyProperty, "NumberFontFamily");
@@ -905,9 +928,9 @@ public partial class LineupEditorWindow : Window
             content.Children.Add(tier);
         }
 
-        var status = Text(state.Reached ? $"{state.Count}/{state.Needed}" : $"差 {state.Missing}", 12, state.Reached ? "SuccessTextBrush" : "WarningTextBrush", bold: true);
+        var status = Text(state.Reached ? $"{state.Count}/{state.Needed}" : $"差 {state.Missing}", 11.5, brush);
         status.Margin = new Thickness(7, 0, 0, 0);
-        status.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
+        status.FontWeight = FontWeights.SemiBold;
         content.Children.Add(status);
 
         var remove = new Button { Width = 18, Height = 18, Margin = new Thickness(3, 0, 0, 0), ToolTip = "移除这个目标", VerticalAlignment = VerticalAlignment.Center };
@@ -968,7 +991,7 @@ public partial class LineupEditorWindow : Window
             _vm.CountsWith(slotIndex, ""), name => _vm.CountsWith(slotIndex, name), _vm.TargetStates, _vm.AllCovenants);
         // 暴躁铁皮 has its own card, added with the strategy.
         var dlg = new OperatorPickerWindow(_vm.AllOperators.Where(o => o.Name != LineupEquipmentService.MechName), current,
-            _vm.StrategySlots.Select(s => s.StrategyId).ToHashSet(), context)
+            _vm.StrategySlots.Select(s => s.StrategyId).ToHashSet(), context, includeUnselectedCustom: true)
         {
             Owner = this,
         };

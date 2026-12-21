@@ -472,7 +472,7 @@ public class LineupPlannerAutoTests
                 }
                 samples.Add(new { Kind = name, Bytes = bytes, Samples = times });
             }
-            var backupFiles = Directory.GetFiles(Path.Combine(folder, "archive"), "*.pre-auto-route-*.bak");
+            var backupFiles = Directory.GetFiles(Path.Combine(folder, "archive", "backups", "lineups"), "*.pre-auto-route-*.bak");
             backupFiles.Should().HaveCount(5);
             foreach (var backup in backupFiles)
                 System.Text.Json.JsonSerializer.Deserialize<Lineup>(await File.ReadAllTextAsync(backup))!.AutoRoute!.Error.Should().BeEmpty();

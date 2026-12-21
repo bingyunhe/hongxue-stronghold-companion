@@ -32,7 +32,7 @@ public partial class CustomOperatorSelectionWindow : Window
         WindowUiScale.PrepareCentered(this);
         foreach (var op in catalogue.OrderBy(Group).ThenBy(o => o.Name, StringComparer.CurrentCulture))
         {
-            var name = new TextBlock { Text = op.Name, FontSize = 12, FontWeight = FontWeights.Bold };
+            var name = new TextBlock { Text = op.Name, FontSize = 12, FontWeight = FontWeights.Bold, TextTrimming = TextTrimming.CharacterEllipsis };
             name.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
             var covenants = new TextBlock
             {
@@ -48,7 +48,7 @@ public partial class CustomOperatorSelectionWindow : Window
             body.Children.Add(badge);
             body.Children.Add(avatar);
             var check = new CheckBox { Tag = op.Name, IsChecked = _draft.ContainsKey(op.Name), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,0,4,0) };
-            var slider = new ListBox { Style = (Style)FindResource("SegmentedListBox"), VerticalAlignment = VerticalAlignment.Center };
+            var slider = new ListBox { Style = (Style)FindResource("TierSelection") };
             foreach (string label in new[] { "V", "VI" })
             {
                 var segment = new ListBoxItem { Content = label };
@@ -60,8 +60,7 @@ public partial class CustomOperatorSelectionWindow : Window
                 };
                 slider.Items.Add(segment);
             }
-            var skills = new ComboBox { FontSize = 10, MinWidth = 75, MaxWidth = 128,
-                HorizontalAlignment = HorizontalAlignment.Left, ToolTip = "本编队携带技能" };
+            var skills = new ComboBox { Style = (Style)FindResource("SkillChoice"), ToolTip = "本编队携带技能" };
             skills.Items.Add("技能待确认");
             foreach (var option in op.SkillOptions) skills.Items.Add(option.Normal.Name);
             var identity = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { name, covenants, skills } };
@@ -73,7 +72,7 @@ public partial class CustomOperatorSelectionWindow : Window
 
             var card = new Border
             {
-                Width = 274, Padding = new Thickness(8), Margin = new Thickness(0, 0, 8, 8),
+                Padding = new Thickness(8), Margin = new Thickness(0, 0, 8, 8),
                 BorderThickness = new Thickness(1), Child = layout, Tag = op
             };
             card.SetResourceReference(Border.BackgroundProperty, "CardBackgroundBrush");

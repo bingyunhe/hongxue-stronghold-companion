@@ -156,8 +156,8 @@ public class CrossTabSyncTests
             restored.Owned.Should().BeEmpty();
             restored.Elite.Should().BeEmpty();
             restored.Counts.Should().BeEmpty();
-            JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "deploy-pool.json.bak"))).Dispose();
-            Directory.GetFiles(folder, "*.tmp").Should().BeEmpty();
+            JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(folder, "backups", "deploy-pool.json.bak"))).Dispose();
+            Directory.GetFiles(folder, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
         }
         finally { Directory.Delete(folder, true); }
     }

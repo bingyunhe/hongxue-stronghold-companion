@@ -16,9 +16,226 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class EditorRedesignViewTests
+[Collection("WPF")]
+public sealed class EditorRedesignViewTests(WpfTestHost ui)
 {
-    public static void Verify(GameShopTheme theme, bool night)
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task PickerSourceFiltersAndReset(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(theme, night);
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var custom = data.LoadCustomOperatorsAsync().GetAwaiter().GetResult();
+        var selected = custom.Single(o => o.Name == "伊内丝");
+        selected.SetRosterEntry(new(selected.Name, 6));
+        var picker = new OperatorPickerWindow(operators.Concat(custom), "", new HashSet<string>(), includeUnselectedCustom: true)
+            { Width = 800, Height = 520 };
+        Run(picker, !night, () =>
+        {
+            var filters = (OperatorBrowseViewModel)picker.DataContext;
+            var sources = picker.SourceList;
+            var list = picker.OperatorsList;
+            Assert.True(sources.IsVisible);
+            Assert.False(picker.ScopeList.IsVisible);
+            Assert.Equal(["全部", "默认", "自选"], sources.Items.Cast<ListBoxItem>().Select(i => (string)i.Content));
+            Assert.Equal(0, sources.SelectedIndex);
+            Assert.Equal(OperatorSourceFilter.All, filters.SelectedOperatorSource);
+            Assert.True(picker.SearchBox.ActualWidth > 180);
+            Assert.True(picker.SearchBox.TranslatePoint(new Point(picker.SearchBox.ActualWidth, 0), sources).X <= -7);
+            var count = list.Items.Count;
+            Assert.Contains(selected, list.Items.Cast<Operator>());
+            Assert.Contains(list.Items.Cast<Operator>(), o => !o.IsCustom);
+            var scroll = picker.FilterScroll;
+            var bar = (ScrollBar)scroll.Template.FindName("PART_VerticalScrollBar", scroll);
+            var rail = (Border)bar.Template.FindName("Rail", bar);
+            Assert.True(rail.IsVisible);
+            var sidebar = (Border)((DockPanel)scroll.Parent).Parent;
+            var right = rail.TranslatePoint(new Point(rail.ActualWidth, 0), sidebar).X;
+            Assert.InRange(sidebar.ActualWidth - right, 1, 6);
+            var content = (FrameworkElement)scroll.Content;
+            Assert.True(content.TranslatePoint(new Point(content.ActualWidth, 0), rail).X <= -8);
+            var tiers = Descendants<TextBlock>(scroll).Where(t => t.Name == "label" &&
+                t.DataContext is FilterChip { Kind: FilterChipKind.Tier }).ToArray();
+            Assert.Equal(6, tiers.Length);
+            foreach (var label in tiers)
+                Assert.Same(picker.FindResource($"Tier{((FilterChip)label.DataContext).Value}Brush"), label.Foreground);
+            Save(picker, $"{theme}-{night}-source-all");
+
+            sources.SelectedIndex = 1;
+            Pump();
+            Assert.Equal(OperatorSourceFilter.Default, filters.SelectedOperatorSource);
+            var defaults = list.Items.Cast<Operator>().ToArray();
+            Assert.NotEmpty(defaults);
+            Assert.All(defaults, o => Assert.False(o.IsCustom));
+            list.ScrollIntoView(defaults[^1]);
+            Pump();
+            Assert.Null(list.ItemContainerGenerator.ContainerFromIndex(0));
+            sources.SelectedIndex = 2;
+            Pump();
+            Assert.Equal(OperatorSourceFilter.Custom, filters.SelectedOperatorSource);
+            Assert.Equal(count - defaults.Length, list.Items.Count);
+            Assert.All(list.Items.Cast<Operator>(), o => Assert.True(o.IsCustom));
+            Assert.Same(selected, list.Items[0]);
+            Assert.NotNull(list.ItemContainerGenerator.ContainerFromIndex(0));
+            Assert.Contains(Descendants<TextBlock>(list), t => t.IsVisible && t.Text == "自选 · 未加入");
+            var bars = Descendants<Border>(list).Where(b => b.Name == "bar").ToArray();
+            Assert.Contains(bars, b => b.DataContext == selected && b.Background == picker.FindResource("Tier6Brush"));
+            Assert.Contains(bars, b => b.DataContext is Operator { IsUnselectedCustom: true } &&
+                b.Background == picker.FindResource("WarningTextBrush"));
+            Save(picker, $"{theme}-{night}-source-custom");
+            picker.SearchBox.Text = selected.Name;
+            Pump();
+            Assert.Same(selected, Assert.Single(list.Items.Cast<Operator>()));
+            sources.SelectedIndex = 1;
+            Pump();
+            Assert.Empty(list.Items);
+            Assert.Equal(selected.Name, picker.SearchBox.Text);
+            sources.SelectedIndex = 2;
+            picker.ResetFiltersButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.Equal(0, sources.SelectedIndex);
+            Assert.Equal(OperatorSourceFilter.All, filters.SelectedOperatorSource);
+            Assert.Empty(picker.SearchBox.Text);
+            Assert.Equal(count, list.Items.Count);
+        });
+    }, $"{nameof(PickerSourceFiltersAndReset)}-{theme}-{night}");
+
+    [Fact]
+    public Task PickerSourcesRespectRunCandidatesAndCovenants() => ui.RunAsync(() =>
+    {
+        var regular = new Operator { Name = "默认", CoreCovenants = ["炎"] };
+        var missing = new Operator { Name = "未加入", IsCustom = true };
+        var hidden = new OperatorPickerWindow([regular, missing], "", new HashSet<string>());
+        Assert.Equal(Visibility.Collapsed, hidden.SourceList.Visibility);
+        hidden.Close();
+        var selected = new Operator { Name = "已加入", IsCustom = true };
+        selected.SetRosterEntry(new(selected.Name, 5));
+        var run = new BanScreenResult([new("炎", false, 0), new("谢拉格", false, 0)], [new("迅捷", true, 0)], null, new HashSet<string>());
+        var picker = new OperatorPickerWindow([regular, selected, missing], "", new HashSet<string>(), pickerRun: run)
+            { Width = 800, Height = 600 };
+        Run(picker, true, () =>
+        {
+            Assert.True(picker.SourceList.IsVisible);
+            picker.SourceList.SelectedIndex = 2;
+            Pump();
+            Assert.Same(selected, Assert.Single(picker.OperatorsList.Items.Cast<Operator>()));
+            var filters = (OperatorBrowseViewModel)picker.DataContext;
+            Assert.Contains("谢拉格", filters.AvailableCoreCovenants);
+            Assert.Contains("迅捷", filters.AvailableOtherCovenants);
+            picker.ResetFiltersButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.Contains(regular, picker.OperatorsList.Items.Cast<Operator>());
+            Assert.DoesNotContain(missing, picker.OperatorsList.Items.Cast<Operator>());
+        });
+    }, nameof(PickerSourcesRespectRunCandidatesAndCovenants));
+
+    [Fact]
+    public Task CustomWarningSummarizesThreeNamesAndYieldsToValidationErrors() => ui.RunAsync(() =>
+    {
+        var ops = new[] { "甲", "乙", "丙", "丁" }.Select(name => new Operator { Name = name, IsCustom = true }).ToList();
+        var source = new Lineup { Name = "测试", Slots = ops.Select(o => new LineupSlot { OperatorName = o.Name }).ToList() };
+        var vm = new LineupEditorViewModel(source, ops, [], new CovenantCalculator(ops, [], new Dictionary<string, string>()));
+        var editor = new LineupEditorWindow(vm, []);
+        Assert.StartsWith("含 4 名未加入自选干员（甲、乙、丙等）", editor.EditorHint.Text);
+        vm.Slots[0].TransformedCovenant = "旧转职";
+        editor.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.NotEmpty(vm.ValidationError);
+        Assert.Equal(vm.ValidationError, editor.EditorHint.Text);
+        Assert.Null(editor.Result);
+        editor.Close();
+    }, nameof(CustomWarningSummarizesThreeNamesAndYieldsToValidationErrors));
+
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task CustomCandidateCanBePickedAndSaved(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(theme, night);
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var custom = data.LoadCustomOperatorsAsync().GetAwaiter().GetResult();
+        var (covenants, map) = data.LoadCovenantsAsync().GetAwaiter().GetResult();
+        var candidate = custom.Single(o => o.Name == "丰川祥子");
+        candidate.SetRunEntry(false);
+        if (night) candidate.Tier = 0;
+        var selected = custom.Single(o => o.Name == "伊内丝");
+        selected.SetRosterEntry(new(selected.Name, 5));
+        var carried = custom.Single(o => o.Name == "令");
+        carried.SetRunEntry(true, new(carried.Name, 6));
+        var retired = new Operator { Name = "轮换下架", IsCustom = true, IsRotatedOut = true };
+        operators.AddRange(custom);
+        operators.Add(retired);
+        var holdings = new OperatorPickerWindow(operators, "", new HashSet<string>());
+        var available = ((OperatorBrowseViewModel)holdings.DataContext).FilteredOperators;
+        Assert.DoesNotContain(candidate, available);
+        Assert.Contains(carried, available);
+        holdings.Close();
+
+        var source = new Lineup { Name = "自选干员阵容", Slots = [new() { OperatorName = selected.Name }, new() { OperatorName = carried.Name }] };
+        var vm = new LineupEditorViewModel(source, operators, [], new CovenantCalculator(operators, covenants, map));
+        var editor = new LineupEditorWindow(vm, []);
+        Run(editor, !night, () =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+            Assert.False(editor.WarningIcon.IsVisible);
+            editor.EditorContent.IsEnabledChanged += (_, e) =>
+            {
+                if ((bool)e.NewValue) return;
+                var dialog = editor.OwnedWindows.OfType<OperatorPickerWindow>().Single();
+                dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+                dialog.Left = dialog.Top = -20000;
+                dialog.Opacity = 0;
+                dialog.ShowActivated = dialog.ShowInTaskbar = false;
+                if (night) dialog.Width = dialog.MinWidth;
+            };
+            OperatorPickerTests.RaiseMouse((UIElement)editor.SlotsHost.Items[2], Mouse.MouseUpEvent);
+            Pump();
+            var picker = Assert.Single(editor.OwnedWindows.OfType<OperatorPickerWindow>());
+            var list = picker.OperatorsList;
+            Assert.Contains(candidate, list.Items.Cast<Operator>());
+            Assert.DoesNotContain(retired, list.Items.Cast<Operator>());
+            picker.SearchBox.Text = candidate.Name;
+            Pump();
+            Assert.Same(candidate, Assert.Single(list.Items.Cast<Operator>()));
+            var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0);
+            Assert.True(row.IsEnabled);
+            var labels = Descendants<TextBlock>(row).Where(t => t.IsVisible).Select(t => t.Text).ToArray();
+            Assert.Contains("自选 · 未加入", labels);
+            Assert.DoesNotContain("自选", labels);
+            var badge = Descendants<TextBlock>(row).Single(t => t.Text == "自选 · 未加入");
+            Assert.True(badge.TranslatePoint(new Point(badge.ActualWidth, 0), row).X <= row.ActualWidth);
+            Save(picker, $"{theme}-{night}-custom-picker");
+            OperatorPickerTests.RaiseMouse(row, Mouse.PreviewMouseDownEvent);
+            OperatorPickerTests.RaiseMouse(row, Mouse.MouseUpEvent);
+            var timeout = System.Diagnostics.Stopwatch.StartNew();
+            while (vm.Slots[2].OperatorName.Length == 0 && timeout.ElapsedMilliseconds < 3000) Pump();
+            Assert.Equal(candidate.Name, picker.Result);
+            Assert.Equal(candidate.Name, vm.Slots[2].OperatorName);
+            editor.UpdateLayout();
+            Save(editor, $"{theme}-{night}-custom-editor");
+            Assert.Single(Descendants<TextBlock>(editor.SlotsHost), t => t.IsVisible && t.Text == "未加入自选");
+            Assert.True(editor.WarningIcon.IsVisible);
+            Assert.Equal("含 1 名未加入自选干员（丰川祥子），不影响保存；开局前请在「管理自选」中添加", editor.EditorHint.Text);
+            void SelectPhase(LineupPhase phase) => editor.PhaseTabs.Children.OfType<Button>().Single(b => Equals(b.DataContext, phase))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            SelectPhase(LineupPhase.前期);
+            Assert.False(editor.WarningIcon.IsVisible);
+            SelectPhase(LineupPhase.后期);
+            Assert.True(editor.WarningIcon.IsVisible);
+            Assert.True(editor.SaveButton.IsEnabled);
+            editor.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        });
+        Assert.Equal(candidate.Name, editor.Result!.Slots[2].OperatorName);
+        Assert.False(candidate.IsSelectedCustom);
+    }, $"{nameof(CustomCandidateCanBePickedAndSaved)}-{theme}-{night}");
+
+    internal static void Verify(GameShopTheme theme, bool night)
     {
         var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "TestData", "Regulation"));
         var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
@@ -169,8 +386,8 @@ internal static class EditorRedesignViewTests
             Run(target, wide, () =>
             {
                 var icons = Descendants<CovenantIcon>(target).ToList();
-                icons.Should().HaveCount(25);
-                icons.Should().NotContain(icon => icon.Covenant == "绝技");
+                icons.Should().HaveCount(24);
+                icons.Should().NotContain(icon => icon.Covenant == "绝技" || icon.Covenant == "乌萨斯");
                 foreach (var icon in icons)
                 {
                     var glyph = Descendants<Border>(icon).Single();
@@ -189,7 +406,7 @@ internal static class EditorRedesignViewTests
                     Math.Abs(pixels[sample + 2] - color.R * alpha / 255).Should().BeLessThanOrEqualTo(3);
                 }
                 var cells = Descendants<Button>(target).Where(b => b.Tag is string).ToList();
-                cells.Single(b => Equals(b.Tag, "乌萨斯")).IsEnabled.Should().BeFalse();
+                cells.Should().NotContain(b => Equals(b.Tag, "乌萨斯"));
                 var arcane = cells.Single(b => Equals(b.Tag, "奥术"));
                 arcane.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 target.Picked.Should().Equal(("奥术", 1));
@@ -214,7 +431,7 @@ internal static class EditorRedesignViewTests
         clear.Picked.Should().BeEmpty("explicitly clearing strategies also clears unrecognised saved strategies");
     }
 
-    public static void VerifyStrategyOrder()
+    internal static void VerifyStrategyOrder()
     {
         var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var strategies = data.LoadStrategiesAsync().GetAwaiter().GetResult().Take(9).ToList();
@@ -268,7 +485,7 @@ internal static class EditorRedesignViewTests
         plain.Close();
     }
 
-    public static void VerifyStrategyViewport(bool night)
+    internal static void VerifyStrategyViewport(bool night)
     {
         var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var strategies = data.LoadStrategiesAsync().GetAwaiter().GetResult();
@@ -321,7 +538,7 @@ internal static class EditorRedesignViewTests
         }
     }
 
-    private static void Run(Window dialog, bool wide, Action action)
+    internal static void Run(Window dialog, bool wide, Action action)
     {
         dialog.ShowActivated = false; dialog.ShowInTaskbar = false; dialog.Opacity = 0;
         dialog.WindowStartupLocation = WindowStartupLocation.Manual; dialog.Left = -20000; dialog.Top = -20000;

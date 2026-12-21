@@ -62,7 +62,12 @@ internal static class ConfigurationViewTests
                         button.TransformToAncestor(viewport).TransformBounds(new Rect(button.RenderSize)).Right.Should().BeLessThanOrEqualTo(viewport.ActualWidth + .5, names[i]);
                         button.IsEnabled.Should().BeTrue();
                     }
-                    (positions[^1].Top > positions[0].Top + .5).Should().Be(width == 280);
+                    positions[1].Top.Should().Be(positions[0].Top);
+                    positions[2].Top.Should().BeApproximately(positions[0].Bottom + 6, .5);
+                    positions[3].Top.Should().Be(positions[2].Top);
+                    positions[2].Left.Should().Be(positions[0].Left);
+                    positions[3].Left.Should().Be(positions[1].Left);
+                    positions.Should().OnlyContain(rect => rect.Height == 28);
                     foreach (var (previous, next) in positions.Zip(positions.Skip(1)))
                     {
                         if (Math.Abs(previous.Top - next.Top) < .5)
@@ -73,6 +78,13 @@ internal static class ConfigurationViewTests
                     Save(panel, Path.Combine(output, $"{theme}-{night}-{width}-{scale}.png"));
                 }
             }
+            var open = (Button)panel.FindName("OpenConfigurationDirectoryButton");
+            open.Content.Should().Be("打开目录");
+            open.IsVisible.Should().BeTrue();
+            path.Text = Path.Combine(folder, "不存在的目录");
+            open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            panel.ConfigurationStatusText.Text.Should().Contain("无法打开配置目录");
+
             var dialog = new ConfirmDialog("导入配置", "将按配置包范围覆盖同名文件，其他配置保留。下次启动时会先备份现有配置，再应用导入。\n\n导入准备完成后，请完全退出助手（包括托盘），再手动启动。", "准备导入")
                 { Owner = panel, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
             try

@@ -14,8 +14,15 @@ using HongxueCompanion.Tests.Services;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class RoundRoutesViewTests
+[Collection("WPF")]
+public sealed class RoundRoutesViewTests(WpfTestHost ui)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task RoundEnemyRecognition_OnlyOnMap(bool night)
+        => ui.RunAsync(() => VerifyRecognitionCards(night), $"{nameof(RoundEnemyRecognition_OnlyOnMap)}-{night}");
+
     internal static void VerifyDesertOverlay(bool night)
     {
         if (Environment.GetEnvironmentVariable("ASPASSISTANT_DESERT_REPLAY") is not { } dir) return;
@@ -583,9 +590,9 @@ internal static class RoundRoutesViewTests
         var model = new EnemyViewModel();
         var deploy = new DeployView();
         var info = new EnemyView { DataContext = model };
-        var mapCard = (RoundEnemyCard)deploy.FindName("RoundEnemyPanel");
-        var infoCard = (RoundEnemyCard)info.FindName("RoundEnemyPanel");
-        mapCard.DataContext = model;
+        var card = (RoundEnemyCard)deploy.FindName("RoundEnemyPanel");
+        Assert.Null(info.FindName("RoundEnemyPanel"));
+        card.DataContext = model;
         var source = GarrisonRoundRoutesTests.DataDirectory;
         deploy.Initialize(new Dictionary<string, Operator>(), [], GarrisonBoardStore.LoadAsync(source).GetAwaiter().GetResult(),
             new TrackingViewModel(), new SettingsManager(Path.Combine(Path.GetTempPath(), "enemy-card-test")),
@@ -593,8 +600,6 @@ internal static class RoundRoutesViewTests
         var window = new Window { Width = 280, Height = 550, WindowStyle = WindowStyle.None, ShowInTaskbar = false,
             ShowActivated = false, Opacity = 0, Left = -20000, Top = -20000, Content = deploy };
         window.Show();
-        var cards = new[] { (View: (FrameworkElement)deploy, Card: mapCard, Name: "map"),
-            (View: (FrameworkElement)info, Card: infoCard, Name: "run") };
         var clicks = 0;
         var clears = 0;
         model.RoundEnemyClearRequested += round =>
@@ -609,79 +614,70 @@ internal static class RoundRoutesViewTests
             pending = new TaskCompletionSource();
             return pending.Task;
         };
-        foreach (var (view, card, name) in cards)
+        var button = (Button)card.FindName("ReadButton");
+        var clear = (Button)card.FindName("ClearButton");
+        Assert.Equal("清除本回合敌人录入", clear.ToolTip);
+        var text = (TextBlock)card.FindName("SummaryText");
+        model.RoundEnemies = new(2, []);
+        window.UpdateLayout();
+        Assert.True(button.IsEnabled);
+        button.Command.Execute(null);
+        window.UpdateLayout();
+        Assert.False(clear.IsEnabled);
+        model.RoundEnemies = new RoundEnemyInfo(2, []) { IsReading = true, Hint = "正在识别小怪，请保持游戏窗口可见。" };
+        pending!.SetResult();
+        window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Assert.Contains("正在识别", text.Text);
+        Assert.False(button.IsEnabled);
+        Assert.False(clear.IsEnabled);
+        model.RoundEnemies = new(2, ["猎狗pro"]);
+        Assert.Equal("第 2 回合 · 猎狗pro", text.Text);
+        model.RoundEnemies = new(14, ["宿主重装士兵", "堂皇", "“余音”"]) { Leaders = ["假想敌：管"] };
+        Assert.Contains("领袖 · 假想敌：管", text.Text);
+        model.RoundEnemies = new(3, ["宿主士兵", "步兵"])
         {
-            window.Content = view;
-            var button = (Button)card.FindName("ReadButton");
-            var clear = (Button)card.FindName("ClearButton");
-            Assert.Equal("清除本回合敌人录入", clear.ToolTip);
-            var text = (TextBlock)card.FindName("SummaryText");
-            model.RoundEnemies = new(2, []);
+            Bounties = ["磨砻"], IsPartial = true, Hint = "尚未确认到底，向下滚动可继续补录。"
+        };
+        foreach (var scale in new[] { 1d, 1.25 })
+        {
+            window.Width = 280 * scale;
+            deploy.LayoutTransform = new ScaleTransform(scale, scale);
             window.UpdateLayout();
-            Assert.True(button.IsEnabled);
-            button.Command.Execute(null);
-            window.UpdateLayout();
-            Assert.False(clear.IsEnabled);
-            model.RoundEnemies = new RoundEnemyInfo(2, []) { IsReading = true, Hint = "正在识别小怪，请保持游戏窗口可见。" };
-            pending!.SetResult();
-            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Assert.Contains("正在识别", text.Text);
-            Assert.False(button.IsEnabled);
-            Assert.False(clear.IsEnabled);
-            model.RoundEnemies = new(2, ["猎狗pro"]);
-            Assert.Equal("第 2 回合 · 猎狗pro", text.Text);
-            model.RoundEnemies = new(14, ["宿主重装士兵", "堂皇", "“余音”"]) { Leaders = ["假想敌：管"] };
-            Assert.Contains("领袖 · 假想敌：管", text.Text);
-            model.RoundEnemies = new(3, ["宿主士兵", "步兵"])
+            Assert.Contains("悬赏 · 磨砻", text.Text);
+            Assert.Contains("部分识别", text.Text);
+            Assert.True(button.IsVisible);
+            var bounds = button.TransformToAncestor(card).TransformBounds(new Rect(button.RenderSize));
+            Assert.True(bounds.Right <= card.ActualWidth + 1);
+            var clearBounds = clear.TransformToAncestor(card).TransformBounds(new Rect(clear.RenderSize));
+            Assert.True(clear.IsEnabled && clear.IsVisible);
+            Assert.Equal(new Size(24, 24), clearBounds.Size);
+            Assert.InRange(clearBounds.Left - bounds.Right, 3, 5);
+            Assert.True(clearBounds.Right <= card.ActualWidth + 1);
+            var header = (Border)deploy.FindName("MapHeaderCard");
+            var modes = (ListBox)deploy.FindName("ModeList");
+            Assert.True(header.TranslatePoint(new Point(0, header.ActualHeight), deploy).Y <= card.TranslatePoint(new Point(), deploy).Y);
+            Assert.True(card.TranslatePoint(new Point(0, card.ActualHeight), deploy).Y <= modes.TranslatePoint(new Point(), deploy).Y);
+            var size = new Rect(deploy.RenderSize);
+            var drawing = new DrawingVisual();
+            using (var dc = drawing.RenderOpen())
             {
-                Bounties = ["磨砻"], IsPartial = true, Hint = "尚未确认到底，向下滚动可继续补录。"
-            };
-            foreach (var scale in new[] { 1d, 1.25 })
-            {
-                window.Width = 280 * scale;
-                view.LayoutTransform = new ScaleTransform(scale, scale);
-                window.UpdateLayout();
-                Assert.Contains("悬赏 · 磨砻", text.Text);
-                Assert.Contains("部分识别", text.Text);
-                Assert.True(button.IsVisible);
-                var bounds = button.TransformToAncestor(card).TransformBounds(new Rect(button.RenderSize));
-                Assert.True(bounds.Right <= card.ActualWidth + 1);
-                var clearBounds = clear.TransformToAncestor(card).TransformBounds(new Rect(clear.RenderSize));
-                Assert.True(clear.IsEnabled && clear.IsVisible);
-                Assert.Equal(new Size(24, 24), clearBounds.Size);
-                Assert.InRange(clearBounds.Left - bounds.Right, 3, 5);
-                Assert.True(clearBounds.Right <= card.ActualWidth + 1);
-                if (ReferenceEquals(card, mapCard))
-                {
-                    var header = (Border)deploy.FindName("MapHeaderCard");
-                    var modes = (ListBox)deploy.FindName("ModeList");
-                    Assert.True(header.TranslatePoint(new Point(0, header.ActualHeight), deploy).Y <= card.TranslatePoint(new Point(), deploy).Y);
-                    Assert.True(card.TranslatePoint(new Point(0, card.ActualHeight), deploy).Y <= modes.TranslatePoint(new Point(), deploy).Y);
-                }
-                var surface = ReferenceEquals(card, mapCard) ? view : card;
-                var size = new Rect(surface.RenderSize);
-                var drawing = new DrawingVisual();
-                using (var dc = drawing.RenderOpen())
-                {
-                    dc.DrawRectangle((Brush)view.FindResource("PanelBackgroundBrush"), null, size);
-                    dc.DrawRectangle(new VisualBrush(surface), null, size);
-                }
-                var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale),
-                    96 * scale, 96 * scale, PixelFormats.Pbgra32);
-                image.Render(drawing);
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(image));
-                using var stream = File.Create(Path.Combine(TestOutput.Directory, $"round-enemy-{name}-Closure-{night}-{scale}.png"));
-                encoder.Save(stream);
+                dc.DrawRectangle((Brush)deploy.FindResource("PanelBackgroundBrush"), null, size);
+                dc.DrawRectangle(new VisualBrush(deploy), null, size);
             }
-            clear.Command.Execute(null);
-            window.UpdateLayout();
-            Assert.Equal("第 3 回合 · 待确认，可点击「识别小怪」", text.Text);
-            Assert.Equal(((TextBlock)mapCard.FindName("SummaryText")).Text, ((TextBlock)infoCard.FindName("SummaryText")).Text);
-            Assert.True(button.IsEnabled);
+            var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale),
+                96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            image.Render(drawing);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(image));
+            using var stream = File.Create(Path.Combine(TestOutput.Directory, $"round-enemy-map-Closure-{night}-{scale}.png"));
+            encoder.Save(stream);
         }
-        Assert.Equal(2, clicks);
-        Assert.Equal(2, clears);
+        clear.Command.Execute(null);
+        window.UpdateLayout();
+        Assert.Equal("第 3 回合 · 待确认，可点击「识别小怪」", text.Text);
+        Assert.True(button.IsEnabled);
+        Assert.Equal(1, clicks);
+        Assert.Equal(1, clears);
         window.Close();
     }
 

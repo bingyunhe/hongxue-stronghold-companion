@@ -7,6 +7,10 @@ using HongxueCompanion.Core.Services;
 
 namespace HongxueCompanion.Core.ViewModels;
 
+public sealed record AutoRouteSourceDetails(string MainCovenant, string StyleName, string PeopleLabel,
+    string StrategyLabel, string Reason, IReadOnlyList<string> BannedCovenants, IReadOnlyList<string> BannedOperators,
+    string LockedOperatorsLabel);
+
 /// <summary>
 /// 阵容编辑会话的临时 view-model：每阶段持有 15 个干员槽位。
 /// 带森蚺“暴躁铁皮”策略时，每个阶段的 15 个槽位里有一个是铁皮（占 1 人口，单独显示）。
@@ -113,7 +117,8 @@ public partial class LineupEditorViewModel : ObservableObject
     [ObservableProperty]
     private int _filledSlotCount;
     private readonly AutoRouteArchive? _autoRoute;
-    public string AutoRouteContext { get; }
+    public string AutoRouteContext { get; } = "";
+    public AutoRouteSourceDetails? AutoRouteSource { get; }
 
     public LineupEditorViewModel(
         Lineup? source,
@@ -122,8 +127,19 @@ public partial class LineupEditorViewModel : ObservableObject
         CovenantCalculator calculator)
     {
         _autoRoute = source?.AutoRoute?.ForEditing(source);
-        AutoRouteContext = _autoRoute is { Error.Length: 0 } archive
-            ? LineupPlannerViewModel.FormatAutoRouteContext(archive.Plan, archive.Conditions) : "";
+        if (_autoRoute is { Error.Length: 0 } archive)
+        {
+            var plan = archive.Plan;
+            var conditions = archive.Conditions;
+            AutoRouteContext = LineupPlannerViewModel.FormatAutoRouteContext(plan, conditions);
+            const string prefix = "推荐理由：";
+            var reason = plan.Candidate.StyleReason.Trim();
+            AutoRouteSource = new(plan.Candidate.MainCovenant, AutoPlanStyles.Name(plan.Style), $"{conditions.People} 人",
+                $"策略：{LineupPlannerViewModel.StrategyName(conditions.Strategy)}",
+                reason.StartsWith(prefix, StringComparison.Ordinal) ? reason[prefix.Length..].TrimStart() : reason,
+                Array.AsReadOnly(conditions.BannedCovenants), Array.AsReadOnly(conditions.BannedOperators),
+                conditions.LockedOperators.Length == 0 ? "" : $"当时必带：{string.Join("、", conditions.LockedOperators)}");
+        }
         _calculator = calculator;
         AllOperators = [.. operators];
         AllEquipment = [.. equipment];

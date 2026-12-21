@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Input;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 
@@ -35,6 +36,13 @@ public partial class SklandPublishWindow : Window
         Loaded += async (_, _) => await PrepareAsync();
         Closing += (_, e) => { if (sending) e.Cancel = true; };
     }
+
+    private void OnTitleBarDrag(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
+    }
+
+    private void OnClose(object sender, RoutedEventArgs e) => Close();
 
     private object Arguments(SklandPublishDraft content) => new { accountId, draft = JsonSerializer.SerializeToElement(content, WebJson) };
 
@@ -115,9 +123,13 @@ public partial class SklandPublishWindow : Window
                 : "已提交森空岛审核，可在「我发布的」查看。";
             if (!string.IsNullOrEmpty(id))
             {
-                var temporary = receipt + ".tmp";
-                await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(new { guideId = id, title, state = "submitted" }));
-                File.Move(temporary, receipt, true);
+                var pendingFile = receipt + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    await File.WriteAllTextAsync(pendingFile, JsonSerializer.Serialize(new { guideId = id, title, state = "submitted" }));
+                    File.Move(pendingFile, receipt, true);
+                }
+                finally { File.Delete(pendingFile); }
                 ShowGuideLink(id);
             }
         }

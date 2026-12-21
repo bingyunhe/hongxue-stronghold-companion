@@ -18,17 +18,25 @@ public partial class RunBanView : UserControl
     private void OnClearHighlightsClicked(object sender, RoutedEventArgs e) => ClearRunRequested?.Invoke();
     private void OnManualScanClicked(object sender, RoutedEventArgs e) => ManualScanRequested?.Invoke();
 
-    /// <summary>Banned covenants as pills, the banned operators' portraits, and how many operators that leaves unusable.</summary>
-    public void SetBanSummary(IReadOnlyCollection<string> bannedCovenants, int unavailableOperators, IReadOnlyList<Operator>? bannedOperators = null)
+    public void SetBanSummary(IReadOnlyCollection<string> bannedCovenants, IReadOnlyList<Operator> bannedOperators,
+        IReadOnlyList<string> availableCores, bool hasRecording)
     {
-        var any = bannedCovenants.Count > 0 || unavailableOperators > 0;
-        BanBannerMeta.Text = !any ? "未录入 · 打开本局信息页后截屏录入"
-            : unavailableOperators > 0 ? $"{unavailableOperators} 名干员不可用" : "无干员被禁用";
+        var hasDetails = bannedCovenants.Count > 0 || bannedOperators.Count > 0;
+        var recorded = hasRecording || hasDetails;
+        ManualScanButton.Content = recorded ? "↻ 重录" : "截屏录入";
+        BanBannerMeta.Text = !recorded ? "未录入本局信息"
+            : availableCores.Count > 0 ? "本局完整可用核心盟约" : "本局无完整可用核心盟约";
+        AvailableCorePills.ItemsSource = recorded ? availableCores : null;
+        AvailableCorePills.Visibility = recorded && availableCores.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!hasDetails) BanDetailsToggle.IsChecked = false;
+        BanDetailsToggle.Visibility = hasDetails ? Visibility.Visible : Visibility.Collapsed;
+        UnavailableCount.Text = bannedOperators.Count.ToString();
+        AffectedCount.Text = bannedCovenants.Count.ToString();
         BanCovenantPills.ItemsSource = bannedCovenants.ToList();
         BanCovenantPills.Visibility = bannedCovenants.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         BannedOperators.ItemsSource = bannedOperators;
-        BannedOperators.Visibility = bannedOperators is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
-        ManualScanButton.Content = any ? "重新录入" : "截屏录入";
+        BannedOperators.Visibility = bannedOperators.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void UpdateManualScanStatus(int pending)

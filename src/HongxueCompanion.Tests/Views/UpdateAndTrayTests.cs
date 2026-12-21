@@ -22,8 +22,115 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
+[Collection("WPF")]
+public sealed class UpdateProxyViewTests(WpfTestHost ui)
+{
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task SaveClearAndRecover(GameShopTheme theme, bool night)
+        => ui.RunAsync(() => UpdateAndTrayTests.VerifyUpdateProxy(theme, night), $"UpdateProxy-{theme}-{night}");
+}
+
 internal static class UpdateAndTrayTests
 {
+    internal static void VerifyUpdateProxy(GameShopTheme theme, bool night)
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var directory = Directory.CreateTempSubdirectory("update-proxy-");
+        var settings = new SettingsManager(directory.FullName);
+        var original = UpdateService.CustomProxy;
+        var panel = CreatePanel(settings, new SidebarAppearance { Theme = theme, Night = new() { [theme] = night } });
+        try
+        {
+            panel.Width = 376;
+            panel.Height = 600;
+            panel.InitUpdateProxy(Await(settings.LoadUpdateProxyAsync()));
+            panel.Show();
+            ThemeManager.Apply(theme, night);
+            panel.SettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            panel.SettingsCategoryList.SelectedIndex = 3;
+            WaitForAnimation();
+            var box = panel.UpdateProxyBox;
+            var save = panel.SaveUpdateProxyButton;
+            var status = panel.UpdateProxyStatus;
+            var hint = Descendants<TextBlock>((Grid)box.Parent).Single(t => t.Text == "例如：http://127.0.0.1:7890");
+            hint.IsVisible.Should().BeTrue();
+            box.ActualHeight.Should().Be(28);
+            box.ActualWidth.Should().Be(panel.MirrorChyanCdkBox.ActualWidth);
+            save.ActualHeight.Should().Be(box.ActualHeight);
+            status.Text.Should().Contain("自动跟随系统代理");
+            Capture("empty");
+
+            Submit(" http://127.0.0.1:7890 ");
+            UpdateService.CustomProxy.Should().Be(new Uri("http://127.0.0.1:7890"));
+            hint.IsVisible.Should().BeFalse();
+            Submit("socks5://127.0.0.1:1080");
+            var saved = Await(new SettingsManager(directory.FullName).LoadUpdateProxyAsync());
+            saved.Should().Be(new Uri("socks5://127.0.0.1:1080"));
+            UpdateService.CustomProxy.Should().Be(saved);
+            panel.InitUpdateProxy(null);
+            panel.InitUpdateProxy(saved);
+            box.Text.Should().Be("socks5://127.0.0.1:1080");
+            status.Text.Should().Contain("已启用更新代理");
+            Capture("saved");
+
+            Submit("ftp://localhost:1080");
+            status.Text.Should().Contain("代理地址无效");
+            status.Foreground.Should().BeSameAs(panel.FindResource("DangerBrush"));
+            UpdateService.CustomProxy.Should().Be(saved);
+            Await(settings.LoadUpdateProxyAsync()).Should().Be(saved);
+            Capture("invalid");
+
+            using (File.Open(Path.Combine(directory.FullName, "settings", "update-proxy.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+                Submit("127.0.0.1:7891");
+            status.Text.Should().Contain("保存失败");
+            status.Foreground.Should().BeSameAs(panel.FindResource("DangerBrush"));
+            UpdateService.CustomProxy.Should().Be(saved);
+            Await(settings.LoadUpdateProxyAsync()).Should().Be(saved);
+
+            Submit("  ");
+            box.Text.Should().BeEmpty();
+            hint.IsVisible.Should().BeTrue();
+            status.Foreground.Should().BeSameAs(panel.FindResource("TextSecondaryBrush"));
+            status.Text.Should().Contain("自动跟随系统代理");
+            UpdateService.CustomProxy.Should().BeNull();
+            Await(settings.LoadUpdateProxyAsync()).Should().BeNull();
+
+            void Submit(string input)
+            {
+                box.Text = input;
+                save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                AwaitWhen(() => save.IsEnabled && box.IsEnabled);
+                Pump();
+            }
+
+            void Capture(string state)
+            {
+                panel.SettingsScroll.ScrollToTop();
+                Pump();
+                var root = panel.SidebarRoot;
+                var size = root.RenderSize;
+                size.Width.Should().Be(376);
+                var full = new Size(size.Width, Math.Ceiling(size.Height + panel.SettingsScroll.ScrollableHeight) + 2);
+                root.Measure(full);
+                root.Arrange(new Rect(full));
+                Save(root, $"UpdateProxy-{theme}-{night}-{state}");
+                root.Measure(size);
+                root.Arrange(new Rect(size));
+                Pump();
+            }
+        }
+        finally
+        {
+            UpdateService.SetCustomProxy(original);
+            panel.Close();
+            directory.Delete(true);
+        }
+    }
+
     public static void Verify()
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -76,7 +183,7 @@ internal static class UpdateAndTrayTests
                     Await(settings.LoadAssistantHotkeyAsync()).Should().Be(keys[0]);
                     Await(panel.SaveRecognitionHotkeyAsync(keys[2]));
                     Await(panel.SaveAssistantHotkeyAsync(keys[2]));
-                    ((TextBlock)panel.FindName("AssistantHotkeyStatus")).Text.Should().Contain("快速识别");
+                    ((TextBlock)panel.FindName("AssistantHotkeyStatus")).Text.Should().Contain("截屏录入");
                     Await(settings.LoadAssistantHotkeyAsync()).Should().Be(keys[0]);
                     Await(panel.SaveRecognitionHotkeyAsync(null));
                     var activeId = panel.AssistantShortcutId;
@@ -88,13 +195,13 @@ internal static class UpdateAndTrayTests
                     panel.IsAssistantHidden.Should().BeFalse();
                     IsWindowVisible(hwnd).Should().BeTrue();
                     overlay.IsVisible.Should().BeTrue();
-                    using (var lockedSettings = new FileStream(Path.Combine(folder, "assistant-hotkey.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+                    using (var lockedSettings = new FileStream(Path.Combine(folder, "settings", "assistant-hotkey.json"), FileMode.Open, FileAccess.Read, FileShare.None))
                     {
                         Await(panel.SaveAssistantHotkeyAsync(keys[2]));
                         ((TextBlock)panel.FindName("AssistantHotkeyStatus")).Text.Should().Contain("保存失败").And.Contain("原设置保留");
                     }
                     Await(settings.LoadAssistantHotkeyAsync()).Should().Be(keys[0]);
-                    File.Exists(Path.Combine(folder, "assistant-hotkey.json.tmp")).Should().BeFalse();
+                    Directory.GetFiles(folder, "*.tmp", SearchOption.AllDirectories).Should().BeEmpty();
                     Await(panel.SaveAssistantHotkeyAsync(keys[2]));
                     User32.RegisterHotKey(blocker.Handle, (int)keys[0].VirtualKey, 7, keys[0].VirtualKey).Should().BeTrue("changing releases the old shortcut");
                     User32.UnregisterHotKey(blocker.Handle, (int)keys[0].VirtualKey);
@@ -241,7 +348,7 @@ internal static class UpdateAndTrayTests
                 bounds.Right.Should().BeLessThanOrEqualTo(panel.ActualWidth);
                 bounds.Bottom.Should().BeLessThanOrEqualTo(panel.ActualHeight);
                 var title = (Border)panel.FindName("StatusChip");
-                Descendants<TextBlock>(title).Should().Contain(t => t.Text == "终端");
+                Descendants<TextBlock>(title).Should().Contain(t => t.Name == "StatusTerminalText" && t.Text == "终端 ? · 回合 ?");
                 var titleBounds = title.TransformToAncestor(panel).TransformBounds(new Rect(title.RenderSize));
                 var settingsBounds = ((Button)panel.FindName("SettingsButton")).TransformToAncestor(panel)
                     .TransformBounds(new Rect(((Button)panel.FindName("SettingsButton")).RenderSize));
@@ -299,6 +406,10 @@ internal static class UpdateAndTrayTests
                 cdk.Password = "masked-demo";
                 Pump();
                 cdk.IsVisible.Should().BeTrue();
+                cdk.Template.FindName("PART_ContentHost", cdk).Should().BeOfType<ScrollViewer>();
+                cdk.CaretBrush.Should().BeSameAs(panel.FindResource("TextPrimaryBrush"));
+                cdk.Foreground.Should().BeSameAs(cdk.CaretBrush);
+                cdk.ActualHeight.Should().Be(save.ActualHeight);
                 cdk.ActualWidth.Should().BeGreaterThan(100);
                 var position = save.TransformToAncestor(panel).TransformBounds(new Rect(save.RenderSize));
                 position.Right.Should().BeLessThanOrEqualTo(panel.ActualWidth);
@@ -390,12 +501,12 @@ internal static class UpdateAndTrayTests
             }
             var store = new LineupStore(Path.Combine(folder.FullName, "lineups"), vm.Calculator.EquipmentRules);
             Await(store.LoadAllAsync()).Select(l => l.Name).Should().Equal("保留");
-            Directory.GetFiles(Path.Combine(folder.FullName, "lineups"), "*.deleted.bak").Should().HaveCount(2);
+            Directory.GetFiles(Path.Combine(folder.FullName, "backups", "lineups"), "*.deleted.bak").Should().HaveCount(2);
         }
         finally { panel.Close(); folder.Delete(true); }
     }
 
-    private static SidePanelWindow CreatePanel(SettingsManager settings)
+    private static SidePanelWindow CreatePanel(SettingsManager settings, SidebarAppearance? appearance = null)
     {
         var folder = settings.DirectoryPath;
         var calculator = new CovenantCalculator([], [], new Dictionary<string, string>());
@@ -403,7 +514,7 @@ internal static class UpdateAndTrayTests
             new GameStateViewModel(), new BanViewModel(), new EnemyViewModel(),
             new LineupViewModel(new LineupStore(Path.Combine(folder, "lineups"), calculator.EquipmentRules), calculator),
             new LineupShareService(calculator.EquipmentRules, Path.Combine(folder, "share")), [], [], [], settings,
-            GameShopTheme.Terminal, new SidePanelPositionSettings { FreeMovement = true })
+            GameShopTheme.Terminal, new SidePanelPositionSettings { FreeMovement = true }, appearance: appearance)
         {
             ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Left = -20000, Top = -20000, Width = 280, Height = 900
         };

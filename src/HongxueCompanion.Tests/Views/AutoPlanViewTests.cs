@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using HongxueCompanion.App;
+using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Views;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
@@ -15,9 +16,261 @@ using FluentAssertions;
 namespace HongxueCompanion.Tests.Views;
 
 /// <summary>规划 tab, 自动 page: candidate cards and the route with 抓位 / 升本 advice, on the real season data.</summary>
-internal static class AutoPlanViewTests
+[Collection("WPF")]
+public sealed class AutoPlanViewTests(WpfTestHost ui)
 {
-    public static void Verify()
+    [Fact]
+    public Task SavedRouteEditor() => ui.RunAsync(() =>
+    {
+        var (planner, operators, covenants, _) = CreatePlanner();
+        planner.ShowAutoPageCommand.Execute(null);
+        Complete(planner.PendingAutoPlan!);
+        var plan = planner.AutoPlans.First(p => p.MainCovenant == "莱塔尼亚");
+        Complete(planner.PlanAutoRouteAsync(plan.Styles.Single(s => s.Style == AutoPlanStyle.SmallFirst)));
+        Lineup? saved = null;
+        planner.SaveRequested += lineup => saved = lineup;
+        planner.SaveRouteCommand.Execute(null);
+        Assert.NotNull(saved);
+        var archive = Assert.IsType<AutoRouteArchive>(saved.AutoRoute);
+        var calculator = new CovenantCalculator(operators, covenants, new Dictionary<string, string>());
+        LineupEditorWindow Open()
+        {
+            var vm = new LineupEditorViewModel(saved, operators, [], calculator);
+            Assert.Equal(saved.AutoRoute!.Plan.Candidate.StyleReason, vm.AutoRouteSource!.Reason);
+            var window = new LineupEditorWindow(vm, []) { Width = 800, Height = 600, ShowActivated = false, ShowInTaskbar = false,
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000 };
+            window.Show();
+            Pump();
+            Assert.True(window.EditorPageSwitchHost.IsVisible);
+            return window;
+        }
+        static void ShowSource(LineupEditorWindow window)
+        {
+            window.SourcePageButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.True(window.AutoRouteSourcePanel.IsVisible);
+            Assert.False(window.AutoRouteContextText.IsVisible);
+        }
+
+        var empty = Open();
+        try
+        {
+            ShowSource(empty);
+            var labels = Descendants<TextBlock>(empty.AutoRouteSourcePanel).Where(t => t.IsVisible).Select(t => t.Text);
+            Assert.Contains("当时禁用盟约（0 项）", labels);
+            Assert.Contains("无", labels);
+            Assert.Contains("当时禁用干员：无", labels);
+            Assert.DoesNotContain(Descendants<Expander>(empty.AutoRouteSourcePanel), e => e.IsVisible);
+        }
+        finally { empty.Close(); }
+
+        string[] bans = ["伊比利亚", "叙拉古", "萨尔贡", "乌萨斯", "阿戈尔", "精准", "远见", "奇迹", "突袭", "奥术"];
+        var names = operators.Select(o => o.Name).Except(saved.Slots.Select(s => s.OperatorName)).Take(58).ToArray();
+        saved.AutoRoute = archive with { Conditions = archive.Conditions with { BannedCovenants = bans, BannedOperators = names } };
+        var editor = Open();
+        try
+        {
+            var surface = (FrameworkElement)editor.Content;
+            foreach (var (theme, night) in new[] { (GameShopTheme.Closure, false), (GameShopTheme.Closure, true),
+                         (GameShopTheme.Terminal, true), (GameShopTheme.Ursus, false) })
+            {
+                ThemeManager.Apply(theme, night);
+                Pump();
+                Save(surface, $"{theme}-{night}-editor");
+                ShowSource(editor);
+                var panel = editor.AutoRouteSourcePanel;
+                var labels = Descendants<TextBlock>(panel).Where(t => t.IsVisible).Select(t => t.Text).ToArray();
+                Assert.Contains("来源 · 软件自动推荐", labels);
+                Assert.Contains("莱塔尼亚", labels);
+                Assert.Contains("先小后大", labels);
+                Assert.Contains("8 人", labels);
+                Assert.Contains("策略：其他", labels);
+                Assert.Contains(archive.Plan.Candidate.StyleReason, labels);
+                Assert.Contains("当时禁用盟约（10 项）", labels);
+                Assert.Equal(bans, labels.Where(bans.Contains));
+                var fold = Assert.Single(Descendants<Expander>(panel));
+                Assert.False(fold.IsExpanded);
+                Assert.Contains("当时禁用干员（58 名）", labels);
+                Assert.Same(editor.FindResource("TextPrimaryBrush"), Assert.IsType<TextBlock>(fold.Header).Foreground);
+                Save(surface, $"{theme}-{night}-source-collapsed");
+                var toggle = Assert.Single(Descendants<System.Windows.Controls.Primitives.ToggleButton>(fold));
+                ((System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(toggle)).Toggle();
+                Pump();
+                Assert.True(fold.IsExpanded);
+                Assert.Equal(names, Descendants<TextBlock>((ItemsControl)fold.Content).Where(t => t.IsVisible).Select(t => t.Text));
+                Save(surface, $"{theme}-{night}-source-expanded");
+                fold.IsExpanded = false;
+                editor.LineupPageButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+        }
+        finally { editor.Close(); }
+    }, nameof(SavedRouteEditor));
+
+    [Fact]
+    public Task PlannerTierHandlesLongNamesAndMissingOperators() => ui.RunAsync(() =>
+    {
+        var view = new LineupPlannerView();
+        var slot = new ContentPresenter { ContentTemplate = (DataTemplate)view.FindResource("PlannedOperatorTemplate") };
+        void Layout(object item)
+        {
+            slot.Content = item;
+            slot.Measure(new Size(132, 90));
+            slot.Arrange(new Rect(0, 0, 132, 90));
+            Pump();
+        }
+
+        var op = new Operator { Name = "测试用超长干员名称（卫戍协议）", Tier = 6 };
+        Layout(new PlannerOperatorItem { Name = op.Name, Operator = op, IsLocked = true });
+        var tier = Descendants<TextBlock>(slot).Single(t => t.Style == view.FindResource("OperatorNameTier"));
+        Assert.Equal("Ⅵ", tier.Text);
+        Assert.True(tier.ActualWidth > 0);
+        Assert.True(tier.TranslatePoint(new Point(tier.ActualWidth, 0), slot).X < slot.ActualWidth);
+        Assert.Equal("锁", Descendants<TextBlock>(slot).Single(t => t.Name == "badgeText").Text);
+        slot.ContentTemplate = (DataTemplate)view.FindResource("RouteOperatorTemplate");
+        foreach (var item in new[] { new RouteOperatorItem(), new RouteOperatorItem { Operator = new Operator() } })
+        {
+            Layout(item);
+            var badge = Descendants<Border>(slot).Single(b => b.Name == "tierBadge");
+            Assert.Equal(Visibility.Collapsed, badge.Visibility);
+        }
+    }, nameof(PlannerTierHandlesLongNamesAndMissingOperators));
+
+    [Fact]
+    public Task NarrowPlannerCards() => ui.RunAsync(() =>
+    {
+        var vm = CreatePlanner().Planner;
+        var view = new LineupPlannerView { DataContext = vm };
+        var host = new Window
+        {
+            Content = view, Width = 376, Height = Math.Min(600, SystemParameters.WorkArea.Height), WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Left = -20000, Top = -20000
+        };
+        void Capture(string page)
+        {
+            foreach (var theme in new[] { GameShopTheme.Terminal, GameShopTheme.Ursus, GameShopTheme.Closure })
+            foreach (var night in new[] { false, true })
+            {
+                ThemeManager.Apply(theme, night);
+                Pump();
+                var tab = vm.ShowAuto ? view.AutoTabButton : view.GoalTabButton;
+                Assert.Same(view.FindResource(theme == GameShopTheme.Ursus && !night ? "AccentBrush" : "TabActiveBrush"), tab.Foreground);
+                Save(view, $"{theme}-{night}-{page}-376");
+            }
+        }
+
+        try
+        {
+            host.Show();
+            view.AutoTabButton.Command.Execute(null);
+            Complete(vm.PendingAutoPlan!);
+            Capture("auto");
+            Assert.InRange(view.ActualWidth, 375, 377);
+            Assert.NotEmpty(vm.AutoPlans);
+            Assert.Null(view.AutoTabButton.FocusVisualStyle);
+            var nine = Descendants<TextBlock>(view).Single(t => t.Text == "9 人阵容");
+            Assert.True(nine.IsVisible);
+            Assert.True(nine.TranslatePoint(new Point(0, nine.ActualHeight), view).Y < view.AutoPlanScroll.TranslatePoint(new Point(), view).Y);
+            Assert.Equal(new Thickness(1), view.AutoLockSearchBox.BorderThickness);
+            var toggle = Descendants<CheckBox>(view).Single(c => System.Windows.Automation.AutomationProperties.GetName(c) == "9 人阵容");
+            toggle.IsChecked = true;
+            Complete(vm.PendingAutoPlan!);
+            Pump();
+            Assert.Equal(9, vm.AutoPlans.First().Source.Final.People);
+            view.AutoPlanScroll.ScrollToVerticalOffset(view.AutoPlansList.TranslatePoint(new Point(), view.AutoPlanScroll).Y);
+            Capture("nine");
+            Assert.True(view.AutoPlanScroll.VerticalOffset > 0);
+            Assert.Empty(Descendants<CovenantIcon>(view.AutoPlansList));
+            var pills = Descendants<Border>(view.AutoPlansList).Where(b => b.Name == "pill").ToArray();
+            Assert.NotEmpty(pills);
+            Assert.All(pills, pill => Assert.Equal(((PlannerGoalPill)pill.DataContext).Name, PanelToolTip.GetCovenant(pill)));
+            var card = (ContentPresenter)view.AutoPlansList.ItemContainerGenerator.ContainerFromIndex(0);
+            var portraits = Descendants<Avatar>(card).Where(a => a.Name == "av").Select(a => (Grid)a.Parent).ToArray();
+            Assert.Equal(9, portraits.Length);
+            AvatarStripAssertions.Check(portraits, 9);
+
+            Complete(vm.PlanAutoRouteAsync(vm.AutoPlans[0].Styles[0]));
+            vm.CurrentTerminalLevel = 2;
+            var step = vm.RouteSteps.Single(s => s.IsCurrent);
+            vm.SelectRouteStepCommand.Execute(step);
+            Pump();
+            var route = Descendants<ItemsControl>(view.RouteStagesList)
+                .Single(c => c.IsVisible && c.ItemTemplate == view.FindResource("RouteOperatorTemplate"));
+            route.BringIntoView();
+            Capture("route");
+            var badges = Descendants<Border>(route).Where(b => b.Name == "tierBadge").ToArray();
+            Assert.Equal(step.Stage!.Operators.Count, badges.Length);
+            Assert.NotEmpty(badges);
+            foreach (var badge in badges)
+            {
+                var item = (RouteOperatorItem)badge.DataContext;
+                var op = Assert.IsType<Operator>(item.Operator);
+                var slot = (Grid)badge.Parent;
+                var photo = Assert.Single(slot.Children.OfType<Avatar>());
+                Assert.True(badge.IsVisible);
+                Assert.Equal(new Point(), badge.TranslatePoint(new Point(), photo));
+                Assert.Equal(new Thickness(0), badge.Margin);
+                Assert.Equal(new Thickness(0), badge.BorderThickness);
+                Assert.Equal(new CornerRadius(0), badge.CornerRadius);
+                Assert.Same(view.FindResource("TierAvatarBackgroundBrush"), badge.Background);
+                var label = Assert.IsType<TextBlock>(badge.Child);
+                Assert.Equal(item.TierText, label.Text);
+                Assert.Same(view.FindResource("TierAvatarText"), label.Style);
+                Assert.Same(view.FindResource($"TierAvatar{op.Tier}Brush"), label.Foreground);
+                Assert.Equal(item.IsNew, slot.Children.OfType<Border>().Single(b => b.Name == "newBadge").IsVisible);
+                Assert.Equal(item.ViaTriple, slot.Children.OfType<Border>().Single(b => b.Name == "tripleBadge").IsVisible);
+                Assert.Equal(!item.IsFinal, photo.RingDashed);
+            }
+            vm.CloseRouteCommand.Execute(null);
+            vm.CurrentTerminalLevel = 3;
+            view.GoalTabButton.Command.Execute(null);
+            Capture("goal");
+            Assert.False(nine.IsVisible);
+            Assert.True(view.PlannerNavigationButton.IsVisible);
+            var first = Descendants<Button>(view.GoalScroll).First(b => b.Name == "lv1");
+            Assert.True(view.LockSearchBox.TranslatePoint(new Point(), view).Y < first.TranslatePoint(new Point(), view).Y);
+            view.LockSearchBox.Text = "鸿雪";
+            Pump();
+            var suggestion = Descendants<Button>(view.GoalScroll).Single(b => Equals(b.CommandParameter, "鸿雪"));
+            suggestion.Command.Execute(suggestion.CommandParameter);
+            Pump();
+            Assert.Single(view.LockedOperatorsList.Items);
+            Assert.Empty(view.LockSearchBox.Text);
+            first.Command.Execute(null);
+            Capture("selected");
+            view.GoalScroll.ScrollToBottom();
+            Capture("covenants");
+            Assert.True(view.LockSearchBox.TranslatePoint(new Point(), view.GoalScroll).Y < 0);
+            Complete(vm.PendingSearch!);
+            view.PlannerNavigationButton.Command.Execute(null);
+            Pump();
+            var lineup = vm.VisibleLineups.First();
+            lineup.IsExpanded = false;
+            Pump();
+            var strip = Descendants<ItemsControl>(view).First(c => c.Name == "avatars" && c.IsVisible);
+            strip.BringIntoView();
+            Capture("results");
+            AvatarStripAssertions.Check(Descendants<Avatar>(strip).Select(a => (Grid)a.Parent).ToArray(), lineup.Operators.Count);
+
+            lineup.ToggleExpandedCommand.Execute(null);
+            Pump();
+            var members = Descendants<ItemsControl>(view).Single(c => c.IsVisible && c.DataContext == lineup
+                && c.ItemTemplate == view.FindResource("PlannedOperatorTemplate"));
+            members.BringIntoView();
+            Capture("expanded");
+            var faces = Descendants<Avatar>(members).Where(a => a.DataContext is PlannerOperatorItem { HasDetails: true }).ToArray();
+            Assert.NotEmpty(faces);
+            foreach (var face in faces)
+            {
+                var row = Assert.IsType<DockPanel>(face.Parent);
+                AvatarStripAssertions.CheckNameTier(face, Descendants<TextBlock>(row), 10);
+                Assert.Equal(TextTrimming.CharacterEllipsis, Descendants<TextBlock>(row).Single(t => t.Name == "opName").TextTrimming);
+            }
+        }
+        finally { host.Close(); }
+    }, nameof(NarrowPlannerCards));
+
+
+    internal static void Verify()
     {
         var (vm, operators, covenants, bans) = CreatePlanner();
         var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -156,18 +409,18 @@ internal static class AutoPlanViewTests
             InEachTheme(label => Save((FrameworkElement)editor.Content, $"{label}-saved-stage"));
             notes.Text = "我改写的成型攻略";
             ((Button)editor.FindName("SourcePageButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
-            var sourceText = (TextBlock)editor.FindName("AutoRouteContextText");
             InEachTheme(label =>
             {
-                sourceText.IsVisible.Should().BeTrue();
-                sourceText.Text.Should().Be(reopened.AutoRouteContext);
-                Descendants<TextBlock>(editor).Should().Contain(t => t.IsVisible && t.Text == "来源：软件自动推荐");
+                editor.AutoRouteSourcePanel.IsVisible.Should().BeTrue();
+                editorVm.AutoRouteContext.Should().Be(reopened.AutoRouteContext);
+                Descendants<TextBlock>(editor.AutoRouteSourcePanel).Where(t => t.IsVisible).Select(t => t.Text)
+                    .Should().Contain("来源 · 软件自动推荐").And.Contain(restored.AutoRoute.Plan.Candidate.StyleReason);
                 Save((FrameworkElement)editor.Content, $"{label}-saved-source");
             });
             var edited = System.Text.Json.JsonSerializer.Deserialize<Lineup>(System.Text.Json.JsonSerializer.Serialize(editorVm.ToLineup()))!;
             var editedVm = new LineupEditorViewModel(edited, operators, [], calculator);
             editedVm.CurrentStage.OperationIdea.Should().Be("我改写的成型攻略");
-            editedVm.AutoRouteContext.Should().Be(sourceText.Text);
+            editedVm.AutoRouteContext.Should().Be(editorVm.AutoRouteContext);
         }
         finally { editor.Close(); }
         var browse = new OperatorBrowseViewModel(); browse.LoadOperators(operators.ToList());
@@ -307,7 +560,7 @@ internal static class AutoPlanViewTests
                 AdviceRefreshCount = refreshNotifications, AdviceRefreshMs = refreshMs, AdviceRefreshBytes = refreshBytes, CandidateSearchesDuringRefresh = 0 }));
     }
 
-    public static void VerifyFunding()
+    internal static void VerifyFunding()
     {
         var vm = CreatePlanner().Planner;
         vm.ShowAutoPageCommand.Execute(null);

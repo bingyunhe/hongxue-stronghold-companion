@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -10,6 +12,25 @@ namespace HongxueCompanion.App.Windows;
 
 public partial class SidePanelWindow
 {
+    private void OnOpenConfigurationDirectory(object sender, RoutedEventArgs e)
+    {
+        var dir = ConfigurationDirectoryText.Text;
+        if (!Directory.Exists(dir))
+        {
+            ConfigurationStatusText.Text = "无法打开配置目录，请检查目录是否存在及访问权限。";
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Win32Exception ex)
+        {
+            ConfigurationStatusText.Text = "无法打开配置目录：" + ex.Message;
+        }
+    }
+
     private async void OnExportConfiguration(object sender, RoutedEventArgs e)
     {
         var scope = Enum.Parse<ConfigurationScope>(((Button)sender).Tag.ToString()!);

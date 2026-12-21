@@ -8,7 +8,8 @@ internal readonly record struct WindowsProxySettings(string? Server, string? Byp
 
 internal sealed class DynamicSystemProxy(
     Func<WindowsProxySettings> readWindows,
-    Func<string, string?> readEnvironment) : IWebProxy
+    Func<string, string?> readEnvironment,
+    Func<Uri?>? readCustomProxy = null) : IWebProxy
 {
     private readonly Uri? _httpProxy = ParseProxy(readEnvironment("HTTP_PROXY"));
     private readonly Uri? _httpsProxy = ParseProxy(readEnvironment("HTTPS_PROXY"));
@@ -21,6 +22,9 @@ internal sealed class DynamicSystemProxy(
 
     public Uri? GetProxy(Uri destination)
     {
+        var custom = readCustomProxy?.Invoke();
+        if (custom is not null) return custom;
+
         var host = destination.IdnHost;
         foreach (var entry in _noProxy)
         {
@@ -66,6 +70,12 @@ internal sealed class DynamicSystemProxy(
 
     private static string[] SplitList(string? value, char separator)
         => value?.Split(separator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+
+    internal static bool TryParseProxy(string? value, out Uri? proxy)
+    {
+        proxy = ParseProxy(value);
+        return proxy is not null;
+    }
 
     private static Uri? ParseProxy(string? value)
     {

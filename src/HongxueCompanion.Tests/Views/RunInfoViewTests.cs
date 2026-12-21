@@ -17,12 +17,23 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class RunInfoViewTests
+[Collection("WPF")]
+public sealed class RunInfoViewTests(WpfTestHost ui)
 {
-    public static void Verify(GameShopTheme theme, bool night)
+    [Theory]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    [InlineData(GameShopTheme.Ursus, true)]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    public Task RunInfo_BansAndEnemyRemainUsable(GameShopTheme theme, bool night)
+        => ui.RunAsync(() => Verify(theme, night), $"{nameof(RunInfo_BansAndEnemyRemainUsable)}-{theme}-{night}");
+
+    internal static void Verify(GameShopTheme theme, bool night)
     {
         var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "TestData", "Regulation"));
-        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult().Where(o => o.RequiredStrategyId.Length == 0).Take(42).ToList();
+        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult().Where(o => o.RequiredStrategyId.Length == 0).ToList();
         var (covenants, map) = data.LoadCovenantsAsync().GetAwaiter().GetResult();
         var calculator = new CovenantCalculator(operators, covenants, map);
         var operatorsVm = new OperatorBrowseViewModel();
@@ -41,7 +52,7 @@ internal static class RunInfoViewTests
         var panel = new SidePanelWindow(operatorsVm, new EquipmentBrowseViewModel(), new TrackingViewModel(),
             new GameStateViewModel(), bans, enemy, lineups, new LineupShareService(calculator.EquipmentRules, Path.Combine(folder, "share")),
             operators, [], [], new SettingsManager(folder), theme, new SidePanelPositionSettings { FreeMovement = true }, covenants: covenants)
-        { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Height = 1000 };
+        { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Height = Math.Min(600, SystemParameters.WorkArea.Height) };
         var run = (RunBanView)panel.FindName("RunBanView");
         try
         {
@@ -61,26 +72,130 @@ internal static class RunInfoViewTests
             panel.Width = 360;
             enemy.Clear();
             Pump();
-            Descendants<TextBlock>(run).Should().Contain(t => t.Text == "对局信息");
+            Descendants<TextBlock>(run).Should().Contain(t => t.Text == "本局概览");
             enemyView.FindName("RecognizeEnemyButton").Should().BeNull();
             enemyView.FindName("RecognitionStatusText").Should().BeNull();
             Descendants<TextBlock>(enemyView).Should().Contain(t => t.Text.Contains("开局时没有自动获取对局信息"));
-            Save((FrameworkElement)tab.Content, $"{theme}-{night}-empty");
-            enemy.Update(new(boss.Name, ["特训敌人·元素"], []), boss, [new() { TypeName = "元素" }]);
+            meta.Text.Should().Be("未录入本局信息");
+            Assert.False(run.DifficultyPill.IsVisible);
+            detailsToggle.IsChecked.Should().BeFalse();
+            detailsToggle.IsVisible.Should().BeFalse();
+            var available = run.AvailableCorePills;
+            available.Items.Count.Should().Be(0);
+            var surface = (FrameworkElement)panel.Content;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (((FrameworkElement)tab.Content).Opacity < .999 && timer.Elapsed < TimeSpan.FromSeconds(5)) Pump();
+            Save(surface, $"{theme}-{night}-empty");
+
+            panel.Width = 376;
+            Pump();
+            var scroll = panel.CurrentRunInfo;
+            var presenter = (ScrollContentPresenter)scroll.Template.FindName("PART_ScrollContentPresenter", scroll);
+            var bar = (ScrollBar)scroll.Template.FindName("PART_VerticalScrollBar", scroll);
+            Assert.Equal(Visibility.Collapsed, scroll.ComputedVerticalScrollBarVisibility);
+            Assert.False(bar.IsVisible);
+            var card = Descendants<Border>(run).First();
+            var widths = (presenter.ActualWidth, card.ActualWidth);
+            Assert.True(card.ActualWidth > 0);
+            var types = new EnemyTypeDataService();
+            types.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data")).GetAwaiter().GetResult();
+            var dot = types.LookupByTypeName("持续")!;
+            var fly = types.LookupByTypeName("飞行")!;
+            void RefreshTypes() => enemy.Update(new(boss.Name, ["特训敌人·持续", "特训敌人·飞行"], ["核对原文"]), boss, [dot, fly]);
+            RefreshTypes();
+            enemy.RegulationLevel = 10;
+            string[] affected = ["炎", "萨尔贡", "卡西米尔", "伊比利亚", "莱塔尼亚", "灵巧", "坚守", "奇迹", "不屈", "奥术"];
+            string[] complete = ["乌萨斯", "叙拉古", "维多利亚", "谢拉格", "阿戈尔"];
+            bans.SetCovenantBans(affected[..9], new HashSet<string> { affected[9] });
+            var excluded = operators.Where(o => CovenantBanRules.IsExcluded(o, bans.BannedCovenants)).ToList();
+            bans.SetBans(excluded.Concat(operators.Except(excluded).Where(o => o.CoreCovenants.Count == 0))
+                .Take(75).Select(o => o.Name));
+            available.Items.Cast<string>().Should().BeEquivalentTo(complete);
+            operatorsVm.SetAvailableCovenants(complete.Append("精准"));
+            Pump();
+            surface.ActualWidth.Should().BeInRange(375, 377);
+            available.Items.Cast<string>().Should().BeEquivalentTo(complete);
+            Descendants<CovenantIcon>(available).Should().BeEmpty();
+            Descendants<TextBlock>(available).Select(t => t.Text).Should().BeEquivalentTo(complete);
+            run.UnavailableCount.Text.Should().Be("75");
+            run.AffectedCount.Text.Should().Be("10");
+            portraits.Items.Count.Should().Be(75);
+            details.IsVisible.Should().BeFalse();
+            detailsToggle.IsVisible.Should().BeTrue();
+            Descendants<RoundEnemyCard>(enemyView).Should().BeEmpty();
+            enemy.RawTexts.Should().Contain("核对原文");
+            Descendants<Expander>(enemyView).Select(e => e.Header).OfType<string>().Should().NotContain(h => h.Contains("识别文字"));
+            Descendants<TextBlock>(enemyView).Should().NotContain(e => e.Text == "核对原文");
+            Assert.True(bar.IsVisible);
+            Assert.Equal(Visibility.Visible, scroll.ComputedVerticalScrollBarVisibility);
+            Assert.Equal(widths, (presenter.ActualWidth, card.ActualWidth));
+            Assert.Equal(scroll.ScrollableHeight, bar.Maximum);
+            Assert.Equal(scroll.ViewportHeight, bar.ViewportSize);
+            Assert.True(run.DifficultyPill.IsVisible);
+            Assert.Equal("规程等级10", run.DifficultyText.Text);
+            var difficulty = Bounds(run.DifficultyPill, run);
+            Assert.True(difficulty.Right <= Bounds(scan, run).Left);
+            Assert.True(difficulty.Bottom <= Bounds(scan, run).Bottom);
+            Assert.True(enemyView.BossHeaderHp.IsVisible);
+            Assert.Equal(enemy.CurrentBossHp!.Hp, enemyView.BossHpText.Text);
+            Assert.Equal($"({enemy.CurrentBossHp.HiddenHp})", enemyView.HiddenBossHpText.Text);
+            Assert.True(enemyView.HiddenBossHpText.IsVisible);
+            Assert.False(health.CurrentBossHpCard.IsVisible);
+            Bounds(enemyView.BossExpander, scroll).Top.Should().BeInRange(0, scroll.ViewportHeight / 2);
+            Save(surface, $"{theme}-{night}-376-collapsed");
+            var bossSection = enemyView.BossExpander;
+            Assert.True(bossSection.IsExpanded);
+            ClickHeader(bossSection); Pump();
+            Assert.False(health.IsVisible);
+            Assert.True(enemyView.BossHpText.IsVisible && enemyView.HiddenBossHpText.IsVisible);
+            Assert.Equal(enemy.CurrentBossHp.Hp, enemyView.BossHpText.Text);
+            var header = Descendants<ToggleButton>(bossSection).First();
+            Assert.Contains(Descendants<Image>(header), image => image.IsVisible && image.Source != null);
+            var labels = Descendants<TextBlock>(header).Where(t => t.IsVisible).Select(t => t.Text).ToArray();
+            Assert.Contains(boss.Name, labels);
+            Assert.All(enemy.Panel!.Tags, tag => Assert.Contains(tag, labels));
+            Save(surface, $"{theme}-{night}-376-boss-collapsed");
+            ClickHeader(bossSection); Pump();
+            Assert.True(health.IsVisible);
+            Assert.True(enemyView.BossHeaderHp.IsVisible);
+            Assert.False(health.CurrentBossHpCard.IsVisible);
+            var peer = new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(detailsToggle);
+            var fold = (System.Windows.Automation.Provider.IToggleProvider)peer;
+            fold.Toggle(); Pump();
+            details.IsVisible.Should().BeTrue();
+            Descendants<Avatar>(portraits).Should().HaveCount(75);
+            pills.Items.Cast<string>().Should().BeEquivalentTo(affected);
+            Save(surface, $"{theme}-{night}-376-expanded");
+            scroll.ScrollToEnd(); Pump();
+            Assert.Equal(scroll.VerticalOffset, bar.Value);
+            Bounds(run, scroll).Bottom.Should().BeLessThan(0);
+            var training = Descendants<TextBlock>(enemyView).Single(t => t.Text == "特训敌人");
+            scroll.ScrollToVerticalOffset(scroll.VerticalOffset + Bounds(training, scroll).Top - 8); Pump();
+            Save(surface, $"{theme}-{night}-376-special");
+            scroll.ScrollToTop(); Pump();
+            fold.Toggle(); Pump();
+            var manual = operators.First(o => o.CoreCovenants is ["乌萨斯"]);
+            bans.ToggleBan(manual.Name);
+            available.Items.Cast<string>().Should().BeEquivalentTo(complete.Skip(1));
+            bans.ClearBans();
+            operatorsVm.SetAvailableCovenants(["乌萨斯", "精准"]);
+            available.Items.Cast<string>().Should().Equal("乌萨斯");
+            operatorsVm.ClearCovenantHighlights();
+            available.Items.Count.Should().Be(0);
             enemy.RegulationLevel = 7;
             var names = new[] { "卡西米尔", "维多利亚", "乌萨斯", "阿戈尔" };
             foreach (var width in new[] { 280, 360, 400 })
             foreach (var count in new[] { 0, 1, 40 })
             {
                 panel.Width = width;
-                detailsToggle.IsChecked = true;
                 bans.SetBans(operators.Take(count).Select(o => o.Name));
                 bans.SetCovenantBans(count == 0 ? [] : names);
+                detailsToggle.IsChecked = count > 0;
                 Pump();
                 run.IsVisible.Should().BeTrue();
                 enemyView.IsVisible.Should().BeTrue();
                 scan.IsEnabled.Should().BeTrue();
-                scan.Content.Should().Be(count == 0 ? "截屏录入" : "重新录入");
+                scan.Content.Should().Be(count == 0 ? "截屏录入" : "↻ 重录");
                 portraits.Items.Cast<Operator>().Select(op => op.Name).Should().BeEquivalentTo(panel.LineupVm.RunBannedNames);
                 pills.Items.Count.Should().Be(count == 0 ? 0 : 4);
                 Bounds(scan, run).Right.Should().BeLessThanOrEqualTo(run.ActualWidth + 1);
@@ -91,13 +206,13 @@ internal static class RunInfoViewTests
                     foreach (var avatar in Descendants<Avatar>(portraits))
                         Bounds(avatar, run).Right.Should().BeLessThanOrEqualTo(run.ActualWidth + 1);
                 }
-                run.ActualHeight.Should().BeLessThan(400, "many bans must leave space for the boss information");
-                ((TextBlock)health.FindName("CurrentBossHpText")).Text.Should().Be(BossHpCell.From(boss.Hp.Single(hp => hp.Mode == "mode_single_7")).Hp);
+                enemyView.BossHpText.Text.Should().Be(BossHpCell.From(boss.Hp.Single(hp => hp.Mode == "mode_single_7")).Hp);
                 ((Expander)health.FindName("OtherBossHpExpander")).IsExpanded.Should().BeFalse();
                 Save((FrameworkElement)tab.Content, $"{theme}-{night}-{width}-{count}");
                 detailsToggle.IsChecked = false; Pump();
                 details.Visibility.Should().Be(Visibility.Collapsed);
-                run.ActualHeight.Should().BeLessThanOrEqualTo(50);
+                run.ActualHeight.Should().BeLessThan(200, "collapsed bans must leave space for the boss information");
+                Bounds(enemyView.BossExpander, scroll).Top.Should().BeInRange(0, scroll.ViewportHeight / 2);
                 scan.IsVisible.Should().BeTrue();
                 ((Button)run.FindName("ClearHighlightsButton")).IsVisible.Should().BeTrue();
                 ((Button)run.FindName("ClearBansButton")).IsVisible.Should().BeTrue();
@@ -106,13 +221,7 @@ internal static class RunInfoViewTests
                 Save(run, $"{theme}-{night}-{width}-collapsed");
             }
 
-            var types = new EnemyTypeDataService();
-            types.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data")).GetAwaiter().GetResult();
-            var dot = types.LookupByTypeName("持续")!;
-            var fly = types.LookupByTypeName("飞行")!;
-            void RefreshTypes() => enemy.Update(new(boss.Name, ["特训敌人·持续", "特训敌人·飞行"], []), boss, [dot, fly]);
             RefreshTypes(); Pump();
-            var bossSection = (Expander)enemyView.FindName("BossExpander");
             Expander TypeSection(string name) => Descendants<Expander>(enemyView)
                 .Single(e => e.DataContext is EnemyTypeEntry t && t.TypeName == name);
             var dotSection = TypeSection("持续");
@@ -146,6 +255,9 @@ internal static class RunInfoViewTests
                 Pump();
                 hpExpander.IsExpanded.Should().BeFalse();
                 enemy.CurrentBossHp!.Name.Should().Be(mode);
+                Assert.True(run.DifficultyPill.IsVisible);
+                Assert.Equal(mode, run.DifficultyText.Text);
+                Assert.Equal(enemy.CurrentBossHp.Hp, enemyView.BossHpText.Text);
                 hpExpander.Header.Should().Be("其他难度血量");
                 hpExpander.IsExpanded = true;
                 Pump();
@@ -173,6 +285,8 @@ internal static class RunInfoViewTests
             enemyView.LayoutTransform = viewTransform;
             enemy.CurrentMode = null;
             Pump();
+            Assert.False(run.DifficultyPill.IsVisible);
+            Assert.False(enemyView.BossHeaderHp.IsVisible);
             singleHp.IsVisible.Should().BeTrue();
             hpExpander.Header.Should().Be("全部难度血量");
             enemy.RegulationLevel = 7;
@@ -214,6 +328,7 @@ internal static class RunInfoViewTests
             operatorsVm.OnlyCurrentRun.Should().BeTrue();
             ((Button)run.FindName("ClearHighlightsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();
+            Assert.False(run.DifficultyPill.IsVisible);
             bans.BannedNames.Should().BeEquivalentTo([operators[1].Name]);
             bans.BannedCovenants.Should().BeEmpty();
             operatorsVm.HasRunInfo.Should().BeFalse();

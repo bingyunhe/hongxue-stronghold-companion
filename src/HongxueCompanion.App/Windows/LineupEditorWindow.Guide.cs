@@ -1,4 +1,5 @@
 // Added for Hongxue Stronghold Companion on 2026-11-16; see NOTICE.
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using HongxueCompanion.Core.Models;
@@ -76,7 +77,15 @@ public partial class LineupEditorWindow
         GuideSourceMetadata.Visibility = _vm.Guide is null ? Visibility.Collapsed : Visibility.Visible;
         if (_vm.Guide is not { } guide) return;
         GuideAuthorText.Text = $"作者：{guide.Author} · {guide.SeasonName}";
-        GuideScopeText.Text = guide.ApplicableScope.Length > 0 ? "适用范围：" + guide.ApplicableScope : "";
+        var scope = guide.ApplicableScope.Trim();
+        GuideScopeText.Text = scope.Length > 0 ? "适用范围：" + scope : "";
+        GuideScopeText.Visibility = scope.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        const string current = SklandSeasonStatistics.CurrentVersion;
+        var version = SklandSeasonStatistics.VersionName(current);
+        bool outdated = _vm.Source?.IsOldVersion == true || scope.Length > 0 &&
+            !Regex.IsMatch(scope, $@"(?<![\d._])({Regex.Escape(current)}|{Regex.Escape(version)})(?![\d._])");
+        GuideScopeText.SetResourceReference(TextBlock.ForegroundProperty, outdated ? "DangerBrush" : "TextSecondaryBrush");
+        GuideScopeText.FontWeight = outdated ? FontWeights.SemiBold : FontWeights.Normal;
     }
 
     private void OnEditorPageClick(object sender, RoutedEventArgs e)

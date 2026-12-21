@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using HongxueCompanion.App;
+using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
@@ -17,9 +18,158 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class SklandCompleteEditorViewTests
+[Collection("WPF")]
+public sealed class SklandCompleteEditorViewTests(WpfTestHost ui)
 {
-    public static void Verify()
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("  ", false)]
+    [InlineData("https://www.skland.com/article?id=example", true)]
+    public Task PageSwitchRequiresSource(string? url, bool visible) => ui.RunAsync(() =>
+    {
+        var vm = new LineupEditorViewModel(new Lineup { SourceUrl = url }, [], [], new CovenantCalculator([], [], new Dictionary<string, string>()));
+        var editor = new LineupEditorWindow(vm, []) { Width = 800, Height = 600, Left = -20000, Top = -20000,
+            ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            editor.Show();
+            Pump();
+            Assert.Equal(visible ? Visibility.Visible : Visibility.Collapsed, editor.EditorPageSwitchHost.Visibility);
+            Assert.Equal(visible, editor.SourcePageButton.IsVisible);
+            Assert.True(editor.LineupPage.IsVisible);
+        }
+        finally { editor.Close(); }
+    }, nameof(PageSwitchRequiresSource));
+
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    public Task EditorAndSource(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var strategies = data.LoadStrategiesAsync().GetAwaiter().GetResult();
+        var (equipment, _) = data.LoadEquipmentAsync().GetAwaiter().GetResult();
+        var (covenants, map) = data.LoadCovenantsAsync().GetAwaiter().GetResult();
+        using var http = new HttpClient(new Handler());
+        var source = new SklandGuideImporter(http, operators, strategies).ImportAsync(Services.SklandGuideImporterTests.Url)
+            .GetAwaiter().GetResult().Lineup;
+        source.SklandGuide!.ApplicableScope = "规程 · 1.0.0";
+        source.Slots.First(s => !string.IsNullOrEmpty(s.OperatorName)).Tags = [LineupTag.阵容核心];
+        source.TargetCovenants = [new() { Name = "伊比利亚", Tier = 1 }, new() { Name = "乌萨斯", Tier = 2 }];
+        var vm = new LineupEditorViewModel(source, operators, equipment, new CovenantCalculator(operators, covenants, map));
+        ThemeManager.Apply(theme, night);
+        var editor = new LineupEditorWindow(vm, strategies)
+            { Width = 800, Height = 600, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            editor.Show();
+            Pump();
+            Assert.Same(editor.FindResource("CardBackgroundBrush"), editor.EditorPageSwitch.Background);
+            var scrollStyle = editor.FindResource("SidePanelScrollViewer");
+            Assert.Same(scrollStyle, editor.GuideSourcePage.Style);
+            Assert.Same(scrollStyle, editor.EditorStageScroll.Style);
+            Assert.Same(scrollStyle, Assert.IsType<ScrollViewer>(editor.CovenantPanel.Child).Style);
+            Assert.Same(editor.FindResource("SectionBackgroundBrush"), editor.TargetCovenantPanel.Background);
+            Assert.Empty(Descendants<CovenantIcon>(editor.TargetChips));
+            Assert.Empty(Descendants<CovenantIcon>(editor.CovenantList));
+            var targets = vm.TargetStates.Select(t => t.Name).ToArray();
+            var names = targets.Union(vm.ActiveStats.Select(s => s.Name)).ToArray();
+            Assert.True(names.Length > targets.Length);
+            Assert.Equal(targets, Descendants<TextBlock>(editor.TargetChips).Select(t => t.Text).Where(targets.Contains));
+            Assert.Equal(names, Descendants<TextBlock>(editor.CovenantList).Select(t => t.Text).Where(names.Contains));
+            foreach (var chip in editor.TargetChips.Children.OfType<Border>())
+            {
+                var parts = Assert.IsType<StackPanel>(chip.Child).Children.OfType<FrameworkElement>().ToArray();
+                Assert.All(parts, p => Assert.Equal(VerticalAlignment.Center, p.VerticalAlignment));
+                var name = Assert.IsType<TextBlock>(parts[0]);
+                var status = Assert.IsType<TextBlock>(parts[^2]);
+                Assert.Equal(11.5, name.FontSize);
+                Assert.Equal(11.5, status.FontSize);
+                Assert.Equal(FontWeights.SemiBold, status.FontWeight);
+                Assert.Equal(name.FontFamily, status.FontFamily);
+            }
+            var counts = Descendants<TextBlock>(editor.CovenantList)
+                .Where(t => t.Text.Contains(" / ") || t.Text.StartsWith("差 ") || int.TryParse(t.Text, out _)).ToArray();
+            Assert.Contains(counts, t => t.Text.Contains(" / "));
+            Assert.Contains(counts, t => t.Text.StartsWith("差 "));
+            Assert.All(counts, t =>
+            {
+                Assert.Equal(11.5, t.FontSize);
+                Assert.Equal(editor.FontFamily, t.FontFamily);
+                Assert.Equal(VerticalAlignment.Center, t.VerticalAlignment);
+            });
+            Capture(editor, $"{theme}-{night}-editor");
+            var slots = Descendants<Avatar>(editor.LineupPage).Where(a => a.Width == 46 && a.IsVisible).ToArray();
+            Assert.NotEmpty(slots);
+            Assert.Contains(slots, a => a.Ring == editor.FindResource("EliteBrush"));
+            Assert.All(slots, avatar =>
+            {
+                var header = ((Grid)avatar.Parent).Parent;
+                AvatarStripAssertions.CheckNameTier(avatar, Descendants<TextBlock>(header), 11);
+            });
+            editor.SourcePageButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.True(editor.GuideScopeText.IsVisible);
+            Assert.Same(editor.FindResource("DangerBrush"), editor.GuideScopeText.Foreground);
+            Assert.Equal(FontWeights.SemiBold, editor.GuideScopeText.FontWeight);
+            Capture(editor, $"{theme}-{night}-source-old");
+        }
+        finally { editor.Close(); }
+    }, $"EditorAndSource-{theme}-{night}");
+
+    [Theory]
+    [InlineData("V3_1", SklandSeasonStatistics.CurrentVersion, true)]
+    [InlineData(SklandSeasonStatistics.CurrentVersion, "规程 · 1.0.10", true)]
+    [InlineData(SklandSeasonStatistics.CurrentVersion, "规程 · 1.0.1", false)]
+    [InlineData(SklandSeasonStatistics.CurrentVersion, SklandSeasonStatistics.CurrentVersion, false)]
+    [InlineData(SklandSeasonStatistics.CurrentVersion, "", false)]
+    public Task SourceScope(string version, string scope, bool outdated) => ui.RunAsync(() =>
+    {
+        var source = new Lineup
+        {
+            VersionId = version,
+            SklandGuide = new() { ApplicableScope = scope, Stages = [new() { Name = "成型阵容", IsFinal = true }] }
+        };
+        var vm = new LineupEditorViewModel(source, [], [], new CovenantCalculator([], [], new Dictionary<string, string>()));
+        var editor = new LineupEditorWindow(vm, []) { Width = 800, Height = 600 };
+        try
+        {
+            Assert.Equal(Visibility.Visible, editor.EditorPageSwitchHost.Visibility);
+            var text = editor.GuideScopeText;
+            Assert.Equal(scope.Length == 0 ? Visibility.Collapsed : Visibility.Visible, text.Visibility);
+            Assert.Same(editor.FindResource(outdated ? "DangerBrush" : "TextSecondaryBrush"), text.Foreground);
+            Assert.Equal(outdated ? FontWeights.SemiBold : FontWeights.Normal, text.FontWeight);
+        }
+        finally { editor.Close(); }
+    }, nameof(SourceScope));
+
+    [Fact]
+    public Task StageErrorOnlyTakesSpaceWhenPresent() => ui.RunAsync(() =>
+    {
+        var stage = new LineupStageWindow(null, StageEditorMode.Add)
+            { Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            stage.Show();
+            Pump();
+            Assert.Equal(Visibility.Collapsed, stage.StageError.Visibility);
+            stage.StageStartBox.SelectedIndex = 2;
+            stage.StageSaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            Assert.True(stage.StageError.IsVisible);
+            Assert.Contains("同时填写", stage.StageError.Text);
+            stage.StageEndBox.SelectedIndex = 3;
+            Pump();
+            Assert.Equal(Visibility.Collapsed, stage.StageError.Visibility);
+        }
+        finally { stage.Close(); }
+    }, nameof(StageErrorOnlyTakesSpaceWhenPresent));
+
+    internal static void Verify()
     {
         const GameShopTheme theme = GameShopTheme.Closure;
         ThemeManager.Apply(theme, false);

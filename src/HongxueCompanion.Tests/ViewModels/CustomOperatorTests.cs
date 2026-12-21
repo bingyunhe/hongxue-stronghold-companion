@@ -128,7 +128,7 @@ public class CustomOperatorTests
             (await settings.LoadCustomOperatorSelectionAsync()).Should().Equal(names);
             await settings.SaveCustomOperatorSelectionAsync([]);
             (await settings.LoadCustomOperatorSelectionAsync()).Should().BeEmpty();
-            JsonSerializer.Deserialize<List<string>>(await File.ReadAllTextAsync(Path.Combine(directory, "custom-operators.json.bak")))
+            JsonSerializer.Deserialize<List<string>>(await File.ReadAllTextAsync(Path.Combine(directory, "backups", "custom-operators.json.bak")))
                 .Should().Equal(names);
         }
         finally { Directory.Delete(directory, recursive: true); }
@@ -142,10 +142,10 @@ public class CustomOperatorTests
     public async Task InvalidSelectionFilesAreRejectedAtTheReadBoundary(string json)
     {
         var directory = Path.Combine(Path.GetTempPath(), "aspa-custom-invalid-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
+        Directory.CreateDirectory(Path.Combine(directory, "data"));
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(directory, "custom-operators.json"), json);
+            await File.WriteAllTextAsync(Path.Combine(directory, "data", "custom-operators.json"), json);
             await Assert.ThrowsAsync<JsonException>(() => new SettingsManager(directory).LoadCustomOperatorSelectionAsync());
         }
         finally { Directory.Delete(directory, recursive: true); }

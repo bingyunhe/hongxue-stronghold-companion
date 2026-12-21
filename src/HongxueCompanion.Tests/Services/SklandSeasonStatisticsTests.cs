@@ -93,6 +93,55 @@ public sealed class SklandSeasonStatisticsTests
     }
 
     [Fact]
+    public void RankingsBreakTiesAndTakeFiveAfterSorting()
+    {
+        (string Id, int Games, int Wins, int Layer)[] entries =
+            [("a", 3, 1, 3), ("b", 2, 1, 4), ("c", 2, 2, 7), ("f", 1, 1, 8), ("e", 1, 1, 7), ("d", 1, 1, 7)];
+        var rows = entries.SelectMany(entry => Enumerable.Range(0, entry.Games).Select(i => Row(entry.Id + i, "MULTI") with
+            {
+                StrategyId = entry.Id, Success = i < entry.Wins, Covenants = [new(entry.Id, entry.Layer)],
+                Operators = [new(entry.Id, false, "", "")]
+            })).ToArray();
+        Assert.Equal(["a", "c", "b", "d", "e"], Strategies(rows).Select(p => p.Id));
+        Assert.Equal(["c", "d", "e", "f", "b"], Strategies(rows, byWinRate: true).Select(p => p.Id));
+        Assert.Equal(["a", "c", "b", "d", "e"], Operators(rows).Select(p => p.Id));
+        Assert.Equal(["c", "d", "e", "f", "b"], Operators(rows, byWinRate: true).Select(p => p.Id));
+        Assert.Equal(["a", "c", "b", "f", "d"], Covenants(rows).Select(p => p.Id));
+        Assert.Equal(["f", "c", "d", "e", "b"], Covenants(rows, byMaxLayer: true).Select(p => p.Id));
+        Assert.Empty(Strategies([Row("missing", "SINGLE")]));
+        Assert.Empty(Covenants([]));
+        Assert.Empty(Operators([]));
+    }
+
+    [Fact]
+    public void OperatorsCountEachNameOncePerGameAndIncludeEmptySquadsInPickRate()
+    {
+        var row = Row("a", "MULTI") with
+        {
+            Success = true,
+            Operators = [new("yak", false, "", ""), new("yak", true, "", ""), new("alias", false, "", "")],
+            Names = new(new() { ["yak"] = "角峰", ["alias"] = "角峰" }, [], [], [], [])
+        };
+        var second = row with { Id = "b", Success = false, Names = null, Operators = [row.Operators[0]] };
+        var all = Assert.Single(Operators([second, row]));
+        Assert.Equal(("角峰", 2, 1, 100, 50), (all.Name, all.Games, all.Completed, all.PickRate, all.WinRate));
+        var some = Assert.Single(Operators([row, second, Row("empty", "MULTI")], byWinRate: true));
+        Assert.Equal((67, 50), (some.PickRate, some.WinRate));
+    }
+
+    [Fact]
+    public void WinRateOrderingUsesUnroundedFractions()
+    {
+        var rows = Enumerable.Range(0, 201).Select(i => Row(i.ToString(), "SINGLE") with
+        {
+            StrategyId = i < 101 ? "a" : "b", Success = i < 50 || i is >= 101 and < 151,
+            Operators = [new(i < 101 ? "a" : "b", false, "", "")]
+        }).ToArray();
+        Assert.Equal("b", Strategies(rows, true)[0].Id);
+        Assert.Equal("b", Operators(rows, true)[0].Id);
+    }
+
+    [Fact]
     public void LayerSelectionFiltersBeforeTakingTenThenSortsChronologically()
     {
         var start = DateTimeOffset.UtcNow;

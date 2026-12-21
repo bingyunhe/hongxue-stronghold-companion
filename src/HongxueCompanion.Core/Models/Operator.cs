@@ -37,9 +37,29 @@ public class Operator : System.ComponentModel.INotifyPropertyChanged
     [JsonIgnore] public CustomRosterEntry? RunEntry { get; private set; }
     [JsonIgnore] public IReadOnlyList<CustomSkillOption> SkillOptions { get; set; } = [];
     [JsonIgnore] public bool IsTierPending => IsCustom && (RunEntry ?? RosterEntry)?.Tier is null;
+    [JsonIgnore] public bool IsUnselectedCustom => IsCustom && !IsSelectedCustom && CarriedThisRun != true;
     [JsonIgnore] public bool IsAvailableForPlanning => !IsRotatedOut &&
         (!IsCustom || (CarriedThisRun ?? (IsSelectedCustom && RosterEntry is not { Tier: null })));
     [JsonIgnore] public string CarryLabel => CarriedThisRun == true ? "已携带" : "本局携带";
+
+    // Background searches must keep one tier and availability for the entire route.
+    internal Operator ForPlanning(bool restrictToCarried)
+    {
+        if (!IsCustom) return this;
+        var copy = (Operator)MemberwiseClone();
+        copy.PropertyChanged = null;
+        if (restrictToCarried)
+            copy.CarriedThisRun = CarriedThisRun == true;
+        else if (IsSelectedCustom && RosterEntry is { Tier: 5 or 6 } roster)
+        {
+            copy.CarriedThisRun = null;
+            copy.RunEntry = null;
+            copy.Tier = roster.Tier.Value;
+        }
+        else if (CarriedThisRun != true)
+            copy.CarriedThisRun = false;
+        return copy;
+    }
 
     public void SetRosterEntry(CustomRosterEntry? entry)
     {

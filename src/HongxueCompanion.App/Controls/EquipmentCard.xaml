@@ -16,7 +16,7 @@
     </UserControl.Resources>
     <Border x:Name="Frame" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
             BorderThickness="1" CornerRadius="{DynamicResource CardCornerRadius}" Padding="12,11">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
                 <DockPanel>
                     <Border Style="{StaticResource DetailIcon}" Padding="3">

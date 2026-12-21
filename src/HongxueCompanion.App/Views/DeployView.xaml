@@ -17,7 +17,57 @@
             <Setter Property="Padding" Value="10" />
             <Setter Property="Margin" Value="0,0,5,8" />
         </Style>
+        <Style x:Key="MapActionButton" TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bg" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Tag" Value="left"><Setter TargetName="bg" Property="CornerRadius" Value="6,0,0,6" /></Trigger>
+                            <Trigger Property="Tag" Value="right"><Setter TargetName="bg" Property="CornerRadius" Value="0,6,6,0" /></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bg" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="bg" Property="Opacity" Value="0.75" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="bg" Property="Opacity" Value="0.45" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="MapOption" TargetType="CheckBox">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="pill" Background="{DynamicResource NeutralTintBrush}" CornerRadius="6" Padding="0,3">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Ellipse Width="6" Height="6" Fill="{TemplateBinding Foreground}" Margin="0,0,4,0" />
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="pill" Property="Background" Value="{DynamicResource AccentTintBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                <Setter Property="FontWeight" Value="Bold" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" /></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="pill" Property="Opacity" Value="0.45" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="LinkButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
             <Setter Property="FontSize" Value="11" />
@@ -33,69 +83,69 @@
     </UserControl.Resources>
 
     <DockPanel>
-        <!-- Footer: show in game + recompute -->
-        <Border x:Name="MapFooter" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="10,7"
-                Background="{DynamicResource CardBackgroundBrush}">
+        <Border x:Name="MapFooter" DockPanel.Dock="Bottom" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0"
+                Padding="10,6" Background="{DynamicResource CardBackgroundBrush}">
             <StackPanel>
-                <TextBlock x:Name="MapActionNotice" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" Visibility="Collapsed" />
-                <WrapPanel x:Name="MapActions" Margin="0,4">
-                                <Button x:Name="ReadFieldButton" VerticalAlignment="Top" Content="识别阵容"
-                                        Style="{StaticResource SmallActionButton}" Click="OnReadField" ToolTip="截取一帧识别阵容">
-                                    <Button.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="选择一格复核" Click="OnChooseFieldSlot" />
-                                            <MenuItem Header="识别我的棋盘并同步" Click="OnReadOwnBoard" />
-                                        </ContextMenu>
-                                    </Button.ContextMenu>
-                                </Button>
-                                <Button x:Name="ReadFieldOptions" Content="▾" Padding="5,0" Margin="1,0,0,0"
-                                        Style="{StaticResource SmallActionButton}" Click="OnReadFieldOptions" IsEnabled="{Binding IsEnabled, ElementName=ReadFieldButton}"
-                                        ToolTip="更多识别选项" AutomationProperties.Name="更多识别选项" />
-                                <Button x:Name="RecordHoldingButton" Content="补记持有" Margin="5,0" Style="{StaticResource SmallActionButton}" Click="OnRecordHolding" />
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,3,0,0">
-                                    <CheckBox x:Name="AutomaticFieldToggle" Style="{StaticResource SwitchToggle}" AutomationProperties.Name="实时识别阵容"
-                                              Click="OnAutomaticFieldClick" ToolTip="实时识别阵容" />
-                                    <Label Target="{Binding ElementName=AutomaticFieldToggle}" Content="实时识别" Padding="3,0,0,0"
-                                           VerticalAlignment="Center" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                    <StaticResource ResourceKey="DesktopRecognitionHelp" />
-                                </StackPanel>
-                </WrapPanel>
-            <DockPanel>
-                <Button DockPanel.Dock="Right" x:Name="RecomputeButton" Content="按最新持有重算" Tag="accent"
-                        Style="{StaticResource SmallActionButton}" Click="OnRecompute" />
-                <StackPanel x:Name="OverlayOptions" VerticalAlignment="Center">
-                    <DockPanel Margin="0,2,4,2">
-                        <CheckBox x:Name="InGameToggle" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="推荐站位" Checked="OnInGameToggled" Unchecked="OnInGameToggled" />
-                        <Label Target="{Binding ElementName=InGameToggle}" Content="推荐站位" Padding="4,0,0,0" FontSize="11" FontWeight="Bold"
-                               VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                        <TextBlock x:Name="InGameHint" Text="格子 · 名字 · 朝向" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                    </DockPanel>
-                    <StackPanel Orientation="Horizontal" Margin="0,2,3,2">
-                        <CheckBox x:Name="EnemyRouteToggle" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="显示小怪路线" />
-                        <Label Target="{Binding ElementName=EnemyRouteToggle}" Content="显示小怪路线" Padding="4,0,0,0" FontSize="11"
-                               VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                <TextBlock x:Name="MapActionNotice" TextWrapping="Wrap" FontSize="10.5" Margin="0,0,0,4"
+                           Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" x:Name="RecomputeButton" Content="按最新持有重算" Style="{StaticResource MapActionButton}"
+                            Foreground="{DynamicResource AccentBrush}" BorderBrush="{DynamicResource AccentBorderBrush}"
+                            Background="{DynamicResource AccentTintBrush}" Click="OnRecompute" />
+                    <StackPanel x:Name="MapActions" Orientation="Horizontal">
+                        <Button x:Name="ReadFieldButton" Content="识别阵容" Tag="left"
+                                Style="{StaticResource MapActionButton}" Click="OnReadField" ToolTip="截取一帧识别阵容">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="选择一格复核" Click="OnChooseFieldSlot" />
+                                    <MenuItem Header="识别我的棋盘并同步" Click="OnReadOwnBoard" />
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                        <Button x:Name="ReadFieldOptions" Content="▾" Tag="right" Width="23" Padding="0" BorderThickness="0,1,1,1"
+                                Style="{StaticResource MapActionButton}" Click="OnReadFieldOptions" IsEnabled="{Binding IsEnabled, ElementName=ReadFieldButton}"
+                                ToolTip="更多识别选项" AutomationProperties.Name="更多识别选项" />
+                        <Button x:Name="RecordHoldingButton" Content="补记持有" Margin="5,0,0,0" Style="{StaticResource MapActionButton}" Click="OnRecordHolding" />
                     </StackPanel>
-                </StackPanel>
-            </DockPanel>
+                </DockPanel>
+                <Border Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="7" Margin="0,5,0,0" Padding="3">
+                    <UniformGrid x:Name="OverlayOptions" Rows="1">
+                        <CheckBox x:Name="AutomaticFieldToggle" Style="{StaticResource MapOption}" AutomationProperties.Name="实时识别阵容"
+                                  Visibility="{Binding Visibility, ElementName=MapActions}" Click="OnAutomaticFieldClick" ToolTip="实时识别阵容">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="实时识别" VerticalAlignment="Center" />
+                                <Border Style="{StaticResource HelpBadge}" Margin="3,0,0,0" Child="{StaticResource HelpBadgeGlyph}"
+                                        ToolTip="桌面版被遮挡会影响识别&#10;测试功能效果不稳定，谨慎开启" AutomationProperties.Name="桌面版被遮挡会影响识别" />
+                            </StackPanel>
+                        </CheckBox>
+                        <CheckBox x:Name="InGameToggle" Style="{StaticResource MapOption}" Margin="4,0" Content="推荐站位"
+                                  AutomationProperties.Name="推荐站位" Checked="OnInGameToggled" Unchecked="OnInGameToggled">
+                            <CheckBox.ToolTip>
+                                <TextBlock x:Name="InGameHint" Text="格子 · 名字 · 朝向" Foreground="{DynamicResource TitleTextBrush}" />
+                            </CheckBox.ToolTip>
+                        </CheckBox>
+                        <CheckBox x:Name="EnemyRouteToggle" Style="{StaticResource MapOption}" Content="小怪路线"
+                                  AutomationProperties.Name="显示小怪路线" ToolTip="游戏内显示小怪路线" />
+                    </UniformGrid>
+                </Border>
             </StackPanel>
         </Border>
 
-        <StackPanel DockPanel.Dock="Top" Visibility="{Binding Visibility, ElementName=MapFooter}">
-        </StackPanel>
         <ScrollViewer x:Name="Scroller" Style="{StaticResource SidePanelScrollViewer}">
             <StackPanel Margin="10,10,0,8">
                 <!-- ── Main view ─────────────────────────────────────────── -->
                 <StackPanel x:Name="MainPanel">
                     <!-- Map: thumbnail, name, status in one row -->
-                    <Border x:Name="MapHeaderCard" Style="{StaticResource DeployCard}" Padding="8,7">
-                        <StackPanel>
+                    <Border x:Name="MapHeaderCard" Style="{StaticResource DeployCard}" Padding="0">
+                        <Grid>
+                        <Border Width="3" HorizontalAlignment="Left" Margin="0,5" CornerRadius="1.5" Background="{DynamicResource AccentSolidBrush}" />
+                        <StackPanel Margin="10,7,8,7">
                         <DockPanel>
-                            <Border DockPanel.Dock="Left" Width="66" Height="34" CornerRadius="4" ClipToBounds="True" Margin="0,0,9,0"
+                            <Border DockPanel.Dock="Left" Width="66" Height="34" CornerRadius="6" Margin="0,0,9,0"
                                     Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-                                <Image x:Name="MapThumb" Stretch="UniformToFill" />
+                                <Image x:Name="MapThumb" Stretch="UniformToFill">
+                                    <Image.Clip><RectangleGeometry Rect="0,0,64,32" RadiusX="5" RadiusY="5" /></Image.Clip>
+                                </Image>
                             </Border>
                             <Button DockPanel.Dock="Right" Content="换地图" Height="28" Padding="7,0" Margin="6,0,0,0" ToolTip="换地图"
                                     Style="{StaticResource SmallActionButton}" Click="OnPickMap" VerticalAlignment="Center" />
@@ -112,7 +162,8 @@
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                             </StackPanel>
                         </DockPanel>
-                            <DockPanel Margin="0,7,0,0">
+                            <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,7,0,6" />
+                            <DockPanel>
                                 <Button x:Name="MapSwitchButton" Content="换阵" DockPanel.Dock="Right" Click="OnMapSwitch" Style="{StaticResource SmallActionButton}" />
                                 <Button x:Name="MapGuideButton" Content="攻略讲解" DockPanel.Dock="Right" Click="OnMapGuide" Style="{StaticResource SmallActionButton}" Margin="0,0,5,0" />
                                 <StackPanel>
@@ -121,6 +172,7 @@
                                 </StackPanel>
                             </DockPanel>
                         </StackPanel>
+                        </Grid>
                     </Border>
 
                     <Border x:Name="PivotPanel" Style="{StaticResource DeployCard}" Visibility="Collapsed">
@@ -274,6 +326,10 @@
                 <!-- ── Pool view ─────────────────────────────────────────── -->
                 <StackPanel x:Name="PoolPanel" Visibility="Collapsed">
                     <DockPanel Margin="0,0,5,6">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="5,0,0,0">
+                            <Button Content="＋ 添加" Height="30" Tag="accent" Style="{StaticResource SmallActionButton}" Click="OnAddOther" />
+                            <Button x:Name="ClearOwnedButton" Content="清空" Height="30" Margin="4,0,0,0" Style="{StaticResource SmallActionButton}" Click="OnClearOwned" ToolTip="清空本局干员的获取、数量、精锐和手动添加记录" />
+                        </StackPanel>
                         <Border Height="32" CornerRadius="{DynamicResource RowCornerRadius}" BorderThickness="1"
                                 Background="{DynamicResource InputBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}">
                         <Grid>
@@ -296,10 +352,6 @@
                             <ListBoxItem Content="全部" /><ListBoxItem Content="已获取" />
                         </ListBox>
                         <Button Content="本阶段已获取" Margin="0,0,5,4" Style="{StaticResource SmallActionButton}" Click="OnOwnCurrentStage" ToolTip="仅标记当前阶段干员已获取，不会自动标记精锐" />
-                        <StackPanel Orientation="Horizontal">
-                            <Button Content="＋ 添加" Margin="0,0,0,4" Tag="accent" Style="{StaticResource SmallActionButton}" Click="OnAddOther" />
-                            <Button x:Name="ClearOwnedButton" Content="清空" Margin="4,0,0,4" Style="{StaticResource SmallActionButton}" Click="OnClearOwned" ToolTip="清空本局干员的获取、数量、精锐和手动添加记录" />
-                        </StackPanel>
                         </WrapPanel>
                     </DockPanel>
                     <ItemsControl x:Name="PoolCovenantFilters" Style="{StaticResource MissingCovenantChips}" Margin="0,0,5,3" />

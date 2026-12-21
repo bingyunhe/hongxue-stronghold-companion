@@ -202,9 +202,10 @@ public partial class App : Application
         _memoryTimer.Tick += (_, _) => AppLogger.LogMemory();
         _memoryTimer.Start();
 
-        var settingsDir = UserSettingsDirectory.Prepare(
+        _settingsManager = new SettingsManager(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             Environment.GetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR"));
+        var settingsDir = _settingsManager.DirectoryPath;
         // Program's named mutex excludes another app instance; the short-lived root launcher has the same file name.
         var configurationImport = ConfigurationArchive.ApplyPending(settingsDir);
         // Maa starts external ADB processes internally. Set the inherited directory once before loading it.
@@ -213,7 +214,6 @@ public partial class App : Application
         // Data layer
         var dataStore = new JsonDataStore(dataDir);
         SearchMatch.LoadFile(Path.Combine(dataDir, "search_keys.json"));
-        _settingsManager = new SettingsManager(settingsDir);
         var appearance = await _settingsManager.LoadSidebarAppearanceAsync();
         WindowUiScale.Initialize(appearance);
         ThemeManager.Apply(appearance.Theme, appearance.IsNight(appearance.Theme));
@@ -307,7 +307,7 @@ public partial class App : Application
         var stageUpgrades = lineups.Where(l => trackingState.Lineups.Any(t => t.Id == l.Id && t.Stages.Count == 0)).ToList();
         if (stageUpgrades.Count > 0)
         {
-            File.Copy(Path.Combine(settingsDir, "tracking.json"), Path.Combine(settingsDir, $"tracking.pre-stages-{Guid.NewGuid():N}.bak"));
+            _settingsManager.BackupTrackingBeforeStageMigration();
             foreach (var lineup in stageUpgrades) trackingVm.ApplyTrackedLineup(lineup);
             await _settingsManager.SaveTrackingStateAsync(trackingVm.CaptureState());
         }
@@ -317,7 +317,7 @@ public partial class App : Application
 
         var lineupVm = new LineupViewModel(lineupStore, covenantCalculator);
         lineupVm.LoadLineups(lineups);
-        var lineupShareService = new LineupShareService(covenantCalculator.EquipmentRules, Path.Combine(settingsDir, "share-links"));
+        var lineupShareService = new LineupShareService(covenantCalculator.EquipmentRules, Path.Combine(_settingsManager.DataDirectory, "share-links"));
 
         // GameState
         var gameState = new Core.GameState.GameState();
@@ -397,6 +397,7 @@ public partial class App : Application
         {
             LoadoutIcons = loadoutIcons
         };
+        sidePanel.InitUpdateProxy(await _settingsManager.LoadUpdateProxyAsync());
         sidePanel.InitOperatorFilterSections(await _settingsManager.LoadOperatorFilterSectionsAsync());
         sidePanel.EnableSklandStartup();
         sidePanel.SetCodexBosses(bossDataService.Bosses);
@@ -963,6 +964,7 @@ public partial class App : Application
         await _sidePanel.InitRecognitionHotkeyAsync();
         await _sidePanel.InitAssistantHotkeyAsync();
         await _sidePanel.InitGuideHotkeyAsync();
+        await _sidePanel.InitEnemyHotkeyAsync();
         ShutdownMode = ShutdownMode.OnLastWindowClose;
         _windowTracker.Start();
         _ocrScanner.Start();
@@ -992,6 +994,7 @@ public partial class App : Application
         _sidePanel?.ReleaseAssistantHotkey();
         _sidePanel?.ReleaseRecognitionHotkey();
         _sidePanel?.ReleaseGuideHotkey();
+        _sidePanel?.ReleaseEnemyHotkey();
         _ocrScanner?.Dispose();
         _windowTracker?.Dispose();
         _connectionStatusTimer?.Stop();

@@ -6,7 +6,10 @@ namespace HongxueCompanion.App.Views;
 
 public partial class SklandHistoryView
 {
-    private sealed record Preference(IconEntry Icon, string Games, string Metric, SklandHistoryRecord Best, bool IsCovenant);
+    private sealed record Preference(IconEntry Icon, string Games, string Metric, SklandHistoryRecord Best, bool IsCovenant, int? Rate = null)
+    {
+        public bool HighRate => Rate >= 50;
+    }
     private sealed record BondChoice(string Id, string Label, string Glyph);
 
     private void RefreshSeason()
@@ -16,29 +19,20 @@ public partial class SklandHistoryView
         HiddenKills.Text = $"隐秘 {totals.Hidden}";
         BossKills.Text = (totals.Hidden + totals.Ordinary).ToString();
         Completion.Text = $"{totals.Rate}%";
-        GameTime.Text = SklandSeasonStatistics.FormatDuration(totals.Duration);
+        Hours.Text = totals.Duration.TotalHours >= 1 ? ((long)totals.Duration.TotalHours).ToString() : "";
+        HoursUnit.Text = Hours.Text.Length == 0 ? "" : " 时 ";
+        Minutes.Text = totals.Duration.Minutes.ToString();
         var difficulties = scoped.ToLookup(SklandSeasonStatistics.Difficulty);
         Distribution.ItemsSource = SklandSeasonStatistics.Multi.Concat(SklandSeasonStatistics.Solo).Select(label =>
         {
             var t = SklandSeasonStatistics.Totals(difficulties[label]);
             return new { Label = label, Group = label == SklandSeasonStatistics.Multi[0] ? "联合模拟" :
                 label == SklandSeasonStatistics.Solo[0] ? "个人模拟" : "", t.Rate,
-                Summary = $"隐秘 {t.Hidden} · 普通 {t.Ordinary} · {t.Games} 场 · {t.Rate}%" };
+                HighRate = t.Rate >= 50, Summary = $"{t.Games}场 · 普{t.Ordinary} 隐{t.Hidden}" };
         }).ToArray();
-        Strategies.ItemsSource = SklandSeasonStatistics.Strategies(scoped).Select(p =>
-        {
-            var strategy = service!.FindStrategy(p.Id);
-            return new Preference(new(strategy?.Name ?? p.Id, strategy?.IconPath, strategy), $"{p.Games} 场",
-                $"胜率 {Math.Round(100d * p.Completed / p.Games, MidpointRounding.AwayFromZero)}%", p.Best, false);
-        }).ToArray();
-        Bonds.ItemsSource = SklandSeasonStatistics.Covenants(scoped).Select(p =>
-        {
-            var name = service!.CovenantName(p.Best, p.Id);
-            return new Preference(new(name, null),
-                $"{p.Games} 场", $"最高 {p.Layer} ›", p.Best, true);
-        }).ToArray();
-        StrategyHint.Text = Strategies.HasItems ? "" : "暂无策略记录";
-        BondHint.Text = Bonds.HasItems ? "" : "暂无盟约记录";
+        RefreshStrategies();
+        RefreshBonds();
+        RefreshOperators();
         var choices = difficulties.OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => new HistoryChoice(g.Key, $"{g.Key}（{g.Count()} 场）")).ToArray();
         defaultChartDifficulty = choices.FirstOrDefault(d => difficulties[d.Id].Any(r => r.PlayedAt.HasValue && r.Covenants.Any(c => c.IsStacking)))?.Id
@@ -48,6 +42,40 @@ public partial class SklandHistoryView
         ChartDifficulty.ItemsSource = choices;
         LayerPopup.IsOpen = false;
         SetChartFilters(choices.Any(d => d.Id == selectedDifficulty) ? selectedDifficulty! : defaultChartDifficulty, selectedBond);
+    }
+
+    private void RefreshStrategies()
+    {
+        Strategies.ItemsSource = SklandSeasonStatistics.Strategies(scoped, StrategyOrder.SelectedIndex == 1).Select(p =>
+        {
+            var strategy = service!.FindStrategy(p.Id);
+            var rate = (int)Math.Round(100d * p.Completed / p.Games, MidpointRounding.AwayFromZero);
+            return new Preference(new(strategy?.Name ?? p.Id, strategy?.IconPath, strategy), $"{p.Games} 场",
+                $"胜率 {rate}%", p.Best, false, rate);
+        }).ToArray();
+        StrategyHint.Text = Strategies.HasItems ? "" : "暂无策略记录";
+    }
+
+    private void RefreshBonds()
+    {
+        Bonds.ItemsSource = SklandSeasonStatistics.Covenants(scoped, BondOrder.SelectedIndex == 1).Select(p =>
+        {
+            var name = service!.CovenantName(p.Best, p.Id);
+            return new Preference(new(name, null),
+                $"{p.Games} 场", $"最高 {p.Layer}", p.Best, true);
+        }).ToArray();
+        BondHint.Text = Bonds.HasItems ? "" : "暂无盟约记录";
+    }
+
+    private void RefreshOperators()
+    {
+        Operators.ItemsSource = SklandSeasonStatistics.Operators(scoped, OperatorOrder.SelectedIndex == 1).Select(p =>
+        {
+            var op = service!.FindOperator(p.Record, p.Id);
+            return new { Icon = new IconEntry(op?.Name ?? p.Name, op?.IconPath), Games = $"{p.Games} 场",
+                Pick = $"出场 {p.PickRate}%", Win = $"胜率 {p.WinRate}%", HighRate = p.WinRate >= 50 };
+        }).ToArray();
+        OperatorHint.Text = Operators.HasItems ? "" : "暂无干员记录";
     }
 
     private void OnDistribution(object sender, RoutedEventArgs e) =>

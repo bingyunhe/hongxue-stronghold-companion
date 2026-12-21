@@ -31,25 +31,28 @@
             </Setter>
         </Style>
 
-        <!-- Segmented step switch -->
         <Style x:Key="PlannerSegmentButton" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="FontSize" Value="12" />
-            <Setter Property="Height" Value="28" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="bg" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource RowCornerRadius}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
+                        <Grid x:Name="bg" Background="{TemplateBinding Background}">
+                            <ContentPresenter Margin="0,5,0,6" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Border x:Name="Indicator" Height="2" VerticalAlignment="Bottom" Visibility="Hidden"
+                                    Background="{DynamicResource TabActiveBarBrush}" />
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bg" Property="Background" Value="{DynamicResource NeutralHoverBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="bg" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
                             </Trigger>
                             <Trigger Property="Tag" Value="Active">
-                                <Setter TargetName="bg" Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                                <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
+                                <Setter Property="Foreground" Value="{DynamicResource PanelTabActiveBrush}" />
                                 <Setter Property="FontWeight" Value="Bold" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -108,22 +111,22 @@
             </Setter>
         </Style>
 
-        <!-- Ⅰ / Ⅱ level buttons on a covenant tile. Tag="On" marks the active level. -->
+        <!-- Ⅰ / Ⅱ level buttons on a covenant tile. -->
         <Style x:Key="PlannerLevelButton" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
-            <Setter Property="Width" Value="26" />
-            <Setter Property="Height" Value="26" />
-            <Setter Property="Margin" Value="4,0,0,0" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Margin" Value="3,0,0,0" />
+            <Setter Property="FontSize" Value="10.5" />
             <Setter Property="FontWeight" Value="Bold" />
             <Setter Property="FontFamily" Value="{DynamicResource NumberFontFamily}" />
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
             <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="bg" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}">
+                                BorderThickness="1" CornerRadius="5">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -139,6 +142,24 @@
             </Setter>
         </Style>
 
+        <Style x:Key="PlannerBar" TargetType="Border">
+            <Setter Property="Width" Value="3" />
+            <Setter Property="Height" Value="11" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="Background" Value="{DynamicResource AccentSolidBrush}" />
+        </Style>
+        <Style x:Key="PlannerCard" TargetType="Border" BasedOn="{StaticResource ItemCardBorder}">
+            <Setter Property="Padding" Value="10,9" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+        </Style>
+        <Style x:Key="PlannerSwitch" TargetType="CheckBox" BasedOn="{StaticResource SwitchToggle}">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="LayoutTransform">
+                <Setter.Value><ScaleTransform ScaleX="0.8" ScaleY="0.8" /></Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="PlannerSectionTitle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="Bold" />
@@ -166,11 +187,112 @@
             </DockPanel>
         </DataTemplate>
 
+        <ItemsPanelTemplate x:Key="PlannerWrap"><WrapPanel /></ItemsPanelTemplate>
+        <DataTemplate x:Key="PlannerLockedChip" DataType="{x:Type vm:PlannerLockedOperator}">
+            <Border Height="26" CornerRadius="{DynamicResource PillCornerRadius}" Margin="0,0,5,5" Padding="3,0,2,0" BorderThickness="1"
+                    Tag="{Binding Operator}" ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.InitialShowDelay="300"
+                    Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
+                                <Setter Property="Opacity" Value="0.55" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel Orientation="Horizontal">
+                    <controls:Avatar Width="20" Height="20" Margin="0,0,5,0" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
+                    <TextBlock Text="{Binding Name}" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <TextBlock Text="已 Ban" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource WarningTextBrush}"
+                               Visibility="{Binding IsUnavailable, Converter={StaticResource BoolToVis}}"
+                               ToolTip="本局暂不计入必带，解除 Ban 后自动恢复" />
+                    <Button Content="✕" Style="{StaticResource PlannerLinkButton}" Foreground="{DynamicResource TextSecondaryBrush}"
+                            Margin="5,0,4,0" Command="{Binding RemoveCommand}" ToolTip="取消锁定" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <ControlTemplate x:Key="PlannerLockCard" TargetType="HeaderedContentControl">
+            <Border Style="{StaticResource PlannerCard}">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,6">
+                        <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource PlannerLinkButton}"
+                                Command="{Binding ClearLockedCommand}" Visibility="{Binding HasLocked, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock DockPanel.Dock="Right" Text="回车锁定" Style="{StaticResource PlannerHint}" VerticalAlignment="Center"
+                                   Visibility="{Binding HasLocked, Converter={StaticResource InverseBoolToVis}}" />
+                        <Border Style="{StaticResource PlannerBar}" />
+                        <TextBlock Text="必带干员" Style="{StaticResource PlannerSectionTitle}" />
+                    </DockPanel>
+                    <Grid>
+                        <ContentPresenter ContentSource="Header" />
+                        <TextBlock x:Name="Placeholder" Text="搜索干员，回车锁定" FontSize="12" Margin="11,0,0,0"
+                                   VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </Grid>
+                    <WrapPanel Margin="0,4,0,0">
+                        <ItemsControl ItemsSource="{Binding LockCovenants.Chips}" Style="{StaticResource MissingCovenantChips}" />
+                        <Button Content="＋ 从追踪导入" Style="{StaticResource PlannerGhostButton}" Height="26" Margin="0,0,0,5"
+                                Visibility="{Binding ShowGoals, Converter={StaticResource BoolToVis}}"
+                                Foreground="{DynamicResource AccentBrush}" BorderBrush="{DynamicResource AccentBorderBrush}"
+                                Command="{Binding ImportTrackedCommand}" ToolTip="把追踪列表里的干员设为必带" />
+                    </WrapPanel>
+                    <ScrollViewer MaxHeight="135" Style="{StaticResource SidePanelScrollViewer}">
+                        <ItemsControl ItemsSource="{Binding LockSuggestions}" ItemsPanel="{StaticResource PlannerWrap}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Margin="0,0,5,5" Padding="3,0,9,0"
+                                            Tag="{Binding}" ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.InitialShowDelay="300"
+                                            ToolTipService.ShowOnDisabled="True"
+                                            Command="{Binding DataContext.LockOperatorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Name}">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PlannerGhostButton}">
+                                                <Setter Property="IsEnabled" Value="False" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RequiredStrategyId.Length}" Value="0">
+                                                        <Setter Property="IsEnabled" Value="True" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <StackPanel Orientation="Horizontal">
+                                            <controls:Avatar Width="18" Height="18" Margin="0,0,5,0" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
+                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                            <TextBlock Text="策略已包含" Margin="5,0,0,0" FontSize="10" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding RequiredStrategyId.Length}" Value="0">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <TextBlock Text="没有符合当前条件的干员" Style="{StaticResource PlannerHint}" Visibility="{Binding NoLockMatches, Converter={StaticResource BoolToVis}}" />
+                    <ContentPresenter />
+                </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+                <DataTrigger Binding="{Binding LockSearchText}" Value="">
+                    <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+
         <!-- Covenant details: requirements, ban note and every operator holding it -->
         <!-- One covenant tile -->
         <DataTemplate x:Key="CovenantTileTemplate" DataType="{x:Type vm:PlannerCovenantItem}">
-            <Border x:Name="tile" Height="44" Margin="0,0,5,5" CornerRadius="{DynamicResource RowCornerRadius}" BorderThickness="1" Padding="9,0,6,0"
-                    Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}"
+            <Border x:Name="tile" Height="44" Margin="0,0,5,5" CornerRadius="{DynamicResource RowCornerRadius}" BorderThickness="1" Padding="7,0"
+                    Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
                     ToolTip="{StaticResource PanelCovenantTip}" ToolTipOpening="OnCovenantDetailsOpening"
                     ToolTipService.InitialShowDelay="{x:Static controls:PanelToolTip.CovenantInitialDelay}"
                     ToolTipService.BetweenShowDelay="{x:Static controls:PanelToolTip.CovenantSwitchInterval}" ToolTipService.ShowDuration="60000">
@@ -182,11 +304,14 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Border x:Name="dot" Width="6" Height="6" Margin="0,0,6,0" CornerRadius="{DynamicResource DotCornerRadius}"
-                            Background="{DynamicResource AccentSolidBrush}" VerticalAlignment="Center"
-                            Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVis}}" ToolTip="本局可用" />
+                    <Grid Width="18" Height="18" Margin="0,0,6,0">
+                        <controls:CovenantIcon Covenant="{Binding Name}" Brush="{DynamicResource AccentBrush}" />
+                        <Border x:Name="dot" Width="5" Height="5" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                Margin="0,0,-2,-2" CornerRadius="{DynamicResource DotCornerRadius}" Background="{DynamicResource AccentSolidBrush}"
+                                Visibility="{Binding IsAvailable, Converter={StaticResource BoolToVis}}" ToolTip="本局可用" />
+                    </Grid>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,2,0">
-                        <TextBlock x:Name="name" Text="{Binding Name}" FontSize="12" FontWeight="Bold"
+                        <TextBlock x:Name="name" Text="{Binding Name}" FontSize="11.5" FontWeight="Bold"
                                    TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock x:Name="sub" Text="{Binding TileSubText}" FontSize="10" Margin="0,1,0,0"
                                    TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondaryBrush}" />
@@ -204,12 +329,14 @@
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsLevel1}" Value="True">
                     <Setter TargetName="tile" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                <Setter TargetName="tile" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
                     <Setter TargetName="lv1" Property="Background" Value="{DynamicResource AccentSolidBrush}" />
                     <Setter TargetName="lv1" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
                     <Setter TargetName="lv1" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsLevel2}" Value="True">
                     <Setter TargetName="tile" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                <Setter TargetName="tile" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
                     <Setter TargetName="lv2" Property="Background" Value="{DynamicResource AccentSolidBrush}" />
                     <Setter TargetName="lv2" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
                     <Setter TargetName="lv2" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
@@ -253,7 +380,7 @@
 
         <!-- Collapsed card: one small avatar per slot -->
         <DataTemplate x:Key="PlannedAvatarTemplate" DataType="{x:Type vm:PlannerOperatorItem}">
-            <Grid Width="26" Height="26" HorizontalAlignment="Center" Margin="0,0,0,2" Background="Transparent" Tag="{Binding Operator}"
+            <Grid Width="32" Height="32" HorizontalAlignment="Center" Margin="0,0,4,4" Background="Transparent" Tag="{Binding Operator}"
                   ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.IsEnabled="{Binding HasDetails}"
                   ToolTipService.InitialShowDelay="0" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
                 <controls:Avatar x:Name="av" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
@@ -296,15 +423,17 @@
             <DockPanel Margin="0,0,8,7" Background="Transparent" Tag="{Binding Operator}"
                        ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.IsEnabled="{Binding HasDetails}"
                        ToolTipService.InitialShowDelay="0" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
-                <Grid DockPanel.Dock="Left" Width="30" Height="30" Margin="0,0,7,0" VerticalAlignment="Center">
-                    <controls:Avatar x:Name="av" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
-                    <Border x:Name="badge" Style="{StaticResource PlannedBadge}">
-                        <TextBlock x:Name="badgeText" FontSize="8" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                </Grid>
+                <controls:Avatar x:Name="av" DockPanel.Dock="Left" Width="30" Height="30" Margin="0,0,7,0" VerticalAlignment="Center"
+                                 Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="opName" Text="{Binding Name}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis"
-                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                    <DockPanel HorizontalAlignment="Left">
+                        <Border x:Name="badge" DockPanel.Dock="Right" Style="{StaticResource PlannedBadge}" Margin="4,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="badgeText" FontSize="8" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock DockPanel.Dock="Right" DataContext="{Binding Operator}" FontSize="10" Style="{StaticResource OperatorNameTier}" />
+                        <TextBlock x:Name="opName" Text="{Binding Name}" FontSize="11" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                    </DockPanel>
                     <TextBlock x:Name="sub" Text="{Binding Sub}" FontSize="10" TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource TextSecondaryBrush}" />
                 </StackPanel>
@@ -462,14 +591,8 @@
                             <Run Text="替补 " Foreground="{DynamicResource TextSecondaryBrush}" /><Run Text="{Binding RepairText, Mode=OneWay}" FontWeight="Bold" />
                         </TextBlock>
                     </Border>
-                    <!-- collapsed: one row of avatars -->
-                    <ItemsControl x:Name="avatars" ItemsSource="{Binding Operators}" ItemTemplate="{StaticResource PlannedAvatarTemplate}" Focusable="False" Margin="0,8,0,0">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <UniformGrid Rows="1" Columns="9" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                    </ItemsControl>
+                    <ItemsControl x:Name="avatars" ItemsSource="{Binding Operators}" ItemTemplate="{StaticResource PlannedAvatarTemplate}"
+                                  ItemsPanel="{StaticResource PlannerWrap}" Focusable="False" Margin="0,8,-4,0" />
 
                     <!-- expanded: members, warning, actions -->
                     <StackPanel x:Name="details" Visibility="Collapsed" Margin="0,9,0,0">
@@ -603,10 +726,12 @@
                 <Grid Width="44" Height="44" HorizontalAlignment="Center">
                     <controls:Avatar x:Name="photo" Text="{Binding Name}" Source="{Binding IconPath}"
                                      Ring="{DynamicResource TransitionBrush}" RingDashed="True" />
-                    <Border Style="{StaticResource PlannedBadge}" Visibility="Visible" HorizontalAlignment="Left" Margin="-4,0,0,-4"
-                            Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
-                        <TextBlock Text="{Binding TierText}" FontSize="8" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   FontFamily="{DynamicResource NumberFontFamily}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    <Border x:Name="tierBadge" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0" CornerRadius="0"
+                            MinWidth="14" Height="13" Padding="2,0" BorderThickness="0" IsHitTestVisible="False"
+                            Background="{DynamicResource TierAvatarBackgroundBrush}">
+                        <TextBlock DataContext="{Binding Operator}" Text="{Binding Tier, Converter={StaticResource DetailsTierToRoman}}"
+                                   Style="{StaticResource TierAvatarText}" FontSize="9" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <Border x:Name="newBadge" Style="{StaticResource PlannedBadge}" Background="{DynamicResource FinalBrush}" Margin="0,0,-5,-4">
                         <TextBlock Text="新" FontSize="8" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource OnAccentBrush}" />
@@ -622,6 +747,12 @@
                            TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TransitionTextBrush}" />
             </StackPanel>
             <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Operator}" Value="{x:Null}">
+                    <Setter TargetName="tierBadge" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Operator.Tier}" Value="0">
+                    <Setter TargetName="tierBadge" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
                 <DataTrigger Binding="{Binding IsFinal}" Value="True">
                     <Setter TargetName="photo" Property="Ring" Value="{DynamicResource FinalBrush}" />
                     <Setter TargetName="photo" Property="RingDashed" Value="False" />
@@ -858,76 +989,99 @@
             </DataTemplate.Triggers>
         </DataTemplate>
         <DataTemplate x:Key="AutoStyleButtonTemplate" DataType="{x:Type vm:AutoStyleChoice}">
-            <Button x:Name="open" Content="{Binding Label}" Style="{StaticResource DialogSecondaryButton}" MinWidth="0" Margin="0,0,6,0" Padding="4,0"
-                    ToolTip="{Binding Hint}" ToolTipService.InitialShowDelay="350"
-                    Command="{Binding DataContext.OpenAutoPlanCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" />
+            <Button x:Name="open" Content="{Binding Label}" Style="{StaticResource ClickableButtonBase}" Margin="0,0,6,0" Padding="4,0"
+                    Height="29" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" Background="{DynamicResource CardBackgroundBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}" ToolTip="{Binding Hint}" ToolTipService.InitialShowDelay="350"
+                    Command="{Binding DataContext.OpenAutoPlanCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border CornerRadius="7" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}"
+                                Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.85" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource AccentStrongBorderBrush}" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsRecommended}" Value="True">
-                    <Setter TargetName="open" Property="Style" Value="{StaticResource DialogPrimaryButton}" />
+                    <Setter TargetName="open" Property="Background" Value="{DynamicResource AccentSolidBrush}" />
+                    <Setter TargetName="open" Property="BorderBrush" Value="{DynamicResource AccentSolidBrush}" />
+                    <Setter TargetName="open" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
+                    <Setter TargetName="open" Property="FontWeight" Value="Bold" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
         <!-- One 本家: its 大成 lineup, where its stackers sit, and the two ways to play it -->
         <DataTemplate x:Key="AutoPlanCardTemplate" DataType="{x:Type vm:AutoPlanItem}">
-            <Border Style="{StaticResource ItemCardBorder}" CornerRadius="{DynamicResource CardCornerRadius}" Padding="10" Margin="0,0,0,8">
-                <StackPanel>
-                    <DockPanel>
-                        <Border x:Name="rank" DockPanel.Dock="Left" Width="26" Height="26" Margin="0,0,8,0" VerticalAlignment="Top"
-                                CornerRadius="{DynamicResource RowCornerRadius}" Background="{DynamicResource SectionBackgroundBrush}">
-                            <TextBlock x:Name="rankText" Text="{Binding Rank}" FontSize="13" FontWeight="Bold" FontFamily="{DynamicResource NumberFontFamily}"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+            <Border Style="{StaticResource PlannerCard}" Padding="0">
+                <DockPanel>
+                    <Border x:Name="FirstBar" Width="3" CornerRadius="2" Margin="0,7,0,7" Visibility="Hidden"
+                            Background="{DynamicResource AccentSolidBrush}" />
+                    <StackPanel Margin="7,9,10,9">
+                        <DockPanel>
+                            <Border x:Name="rank" Width="22" Height="22" Margin="0,0,8,0" CornerRadius="6"
+                                    Background="{DynamicResource SectionBackgroundBrush}">
+                                <TextBlock x:Name="rankText" Text="{Binding Rank}" FontSize="12" FontWeight="Bold" FontFamily="{DynamicResource NumberFontFamily}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            </Border>
+                            <Border DockPanel.Dock="Right" CornerRadius="{DynamicResource PillCornerRadius}" Padding="7,2" VerticalAlignment="Center"
+                                    Background="{DynamicResource SectionBackgroundBrush}">
+                                <TextBlock Text="{Binding Subtitle}" Style="{StaticResource PlannerHint}" FontSize="10.5" />
+                            </Border>
+                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding Covenants}" ItemsPanel="{StaticResource PlannerWrap}" Focusable="False" Margin="0,6,0,-4">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:PlannerGoalPill}">
+                                    <Border x:Name="pill" controls:PanelToolTip.Covenant="{Binding Name}" CornerRadius="5" Padding="6,2"
+                                            Margin="0,0,4,4" BorderThickness="1" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="Transparent">
+                                        <TextBlock x:Name="pillText" Text="{Binding Text}" FontSize="10.5" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsCore}" Value="True">
+                                            <Setter TargetName="pill" Property="Background" Value="{DynamicResource AccentTintBrush}" />
+                                            <Setter TargetName="pill" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                                            <Setter TargetName="pillText" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                            <Setter TargetName="pillText" Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <ContentControl Content="{Binding StrategyPiece}" ContentTemplate="{StaticResource StrategyPieceTemplate}" Focusable="False"
+                                        Margin="0,8,0,0" Visibility="{Binding HasStrategyPiece, Converter={StaticResource BoolToVis}}" />
+                        <ItemsControl ItemsSource="{Binding Operators}" ItemTemplate="{StaticResource PlannedAvatarTemplate}"
+                                      ItemsPanel="{StaticResource PlannerWrap}" Focusable="False" Margin="0,8,-4,0" />
+                        <Border Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="7" Padding="8,6" Margin="0,6,0,0">
+                            <StackPanel>
+                                <TextBlock Text="{Binding StackText}" Style="{StaticResource PlannerHint}" FontSize="10.5" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <TextBlock Text="{Binding LayerText}" Style="{StaticResource PlannerHint}" FontSize="10.5" Margin="0,2,0,0"
+                                           ToolTip="按普通版本特质估算，每回合给本家叠的层数（最多算 3 名叠层手）"
+                                           Visibility="{Binding HasLayerText, Converter={StaticResource BoolToVis}}" />
+                            </StackPanel>
                         </Border>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
-                            <TextBlock Text="{Binding Subtitle}" Style="{StaticResource PlannerHint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                    </DockPanel>
-                    <ItemsControl ItemsSource="{Binding Covenants}" Focusable="False" Margin="0,8,0,-4">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type vm:PlannerGoalPill}">
-                                <Border x:Name="pill" controls:PanelToolTip.Covenant="{Binding Name}" CornerRadius="{DynamicResource PillCornerRadius}" Padding="7,1" Margin="0,0,4,4" BorderThickness="1"
-                                        Background="{DynamicResource SuccessTintBrush}" BorderBrush="Transparent">
-                                    <TextBlock x:Name="pillText" Text="{Binding Text}" FontSize="10" Foreground="{DynamicResource SuccessTextBrush}" />
-                                </Border>
-                                <DataTemplate.Triggers>
-                                    <DataTrigger Binding="{Binding IsGoal}" Value="True">
-                                        <Setter TargetName="pill" Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
-                                        <Setter TargetName="pillText" Property="FontWeight" Value="Bold" />
-                                    </DataTrigger>
-                                </DataTemplate.Triggers>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <ContentControl Content="{Binding StrategyPiece}" ContentTemplate="{StaticResource StrategyPieceTemplate}" Focusable="False"
-                                    Margin="0,8,0,0" Visibility="{Binding HasStrategyPiece, Converter={StaticResource BoolToVis}}" />
-                    <ItemsControl ItemsSource="{Binding Operators}" ItemTemplate="{StaticResource PlannedAvatarTemplate}" Focusable="False" Margin="0,8,0,0">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <UniformGrid Rows="1" Columns="9" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                    </ItemsControl>
-                    <TextBlock Text="{Binding StackText}" Style="{StaticResource PlannerHint}" Margin="0,7,0,0" />
-                    <TextBlock Text="{Binding LayerText}" Style="{StaticResource PlannerHint}" Margin="0,2,0,0"
-                               ToolTip="按普通版本特质估算，每回合给本家叠的层数（最多算 3 名叠层手）"
-                               Visibility="{Binding HasLayerText, Converter={StaticResource BoolToVis}}" />
-                    <TextBlock Text="{Binding Note}" FontSize="11" TextWrapping="Wrap" Margin="0,5,0,0"
-                               Foreground="{DynamicResource TransitionTextBrush}"
-                               Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
-                    <ItemsControl ItemsSource="{Binding Styles}" ItemTemplate="{StaticResource AutoStyleButtonTemplate}" Focusable="False" Margin="0,9,-6,0">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                    </ItemsControl>
-                    <TextBlock Text="{Binding StyleReason}" Style="{StaticResource PlannerHint}" Margin="0,6,0,0" />
-                </StackPanel>
+                        <TextBlock Text="{Binding Note}" FontSize="11" TextWrapping="Wrap" Margin="0,5,0,0"
+                                   Foreground="{DynamicResource TransitionTextBrush}"
+                                   Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+                        <ItemsControl ItemsSource="{Binding Styles}" ItemTemplate="{StaticResource AutoStyleButtonTemplate}" Focusable="False" Margin="0,9,-6,0">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                        <TextBlock Text="{Binding StyleReason}" FontSize="10.5" Style="{StaticResource PlannerHint}" Margin="0,6,0,0" />
+                    </StackPanel>
+                </DockPanel>
             </Border>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsFirst}" Value="True">
+                    <Setter TargetName="FirstBar" Property="Visibility" Value="Visible" />
                     <Setter TargetName="rank" Property="Background" Value="{DynamicResource AccentSolidBrush}" />
                     <Setter TargetName="rankText" Property="Foreground" Value="{DynamicResource OnAccentBrush}" />
                 </DataTrigger>
@@ -938,16 +1092,14 @@
     <DockPanel>
         <!-- Step switch + run info -->
         <StackPanel DockPanel.Dock="Top" Margin="10,10,10,8">
-            <!-- Not the title-bar colour: it is near-black in the Ursus / Closure day themes, where the text is dark -->
-            <Border Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                    BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}" Padding="3">
-                <UniformGrid Columns="2">
-                    <Button x:Name="AutoTabButton" Content="自动推荐" Margin="0,0,2,0" Command="{Binding ShowAutoPageCommand}">
+            <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource BorderBrush}">
+                <UniformGrid Columns="2" Background="Transparent">
+                    <Button x:Name="AutoTabButton" Content="自动推荐" Command="{Binding ShowAutoPageCommand}">
                         <Button.Style><Style TargetType="Button" BasedOn="{StaticResource PlannerSegmentButton}">
                             <Style.Triggers><DataTrigger Binding="{Binding ShowAuto}" Value="True"><Setter Property="Tag" Value="Active" /></DataTrigger></Style.Triggers>
                         </Style></Button.Style>
                     </Button>
-                    <Button x:Name="GoalTabButton" Margin="2,0,0,0"
+                    <Button x:Name="GoalTabButton"
                             Content="{Binding GoalTabText}" Command="{Binding ShowGoalPageCommand}" >
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource PlannerSegmentButton}">
@@ -981,15 +1133,14 @@
                 </StackPanel>
             </Border>
             <!-- 本局策略: one per run; only 暴躁铁皮 / Pith / 变形同构 change planning -->
-            <Border Margin="0,8,0,0" Padding="8,7,8,7" CornerRadius="{DynamicResource CardCornerRadius}" BorderThickness="1"
-                    Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}"
+            <Border Style="{StaticResource PlannerCard}" Margin="0,8,0,0"
                     Visibility="{Binding ShowRoute, Converter={StaticResource InverseBoolToVis}}">
                 <StackPanel>
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" IsEnabled="{Binding IsMechStrategy}"
                                     ToolTip="暴躁铁皮精锐：6 件装备、转 5 个盟约" ToolTipService.ShowOnDisabled="True">
                             <TextBlock Text="精锐" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <CheckBox Style="{StaticResource SwitchToggle}" IsChecked="{Binding MechElite}" VerticalAlignment="Center" />
+                            <CheckBox Style="{StaticResource PlannerSwitch}" AutomationProperties.Name="精锐" IsChecked="{Binding MechElite}" />
                             <StackPanel.Style>
                                 <Style TargetType="StackPanel">
                                     <Style.Triggers>
@@ -998,7 +1149,13 @@
                                 </Style>
                             </StackPanel.Style>
                         </StackPanel>
-                        <TextBlock Text="本局策略" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,12,0"
+                                    Visibility="{Binding ShowAuto, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="9 人阵容" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <CheckBox Style="{StaticResource PlannerSwitch}" AutomationProperties.Name="9 人阵容" IsChecked="{Binding AutoNinePeople}" />
+                        </StackPanel>
+                        <Border Style="{StaticResource PlannerBar}" />
+                        <TextBlock Text="本局策略" Style="{StaticResource PlannerSectionTitle}" VerticalAlignment="Center" />
                     </DockPanel>
                     <ItemsControl ItemsSource="{Binding StrategyChoices}" Focusable="False" Margin="0,6,0,0">
                         <ItemsControl.ItemsPanel>
@@ -1006,7 +1163,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:PlannerStrategyChoice}">
-                                <Button Margin="0,0,4,0" Height="30" Cursor="Hand" ToolTip="{Binding Hint}"
+                                <Button Margin="0,0,4,0" Height="28" Style="{StaticResource ClickableButtonBase}" ToolTip="{Binding Hint}"
                                         Command="{Binding DataContext.SelectStrategyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                         CommandParameter="{Binding}">
                                     <Button.Tag>
@@ -1042,26 +1199,15 @@
                     <TextBlock Text="{Binding StrategyHint}" Style="{StaticResource PlannerHint}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
             </Border>
-            <DockPanel Margin="0,8,0,0" Visibility="{Binding ShowGoals, Converter={StaticResource BoolToVis}}">
-                <CheckBox DockPanel.Dock="Right" Content="只看本局" FontSize="11" VerticalContentAlignment="Center"
-                          Foreground="{DynamicResource TextPrimaryBrush}" IsChecked="{Binding OnlyCurrentRun}"
-                          IsEnabled="{Binding HasRunInfo}" ToolTip="只显示本局可用的盟约（已选目标始终显示）" />
-                <Border Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center" CornerRadius="{DynamicResource DotCornerRadius}"
-                        Background="{DynamicResource AccentSolidBrush}" Visibility="{Binding HasRunInfo, Converter={StaticResource BoolToVis}}" />
-                <TextBlock Text="{Binding RunInfoText}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                           Foreground="{DynamicResource TextSecondaryBrush}" />
-            </DockPanel>
         </StackPanel>
 
         <!-- Footer -->
         <Border Visibility="{Binding ShowAuto, Converter={StaticResource InverseBoolToVis}}" DockPanel.Dock="Bottom" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                BorderThickness="0,1,0,0" Padding="10,8,10,9">
+                BorderThickness="0,1,0,0" Padding="10,8">
             <DockPanel>
                 <Button x:Name="PlannerNavigationButton" DockPanel.Dock="Right" Height="30" Padding="14,0" FontSize="12">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource PlannerPrimaryButton}">
-                            <Setter Property="Background" Value="{DynamicResource PrimaryActionBrush}" />
-                            <Setter Property="Foreground" Value="White" />
                             <Setter Property="Content" Value="{Binding ViewResultsText}" />
                             <Setter Property="Command" Value="{Binding ShowResultPageCommand}" />
                             <Style.Triggers>
@@ -1086,9 +1232,31 @@
 
         <Grid>
             <!-- ① Targets -->
-            <ScrollViewer Style="{StaticResource SidePanelScrollViewer}"
+            <ScrollViewer x:Name="GoalScroll" Style="{StaticResource SidePanelScrollViewer}"
                           Visibility="{Binding ShowGoals, Converter={StaticResource BoolToVis}}">
                 <StackPanel Margin="10,0,0,10">
+                    <HeaderedContentControl Template="{StaticResource PlannerLockCard}" Focusable="False">
+                        <HeaderedContentControl.Header>
+                            <TextBox x:Name="LockSearchBox" Style="{StaticResource CompactSingleLineTextBox}"
+                                     Background="{DynamicResource CardBackgroundBrush}" PreviewKeyDown="OnLockSearchKeyDown"
+                                     Text="{Binding LockSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="输入干员名称，回车添加。被 Ban 的必带保留选择，暂不参与规划。" />
+                        </HeaderedContentControl.Header>
+                        <ItemsControl x:Name="LockedOperatorsList" ItemsSource="{Binding LockedOperators}" Focusable="False"
+                                      ItemTemplate="{StaticResource PlannerLockedChip}" ItemsPanel="{StaticResource PlannerWrap}" />
+                    </HeaderedContentControl>
+                    <Border Margin="0,0,0,8" Padding="9,5" CornerRadius="7" Background="{DynamicResource SectionBackgroundBrush}"
+                            Visibility="{Binding ShowGoals, Converter={StaticResource BoolToVis}}">
+                        <DockPanel>
+                            <CheckBox DockPanel.Dock="Right" Content="只看本局" FontSize="11" VerticalContentAlignment="Center"
+                                      FocusVisualStyle="{x:Null}" Foreground="{DynamicResource TextPrimaryBrush}" IsChecked="{Binding OnlyCurrentRun}"
+                                      IsEnabled="{Binding HasRunInfo}" ToolTip="只显示本局可用的盟约（已选目标始终显示）。已录入携带信息时，自动推荐和设置目标仅使用本局携带的自选干员。" />
+                            <Border Width="6" Height="6" Margin="0,0,6,0" VerticalAlignment="Center" CornerRadius="{DynamicResource DotCornerRadius}"
+                                    Background="{DynamicResource AccentSolidBrush}" Visibility="{Binding HasRunInfo, Converter={StaticResource BoolToVis}}" />
+                            <TextBlock Text="{Binding RunInfoText}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </DockPanel>
+                    </Border>
                     <Border CornerRadius="{DynamicResource CardCornerRadius}" Padding="10,8" Margin="0,0,0,6" BorderThickness="1"
                             BorderBrush="{DynamicResource AccentBorderBrush}" Background="{DynamicResource PanelBackgroundBrush}"
                             Visibility="{Binding HasTransferGoalDetail, Converter={StaticResource BoolToVis}}">
@@ -1123,6 +1291,7 @@
                     <DockPanel Margin="0,0,0,6">
                         <Button DockPanel.Dock="Right" Content="清空目标" Style="{StaticResource PlannerLinkButton}"
                                 Command="{Binding ClearGoalsCommand}" Visibility="{Binding HasGoals, Converter={StaticResource BoolToVis}}" />
+                        <Border Style="{StaticResource PlannerBar}" />
                         <TextBlock Text="核心盟约" Style="{StaticResource PlannerSectionTitle}" />
                         <TextBlock Text="Ⅰ 3 人 · Ⅱ 6 人" Style="{StaticResource PlannerHint}" Margin="8,0,0,0" VerticalAlignment="Center" />
                     </DockPanel>
@@ -1132,158 +1301,31 @@
 
                     <DockPanel Margin="0,10,0,6">
                         <TextBlock DockPanel.Dock="Right" Text="人工确认盟约不参与Ⅱ级规划" Style="{StaticResource PlannerHint}" VerticalAlignment="Center" />
+                        <Border Style="{StaticResource PlannerBar}" />
                         <TextBlock Text="附加盟约" Style="{StaticResource PlannerSectionTitle}" />
                     </DockPanel>
                     <ItemsControl ItemsSource="{Binding ExtraCovenants}" ItemTemplate="{StaticResource CovenantTileTemplate}"
                                   ItemsPanel="{StaticResource TwoColumnPanel}" ItemContainerStyle="{StaticResource CovenantContainerStyle}"
                                   Focusable="False" />
 
-                    <DockPanel Margin="0,10,0,6">
-                        <Button DockPanel.Dock="Right" Content="清空" Style="{StaticResource PlannerLinkButton}"
-                                Command="{Binding ClearLockedCommand}" Visibility="{Binding HasLocked, Converter={StaticResource BoolToVis}}" />
-                        <TextBlock Text="必带干员" Style="{StaticResource PlannerSectionTitle}" />
-                        <TextBlock Text="已在场上 / 一定要带的人" Style="{StaticResource PlannerHint}" Margin="8,0,0,0" VerticalAlignment="Center" />
-                    </DockPanel>
-                    <Border Background="{DynamicResource InputBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                            BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}" Height="30" Padding="8,0">
-                        <Grid>
-                            <TextBlock Text="搜索干员，回车锁定" FontSize="11" VerticalAlignment="Center" IsHitTestVisible="False"
-                                       Foreground="{DynamicResource TextSecondaryBrush}">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Text, ElementName=LockSearchBox}" Value="">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                            <TextBox x:Name="LockSearchBox" Background="Transparent" BorderThickness="0" FontSize="11"
-                                     VerticalContentAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"
-                                     CaretBrush="{DynamicResource TextPrimaryBrush}"
-                                     Text="{Binding LockSearchText, UpdateSourceTrigger=PropertyChanged}"
-                                     PreviewKeyDown="OnLockSearchKeyDown" />
-                        </Grid>
-                    </Border>
-                    <ItemsControl ItemsSource="{Binding LockCovenants.Chips}" Style="{StaticResource MissingCovenantChips}" Margin="0,4,0,0" />
-                    <ScrollViewer MaxHeight="135" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <ItemsControl ItemsSource="{Binding LockSuggestions}" Margin="0,4,0,0" Focusable="False">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button Margin="0,0,5,5" Padding="3,0,9,0"
-                                            Tag="{Binding}" ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.InitialShowDelay="300"
-                                            ToolTipService.ShowOnDisabled="True"
-                                            Command="{Binding DataContext.LockOperatorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Name}">
-                                        <Button.Style>
-                                            <Style TargetType="Button" BasedOn="{StaticResource PlannerGhostButton}">
-                                                <Setter Property="IsEnabled" Value="False" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding RequiredStrategyId.Length}" Value="0">
-                                                        <Setter Property="IsEnabled" Value="True" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Button.Style>
-                                        <StackPanel Orientation="Horizontal">
-                                            <controls:Avatar Width="18" Height="18" Margin="0,0,5,0" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
-                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                                            <TextBlock Text="策略已包含" Margin="5,0,0,0" FontSize="10" VerticalAlignment="Center"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding RequiredStrategyId.Length}" Value="0">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </StackPanel>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                    <TextBlock Text="没有符合当前条件的干员" Style="{StaticResource PlannerHint}" Visibility="{Binding NoLockMatches, Converter={StaticResource BoolToVis}}" />
-                    <ItemsControl x:Name="LockedOperatorsList" ItemsSource="{Binding LockedOperators}" Margin="0,4,0,0" Focusable="False">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type vm:PlannerLockedOperator}">
-                                <Border Height="26" CornerRadius="{DynamicResource RowCornerRadius}" Margin="0,0,5,5" Padding="3,0,2,0" BorderThickness="1"
-                                        Tag="{Binding Operator}" ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.InitialShowDelay="300"
-                                        Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}">
-                                    <Border.Style>
-                                        <Style TargetType="Border">
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
-                                                    <Setter Property="Opacity" Value="0.55" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                    <StackPanel Orientation="Horizontal">
-                                        <controls:Avatar Width="20" Height="20" Margin="0,0,5,0" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
-                                        <TextBlock Text="{Binding Name}" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="已 Ban" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource WarningTextBrush}"
-                                                   Visibility="{Binding IsUnavailable, Converter={StaticResource BoolToVis}}"
-                                                   ToolTip="本局暂不计入必带，解除 Ban 后自动恢复" />
-                                        <Button Content="✕" Style="{StaticResource PlannerLinkButton}" Foreground="{DynamicResource TextSecondaryBrush}"
-                                                Margin="5,0,4,0" Command="{Binding RemoveCommand}" ToolTip="取消锁定" />
-                                    </StackPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <Button HorizontalAlignment="Left" Content="＋ 从追踪导入" Style="{StaticResource PlannerGhostButton}"
-                            Foreground="{DynamicResource AccentBrush}" BorderBrush="{DynamicResource AccentBorderBrush}"
-                            Command="{Binding ImportTrackedCommand}" ToolTip="把追踪列表里的干员设为必带" />
                 </StackPanel>
             </ScrollViewer>
 
             <ScrollViewer x:Name="AutoPlanScroll" Style="{StaticResource SidePanelScrollViewer}"
                           Visibility="{Binding ShowAutoList, Converter={StaticResource BoolToVis}}">
                 <StackPanel Margin="10,0,0,10">
-                    <CheckBox Content="9 人阵容" IsChecked="{Binding AutoNinePeople}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,8" />
-                    <TextBlock Text="必带干员" Style="{StaticResource PlannerSectionTitle}" />
-                    <TextBox x:Name="AutoLockSearchBox" Height="30" Padding="7,3" FontSize="11" Background="{DynamicResource CardBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}" CaretBrush="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrush}" Text="{Binding LockSearchText, UpdateSourceTrigger=PropertyChanged}" Margin="0,5,0,5"
-                             KeyDown="OnLockSearchKeyDown" ToolTip="输入干员名称，回车添加。被 Ban 的必带保留选择，暂不参与规划。" />
-                    <ItemsControl ItemsSource="{Binding LockCovenants.Chips}" Style="{StaticResource MissingCovenantChips}" />
-                    <ScrollViewer MaxHeight="135" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <ItemsControl ItemsSource="{Binding LockSuggestions}" Margin="0,0,0,5">
-                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate><DataTemplate>
-                                <Button Content="{Binding Name}" Style="{StaticResource PlannerGhostButton}" Margin="0,0,4,4"
-                                        Command="{Binding DataContext.LockOperatorCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Name}" />
-                            </DataTemplate></ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                    <TextBlock Text="没有符合当前条件的干员" Style="{StaticResource PlannerHint}" Visibility="{Binding NoLockMatches, Converter={StaticResource BoolToVis}}" />
-                    <ItemsControl x:Name="AutoLockedOperatorsList" ItemsSource="{Binding LockedOperators}">
-                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate><DataTemplate>
-                            <Border Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="5,2" Margin="0,0,4,5">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                                    <TextBlock Text="已 Ban" Foreground="{DynamicResource WarningTextBrush}" Margin="4,0,0,0" VerticalAlignment="Center"
-                                               Visibility="{Binding IsUnavailable, Converter={StaticResource BoolToVis}}" />
-                                    <Button Content="×" Style="{StaticResource PlannerLinkButton}" Margin="4,0,0,0" Command="{Binding RemoveCommand}" ToolTip="取消必带" />
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate></ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <HeaderedContentControl Template="{StaticResource PlannerLockCard}" Focusable="False">
+                        <HeaderedContentControl.Header>
+                            <TextBox x:Name="AutoLockSearchBox" Style="{StaticResource CompactSingleLineTextBox}"
+                                     Background="{DynamicResource CardBackgroundBrush}" KeyDown="OnLockSearchKeyDown"
+                                     Text="{Binding LockSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="输入干员名称，回车添加。被 Ban 的必带保留选择，暂不参与规划。" />
+                        </HeaderedContentControl.Header>
+                        <StackPanel>
+                            <ItemsControl x:Name="AutoLockedOperatorsList" ItemsSource="{Binding LockedOperators}" Focusable="False"
+                                          ItemTemplate="{StaticResource PlannerLockedChip}" ItemsPanel="{StaticResource PlannerWrap}" />
+                        </StackPanel>
+                    </HeaderedContentControl>
                     <TextBlock x:Name="AutoStatusTextBlock" Text="{Binding AutoStatusText}" Style="{StaticResource PlannerHint}" Margin="0,5,0,5" />
                     <ProgressBar IsIndeterminate="True" Height="2" Foreground="{DynamicResource AccentBrush}" Background="Transparent" Margin="0,0,0,8"
                                  Visibility="{Binding IsAutoBusy, Converter={StaticResource BoolToVis}}" />
