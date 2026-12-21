@@ -153,7 +153,10 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
                 ThemeManager.Apply(theme, night);
                 Pump();
                 var tab = vm.ShowAuto ? view.AutoTabButton : view.GoalTabButton;
-                Assert.Same(view.FindResource(theme == GameShopTheme.Ursus && !night ? "AccentBrush" : "TabActiveBrush"), tab.Foreground);
+                var darkAccent = !night && (theme == GameShopTheme.Ursus || theme == GameShopTheme.Terminal && !vm.ShowAuto);
+                Assert.Same(view.FindResource(darkAccent ? "AccentBrush" : "TabActiveBrush"), tab.Foreground);
+                Assert.Same(view.FindResource(theme == GameShopTheme.Terminal && !night ? "PrimaryActionBrush" : "AccentSolidBrush"),
+                    view.PlannerNavigationButton.Background);
                 Save(view, $"{theme}-{night}-{page}-376");
             }
         }

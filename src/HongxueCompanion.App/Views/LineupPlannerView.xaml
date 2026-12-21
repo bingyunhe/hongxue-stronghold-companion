@@ -52,7 +52,7 @@
                             </Trigger>
                             <Trigger Property="Tag" Value="Active">
                                 <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
-                                <Setter Property="Foreground" Value="{DynamicResource PlannerTabActiveBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource PanelTabActiveBrush}" />
                                 <Setter Property="FontWeight" Value="Bold" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -1106,6 +1106,7 @@
                                 <Style.Triggers>
                                     <DataTrigger Binding="{Binding ShowAuto}" Value="False">
                                         <Setter Property="Tag" Value="Active" />
+                                        <Setter Property="Foreground" Value="{DynamicResource PlannerTabActiveBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
