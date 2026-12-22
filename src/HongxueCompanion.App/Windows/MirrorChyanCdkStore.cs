@@ -4,10 +4,15 @@ using System.Text;
 
 namespace HongxueCompanion.App.Windows;
 
-internal sealed class MirrorChyanCdkStore(string directory)
+internal sealed class MirrorChyanCdkStore(string directory) : ProtectedSettingStore(directory, "mirrorchyan.cdk")
 {
-    private readonly string _path = Path.Combine(directory, "mirrorchyan.cdk");
-    public bool HasSavedCdk => File.Exists(_path);
+    public bool HasSavedCdk => HasSavedValue;
+}
+
+internal abstract class ProtectedSettingStore(string directory, string fileName)
+{
+    private readonly string _path = Path.Combine(directory, fileName);
+    protected bool HasSavedValue => File.Exists(_path);
 
     public async Task<string?> LoadAsync()
     {
@@ -23,14 +28,14 @@ internal sealed class MirrorChyanCdkStore(string directory)
     public async Task SaveAsync(string input)
     {
         Directory.CreateDirectory(directory);
-        var cdk = input.Trim();
-        if (cdk.Length == 0)
+        var value = input.Trim();
+        if (value.Length == 0)
         {
             File.Delete(_path);
             return;
         }
 
-        var plaintext = Encoding.UTF8.GetBytes(cdk);
+        var plaintext = Encoding.UTF8.GetBytes(value);
         var temporary = _path + $".{Guid.NewGuid():N}.tmp";
         try
         {

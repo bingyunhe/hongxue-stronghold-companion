@@ -4,7 +4,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="发现新版本"
-        Width="420" SizeToContent="Height"
+        Width="540" SizeToContent="Height"
         WindowStyle="None"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
@@ -32,6 +32,10 @@
                     <DockPanel x:Name="DownloadActions" DockPanel.Dock="Right" Margin="10,0,0,0">
                         <Button x:Name="DownloadButton" Content="下载更新" Click="OnDownload" Style="{StaticResource DialogPrimaryButton}" />
                     </DockPanel>
+                    <StackPanel x:Name="RestartActions" DockPanel.Dock="Right" Margin="10,0,0,0" Orientation="Horizontal" Visibility="Collapsed">
+                        <Button x:Name="LaterButton" Content="稍后" Click="OnClose" Style="{StaticResource DialogSecondaryButton}" />
+                        <Button x:Name="RestartButton" Content="立即重启" Click="OnRestart" Style="{StaticResource DialogPrimaryButton}" />
+                    </StackPanel>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock x:Name="DownloadHintText" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11" TextWrapping="Wrap" />
                         <DockPanel>
@@ -73,7 +77,7 @@
                 </Border>
                 <TextBlock DockPanel.Dock="Top" Text="更新内容" Style="{StaticResource SettingsCaption}" />
                 <Border Style="{StaticResource SettingsCard}" Padding="10">
-                    <ScrollViewer MaxHeight="160" Style="{StaticResource SidePanelScrollViewer}">
+                    <ScrollViewer MaxHeight="340" Style="{StaticResource SidePanelScrollViewer}">
                         <StackPanel x:Name="ReleaseNotesHost" />
                     </ScrollViewer>
                 </Border>

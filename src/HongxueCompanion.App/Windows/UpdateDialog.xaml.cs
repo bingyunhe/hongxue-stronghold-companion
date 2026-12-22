@@ -9,6 +9,7 @@ namespace HongxueCompanion.App.Windows;
 public partial class UpdateDialog : Window
 {
     public event Action? DownloadRequested;
+    public event Action? RestartRequested;
 
     public UpdateDialog(UpdateInfo updateInfo) : this(updateInfo, ReleaseNoteLinks.Open) { }
 
@@ -39,14 +40,20 @@ public partial class UpdateDialog : Window
     /// <summary>把下载进度（0～1）与阶段文案同步到对话框。</summary>
     public void ReportProgress(double fraction, string? downloadNotice = null)
     {
+        if (fraction >= 1)
+        {
+            ShowActions(ready: true);
+            DownloadHintText.Text = (downloadNotice is null ? "" : $"{downloadNotice}，已使用 GitHub Releases 下载。\n")
+                + "下载完成。可立即重启，或在退出时安装并重新打开。";
+            return;
+        }
+
         ShowProgress(fraction >= 0.85 ? 1 : fraction, indeterminate: false);
         DownloadHintText.Text = fraction switch
         {
             < 0.85 => "正在下载安装包…",
             < 0.92 => "正在校验安装包…",
-            < 1.0 => "正在解压安装包…",
-            _ => (downloadNotice is null ? "" : $"{downloadNotice}，已使用 GitHub Releases 下载。\n")
-                 + "下载完成，退出时安装并重新打开，也可点击“立即重启”。"
+            _ => "正在解压安装包…"
         };
     }
 
@@ -75,6 +82,7 @@ public partial class UpdateDialog : Window
     private void ShowProgress(double fraction, bool indeterminate)
     {
         DownloadActions.Visibility = Visibility.Collapsed;
+        RestartActions.Visibility = Visibility.Collapsed;
         DialogProgress.Visibility = Visibility.Visible;
         DialogProgress.IsIndeterminate = indeterminate;
         ProgressPercentText.Visibility = indeterminate ? Visibility.Collapsed : Visibility.Visible;
@@ -87,7 +95,13 @@ public partial class UpdateDialog : Window
     {
         DownloadButton.Content = canResume ? "继续下载" : "重试下载";
         DownloadHintText.Text = $"下载失败：{reason}。可点击“{DownloadButton.Content}”。";
-        DownloadActions.Visibility = Visibility.Visible;
+        ShowActions(ready: false);
+    }
+
+    private void ShowActions(bool ready)
+    {
+        DownloadActions.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
+        RestartActions.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         DialogProgress.Visibility = Visibility.Collapsed;
         DialogProgress.IsIndeterminate = false;
         ProgressPercentText.Visibility = Visibility.Collapsed;
@@ -97,6 +111,12 @@ public partial class UpdateDialog : Window
     {
         ReportProgress(0);
         DownloadRequested?.Invoke();
+    }
+
+    private void OnRestart(object sender, RoutedEventArgs e)
+    {
+        Close();
+        RestartRequested?.Invoke();
     }
 
     private void OnTitleBarDrag(object sender, MouseButtonEventArgs e)

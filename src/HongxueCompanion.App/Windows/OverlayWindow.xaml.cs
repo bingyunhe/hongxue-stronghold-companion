@@ -21,6 +21,7 @@ public partial class OverlayWindow : Window
     // Using Id (not Name) lets multiple cards with the same operator name each
     // have their own independent marker.
     private readonly Dictionary<string, FrameworkElement> _markerPool = [];
+    private int _greenMarkerCount;
     private IReadOnlyList<ShopItem> _shopItems = [];
     private (double Width, double Height) _markerViewport;
 
@@ -47,9 +48,33 @@ public partial class OverlayWindow : Window
 
     // Window polling and focus notifications may run while a desktop capture is awaiting its wheel input.
     internal bool InformationCaptureActive { get; set; }
+    private string? _hiddenReason = "未连接游戏";
+    private IntPtr _coveringWindow;
+
+    internal void HideForGame(string reason, IntPtr coveringWindow = default)
+    {
+        if (coveringWindow == IntPtr.Zero)
+            _hiddenReason = reason;
+        else if (coveringWindow != _coveringWindow)
+            _hiddenReason = $"{reason}（{ScreenCaptureService.DescribeCoveringWindow(coveringWindow)}）";
+        _coveringWindow = coveringWindow;
+        Hide();
+    }
+
     internal void ShowForGame()
     {
-        if (!InformationCaptureActive) Show();
+        if (InformationCaptureActive) return;
+        _coveringWindow = IntPtr.Zero;
+        _hiddenReason = null;
+        Show();
+    }
+
+    internal OverlayWindowSnapshot CaptureSnapshot()
+    {
+        var reason = InformationCaptureActive ? "截图临时隐藏" : _hiddenReason ??
+            (!IsVisible ? "暂无" : _cloaked ? "画布为空" : "正常显示");
+        return new(IsVisible, Topmost, Left, Top, ActualWidth, ActualHeight, VisualTreeHelper.GetDpi(this).DpiScaleX,
+            reason, _greenMarkerCount, _placementCount, _routeCount);
     }
 
     public OverlayWindow()
@@ -188,14 +213,24 @@ public partial class OverlayWindow : Window
             Canvas.SetLeft(tag, anchor.X - tag.DesiredSize.Width / 2);
             Canvas.SetTop(tag, anchor.Y - tag.DesiredSize.Height / 2);
             _boardLayer.Children.Add(tag);
+            _placementCount++;
         }
     }
 
     private string? _lastBoardLog;
+    private int _placementCount, _routeCount;
+    private (bool Enabled, string? Map, int Count) _lastRouteLog;
 
     /// <summary>One log line whenever what the board layer shows changes (map, camera, plan shown or why not).</summary>
     private void LogBoardState(GarrisonMap? map)
     {
+        var routes = (_showRoutes, _showRoutes ? map?.Id : null, _routeCount);
+        if (_lastRouteLog != routes)
+        {
+            _lastRouteLog = routes;
+            AppLogger.Info("Overlay", !_showRoutes ? "enemy routes off" :
+                map is null ? "enemy routes on, board unavailable" : $"enemy routes on, board {map.Id}, {_routeCount} drawn");
+        }
         var plan = _placements;
         var state = map is null ? "board hidden (not recognised or 游戏内显示 off)"
             : plan is null ? $"board {map.Id}, no plan"
@@ -211,6 +246,7 @@ public partial class OverlayWindow : Window
         if (!OverlayCanvas.Children.Contains(_boardLayer))
             OverlayCanvas.Children.Insert(0, _boardLayer);
         _boardLayer.Children.Clear();
+        _placementCount = _routeCount = 0;
         if (_board is not { } board || ActualWidth <= 0 || ActualHeight <= 0)
         {
             LogBoardState(null);
@@ -273,6 +309,7 @@ public partial class OverlayWindow : Window
                 IsHitTestVisible = false,
             };
             _boardLayer.Children.Add(line);
+            _routeCount++;
             // Arrow head at the defense point.
             var end = At(route[^1].Col + 0.5, route[^1].Row + 0.5);
             var prev = At(route[^2].Col + 0.5, route[^2].Row + 0.5);
@@ -312,6 +349,7 @@ public partial class OverlayWindow : Window
         var nowTracked = shopItems
             .Where(s => s.IsTracked)
             .ToDictionary(s => s.Id);
+        _greenMarkerCount = nowTracked.Values.Count(item => !item.IsTransition);
 
         AppLogger.Info("Overlay",
             $"UpdateShopItems: total={shopItems.Count} tracked={nowTracked.Count} " +

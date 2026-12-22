@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -103,7 +104,7 @@ internal static class FeedbackViewTests
                 mode.SelectedIndex.Should().Be(0);
                 preview.IsReadOnly.Should().BeTrue();
                 preview.IsUndoEnabled.Should().BeFalse();
-                preview.Text.Should().Contain("1 局 · 1 条记录").And.Contain("0 张截图");
+                preview.Text.Should().Contain("1 局 · 1 条记录").And.Contain("0 张截图").And.Contain(report.Environment);
                 export.Content.Should().Be("导出所选对局");
                 export.IsEnabled.Should().BeTrue();
                 SaveTab("archive", "PreviewMode", "PreviewBox", "ExportButton", "IssueButton");
@@ -295,15 +296,41 @@ internal static class FeedbackViewTests
         finally { fixture.Delete(true); }
     }
 
+    private static void VerifyGameControls(SidePanelWindow panel, GameShopTheme theme, bool night, string output)
+    {
+        panel.SettingsCategoryList.SelectedIndex = 0;
+        panel.SettingsScroll.ScrollToTop();
+        Pump();
+        var radius = new CornerRadius(theme == GameShopTheme.Ursus ? 2 : 5);
+        Assert.Equal(radius, panel.FindResource("ControlSmallCornerRadius"));
+        Assert.Equal(new CornerRadius(0), panel.FindResource("AvatarCornerRadius"));
+        Assert.Equal(new CornerRadius(0), panel.FindResource("AvatarSmallCornerRadius"));
+        var toggle = panel.AutomaticThemeToggle;
+        Assert.Equal(radius, Assert.IsType<Border>(toggle.Template.FindName("knob", toggle)).CornerRadius);
+        foreach (ListBoxItem item in panel.GameThemeSelector.Items)
+            Assert.Equal(radius, Assert.IsType<Border>(item.Template.FindName("radio", item)).CornerRadius);
+        var match = new ToggleButton { Style = (Style)panel.FindResource("MatchModeToggle") };
+        match.ApplyTemplate();
+        Assert.Equal(radius, Assert.IsType<Border>(VisualTreeHelper.GetChild(match, 0)).CornerRadius);
+        Save(panel, Path.Combine(output, $"{theme}-{night}-game.png"));
+    }
+
     private static void VerifyAbout(GameShopTheme theme, bool night, string output)
     {
         var directory = Path.Combine(Path.GetTempPath(), "feedback-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var calculator = new CovenantCalculator([], [], new Dictionary<string, string>());
+        var opened = new List<ProcessStartInfo>();
+        var confirmations = 0;
         var panel = new SidePanelWindow(new(), new(), new(), new(), new(), new(),
             new(new LineupStore(Path.Combine(directory, "lineups"), calculator.EquipmentRules), calculator),
-            new(calculator.EquipmentRules, Path.Combine(directory, "share")), [], [], [], new SettingsManager(directory), theme, new())
-            { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Width = 300, Height = 620 };
+            new(calculator.EquipmentRules, Path.Combine(directory, "share")), [], [], [], new SettingsManager(directory), theme, new(),
+            appearance: new() { Theme = theme, Night = { [theme] = night } })
+        {
+            Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Width = 300, Height = 600,
+            GuideDirectory = directory, OpenGuide = opened.Add, ConfirmOnlineGuide = _ => ++confirmations == 2,
+            ReadOverlayWindow = () => new(false, true, 5, 10, 640, 480, 1, "游戏失焦", 1, 0, 2)
+        };
         try
         {
             panel.Show(); ThemeManager.Apply(theme, night); Pump();
@@ -313,21 +340,46 @@ internal static class FeedbackViewTests
             settings.BeginAnimation(UIElement.OpacityProperty, null); settings.Opacity = 1;
             var move = (TranslateTransform)settings.RenderTransform;
             move.BeginAnimation(TranslateTransform.XProperty, null); move.X = 0;
+            VerifyGameControls(panel, theme, night, output);
             ((TabControl)panel.FindName("SettingsCategoryList")).SelectedIndex = 3;
             var about = (FrameworkElement)panel.FindName("AboutSettingsPage");
             about.BringIntoView(); Pump();
             ((FrameworkElement)panel.FindName("FeedbackButton")).BringIntoView(); Pump();
             var title = (TextBlock)panel.FindName("FeedbackTitle");
-            Ratio(((SolidColorBrush)title.Foreground).Color, Composite(((SolidColorBrush)((Border)((DockPanel)((StackPanel)title.Parent).Parent).Parent).Background).Color,
-                ((SolidColorBrush)panel.FindResource("PanelBackgroundBrush")).Color)).Should().BeGreaterThanOrEqualTo(4.5);
+            var rows = (StackPanel)((DockPanel)((StackPanel)title.Parent).Parent).Parent;
+            var locate = panel.LocateGuideButton;
+            Assert.True(locate.IsDescendantOf(rows));
+            Assert.Equal("定位指南", locate.Content);
+            Assert.Equal("AI 问题排查指南", panel.GuideTitle.Text);
+            Assert.Same(panel.FeedbackButton.Style, locate.Style);
+            var subtitle = (TextBlock)((StackPanel)panel.GuideTitle.Parent).Children[1];
+            Assert.Equal("把指南文件与反馈包发给任意 AI，可快速定位原因并生成报告。", subtitle.Text);
+            var background = Composite(((SolidColorBrush)((Border)rows.Parent).Background).Color,
+                ((SolidColorBrush)panel.FindResource("PanelBackgroundBrush")).Color);
+            foreach (var foreground in new[] { title.Foreground, panel.GuideTitle.Foreground, subtitle.Foreground, locate.Foreground })
+                Ratio(((SolidColorBrush)foreground).Color, background).Should().BeGreaterThanOrEqualTo(4.5);
             var link = (System.Windows.Documents.Hyperlink)panel.FindName("QqGroupLink");
             link.NavigateUri.Scheme.Should().Be("mqqapi");
             link.NavigateUri.Query.Should().Contain("uin=1104531618").And.Contain("card_type=group");
             var group = (TextBlock)link.Parent;
-            group.BringIntoView(); Pump();
+            panel.SettingsScroll.ScrollToEnd(); Pump();
             var project = (TextBlock)panel.FindName("ProjectAddressText");
             group.TranslatePoint(new Point(), about).Y.Should().BeGreaterThan(project.TranslatePoint(new Point(), about).Y);
             Save(panel, Path.Combine(output, $"{theme}-{night}-about.png"));
+            locate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Empty(opened);
+            locate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var online = Assert.Single(opened);
+            Assert.True(online.UseShellExecute);
+            Assert.Equal("https://github.com/bingyunhe/hongxue-stronghold-companion/blob/main/docs/问题排查指南.md",
+                Uri.UnescapeDataString(online.FileName));
+            var guide = Path.Combine(directory, "问题排查指南.md");
+            File.WriteAllText(guide, "fixture");
+            locate.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(2, confirmations);
+            Assert.Equal("explorer.exe", opened[1].FileName);
+            Assert.Equal($"/select,\"{guide}\"", opened[1].Arguments);
+            Assert.Contains("问题排查指南", panel.ToastText.Text);
             panel.FindName("RecognitionFeedbackButton").Should().BeNull();
             {
                 var button = (Button)panel.FindName("FeedbackButton");
@@ -347,6 +399,8 @@ internal static class FeedbackViewTests
                         var hasRecords = report.Samples.Length > 0 || report.Recognition is not null;
                         ((TabControl)feedback.FindName("FeedbackTabs")).SelectedIndex.Should().Be(hasRecords ? 0 : 1);
                         ((Button)panel.FindName("FeedbackButton")).IsEnabled.Should().BeFalse();
+                        feedback.FeedbackTabs.SelectedIndex = 2;
+                        feedback.PreviewBox.Text.Should().Contain("覆盖层状态").And.Contain("游戏失焦").And.Contain("敌人路线条数：2");
                     }
                     catch (Exception ex) { error = ex; }
                     finally { feedback.Close(); closed = true; }

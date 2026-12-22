@@ -23,14 +23,19 @@ class ReleaseDeltaTests(unittest.TestCase):
         root = Path(directory.name)
         self.publish = root / "publish"
         self.publish.mkdir()
-        self.base = root / "hongxue-stronghold-companion-v1.10.0-win-x64.zip"
+        self.bases = {}
+        self.base_hashes = {}
         self.target = self.publish / "hongxue-stronghold-companion-v1.10.2-win-x64.zip"
         original = random.Random(42).randbytes(8192)
         updated = original[:4096] + b"update" + original[4102:]
-        with zipfile.ZipFile(self.base, "w") as archive:
-            archive.writestr(self.base.stem + "/app/program.dll", original)
-            archive.writestr(self.base.stem + "/license.txt", "same")
-            archive.writestr(self.base.stem + "/obsolete.txt", "removed")
+        for tag in ("v1.10.0", "v1.9.9"):
+            base = root / f"hongxue-stronghold-companion-{tag}-win-x64.zip"
+            with zipfile.ZipFile(base, "w") as archive:
+                archive.writestr(base.stem + "/app/program.dll", original)
+                archive.writestr(base.stem + "/license.txt", "same")
+                archive.writestr(base.stem + "/obsolete.txt", "removed")
+            self.bases[tag] = base
+            self.base_hashes[tag] = hashlib.sha256(base.read_bytes()).hexdigest()
         with zipfile.ZipFile(self.target, "w") as archive:
             archive.writestr(self.target.stem + "/app/program.dll", updated)
             archive.writestr(self.target.stem + "/license.txt", "same")
@@ -38,7 +43,6 @@ class ReleaseDeltaTests(unittest.TestCase):
         self.manifest = self.publish / "SHA256SUMS.txt"
         self.target_line = f"{hashlib.sha256(self.target.read_bytes()).hexdigest()}  {self.target.name}"
         self.manifest.write_bytes(f"{self.target_line}\r\n".encode("ascii"))
-        self.base_hash = hashlib.sha256(self.base.read_bytes()).hexdigest()
         self.delta = self.publish / "delta-v1.10.0-to-v1.10.2.zip"
 
     def gather(self, pages):
@@ -47,12 +51,14 @@ class ReleaseDeltaTests(unittest.TestCase):
         def run(args, **kwargs):
             if args[0] != "gh":
                 return actual_run(args, **kwargs)
-            self.assertEqual(args[:7], ["gh", "release", "download", "v1.10.0", "--repo", "test/project", "--pattern"])
-            self.assertEqual(args[7:11], [self.base.name, "--pattern", "SHA256SUMS.txt", "--dir"])
+            tag = args[3]
+            base = self.bases[tag]
+            self.assertEqual(args[:7], ["gh", "release", "download", tag, "--repo", "test/project", "--pattern"])
+            self.assertEqual(args[7:11], [base.name, "--pattern", "SHA256SUMS.txt", "--dir"])
             directory = Path(args[11])
-            shutil.copyfile(self.base, directory / self.base.name)
+            shutil.copyfile(base, directory / base.name)
             (directory / "SHA256SUMS.txt").write_bytes(
-                f"{self.base_hash}  {self.base.name}\r\n{'0' * 64}  an-older-delta.zip\r\n".encode("ascii")
+                f"{self.base_hashes[tag]}  {base.name}\r\n{'0' * 64}  an-older-delta.zip\r\n".encode("ascii")
             )
 
         with patch("create_release_delta.subprocess.check_output", return_value=json.dumps(pages).encode()) as api:
@@ -61,11 +67,8 @@ class ReleaseDeltaTests(unittest.TestCase):
         api.assert_called_once_with(["gh", "api", "--paginate", "--slurp", "repos/test/project/releases?per_page=100"])
         return commands.call_args_list
 
-    def test_selects_highest_earlier_stable_release_and_checks_both_assets(self):
-        calls = self.gather([[release("v1.10.2"), release("v1.11.0"), release("v1.9.9"),
-                              release("v1.10.1", draft=True)],
-                             [release("v1.10.1", prerelease=True), release("v1.10.0"),
-                              release("v1.10.1", published_at=None)]])
+    def test_one_earlier_release_generates_one_verified_delta(self):
+        calls = self.gather([[release("v1.10.0")]])
         self.assertEqual(len(calls), 4)
         self.assertEqual(self.manifest.read_text(encoding="ascii").splitlines(), [
             self.target_line, f"{hashlib.sha256(self.delta.read_bytes()).hexdigest()}  {self.delta.name}",
@@ -78,13 +81,36 @@ class ReleaseDeltaTests(unittest.TestCase):
             })
             self.assertIn("obsolete.txt", plan["Old"])
 
+    def test_two_latest_stable_releases_have_separate_downloads_and_verified_deltas(self):
+        calls = self.gather([[release("v1.10.2"), release("v1.11.0"), release("v1.9.9"),
+                              release("v1.10.1", draft=True), release("v1.9.8")],
+                             [release("v1.10.1", prerelease=True), release("v1.10.0"),
+                              release("v1.10.1", published_at=None), release("v1.10.1-beta")]])
+        downloads = [call.args[0] for call in calls if call.args[0][0] == "gh"]
+        self.assertEqual([args[3] for args in downloads], ["v1.10.0", "v1.9.9"])
+        self.assertNotEqual(downloads[0][-1], downloads[1][-1])
+        lines = [self.target_line]
+        verified = []
+        for args in downloads:
+            tag = args[3]
+            verified.append((Path(args[-1]), self.bases[tag].name))
+            delta = self.publish / f"delta-{tag}-to-v1.10.2.zip"
+            with zipfile.ZipFile(delta) as archive:
+                plan = json.loads(archive.read("plan.json"))
+                self.assertEqual((plan["Base"], plan["Target"]), (tag[1:], "1.10.2"))
+            lines.append(f"{hashlib.sha256(delta.read_bytes()).hexdigest()}  {delta.name}")
+        self.assertEqual(self.manifest.read_text(encoding="ascii").splitlines(), lines)
+        verified.extend((self.publish, line.split()[1]) for line in lines)
+        self.assertEqual([(call.kwargs["cwd"], call.args[0][-1]) for call in calls if call.args[0][0] != "gh"],
+                         verified)
+
     def test_first_release_only_keeps_the_full_package(self):
         self.assertEqual(self.gather([[release("v1.10.2"), release("v1.11.0")]]), [])
         self.assertEqual(self.manifest.read_text(encoding="ascii").splitlines(), [self.target_line])
         self.assertFalse(self.delta.exists())
 
     def test_corrupt_base_cannot_generate_a_delta(self):
-        self.base_hash = "f" * 64
+        self.base_hashes["v1.10.0"] = "f" * 64
         with self.assertRaises(subprocess.CalledProcessError):
             self.gather([[release("v1.10.0")]])
         self.assertFalse(self.delta.exists())

@@ -880,10 +880,13 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         hint.Text.Should().Be("正在校验安装包…");
         dialog.ReportProgress(0.92);
         hint.Text.Should().Be("正在解压安装包…");
-
-        dialog.ReportProgress(1.0, "MirrorChyan CDK 已过期");
         bar.Value.Should().Be(100);
         percent.Text.Should().Be("100%");
+
+        dialog.ReportProgress(1.0, "MirrorChyan CDK 已过期");
+        bar.Visibility.Should().Be(Visibility.Collapsed);
+        percent.Visibility.Should().Be(Visibility.Collapsed);
+        dialog.RestartActions.Visibility.Should().Be(Visibility.Visible);
         hint.Text.Should().Contain("立即重启").And.Contain("CDK 已过期").And.Contain("GitHub Releases");
         var body = (FrameworkElement)dialog.Content;
         dialog.Content = null;

@@ -1,9 +1,11 @@
 // Modified for ASP Assistant Regulation on 2026-11-11; see NOTICE.
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using HongxueCompanion.Core.Interop;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace HongxueCompanion.Core.Services;
 
@@ -99,8 +101,14 @@ public class ScreenCaptureService : IDisposable
     [DllImport("user32.dll")]
     private static extern bool GetLayeredWindowAttributes(IntPtr window, out uint color, out byte alpha, out uint flags);
 
-    public static bool IsUncoveredGameClient(IntPtr game, RECT bounds, IntPtr overlay = default, IntPtr panel = default)
+    public static bool IsUncoveredGameClient(IntPtr game, RECT bounds, IntPtr overlay = default, IntPtr panel = default,
+        bool ignoreClickThrough = false) =>
+        IsUncoveredGameClient(game, bounds, overlay, panel, ignoreClickThrough, out _);
+
+    public static bool IsUncoveredGameClient(IntPtr game, RECT bounds, IntPtr overlay, IntPtr panel,
+        bool ignoreClickThrough, out IntPtr coveringWindow)
     {
+        coveringWindow = IntPtr.Zero;
         if (!User32.IsWindowVisible(game) || User32.IsIconic(game) || bounds.Width <= 0 || bounds.Height <= 0)
             return false;
         var monitor = MonitorFromPoint(new() { X = bounds.Left, Y = bounds.Top }, 0);
@@ -114,15 +122,38 @@ public class ScreenCaptureService : IDisposable
             if (!seen.Add(window)) return false; // Z order changed during enumeration.
             if (window == overlay || window == panel) continue;
             if (!User32.IsWindowVisible(window) || User32.IsIconic(window)) continue;
+            // Click-through layers can still draw pixels in a desktop capture.
+            if (ignoreClickThrough && (User32.GetWindowLong(window, User32.GWL_EXSTYLE) & User32.WS_EX_TRANSPARENT) != 0)
+                continue;
+            if (ignoreClickThrough && User32.GetWindowThreadProcessId(window, out var pid) != 0 && pid == Environment.ProcessId)
+                continue;
             if (GetFrameBounds(window, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, out var rect, 16) != 0 &&
                 !User32.GetWindowRect(window, out rect)) return false;
             if (!client.IntersectsWith(Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom))) continue;
             if (DwmGetWindowAttribute(window, cloakedAttribute, out var cloaked, sizeof(int)) == 0 && cloaked != 0) continue;
             if (GetLayeredWindowAttributes(window, out _, out var alpha, out var flags) &&
                 (flags & 2 /* LWA_ALPHA */) != 0 && alpha == 0) continue;
-            return false; // Click-through windows can still draw marks over the client.
+            coveringWindow = window;
+            return false;
         }
         return true;
+    }
+
+    public static string DescribeCoveringWindow(IntPtr window)
+    {
+        var buffer = new StringBuilder(256);
+        var windowClass = User32.GetClassName(window, buffer, buffer.Capacity) > 0 ? buffer.ToString() : "unknown";
+        if (windowClass.IndexOfAny(['\\', '/', '\r', '\n']) >= 0) windowClass = "unknown";
+        if (User32.GetWindowThreadProcessId(window, out var pid) == 0 || pid == 0) return windowClass;
+        try
+        {
+            using var process = Process.GetProcessById((int)pid);
+            return $"{process.ProcessName} ({windowClass})";
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return windowClass;
+        }
     }
 
     internal byte[]? CaptureUncoveredGameClient(IntPtr game)

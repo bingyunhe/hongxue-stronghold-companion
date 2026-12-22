@@ -121,6 +121,7 @@ def gen(theme, t):
     square = t["radius"] <= 3
     lines.append('    <CornerRadius x:Key="AvatarCornerRadius">0</CornerRadius>')
     lines.append('    <CornerRadius x:Key="AvatarSmallCornerRadius">0</CornerRadius>')
+    lines.append(f'    <CornerRadius x:Key="ControlSmallCornerRadius">{2 if square else 5}</CornerRadius>')
     lines.append(f'    <CornerRadius x:Key="PillCornerRadius">{2 if square else t["rowRadius"]}</CornerRadius>')
     lines.append(f'    <CornerRadius x:Key="DotCornerRadius">{1 if square else 2}</CornerRadius>')
     lines.append(f'    <sys:Double x:Key="RowRadiusValue">{t["rowRadius"]}</sys:Double>')

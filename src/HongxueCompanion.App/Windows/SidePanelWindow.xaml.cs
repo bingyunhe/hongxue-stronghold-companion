@@ -61,6 +61,7 @@ public partial class SidePanelWindow : Window
 
     private readonly UpdateService _updateService = new();
     private readonly MirrorChyanCdkStore _mirrorChyanCdk;
+    private readonly GitHubTokenStore _githubToken;
     private bool _isCheckingForUpdates;
     private bool _hasCheckedForUpdates;
     private readonly SettingsManager _settingsManager;
@@ -140,6 +141,7 @@ public partial class SidePanelWindow : Window
         _covenants = covenants ?? [];
         _settingsManager = settingsManager;
         _mirrorChyanCdk = new(settingsManager.PreferencesDirectory);
+        _githubToken = new(settingsManager.PreferencesDirectory);
         _positionSettings = positionSettings;
         GameTheme = gameTheme;
 
@@ -165,6 +167,7 @@ public partial class SidePanelWindow : Window
         UiScaleSlider.ValueChanged += OnUiScaleValueChanged;
         CurrentVersionText.Text = $"v{typeof(SidePanelWindow).Assembly.GetName().Version!.ToString(3)}";
         RefreshMirrorChyanCdkStatus();
+        RefreshGitHubTokenStatus();
         GameThemeSelector.SelectedIndex = (int)gameTheme;
         FollowModeThemeToggle.IsChecked = _appearance.FollowModeTheme;
         UiThemeSelector.SelectedIndex = (int)_appearance.Theme;
@@ -513,17 +516,25 @@ public partial class SidePanelWindow : Window
         UpdateStatusText.Text = "正在检查更新…";
         try
         {
-            var info = await _updateService.CheckForUpdateAsync(hasMirrorCdk: _mirrorChyanCdk.HasSavedCdk);
+            string? token;
+            try { token = await _githubToken.LoadAsync(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+            {
+                UpdateStatusText.Text = "无法读取本机保存的 GitHub Token，请重新填写或留空保存后重试。";
+                return;
+            }
+            var info = await _updateService.CheckForUpdateAsync(hasMirrorCdk: _mirrorChyanCdk.HasSavedCdk, githubToken: token);
             if (info is null)
             {
                 UpdateStatusText.Text = _updateService.LastError is null
                     ? "当前已是最新版本"
-                    : $"检查失败：{_updateService.LastError}，请稍后重试";
+                    : _updateService.GitHubAccessNotice ?? $"检查失败：{_updateService.LastError}，请稍后重试";
                 if (_updateService.LastError is not null)
-                    AppLogger.Warn("Update", $"Update check failed: {_updateService.LastError}");
+                    AppLogger.Warn("Update", $"Update check failed: {FeedbackReport.Sanitize(_updateService.LastError)}");
                 return;
             }
 
+            if (_updateService.GitHubAccessNotice is { } notice) ShowToast(notice);
             if (!isManual && await _settingsManager.LoadSkippedVersionAsync() == info.TagName)
             {
                 UpdateStatusText.Text = $"已跳过 {info.TagName}，可点击“检查更新”重新查看";
@@ -582,7 +593,8 @@ public partial class SidePanelWindow : Window
         {
             Dispatcher.Invoke(() =>
             {
-                if (_downloadError is not null || _isDownloadReady) return;
+                // Only the successful completion below can offer a restart.
+                if (value >= 1 || _downloadError is not null || _isDownloadReady) return;
                 if (showingTransferStatus && _updateService.TransferStatus is null && !_isDownloadReady)
                 {
                     showingTransferStatus = false;
@@ -675,29 +687,34 @@ public partial class SidePanelWindow : Window
         }
     }
 
+    private void RestartForUpdate()
+    {
+        // 先让更新脚本接管，再退出本进程；脚本会等本进程结束后替换目录并启动新版。
+        try
+        {
+            if (!_updateService.LaunchPendingUpdateScript())
+            {
+                UpdateStatusText.Text = "更新文件已失效，请点击“检查更新”重新下载";
+                _isDownloadReady = false;
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            AppLogger.Warn("Update", $"无法启动更新程序：{ex.Message}");
+            UpdateStatusText.Text = $"无法启动更新程序：{ex.Message}。辅助未关闭，可点击“立即重启”重试。";
+            return;
+        }
+
+        UpdateStatusText.Text = "正在退出以完成更新…";
+        System.Windows.Application.Current.Shutdown();
+    }
+
     private void OnBannerAction(object sender, RoutedEventArgs e)
     {
         if (_isDownloadReady)
         {
-            // 先让更新脚本接管，再退出本进程；脚本会等本进程结束后替换目录并启动新版。
-            try
-            {
-                if (!_updateService.LaunchPendingUpdateScript())
-                {
-                    UpdateStatusText.Text = "更新文件已失效，请点击“检查更新”重新下载";
-                    _isDownloadReady = false;
-                    return;
-                }
-            }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
-            {
-                AppLogger.Warn("Update", $"无法启动更新程序：{ex.Message}");
-                UpdateStatusText.Text = $"无法启动更新程序：{ex.Message}。辅助未关闭，可点击“立即重启”重试。";
-                return;
-            }
-
-            UpdateStatusText.Text = "正在退出以完成更新…";
-            System.Windows.Application.Current.Shutdown();
+            RestartForUpdate();
             return;
         }
 
@@ -710,9 +727,10 @@ public partial class SidePanelWindow : Window
         }
         var dialog = new UpdateDialog(_pendingUpdate) { Owner = this };
         dialog.DownloadRequested += StartUpdateDownload;
+        dialog.RestartRequested += RestartForUpdate;
         if (_downloadError is not null) dialog.ReportFailure(_downloadError, _updateService.HasSavedDownload);
         else if (_downloadTask is not null)
-            dialog.ReportProgress(_isDownloadReady ? 1.0 : _lastUpdateProgress, _updateService.DownloadNotice);
+            dialog.ReportProgress(_lastUpdateProgress);
         if (_downloadTask is { IsCompleted: false } && _downloadError is null)
         {
             if (_updateService.TransferProgress is { } transfer) dialog.ReportTransfer(transfer);

@@ -1,4 +1,4 @@
-"""Download the previous stable package and add a verified delta to the release assets."""
+"""Add verified deltas from the two most recent earlier stable releases."""
 
 import hashlib
 import json
@@ -42,23 +42,25 @@ def create_release_delta(repository, tag, publish):
         print(f"No earlier stable release for {tag}. Publishing the full package only.")
         return
 
-    _, previous_tag = max(earlier)
     full = publish / f"hongxue-stronghold-companion-{tag}-win-x64.zip"
-    delta = publish / f"delta-{previous_tag}-to-{tag}.zip"
-    with TemporaryDirectory(prefix="release-delta-") as scratch:
-        download = Path(scratch)
-        base = download / f"hongxue-stronghold-companion-{previous_tag}-win-x64.zip"
-        subprocess.run([
-            "gh", "release", "download", previous_tag, "--repo", repository,
-            "--pattern", base.name, "--pattern", "SHA256SUMS.txt", "--dir", str(download),
-        ], check=True)
-        verify(download, base)
-        build(base, full, publish)
+    deltas = []
+    for _, previous_tag in sorted(earlier, reverse=True)[:2]:
+        with TemporaryDirectory(prefix="release-delta-") as scratch:
+            download = Path(scratch)
+            base = download / f"hongxue-stronghold-companion-{previous_tag}-win-x64.zip"
+            subprocess.run([
+                "gh", "release", "download", previous_tag, "--repo", repository,
+                "--pattern", base.name, "--pattern", "SHA256SUMS.txt", "--dir", str(download),
+            ], check=True)
+            verify(download, base)
+            build(base, full, publish)
+        deltas.append(publish / f"delta-{previous_tag}-to-{tag}.zip")
 
-    checksum = hashlib.sha256(delta.read_bytes()).hexdigest()
     with (publish / "SHA256SUMS.txt").open("a", encoding="ascii", newline="\n") as manifest:
-        manifest.write(f"{checksum}  {delta.name}\n")
-    verify(publish, full, delta)
+        for delta in deltas:
+            checksum = hashlib.sha256(delta.read_bytes()).hexdigest()
+            manifest.write(f"{checksum}  {delta.name}\n")
+    verify(publish, full, *deltas)
 
 
 if __name__ == "__main__":

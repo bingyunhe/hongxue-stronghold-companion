@@ -31,6 +31,27 @@ public sealed class FeedbackReportTests : IDisposable
     }
 
     [Fact]
+    public void OverlaySnapshotIsSanitizedAndSharedByPreviewAndExport()
+    {
+        FeedbackReport.Prepare().Environment.Should().NotContain("覆盖层状态");
+        var overlay = new OverlaySnapshot(true, false, false, true, false,
+            new(false, true, -120, 45, 800, 500, 1.25, @"游戏被遮挡 C:\Users\private\game", 3, 4, 2));
+        var report = FeedbackReport.Prepare(overlay);
+        var preview = report.PreviewSummary("其他", "", "");
+        preview.Should().Contain("覆盖层状态").And.Contain("棋盘覆盖层（游戏内显示）：开").And.Contain("推荐站位：关")
+            .And.Contain("敌人路线覆盖层：关").And.Contain("隐藏助手时隐藏覆盖层：开").And.Contain("助手权限：普通权限")
+            .And.Contain("窗口：已创建，IsVisible：否，Topmost：是").And.Contain("-120, 45, 800×500").And.Contain("DPI 缩放：125%")
+            .And.Contain("游戏被遮挡 <本地路径>").And.Contain("商店绿框标记数：3，棋盘站位标记数：4，敌人路线条数：2");
+        var path = Path.Combine(_directory, "overlay.zip");
+        report.Export(path, "其他", "测试", "", false);
+        using var archive = ZipFile.OpenRead(path);
+        using var reader = new StreamReader(archive.GetEntry("反馈说明.txt")!.Open());
+        reader.ReadToEnd().Should().Contain(report.Environment).And.NotContain(@"C:\Users\private");
+        FeedbackReport.Prepare(overlay with { IsAdministrator = true, Window = null }).Environment
+            .Should().Contain("助手权限：管理员").And.Contain("窗口：未创建");
+    }
+
+    [Fact]
     public void BusinessFailuresAreRecordedWithoutGameAndRecognitionErrorsAreRateLimited()
     {
         AppLogger.SetGamePresenceCheck(static () => false);
@@ -55,6 +76,19 @@ public sealed class FeedbackReportTests : IDisposable
         FeedbackReport.Sanitize(input).Should().NotContain(hidden);
         FeedbackReport.Sanitize("无法连接 127.0.0.1:7890").Should().Contain("127.0.0.1:7890");
         FeedbackReport.Sanitize("https://example.com/api?user=abc").Should().StartWith("https://example.com/api?");
+    }
+
+    [Fact]
+    public void GitHubCredentialsAreRemovedEvenOutsideHeaderLines()
+    {
+        foreach (var prefix in new[] { "ghp_", "github_pat_", "gho_", "ghu_", "ghs_", "ghr_", "Bearer ", "Authorization: Bearer " })
+        {
+            var value = Guid.NewGuid().ToString("N") + "_test";
+            var result = FeedbackReport.Sanitize($"更新失败 {prefix}{value}\n下一行");
+            Assert.DoesNotContain(value, result);
+            Assert.Contains("<已隐藏>", result);
+            Assert.Contains("下一行", result);
+        }
     }
 
     [Fact]

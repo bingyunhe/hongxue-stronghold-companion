@@ -6,6 +6,28 @@ using System.Text.RegularExpressions;
 
 namespace HongxueCompanion.Core.Services;
 
+public sealed record OverlayWindowSnapshot(bool IsVisible, bool Topmost, double Left, double Top, double Width,
+    double Height, double DpiScale, string Reason, int ShopMarkers, int Placements, int Routes);
+
+public sealed record OverlaySnapshot(bool Board, bool Plan, bool Routes, bool HideWithAssistant, bool IsAdministrator,
+    OverlayWindowSnapshot? Window)
+{
+    internal string Format()
+    {
+        static string State(bool value) => value ? "开" : "关";
+        static string YesNo(bool value) => value ? "是" : "否";
+        var text = $"覆盖层状态：\n棋盘覆盖层（游戏内显示）：{State(Board)}，推荐站位：{State(Plan)}，" +
+            $"敌人路线覆盖层：{State(Routes)}，隐藏助手时隐藏覆盖层：{State(HideWithAssistant)}\n" +
+            $"助手权限：{(IsAdministrator ? "管理员" : "普通权限")}\n";
+        if (Window is not { } w) return text + "窗口：未创建";
+        var bounds = double.IsFinite(w.Left) && double.IsFinite(w.Top)
+            ? $"{w.Left:0.##}, {w.Top:0.##}, {w.Width:0.##}×{w.Height:0.##}" : "尚未定位";
+        return text + $"窗口：已创建，IsVisible：{YesNo(w.IsVisible)}，Topmost：{YesNo(w.Topmost)}\n" +
+            $"窗口矩形（DIP）：{bounds}，DPI 缩放：{w.DpiScale * 100:0.##}%\n显示状态或隐藏原因：{w.Reason}\n" +
+            $"商店绿框标记数：{w.ShopMarkers}，棋盘站位标记数：{w.Placements}，敌人路线条数：{w.Routes}";
+    }
+}
+
 public sealed record FeedbackReport(string Environment, string Logs, RecognitionSnapshot? Recognition)
 {
     public RecognitionSample[] Samples { get; init; } = [];
@@ -20,12 +42,13 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
         Volatile.Write(ref _latestConnectionFailure, message);
     }
 
-    public static FeedbackReport Prepare()
+    public static FeedbackReport Prepare(OverlaySnapshot? overlay = null)
     {
         RecognitionSample[] samples = [..FieldFeedback.LoadGames(), ..RecognitionDiagnostics.Samples.Freeze()];
         var snapshot = RecognitionDiagnostics.Latest;
         var version = Assembly.GetEntryAssembly()!.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         var details = $"程序版本：{version}\n系统：{RuntimeInformation.OSDescription}\n架构：{RuntimeInformation.ProcessArchitecture}\n运行时：{RuntimeInformation.FrameworkDescription}\n生成时间：{DateTimeOffset.Now:O}";
+        if (overlay is not null) details += "\n\n" + overlay.Format();
         var logs = "本次运行未找到可读取的日志。";
         var logPath = AppLogger.LogFilePath;
         if (logPath is not null)
@@ -221,6 +244,7 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
 
     public static string Sanitize(string text)
     {
+        text = Regex.Replace(text, @"(?i)(?:github_pat_|gh[pousr]_)[a-z0-9_-]+|\bBearer[ \t]+[a-z0-9._~+/-]+=*", "<已隐藏>");
         text = Regex.Replace(text, @"(?im)^(.*\b(?:authorization|cookie|set-cookie|password|passwd|secret|cdk|api[_-]?key|access[_-]?token|refresh[_-]?token)\b\s*[:=]).*$", "$1 <已隐藏>");
         text = Regex.Replace(text, @"(?i)(https?://)[^\s/@]+:[^\s/@]+@", "$1<已隐藏>@");
         text = Regex.Replace(text, @"(?i)(https?://[^\s?""<>]+)\?[^\s""<>]*", "$1?<参数已隐藏>");
