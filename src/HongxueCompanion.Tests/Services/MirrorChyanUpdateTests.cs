@@ -130,7 +130,11 @@ public class MirrorChyanUpdateTests
             {
                 MainDirectory = installed, DownloadCacheDirectory = root.CreateSubdirectory("cache").FullName
             };
-            var info = (await service.CheckForUpdateAsync(hasMirrorCdk: route == "invalid-cdk"))!;
+            var info = (await service.CheckForUpdateAsync(hasMirrorCdk: route == "invalid-cdk",
+                githubToken: Guid.NewGuid().ToString("N")))!;
+            var authenticatedChecks = handler.AuthorizedRequests.Count;
+            Assert.Equal(route == "invalid-cdk" ? 0 : 1, authenticatedChecks);
+            Assert.All(handler.AuthorizedRequests, uri => Assert.Equal("api.github.com", uri.Host));
             info.FromMirrorChyan.Should().Be(route != "github");
             var statuses = new List<string>();
             service.TransferStatusChanged += statuses.Add;
@@ -150,6 +154,7 @@ public class MirrorChyanUpdateTests
             File.Exists(baseFile).Should().Be(baseContents is not null);
             if (baseContents is not null) File.ReadAllText(baseFile).Should().Be(baseContents);
             handler.Requests.Where(u => u.AbsolutePath == "/delta").Should().ContainSingle();
+            Assert.Equal(authenticatedChecks, handler.AuthorizedRequests.Count);
             handler.Requests.Count(u => u.AbsolutePath == "/package").Should()
                 .Be(scenario switch { "valid" => 0, "interrupted-full" => 2, _ => 1 });
             statuses.Count(s => s == fallbackStatus).Should().Be(scenario == "valid" ? 0 : 1);
@@ -382,10 +387,12 @@ public class MirrorChyanUpdateTests
     private sealed class Feed(Func<Uri, HttpResponseMessage> respond) : HttpMessageHandler
     {
         public List<Uri> Requests { get; } = [];
+        public List<Uri> AuthorizedRequests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request.RequestUri!);
+            if (request.Headers.Authorization is not null) AuthorizedRequests.Add(request.RequestUri!);
             return Task.FromResult(respond(request.RequestUri!));
         }
     }

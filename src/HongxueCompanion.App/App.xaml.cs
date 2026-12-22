@@ -52,8 +52,16 @@ public partial class App : Application
 
     internal static bool CanShowGameOverlay(IntPtr game, Core.Interop.RECT viewport, IntPtr foreground,
         IntPtr panel, IntPtr overlay, bool isAdb) =>
-        (foreground == game || foreground == panel) &&
-        (isAdb || ScreenCaptureService.IsUncoveredGameClient(game, viewport, overlay, panel));
+        CanShowGameOverlay(game, viewport, foreground, panel, overlay, isAdb, out _);
+
+    internal static bool CanShowGameOverlay(IntPtr game, Core.Interop.RECT viewport, IntPtr foreground,
+        IntPtr panel, IntPtr overlay, bool isAdb, out IntPtr coveringWindow)
+    {
+        coveringWindow = IntPtr.Zero;
+        return (foreground == game || foreground == panel) &&
+            (isAdb || ScreenCaptureService.IsUncoveredGameClient(game, viewport, overlay, panel,
+                ignoreClickThrough: true, out coveringWindow));
+    }
 
     internal static void DrawGameOverlay(OverlayWindow overlay, OcrScannerService scanner,
         Core.Models.GarrisonBoardData? boardData, bool showPlan, bool showBoard, bool showRoutes)
@@ -423,6 +431,7 @@ public partial class App : Application
 #endif
         };
 
+        sidePanel.ReadOverlayWindow = overlay.CaptureSnapshot;
         var informationScroll = new MaaScrollService();
         Action<string>? recordScrollCover = null;
         var customReader = new CustomRosterReader(ocrEngine, customOperators);
@@ -562,11 +571,19 @@ public partial class App : Application
             sidePanel.UpdateTopmost(_windowTracker.CurrentGameWindowHandle, foreground);
             var panelHandle = new System.Windows.Interop.WindowInteropHelper(sidePanel).Handle;
             var viewport = _windowTracker.CurrentViewport;
-            if (sidePanel.SuppressGameOverlay || viewport is null || _windowTracker.IsGameMinimized
-                || !CanShowGameOverlay(_windowTracker.CurrentGameWindowHandle, viewport.Value, foreground,
-                    panelHandle, new System.Windows.Interop.WindowInteropHelper(overlay).Handle, captureService.Connection.IsAdb))
+            var game = _windowTracker.CurrentGameWindowHandle;
+            if (sidePanel.SuppressGameOverlay || _windowTracker.IsGameMinimized || viewport is null)
             {
-                overlay.Hide();
+                overlay.HideForGame(sidePanel.SuppressGameOverlay ? "助手收起隐藏" :
+                    _windowTracker.IsGameMinimized ? "游戏最小化" : "未连接游戏");
+                return;
+            }
+            if (!CanShowGameOverlay(game, viewport.Value, foreground, panelHandle,
+                new System.Windows.Interop.WindowInteropHelper(overlay).Handle, captureService.Connection.IsAdb, out var cover))
+            {
+                var reason = cover != IntPtr.Zero ? "游戏被遮挡" :
+                    foreground != game && foreground != panelHandle ? "游戏失焦" : "无法确认游戏窗口完整可见";
+                overlay.HideForGame(reason, cover);
                 return;
             }
             overlay.UpdatePosition(viewport.Value);
@@ -605,7 +622,7 @@ public partial class App : Application
             {
                 _sidePanel.ClearGamePosition();
                 _sidePanel.UpdateTopmost(_windowTracker.CurrentGameWindowHandle, Core.Interop.User32.GetForegroundWindow());
-                _overlay.Hide();
+                _overlay.HideForGame("未连接游戏");
             });
         };
 
@@ -617,7 +634,7 @@ public partial class App : Application
                 if (minimized)
                 {
                     _sidePanel.UpdateTopmost(_windowTracker.CurrentGameWindowHandle, Core.Interop.User32.GetForegroundWindow());
-                    _overlay.Hide();
+                    _overlay.HideForGame("游戏最小化");
                     _overlay.UpdateShopItems([]);
                 }
             });

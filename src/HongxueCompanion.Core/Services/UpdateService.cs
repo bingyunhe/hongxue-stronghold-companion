@@ -1,6 +1,7 @@
 // Modified for ASP Assistant Regulation on 2026-11-09; see NOTICE.
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Reflection;
@@ -48,6 +49,8 @@ public partial class UpdateService
 
     private const string GitHubReleasesUrl = "https://api.github.com/repos/bingyunhe/hongxue-stronghold-companion/releases";
     public const string DefaultFeedUrl = GitHubReleasesUrl + "/latest";
+    private const string InvalidGitHubToken = "GitHub Token 无效或已过期，请在设置 → 关于中检查或留空保存后重试";
+    private const string GitHubRateLimit = "GitHub API 匿名访问达到速率限制，可在设置 → 关于填写 GitHub Token 后重试";
 
     private const string PackageSuffix = "-win-x64.zip";
     private const string ChecksumsAssetName = "SHA256SUMS.txt";
@@ -80,6 +83,7 @@ public partial class UpdateService
 
     /// <summary>最近一次失败的人类可读原因；成功时清空。</summary>
     public string? LastError { get; private set; }
+    public string? GitHubAccessNotice => LastError is InvalidGitHubToken or GitHubRateLimit ? LastError : null;
     public string? DownloadNotice { get; private set; }
 
     /// <summary>已下载并暂存好的更新脚本；点了“立即重启”后才启动它。</summary>
@@ -94,11 +98,13 @@ public partial class UpdateService
     public static string ResolveFeedUrl(string? overrideUrl)
         => string.IsNullOrWhiteSpace(overrideUrl) ? DefaultFeedUrl : overrideUrl.Trim();
 
-    public async Task<UpdateInfo?> CheckForUpdateAsync(CancellationToken ct = default, bool hasMirrorCdk = true)
+    public async Task<UpdateInfo?> CheckForUpdateAsync(CancellationToken ct = default, bool hasMirrorCdk = true,
+        string? githubToken = null)
     {
         if (IsDevBuild) return null;
+        LastError = null;
         var feedUrl = FeedUrl;
-        if (feedUrl != DefaultFeedUrl) return await CheckGitHubUpdateAsync(feedUrl, ct);
+        if (feedUrl != DefaultFeedUrl) return await CheckGitHubUpdateAsync(feedUrl, ct, githubToken);
 
         var (release, _) = await QueryMirrorChyanAsync(null, false, ct);
         var version = TryParseVersion(release?.VersionName);
@@ -110,11 +116,11 @@ public partial class UpdateService
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(TimeSpan.FromSeconds(2));
-                reference = await CheckGitHubVersionAsync($"v{version}", timeout.Token);
+                reference = await CheckGitHubVersionAsync($"v{version}", timeout.Token, githubToken);
                 ct.ThrowIfCancellationRequested();
                 if (reference?.Version != version.ToString()) reference = null;
             }
-            LastError = null;
+            LastError = GitHubAccessNotice;
             return new UpdateInfo($"v{version}", version.ToString(), release!.ReleaseNote ?? "", "",
                 $"hongxue-stronghold-companion-v{version}-win-x64.zip", null)
             {
@@ -124,20 +130,48 @@ public partial class UpdateService
             };
         }
 
-        var fallback = await CheckGitHubUpdateAsync(feedUrl, ct);
-        if (version is not null) LastError = null;
+        var fallback = await CheckGitHubUpdateAsync(feedUrl, ct, githubToken);
+        if (version is not null) LastError = GitHubAccessNotice;
         return fallback;
     }
 
-    private Task<UpdateInfo?> CheckGitHubVersionAsync(string tag, CancellationToken ct) =>
-        CheckGitHubUpdateAsync($"{GitHubReleasesUrl}/tags/{Uri.EscapeDataString(tag)}", ct);
+    private Task<UpdateInfo?> CheckGitHubVersionAsync(string tag, CancellationToken ct, string? githubToken = null) =>
+        CheckGitHubUpdateAsync($"{GitHubReleasesUrl}/tags/{Uri.EscapeDataString(tag)}", ct, githubToken);
 
-    private async Task<UpdateInfo?> CheckGitHubUpdateAsync(string feedUrl, CancellationToken ct)
+    private async Task<UpdateInfo?> CheckGitHubUpdateAsync(string feedUrl, CancellationToken ct, string? githubToken)
     {
         LastError = null;
         try
         {
-            var release = await _http.GetFromJsonAsync<GitHubRelease>(feedUrl, ct);
+            using var request = new HttpRequestMessage(HttpMethod.Get, feedUrl);
+            var github = request.RequestUri is { IsAbsoluteUri: true } uri && uri.Scheme == Uri.UriSchemeHttps &&
+                uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase);
+            var authenticated = github && !string.IsNullOrWhiteSpace(githubToken);
+            if (authenticated)
+            {
+                var value = githubToken!.Trim();
+                if (!Regex.IsMatch(value, @"\A[a-zA-Z0-9._~+/-]+=*\z"))
+                {
+                    LastError = InvalidGitHubToken;
+                    return null;
+                }
+                request.Headers.Authorization = new("Bearer", value);
+            }
+            using var response = await _http.SendAsync(request, ct);
+            if (authenticated && response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                LastError = InvalidGitHubToken;
+                return null;
+            }
+            if (github && !authenticated && response.StatusCode == HttpStatusCode.Forbidden &&
+                (response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) && remaining.Contains("0") ||
+                 (await response.Content.ReadAsStringAsync(ct)).Contains("rate limit", StringComparison.OrdinalIgnoreCase)))
+            {
+                LastError = GitHubRateLimit;
+                return null;
+            }
+            response.EnsureSuccessStatusCode();
+            var release = await response.Content.ReadFromJsonAsync<GitHubRelease>(cancellationToken: ct);
             if (release is null || string.IsNullOrEmpty(release.TagName))
             {
                 LastError = "更新源返回的数据不完整";
@@ -147,7 +181,7 @@ public partial class UpdateService
             var latestVersion = TryParseVersion(release.TagName);
             if (latestVersion is null)
             {
-                LastError = $"无法解析版本号 {release.TagName}";
+                LastError = authenticated ? "无法解析 GitHub 发布版本号" : $"无法解析版本号 {release.TagName}";
                 return null;
             }
             if (latestVersion <= CurrentVersion) return null;
@@ -184,7 +218,7 @@ public partial class UpdateService
         }
         catch (System.Text.Json.JsonException ex)
         {
-            LastError = $"更新源返回的不是有效 JSON：{ex.Message}";
+            LastError = string.IsNullOrWhiteSpace(githubToken) ? $"更新源返回的不是有效 JSON：{ex.Message}" : "更新源返回的不是有效 JSON";
             return null;
         }
     }

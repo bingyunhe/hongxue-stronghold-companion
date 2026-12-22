@@ -20,6 +20,7 @@ public sealed class ConfigurationArchiveTests : IDisposable
         Directory.CreateDirectory(Path.Combine(path, "settings"));
         Directory.CreateDirectory(Path.Combine(path, "data"));
         File.WriteAllText(Path.Combine(path, "settings", "mirrorchyan.cdk"), "excluded");
+        File.WriteAllText(Path.Combine(path, "settings", "github.token"), "excluded");
         File.WriteAllText(Path.Combine(path, "data", "skland-session.json"), "excluded");
         File.WriteAllText(Path.Combine(path, "data", "skland-history.json"), JsonSerializer.Serialize(new { LastAccount = name, Accounts = new { } }));
         File.WriteAllText(Path.Combine(path, "settings", "appearance.json"), JsonSerializer.Serialize(new SidebarAppearance { UiScale = scale }));
@@ -54,6 +55,7 @@ public sealed class ConfigurationArchiveTests : IDisposable
         {
             archive.Entries.Should().NotContain(entry => entry.FullName.Contains("unrelated") || entry.FullName.Contains("old.zip"));
             archive.Entries.Should().NotContain(entry => entry.FullName.Contains("mirrorchyan") || entry.FullName.Contains("session"));
+            archive.Entries.Should().NotContain(entry => entry.FullName.Contains("github.token"));
             archive.Entries.Any(entry => entry.FullName == "files/data/skland-history.json").Should().Be(scope == ConfigurationScope.Full);
             archive.Entries.Any(entry => entry.FullName == "files/data/tracking.json").Should().Be(scope == ConfigurationScope.Full);
             archive.Entries.Any(entry => entry.FullName == "files/settings/appearance.json").Should().Be(scope != ConfigurationScope.Lineups);
@@ -70,6 +72,7 @@ public sealed class ConfigurationArchiveTests : IDisposable
         using (var backup = ZipFile.OpenRead(result.BackupPath!))
         {
             backup.Entries.Should().NotContain(entry => entry.FullName.Contains("mirrorchyan") || entry.FullName.Contains("session"));
+            backup.Entries.Should().NotContain(entry => entry.FullName.Contains("github.token"));
             using var stream = backup.GetEntry("files/settings/appearance.json")!.Open();
             using var bytes = new MemoryStream(); stream.CopyTo(bytes); bytes.ToArray().Should().Equal(oldAppearance);
         }
@@ -144,6 +147,8 @@ public sealed class ConfigurationArchiveTests : IDisposable
     [Theory]
     [InlineData("settings/../appearance.json")]
     [InlineData("settings/mirrorchyan.cdk")]
+    [InlineData("settings/github.token")]
+    [InlineData("github.token")]
     [InlineData("mirrorchyan.cdk")]
     [InlineData("data/skland-session.json")]
     [InlineData("settings/custom-operators.json")]

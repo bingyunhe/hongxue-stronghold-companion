@@ -111,6 +111,7 @@
     <CornerRadius x:Key="RowCornerRadius">6</CornerRadius>
     <CornerRadius x:Key="AvatarCornerRadius">0</CornerRadius>
     <CornerRadius x:Key="AvatarSmallCornerRadius">0</CornerRadius>
+    <CornerRadius x:Key="ControlSmallCornerRadius">5</CornerRadius>
     <CornerRadius x:Key="PillCornerRadius">6</CornerRadius>
     <CornerRadius x:Key="DotCornerRadius">2</CornerRadius>
     <sys:Double x:Key="RowRadiusValue">6</sys:Double>

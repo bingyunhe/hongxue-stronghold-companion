@@ -2,6 +2,35 @@
 
 记录主要功能变化及开发者需要关注的兼容性影响。已发布版本以 [GitHub Releases](https://github.com/bingyunhe/hongxue-stronghold-companion/releases) 为准。
 
+## v1.12.3
+
+### 新增
+
+- 「设置 → 关于 → 更新与网络」新增「GitHub Token（选填）」，仅在检查更新请求 GitHub API 时附带认证以规避匿名速率限制；凭据使用本机加密保存，不随配置导出，留空保存即可清除。
+- 「设置 → 关于 → 反馈」卡片新增「AI 问题排查指南」指引与「定位指南」按钮，便于快速定位本地指南文件或跳转在线版。
+- 「反馈与诊断」预览与导出包环境摘要新增「覆盖层状态快照」（含开关状态、窗口可见性与尺寸、隐藏原因、标记计数与权限状态），便于排查覆盖层显示问题。
+
+### 修改
+
+- 放宽版本更新弹窗并扩大更新内容展示区，下载完成后底栏直接提供「立即重启」与「稍后」按钮，无需关闭弹窗再去顶部横幅操作。
+
+### 修复
+
+- 修复开启 Windows 辅助功能光标高亮、Shell 手写输入等鼠标穿透透明层，或将攻略浮窗移到游戏画面上方时，导致游戏内覆盖层被误判遮挡而无法显示的问题。
+- 修复设置页开关滑块、模式主题单选框与筛选「任一 / 全部」外框圆角被误改为直角的问题。
+
+[点击加入 QQ 交流群（1104531618）](https://qm.qq.com/q/x5Z2uPdJRK)
+
+已有 Mirror酱 CDK 可以 [前往 Mirror酱 高速下载](https://mirrorchyan.com/zh/projects?rid=hongxue-stronghold-companion)
+
+### 下载与使用
+
+下载 `hongxue-stronghold-companion-v1.12.3-win-x64.zip`，完整解压后双击根目录的 `HongxueCompanion.exe`。适用于 Windows 10/11 x64，无需另装 .NET。森空岛登录功能使用 Microsoft Edge WebView2 运行时。
+
+v1.12.1、v1.12.2 用户可在助手内检查更新，支持增量更新。更新前请完全退出旧版助手，包括托盘中的实例。
+
+下载页提供 `SHA256SUMS.txt` 和 `PACKAGE-MANIFEST.txt`，可核对下载文件及包内版本。
+
 ## v1.12.2
 
 本次更新主要为界面更新，可以不着急更新

@@ -35,6 +35,8 @@ public sealed class ScreenCaptureServiceTests(ITestOutputHelper output)
             var target = (IntPtr)long.Parse((await child.StandardOutput.ReadLineAsync().WaitAsync(timeout))!);
             var bounds = User32.GetClientRectScreen(target)!.Value;
             Assert.False(ScreenCaptureService.IsUncoveredGameClient(target, bounds));
+            Assert.False(HongxueCompanion.App.App.CanShowGameOverlay(target, bounds, target, default, default, false, out var cover));
+            Assert.NotEqual(IntPtr.Zero, cover);
             using var capture = new ScreenCaptureService();
             using var process = Process.GetCurrentProcess();
 

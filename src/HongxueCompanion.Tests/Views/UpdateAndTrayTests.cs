@@ -28,6 +28,7 @@ public sealed class UpdateProxyViewTests(WpfTestHost ui)
     [Theory]
     [InlineData(GameShopTheme.Closure, false)]
     [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     [InlineData(GameShopTheme.Ursus, false)]
     public Task SaveClearAndRecover(GameShopTheme theme, bool night)
@@ -63,6 +64,7 @@ internal static class UpdateAndTrayTests
             save.ActualHeight.Should().Be(box.ActualHeight);
             status.Text.Should().Contain("自动跟随系统代理");
             Capture("empty");
+            VerifyGitHubToken(panel, settings, theme, night);
 
             Submit(" http://127.0.0.1:7890 ");
             UpdateService.CustomProxy.Should().Be(new Uri("http://127.0.0.1:7890"));
@@ -128,6 +130,48 @@ internal static class UpdateAndTrayTests
             UpdateService.SetCustomProxy(original);
             panel.Close();
             directory.Delete(true);
+        }
+    }
+
+    private static void VerifyGitHubToken(SidePanelWindow panel, SettingsManager settings, GameShopTheme theme, bool night)
+    {
+        var box = panel.GitHubTokenBox;
+        var button = panel.SaveGitHubTokenButton;
+        var status = panel.GitHubTokenStatus;
+        Assert.Same(panel.MirrorChyanCdkBox.Style, box.Style);
+        Assert.Equal(panel.MirrorChyanCdkBox.ActualHeight, box.ActualHeight);
+        Assert.Equal(panel.MirrorChyanCdkBox.ActualWidth, box.ActualWidth);
+        Assert.Equal(Visibility.Collapsed, status.Visibility);
+        Assert.Equal("https://github.com/settings/tokens/new?description=HongxueCompanion", panel.GitHubTokenLink.NavigateUri.AbsoluteUri);
+        Assert.Equal("获取 Token", Assert.IsType<Run>(panel.GitHubTokenLink.Inlines.Single()).Text);
+        var title = Descendants<TextBlock>(panel.AboutSettingsPage).Single(t => t.Text == "更新与网络");
+        var heading = Descendants<TextBlock>(panel.AboutSettingsPage).Single(t => t.Text == "GitHub Token（选填）");
+        Assert.True(heading.TranslatePoint(new Point(), panel.UpdateProxyBox).Y > panel.UpdateProxyBox.ActualHeight);
+        var store = new GitHubTokenStore(settings.PreferencesDirectory);
+        var input = Guid.NewGuid().ToString("N");
+        box.Password = input;
+        SaveInput();
+        Assert.True(Await(store.LoadAsync()) == input);
+        Assert.Equal(Visibility.Visible, status.Visibility);
+        Assert.Contains("已保存（本机加密）", status.Text);
+        Assert.DoesNotContain(input, status.Text);
+        var scroll = panel.SettingsScroll;
+        scroll.ScrollToVerticalOffset(scroll.VerticalOffset + title.TranslatePoint(new Point(), scroll).Y - 8);
+        Pump();
+        Assert.True(title.TranslatePoint(new Point(), scroll).Y >= 0);
+        var card = (Border)((StackPanel)status.Parent).Parent;
+        Assert.True(card.TranslatePoint(new Point(0, card.ActualHeight), scroll).Y <= scroll.ActualHeight);
+        Save(panel.SidebarRoot, $"UpdateNetwork-{theme}-{night}");
+        SaveInput();
+        Assert.False(store.HasSavedToken);
+        Assert.Equal(Visibility.Collapsed, status.Visibility);
+
+        void SaveInput()
+        {
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            AwaitWhen(() => button.IsEnabled && box.IsEnabled);
+            Pump();
+            Assert.True(box.Password.Length == 0);
         }
     }
 
@@ -307,6 +351,24 @@ internal static class UpdateAndTrayTests
             });
             bannerAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             requestServed.Should().BeTrue("only the explicit download action requests the package");
+            // Simulate a ready dialog with no staged script. Both entry points must leave the app open.
+            var ready = typeof(SidePanelWindow).GetField("_isDownloadReady", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            panel.Dispatcher.BeginInvoke(() =>
+            {
+                var dialog = Application.Current.Windows.OfType<UpdateDialog>().Single();
+                ready.SetValue(panel, true);
+                dialog.ReportProgress(1);
+                dialog.RestartButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                dialog.IsVisible.Should().BeFalse();
+            });
+            bannerAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            panel.UpdateStatusText.Text.Should().Contain("更新文件已失效");
+            var restartError = panel.UpdateStatusText.Text;
+            panel.UpdateStatusText.Text = "";
+            ready.SetValue(panel, true);
+            bannerAction.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            panel.UpdateStatusText.Text.Should().Be(restartError);
+            panel.IsVisible.Should().BeTrue();
             foreach (var night in new[] { false, true })
             {
                 ThemeManager.Apply(GameShopTheme.Closure, night);

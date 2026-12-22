@@ -81,7 +81,8 @@ public class UpdateDownloadTests
                 await using var stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                 var request = (await reader.ReadLineAsync(timeout.Token))!.Split(' ')[1];
-                while (!string.IsNullOrEmpty(await reader.ReadLineAsync(timeout.Token))) { }
+                while (await reader.ReadLineAsync(timeout.Token) is { Length: > 0 } header)
+                    Assert.False(header.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase));
                 if (useProxy)
                 {
                     request.Should().StartWith(url, "update checks, checksums and packages must all use the proxy");
@@ -110,7 +111,7 @@ public class UpdateDownloadTests
             Environment.SetEnvironmentVariable(UpdateService.FeedOverrideVariable, url);
             var service = new UpdateService { DownloadCacheDirectory = Path.Combine(Path.GetTempPath(), "test-download-cache") };
             if (useProxy) UpdateService.SetCustomProxy(new Uri(endpoint));
-            var info = await service.CheckForUpdateAsync(timeout.Token);
+            var info = await service.CheckForUpdateAsync(timeout.Token, githubToken: Guid.NewGuid().ToString("N"));
             info.Should().NotBeNull();
             info!.DownloadSizeText.Should().Be("下载开始后确认大小");
             var transfer = new List<UpdateTransferProgress>();

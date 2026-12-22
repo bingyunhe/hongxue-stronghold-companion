@@ -145,8 +145,8 @@ public partial class ThemeAndHighlightTests
                 $"100 alternating foreground checks: {timer.Elapsed.TotalMilliseconds:F2} ms");
             blocker.Show();
             Assert.False(Visible(new WindowInteropHelper(blocker).Handle));
-            Assert.False(Visible(assistant));
-            Assert.False(Visible(target));
+            Assert.True(Visible(assistant));
+            Assert.True(Visible(target));
             Assert.True(Visible(assistant, adb: true));
             overlay.Hide();
             blocker.Hide();

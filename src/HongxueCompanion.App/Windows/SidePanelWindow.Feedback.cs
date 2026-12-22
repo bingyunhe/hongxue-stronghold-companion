@@ -1,4 +1,8 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
+using System.Text.Json;
 using System.Windows;
 using HongxueCompanion.Core;
 using HongxueCompanion.Core.Services;
@@ -7,12 +11,51 @@ namespace HongxueCompanion.App.Windows;
 
 public partial class SidePanelWindow
 {
+    internal string GuideDirectory { get; init; } = AppContext.BaseDirectory;
+    internal Action<ProcessStartInfo> OpenGuide { get; init; } = info => { using var process = Process.Start(info); };
+    internal Func<Window, bool> ConfirmOnlineGuide { get; init; } = owner =>
+        ConfirmDialog.Ask(owner, "AI 问题排查指南", "未找到本地指南文件，是否打开 GitHub 在线版？", "打开在线版");
+
+    private void OnLocateGuide(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var local = FeedbackWindow.LocateGuide(UpdateService.ResolveInstallationDirectory(GuideDirectory));
+            if (local is not null)
+            {
+                OpenGuide(local);
+                ShowToast("把问题排查指南与反馈包发给 AI，帮助定位问题。");
+                return;
+            }
+            if (ConfirmOnlineGuide(this))
+                OpenGuide(new ProcessStartInfo("https://github.com/bingyunhe/hongxue-stronghold-companion/blob/main/docs/" +
+                    Uri.EscapeDataString("问题排查指南.md")) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException
+            or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            AppLogger.Warn("Feedback", $"Open guide failed: {ex.Message}");
+            ShowToast("无法打开指南，请从 GitHub 项目的 docs 目录查看《问题排查指南》。");
+        }
+    }
+
+    internal Func<OverlayWindowSnapshot>? ReadOverlayWindow { get; set; }
+
+    private OverlaySnapshot CaptureOverlay()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return new(BoardOverlayToggle.IsChecked == true, PlacementOverlayToggle.IsChecked == true,
+            EnemyRouteOverlayToggle.IsChecked == true, HideOverlayWithAssistantToggle.IsChecked == true,
+            new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), ReadOverlayWindow?.Invoke());
+    }
+
     private async void OnOpenFeedback(object sender, RoutedEventArgs e)
     {
         FeedbackButton.IsEnabled = false;
         try
         {
-            var report = await Task.Run(FeedbackReport.Prepare);
+            var overlay = CaptureOverlay();
+            var report = await Task.Run(() => FeedbackReport.Prepare(overlay));
             new FeedbackWindow(report) { Owner = this }.ShowDialog();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

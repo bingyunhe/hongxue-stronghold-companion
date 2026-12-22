@@ -46,6 +46,8 @@ internal static class PageScaleDialogViewTests
                 {
                     element.IsVisible.Should().BeTrue(element.Name);
                     element.ActualHeight.Should().BeGreaterThan(0);
+                    element.ActualWidth.Should().BeGreaterThan(0);
+                    if (element is Button button) button.ActualWidth.Should().BeGreaterThanOrEqualTo(button.MinWidth);
                     var top = element.PointToScreen(new Point(0, 0));
                     var bottom = element.PointToScreen(new Point(element.ActualWidth, element.ActualHeight));
                     top.Y.Should().BeGreaterThanOrEqualTo(client.Top);
@@ -68,14 +70,20 @@ internal static class PageScaleDialogViewTests
             dialog.Top += (work.Bottom - User32.ReadWindowRect(hwnd).Bottom) / User32.GetWindowDpiScale(hwnd);
             Pump();
 
-            dialog.ReportProgress(1, night
-                ? "MirrorChyan 下载服务暂时不可用，当前更新包已经自动切换到备用下载来源"
-                : "MirrorChyan CDK 已过期");
-            VerifyVisible(dialog.DownloadHintText, dialog.DialogProgress, dialog.ProgressPercentText);
-            dialog.DownloadHintText.ActualHeight.Should().BeGreaterThan((night ? 3 : 2) * dialog.DownloadHintText.FontSize);
-            dialog.ActualHeight.Should().BeGreaterThan(downloadingHeight);
-            dialog.DialogProgress.Value.Should().Be(100);
-            dialog.ProgressPercentText.Text.Should().Be("100%");
+            foreach (var notice in new[] { "MirrorChyan CDK 已过期", "MirrorChyan 下载服务暂时不可用，当前更新包已经自动切换到备用下载来源" })
+            {
+                dialog.ReportProgress(1, notice);
+                VerifyVisible(dialog.DownloadHintText, dialog.LaterButton, dialog.RestartButton);
+                var hint = dialog.DownloadHintText;
+                hint.Text.Should().Contain(notice).And.Contain("GitHub Releases").And.Contain("立即重启");
+                hint.ContentEnd.GetCharacterRect(System.Windows.Documents.LogicalDirection.Backward).Bottom
+                    .Should().BeLessThanOrEqualTo(hint.ActualHeight + 1);
+                hint.ActualHeight.Should().BeGreaterThan(2 * hint.FontSize);
+            }
+            dialog.DownloadHintText.ActualHeight.Should().BeGreaterThan(3 * dialog.DownloadHintText.FontSize);
+            dialog.ActualHeight.Should().BeGreaterThanOrEqualTo(Math.Min(downloadingHeight + 1, dialog.MaxHeight));
+            dialog.DialogProgress.Visibility.Should().Be(Visibility.Collapsed);
+            dialog.ProgressPercentText.Visibility.Should().Be(Visibility.Collapsed);
             dialog.DownloadActions.Visibility.Should().Be(Visibility.Collapsed);
             Save(root, $"update-complete-{scale}-{night}");
 
@@ -84,6 +92,7 @@ internal static class PageScaleDialogViewTests
                 dialog.ReportFailure("更新源返回 HTTP 503。\n请稍后再试", canResume);
                 VerifyVisible(dialog.DownloadHintText, dialog.DownloadButton);
                 dialog.DownloadButton.Content.Should().Be(canResume ? "继续下载" : "重试下载");
+                dialog.RestartActions.Visibility.Should().Be(Visibility.Collapsed);
                 dialog.DialogProgress.Visibility.Should().Be(Visibility.Collapsed);
                 if (!canResume) Save(root, $"update-retry-{scale}-{night}");
                 dialog.DownloadButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

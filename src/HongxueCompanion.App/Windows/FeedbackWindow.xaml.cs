@@ -180,7 +180,7 @@ public partial class FeedbackWindow : Window
             ? $"{(SingleScreenshotChoice.IsChecked == true ? "包含 1 张截图" : "0 张截图")}\n\n" +
                 (_report with { Selected = null }).PreviewSummary(Category, DescriptionBox.Text, StepsBox.Text)
             : BatchPanel.Visibility == Visibility.Visible
-                ? BatchSummary.Text + "\n\n" + string.Join("\n", BatchRecords()
+                ? BatchSummary.Text + "\n\n" + _report.Environment + "\n\n" + string.Join("\n", BatchRecords()
                     .Select(r => FeedbackReport.Sanitize($"{r.Label} · {r.Result} {r.Note}")))
                 : BatchSummary.Text + "\n\n" + (_report with { Selected = SelectedRecord }).PreviewSummary("识别有误", "对局识别核对", "");
         PreviewBox.ScrollToHome();
@@ -256,16 +256,19 @@ public partial class FeedbackWindow : Window
         }
     }
 
+    internal static ProcessStartInfo? LocateGuide(string installationDirectory)
+    {
+        var path = Path.Combine(installationDirectory, "问题排查指南.md");
+        return File.Exists(path) ? new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true } : null;
+    }
+
     private void OnOpenTroubleshootingGuide(object sender, RoutedEventArgs e)
     {
         var directory = _mainDirectory;
         try
         {
             directory = UpdateService.ResolveInstallationDirectory(directory);
-            var guidePath = Path.Combine(directory, "问题排查指南.md");
-            _openGuideLocation(File.Exists(guidePath)
-                ? new ProcessStartInfo("explorer.exe", $"/select,\"{guidePath}\"") { UseShellExecute = true }
-                : new ProcessStartInfo(directory) { UseShellExecute = true });
+            _openGuideLocation(LocateGuide(directory) ?? new ProcessStartInfo(directory) { UseShellExecute = true });
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException
             or UnauthorizedAccessException or InvalidDataException or JsonException)

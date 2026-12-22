@@ -784,7 +784,7 @@
                     <Border x:Name="track" Width="36" Height="20" CornerRadius="{DynamicResource RowCornerRadius}" Background="{DynamicResource SectionBackgroundBrush}"
                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                         <Border x:Name="knob" Width="14" Height="14" HorizontalAlignment="Left" Margin="2,0,0,0"
-                                CornerRadius="{DynamicResource AvatarSmallCornerRadius}" Background="{DynamicResource TextSecondaryBrush}">
+                                CornerRadius="{DynamicResource ControlSmallCornerRadius}" Background="{DynamicResource TextSecondaryBrush}">
                             <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
                         </Border>
                     </Border>
@@ -846,7 +846,7 @@
                     <Border x:Name="card" Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}"
                             BorderThickness="1" CornerRadius="{DynamicResource CardCornerRadius}" Padding="8">
                         <DockPanel>
-                            <Border DockPanel.Dock="Right" x:Name="radio" Width="16" Height="16" CornerRadius="{DynamicResource AvatarSmallCornerRadius}" BorderThickness="1.5"
+                            <Border DockPanel.Dock="Right" x:Name="radio" Width="16" Height="16" CornerRadius="{DynamicResource ControlSmallCornerRadius}" BorderThickness="1.5"
                                     BorderBrush="{DynamicResource BorderBrush}" VerticalAlignment="Center">
                                 <Border x:Name="dot" Width="8" Height="8" CornerRadius="{DynamicResource DotCornerRadius}" Background="Transparent" />
                             </Border>
@@ -1286,7 +1286,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
-                    <Border Padding="1" CornerRadius="{DynamicResource AvatarSmallCornerRadius}" BorderThickness="1"
+                    <Border Padding="1" CornerRadius="{DynamicResource ControlSmallCornerRadius}" BorderThickness="1"
                             Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}">
                         <StackPanel Orientation="Horizontal">
                             <Border x:Name="any" Height="18" Padding="7,0" CornerRadius="{DynamicResource DotCornerRadius}" Background="{DynamicResource CardBackgroundBrush}">

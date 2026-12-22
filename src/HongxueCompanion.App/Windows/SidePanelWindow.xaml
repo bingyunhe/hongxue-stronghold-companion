@@ -16,6 +16,31 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="GameStartBoolToVis" />
         <CornerRadius x:Key="StatusChipCornerRadius">11</CornerRadius>
+        <Style x:Key="UpdatePasswordBox" TargetType="PasswordBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="6,0" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                    <Setter.Value>
+                    <ControlTemplate TargetType="PasswordBox">
+                        <Border x:Name="frame" CornerRadius="{DynamicResource RowCornerRadius}" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="frame" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0" />
@@ -941,23 +966,7 @@
                                             <Button x:Name="SaveMirrorChyanCdkButton" Height="28" DockPanel.Dock="Right" Content="保存" Click="OnSaveMirrorChyanCdk"
                                                     Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" VerticalAlignment="Center" />
                                             <PasswordBox x:Name="MirrorChyanCdkBox" AutomationProperties.Name="MirrorChyan CDK"
-                                                         Foreground="{DynamicResource TextPrimaryBrush}" Background="{DynamicResource InputBackgroundBrush}"
-                                                         CaretBrush="{DynamicResource TextPrimaryBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                                                         BorderThickness="1" Padding="6,0" Height="28" VerticalContentAlignment="Center">
-                                                <PasswordBox.Template>
-                                                    <ControlTemplate TargetType="PasswordBox">
-                                                        <Border x:Name="frame" CornerRadius="{DynamicResource RowCornerRadius}" Background="{TemplateBinding Background}"
-                                                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-                                                            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                                                        </Border>
-                                                        <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                                                <Setter TargetName="frame" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" />
-                                                            </Trigger>
-                                                        </ControlTemplate.Triggers>
-                                                    </ControlTemplate>
-                                                </PasswordBox.Template>
-                                            </PasswordBox>
+                                                         Style="{StaticResource UpdatePasswordBox}" />
                                         </DockPanel>
                                         <DockPanel>
                                             <TextBlock DockPanel.Dock="Right" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Top">
@@ -997,6 +1006,28 @@
                                         <TextBlock x:Name="UpdateProxyStatus" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                     </StackPanel>
                                 </Border>
+                                <Border Style="{StaticResource SettingsCard}" Margin="0,6,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="GitHub Token（选填）" FontSize="12" FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <DockPanel Margin="0,6,0,4">
+                                            <Button x:Name="SaveGitHubTokenButton" Height="28" DockPanel.Dock="Right" Content="保存" Click="OnSaveGitHubToken"
+                                                    Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                                            <PasswordBox x:Name="GitHubTokenBox" AutomationProperties.Name="GitHub Token"
+                                                         Style="{StaticResource UpdatePasswordBox}" />
+                                        </DockPanel>
+                                        <TextBlock x:Name="GitHubTokenStatus" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Top">
+                                                <Hyperlink x:Name="GitHubTokenLink" NavigateUri="https://github.com/settings/tokens/new?description=HongxueCompanion"
+                                                           RequestNavigate="OnProjectAddressNavigate" Foreground="{DynamicResource AccentBrush}">获取 Token</Hyperlink>
+                                            </TextBlock>
+                                            <TextBlock FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Text="仅在检查更新请求 GitHub API 时附带，用于规避匿名限流；本机加密保存，不随配置导出。" />
+                                        </DockPanel>
+                                    </StackPanel>
+                                </Border>
                                 <TextBlock Text="数据" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel x:Name="ConfigurationControls">
@@ -1019,15 +1050,27 @@
                                 </Border>
                                 <TextBlock Text="反馈" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
-                                    <DockPanel>
-                                        <Button x:Name="FeedbackButton" DockPanel.Dock="Right" Content="反馈与诊断" Click="OnOpenFeedback"
-                                                Style="{StaticResource SmallActionButton}" VerticalAlignment="Center" />
-                                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                            <TextBlock x:Name="FeedbackTitle" Text="遇到报错或识别问题？" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                            <TextBlock Text="填写问题、预览诊断内容并导出反馈包。截图由你选择附上。" FontSize="11" TextWrapping="Wrap"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
-                                        </StackPanel>
-                                    </DockPanel>
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="FeedbackButton" DockPanel.Dock="Right" Content="反馈与诊断" Click="OnOpenFeedback"
+                                                    Style="{StaticResource SmallActionButton}" VerticalAlignment="Center" />
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock x:Name="FeedbackTitle" Text="遇到报错或识别问题？" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="填写问题、预览诊断内容并导出反馈包。截图由你选择附上。" FontSize="11" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
+                                        <DockPanel>
+                                            <Button x:Name="LocateGuideButton" DockPanel.Dock="Right" Content="定位指南" Click="OnLocateGuide"
+                                                    Style="{StaticResource SmallActionButton}" VerticalAlignment="Center" />
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock x:Name="GuideTitle" Text="AI 问题排查指南" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="把指南文件与反馈包发给任意 AI，可快速定位原因并生成报告。" FontSize="11" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,4,0,0" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </StackPanel>
                                 </Border>
                                 <TextBlock Text="社区与源码" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
