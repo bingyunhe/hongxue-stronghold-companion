@@ -92,6 +92,9 @@ public class Operator : System.ComponentModel.INotifyPropertyChanged
     [JsonPropertyName("isCustom")]
     public bool IsCustom { get; set; }
 
+    [JsonPropertyName("sourceCharId")]
+    public string SourceCharId { get; set; } = "";
+
     // Keep old identities loadable for recorded games and saved lineups.
     [JsonPropertyName("isRotatedOut")]
     public bool IsRotatedOut { get; set; }

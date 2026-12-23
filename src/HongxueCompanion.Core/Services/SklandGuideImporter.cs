@@ -9,6 +9,8 @@ public sealed record SklandGuideImportResult(Lineup Lineup, string Notice);
 
 public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator> operators, IReadOnlyList<Strategy> strategies)
 {
+    public const string GuideHomeUrl = "https://game.skland.com/arknights/stronghold-guide";
+
     // Official equipment descriptions start with the activation clause, optionally inside rich-text tags.
     private static readonly System.Text.RegularExpressions.Regex DestroysItself = new(
         @"^\s*(?:<[^>]+>)*(?:装备时销毁|使用后销毁|装备后下个回合开始时销毁|装备时目标干员和本装备销毁)(?=<|[，,。；;\s]|$)");

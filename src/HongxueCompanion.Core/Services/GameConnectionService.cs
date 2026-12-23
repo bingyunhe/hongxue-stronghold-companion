@@ -1,4 +1,5 @@
 // Modified for ASP Assistant Arknights on 2026-11-11; see NOTICE.
+using System.Diagnostics;
 using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 using MaaFramework.Binding;
@@ -16,6 +17,11 @@ public sealed partial class GameConnectionService : IDisposable
     private static long _nextRevision;
     private long _captureRevision = Interlocked.Increment(ref _nextRevision);
     private IGameAdbController? _controller;
+    private readonly Func<IntPtr, Win32ScreencapMethod, IGameWin32Controller?> _connectWin32;
+    private IGameWin32Controller? _win32;
+    private Win32CaptureLog _pcLog = new();
+    private (IntPtr Window, PcCaptureMethod Method) _pcTarget;
+    private DateTimeOffset _pcRetryAfter;
     private EmulatorCaptureConfig? _enhancedConfig;
     private bool _useAdbShell;
     private bool _forceEncode;
@@ -73,7 +79,8 @@ public sealed partial class GameConnectionService : IDisposable
         Func<EmulatorKind, string, string, (EmulatorCaptureConfig? Config, string Reason)>? findEnhancedConfig = null,
         Func<GameConnectionSettings, AdbGameDisplay, EmulatorCaptureConfig?, AdbInputMethods, AdbScreencapMethods, IGameAdbController?>? connect = null,
         TimeProvider? clock = null, Func<IntPtr>? findPcWindow = null,
-        Func<GameConnectionSettings, AutoEmulator?>? findAutoEmulator = null)
+        Func<GameConnectionSettings, AutoEmulator?>? findAutoEmulator = null,
+        Func<IntPtr, Win32ScreencapMethod, IGameWin32Controller?>? connectWin32 = null)
     {
         Settings = settings;
         _findDisplays = findDisplays;
@@ -81,6 +88,7 @@ public sealed partial class GameConnectionService : IDisposable
             ? (EmulatorDiscovery.FindLDPlayerCaptureConfig(path, serial, out var ldReason), ldReason)
             : (EmulatorDiscovery.FindMuMuCaptureConfig(path, serial, out var mumuReason), mumuReason));
         _connect = connect ?? GameAdbController.TryConnect;
+        _connectWin32 = connectWin32 ?? GameWin32Controller.TryConnect;
         _clock = clock ?? TimeProvider.System;
         _findPcWindow = findPcWindow ?? User32.FindArknightsWindow;
         _findAutoEmulator = findAutoEmulator ?? FindAutoEmulator;
@@ -276,6 +284,77 @@ public sealed partial class GameConnectionService : IDisposable
             ? WindowGeometry.FitAspectRatio(rect, 16, 9) : null;
     }
 
+    internal byte[]? CapturePcWin32Screen(IntPtr hwnd, int maxWidth)
+    {
+        lock (_captureLock)
+        {
+            if (_disposed || ActiveSource != GameCaptureSource.Pc) return null;
+            var selected = Settings.PcCaptureMethod;
+            if (_pcTarget != (hwnd, selected))
+            {
+                ResetPcController();
+                _pcTarget = (hwnd, selected);
+                _pcLog = new();
+                _pcRetryAfter = default;
+            }
+            if (selected == PcCaptureMethod.Legacy)
+            {
+                _pcLog.Active(PcCaptureMethod.Legacy);
+                _status = _status with { CaptureDetails = "Legacy · 传统截图" };
+                return null;
+            }
+            if (_clock.GetUtcNow() < _pcRetryAfter) return null;
+            var mode = selected == PcCaptureMethod.Auto ? PcCaptureMethod.FramePool : selected;
+            var method = mode == PcCaptureMethod.PrintWindow
+                ? Win32ScreencapMethod.PrintWindow : Win32ScreencapMethod.FramePool;
+            // Windows Graphics Capture can composite the target's own popups into the frame.
+            const uint enabledPopup = 6;
+            var popup = method == Win32ScreencapMethod.FramePool ? User32.GetWindow(hwnd, enabledPopup) : hwnd;
+            if (popup != hwnd && User32.IsWindowVisible(popup) && User32.GetWindowRect(popup, out var bounds)
+                && User32.GetClientRectScreen(hwnd) is { } client && bounds.Left < client.Right && bounds.Right > client.Left
+                && bounds.Top < client.Bottom && bounds.Bottom > client.Top)
+            {
+                _pcLog.Failed(mode, "overlapping owned popup");
+                _status = _status with { CaptureDetails = "FramePool 可能包含游戏弹窗，暂时回退传统截图" };
+                return null;
+            }
+            var watch = Stopwatch.StartNew();
+            for (int attempt = 1; attempt <= 2; attempt++)
+            {
+                // Maa can restore minimized windows. Check again after linking and before each retry.
+                if (!CanCapture()) return null;
+                var stage = "connection failed";
+                try
+                {
+                    if (_win32 is null)
+                    {
+                        _win32 = _connectWin32(hwnd, method) ?? throw new IOException("PC 窗口连接失败");
+                        if (!CanCapture()) return null;
+                    }
+                    stage = "capture failed";
+                    var bmp = _win32.Capture(maxWidth);
+                    if (!CanCapture()) return null;
+                    stage = "black or invalid frame";
+                    if (!GameWin32Controller.HasVisiblePixels(bmp))
+                        throw new IOException("PC 截图全黑或无效");
+                    _pcLog.Active(mode, retried: attempt > 1);
+                    _status = _status with { CaptureDetails = $"{method} · 截图耗时 · {watch.ElapsedMilliseconds} ms" };
+                    return bmp;
+                }
+                catch (Exception ex)
+                {
+                    ResetPcController();
+                    _pcLog.Failed(mode, stage, ex, retry: attempt == 1);
+                }
+            }
+            _pcRetryAfter = _clock.GetUtcNow().AddSeconds(60);
+            _status = _status with { CaptureDetails = $"{method} 失败，已回退传统截图，60 秒后重试" };
+            return null;
+        }
+
+        bool CanCapture() => User32.IsWindowVisible(hwnd) && !User32.IsIconic(hwnd);
+    }
+
     public Task<byte[]?> CaptureForConnectionTestAsync(int maxWidth)
         => Task.Run(() => CaptureAdbScreen(maxWidth, waitForInitialDisplay: true));
 
@@ -437,8 +516,17 @@ public sealed partial class GameConnectionService : IDisposable
         Volatile.Write(ref _enhancedConfig, config);
     }
 
+    private void ResetPcController()
+    {
+        _win32?.Dispose();
+        _win32 = null;
+    }
+
     private void ResetController()
     {
+        ResetPcController();
+        _pcTarget = default;
+        _pcRetryAfter = default;
         _controller?.Dispose();
         _controller = null;
         Volatile.Write(ref _enhancedConfig, null);

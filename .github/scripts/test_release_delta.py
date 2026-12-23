@@ -28,7 +28,7 @@ class ReleaseDeltaTests(unittest.TestCase):
         self.target = self.publish / "hongxue-stronghold-companion-v1.10.2-win-x64.zip"
         original = random.Random(42).randbytes(8192)
         updated = original[:4096] + b"update" + original[4102:]
-        for tag in ("v1.10.0", "v1.9.9"):
+        for tag in ("v1.10.0", "v1.9.9", "v1.9.8"):
             base = root / f"hongxue-stronghold-companion-{tag}-win-x64.zip"
             with zipfile.ZipFile(base, "w") as archive:
                 archive.writestr(base.stem + "/app/program.dll", original)
@@ -81,14 +81,25 @@ class ReleaseDeltaTests(unittest.TestCase):
             })
             self.assertIn("obsolete.txt", plan["Old"])
 
-    def test_two_latest_stable_releases_have_separate_downloads_and_verified_deltas(self):
-        calls = self.gather([[release("v1.10.2"), release("v1.11.0"), release("v1.9.9"),
-                              release("v1.10.1", draft=True), release("v1.9.8")],
-                             [release("v1.10.1", prerelease=True), release("v1.10.0"),
-                              release("v1.10.1", published_at=None), release("v1.10.1-beta")]])
+    def test_two_earlier_releases_generate_two_verified_deltas(self):
+        self.assert_verified_deltas([[release("v1.9.9"), release("v1.10.0")]], ["v1.10.0", "v1.9.9"])
+
+    def test_three_earlier_releases_generate_three_verified_deltas(self):
+        self.assert_verified_deltas([[release("v1.9.8"), release("v1.10.0"), release("v1.9.9")]],
+                                    ["v1.10.0", "v1.9.9", "v1.9.8"])
+
+    def test_only_three_latest_earlier_stable_releases_across_pages_are_used(self):
+        pages = [[release("v1.10.2"), release("v1.11.0"), release("v1.9.9"), release("v1.9.7"),
+                  release("v1.10.1", draft=True), release("v1.9.8")],
+                 [release("v1.10.1", prerelease=True), release("v1.10.0"),
+                  release("v1.10.1", published_at=None), release("v1.10.1-beta")]]
+        self.assert_verified_deltas(pages, ["v1.10.0", "v1.9.9", "v1.9.8"])
+
+    def assert_verified_deltas(self, pages, expected_tags):
+        calls = self.gather(pages)
         downloads = [call.args[0] for call in calls if call.args[0][0] == "gh"]
-        self.assertEqual([args[3] for args in downloads], ["v1.10.0", "v1.9.9"])
-        self.assertNotEqual(downloads[0][-1], downloads[1][-1])
+        self.assertEqual([args[3] for args in downloads], expected_tags)
+        self.assertEqual(len({args[-1] for args in downloads}), len(expected_tags))
         lines = [self.target_line]
         verified = []
         for args in downloads:

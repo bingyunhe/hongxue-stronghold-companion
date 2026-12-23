@@ -82,6 +82,15 @@ def gen(theme, t):
     B['SuccessBrush'] = '#FF'+t['final']; B['SuccessHoverBrush'] = a(0xDD, t['final']); B['SuccessTextBrush'] = '#FF'+t['finalText']
     B['SuccessTintBrush'] = a(0x1F, t['final']); B['SuccessBorderBrush'] = a(0x88, t['final'])
     B['WarningBrush'] = '#FF'+t['trans']; B['WarningTextBrush'] = '#FF'+t['transText']; B['WarningMutedBrush'] = a(0xCC, t['trans']); B['WarningTintBrush'] = a(0x1F, t['trans'])
+    B['StrategyTowerBrush'] = '#FFF59E0B' if d else '#FFD97706'
+    B['StrategyTileBrush'] = '#FF161B22' if d else '#FF1E232B'
+    B['StrategyTileBorderBrush'] = '#8CF59E0B' if d else '#8CD97706'
+    B['MasterTileBorderBrush'] = '#FF6EE7D8' if d else '#FF5EEAD4'
+    B['StrategyBadgeBrush'] = '#21F59E0B' if d else '#FFFDF6EA'
+    B['StrategyBadgeBorderBrush'] = '#73F59E0B' if d else '#FFE5B973'
+    B['StrategyBadgeTextBrush'] = '#FFFBBF24' if d else '#FFA85B06'
+    B['MasterBadgeBorderBrush'] = '#FF6EE7D8' if d else '#FF5EC7C4'
+    B['MasterBadgeTextBrush'] = '#FFA5F3FC' if d else '#FF1F6F78'
     B['PrimaryActionBrush'] = '#FF'+t['primary']; B['PrimaryActionHoverBrush'] = '#FF'+t['primaryHover']
     B['AccentBrush'] = '#FF'+t['accentText']
     B['TrackingBrush'] = '#FF'+t['final']

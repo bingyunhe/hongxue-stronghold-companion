@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Windows;
+using HongxueCompanion.Core;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.ViewModels;
@@ -26,52 +27,39 @@ public partial class SklandBrowseView : UserControl
     private bool loading;
     private string? next;
     private string section = "square";
-    private SklandSessionWindow? session;
-    private Task? initialRestore;
-    private Task? firstSquareRead;
+    private SklandAccountSession session = null!;
     private Task<SklandBrowsePage?>? prefetchedPage;
-    private bool squareInteracted;
-    private bool restoringAccount;
-    private string? restoreError;
     private bool accountBusy;
-    private string? lastNotifiedAccount;
     private readonly DispatcherTimer searchDelay = new() { Interval = TimeSpan.FromMilliseconds(280) };
     private int queryRevision;
     private CancellationTokenSource? activeRead;
     private bool resetting;
     private bool composing;
     private SklandFilters? options;
-    internal bool RestoreAccountOnFirstVisit { get; set; }
-    private SklandSessionWindow Session
-    {
-        get
-        {
-            if (session != null) return session;
-            session = new SklandSessionWindow(Window.GetWindow(this), SklandSessionWindow.UserProfile);
-            session.AccountInvalidated += () =>
-            {
-                ForgetFavorites();
-                UpdateAccount();
-                if (section == "collected") Status.Text = "账号已变化，请重新登录。";
-            };
-            return session;
-        }
-    }
-    private bool SignedIn => session?.AccountId != null;
-    internal SklandSessionWindow? SignedSession => SignedIn ? session : null;
-    internal bool IsRestoringAccount => restoringAccount;
-    internal event Action<string?>? AccountChanged;
-    internal event Action? AccountRestoreChanged;
+    private bool SignedIn => session.Current != null;
 
-    private static bool AccountError(Exception ex) => ex is IOException or InvalidOperationException or TimeoutException
-        or System.Runtime.InteropServices.COMException or UnauthorizedAccessException or System.Text.Json.JsonException
-        or Microsoft.Web.WebView2.Core.WebView2RuntimeNotFoundException;
+    private static bool GuideReadError(Exception ex) => ex is IOException or InvalidOperationException or InvalidDataException
+        or System.Text.Json.JsonException or HttpRequestException or OperationCanceledException or KeyNotFoundException
+        or FormatException or OverflowException;
+
+    private void InvalidateAccount()
+    {
+        favoritesCancellation?.Cancel();
+        favoritesCancellation = null;
+        favoritesSync = null;
+        favoritesState = null;
+        prefetchedPage = null;
+        filterRequest = null;
+        if (!SignedIn) section = "square";
+        ResetFeed();
+        Status.Text = "";
+    }
 
     private void UpdateAccount()
     {
-        Account.Content = restoringAccount ? "正在连接" : restoreError != null ? "重试" : SignedIn ? "退出" : "登录";
-        Account.IsEnabled = !restoringAccount;
-        Account.ToolTip = restoreError ?? (SignedIn ? $"当前账号：{session!.Nickname}" : "使用森空岛官网登录");
+        Account.Content = SignedIn ? "账号" : "登录";
+        Account.IsEnabled = !accountBusy;
+        Account.ToolTip = session.Current is { } current ? $"{current.Role.Label} · 切换角色或退出" : "登录森空岛";
         PublicTab.IsChecked = section == "square";
         SavedTab.IsChecked = section == "collected";
         OwnTab.IsChecked = section == "published";
@@ -80,12 +68,8 @@ public partial class SklandBrowseView : UserControl
         Refresh.ToolTip = section == "collected" ? Refresh.Content : "刷新";
         System.Windows.Automation.AutomationProperties.SetName(Refresh, (string)Refresh.ToolTip);
         Refresh.IsEnabled = section == "collected" ? favoritesCancellation?.IsCancellationRequested != true : !loading;
-        Cards.Tag = section != "collected" || SignedIn && !accountBusy && !restoringAccount;
+        Cards.Tag = section != "collected" || SignedIn && !accountBusy;
         Back.Content = "‹  " + (section == "square" ? "攻略广场" : section == "collected" ? "我的收藏" : "我发布的");
-        var account = SignedSession?.AccountId;
-        if (lastNotifiedAccount == account) return;
-        lastNotifiedAccount = account;
-        AccountChanged?.Invoke(account);
     }
 
     private void ResetFeed()
@@ -97,10 +81,11 @@ public partial class SklandBrowseView : UserControl
         Detail.DataContext = Stages.ItemsSource = null;
         Square.Visibility = Visibility.Visible;
         resetting = true;
-        squareInteracted = false;
         searchDelay.Stop();
         queryRevision++;
         activeRead?.Cancel();
+        activeRead = null;
+        loading = false;
         Search.Clear();
         LocalSearch.Clear();
         StrategySearch.Clear();
@@ -114,66 +99,23 @@ public partial class SklandBrowseView : UserControl
         UpdateAccount();
     }
 
-    private void ShowAccountError(string message)
-    {
-        if (!SignedIn && (section != "square" || Equals(Account.Content, "退出")))
-        {
-            section = "square";
-            ResetFeed();
-        }
-        Status.Text = message;
-    }
-
-    internal async Task<bool> ConnectAsync()
-    {
-        await EnsureAccountRestoredAsync();
-        if (SignedIn) return true;
-        if (accountBusy || loading) return false;
-        if (restoreError != null)
-        {
-            initialRestore = RestoreAccountAsync();
-            await initialRestore;
-            if (SignedIn) return true;
-            if (restoreError != null) { Status.Text = restoreError; return false; }
-        }
-        accountBusy = true;
-        try
-        {
-            if (!await Session.LoginAsync()) return false;
-            UpdateAccount();
-            await CheckFavoritesOwnerAsync();
-            ResetFeed();
-            await LoadAsync(false);
-            return true;
-        }
-        catch (Exception ex) when (AccountError(ex)) { Status.Text = "连接森空岛失败：" + ex.Message; return false; }
-        finally { accountBusy = false; UpdateAccount(); }
-    }
-
     private async void OnAccount(object sender, RoutedEventArgs e)
     {
-        if (accountBusy || restoringAccount) return;
-        if (restoreError != null)
-        {
-            int revision = queryRevision;
-            initialRestore = RestoreAccountAsync();
-            await initialRestore;
-            if (restoreError == null && revision == queryRevision && (section != "square" || !loaded))
-                await LoadAsync(false);
-            return;
-        }
-        if (loading) return;
-        if (!SignedIn) { await ConnectAsync(); return; }
-        if (MessageBox.Show(Window.GetWindow(this), $"退出森空岛账号「{session!.Nickname}」？", "森空岛", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
-        await DisconnectAsync();
-    }
-
-    internal async Task DisconnectAsync()
-    {
+        if (accountBusy) return;
         accountBusy = true;
-        try { ForgetFavorites(); await session!.SignOutAsync(); section = "square"; ResetFeed(); await LoadAsync(false); }
-        catch (Exception ex) when (AccountError(ex)) { ShowAccountError(ex.Message); }
-        finally { accountBusy = false; }
+        UpdateAccount();
+        try
+        {
+            if (!await session.ManageAsync(Window.GetWindow(this), this)) return;
+            InvalidateAccount();
+            await LoadAsync(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        {
+            AppLogger.Warn("Skland", $"更新本机登录凭据失败: {ex.GetType().Name}");
+            Status.Text = "无法更新本机凭据，请检查配置目录权限。";
+        }
+        finally { accountBusy = false; UpdateAccount(); }
     }
 
     private async void OnSection(object sender, RoutedEventArgs e)
@@ -183,24 +125,15 @@ public partial class SklandBrowseView : UserControl
         if (accountBusy || selected == section) return;
         section = selected;
         ResetFeed();
-        if (section == "collected") { await LoadAsync(false); return; }
-        if (restoringAccount && section == "published")
-        {
-            int revision = queryRevision;
-            CountText.Text = "";
-            Status.Text = "正在确认森空岛登录状态…";
-            await EnsureAccountRestoredAsync();
-            if (revision != queryRevision) return;
-        }
-        if (loading) searchDelay.Start();
-        else await LoadAsync(false);
+        await session.LoadAsync();
+        if (section == selected) await LoadAsync(false);
     }
 
     private async void OnReaction(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
         if (accountBusy || loading || section == "collected" && !SignedIn) return;
-        if (!SignedIn) { await ConnectAsync(); return; }
+        if (session.Current is not { } current) { OnAccount(sender, e); return; }
         var button = (Button)sender;
         var guide = (SklandBrowseGuide)button.DataContext;
         var kind = (string)button.Tag;
@@ -210,15 +143,26 @@ public partial class SklandBrowseView : UserControl
         UpdateAccount();
         try
         {
-            await session!.CallAsync("reaction", new { accountId = session.AccountId, id = guide.Id, kind, active });
+            await session.Client.SetGuideReactionAsync(current.Cred, current.Role, guide.Id, kind, active, default);
+            if (current.ArchiveKey != session.Current?.ArchiveKey) return;
             int index = guides.IndexOf(guide);
+            if (index < 0) return;
             if (section == "collected" && kind == "collected" && !active) guides.RemoveAt(index);
             else guides[index] = kind == "collected" ? guide with { IsCollected = active } : guide with { IsLiked = active };
-            await UpdateFavoriteReactionAsync(guide, kind, active);
             Filter();
+            await UpdateFavoriteReactionAsync(guide, kind, active);
             Status.Text = kind == "collected" ? active ? "已收藏到森空岛。" : "已取消收藏。" : active ? "已点赞。" : "已取消点赞。";
         }
-        catch (Exception ex) when (AccountError(ex)) { ShowAccountError(ex.Message); }
+        catch (InvalidDataException ex)
+        {
+            AppLogger.Warn("Skland", $"更新攻略{(kind == "collected" ? "收藏" : "点赞")}失败: {ex.GetType().Name}");
+            Status.Text = ex.Message;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLogger.Warn("Skland", $"保存攻略收藏缓存失败: {ex.GetType().Name}");
+            Status.Text = "操作已生效，本次未能保存到本地。";
+        }
         finally { accountBusy = false; UpdateAccount(); }
     }
 
@@ -242,7 +186,6 @@ public partial class SklandBrowseView : UserControl
             Dispatcher.BeginInvoke(() => { if (!composing) QueryChanged(); }, DispatcherPriority.Background);
         });
         Search.LostKeyboardFocus += (_, _) => { if (composing) { composing = false; QueryChanged(); } };
-        IsVisibleChanged += (_, _) => { if (IsVisible) RefreshRunFit(); };
         PreviewMouseDown += (_, _) => { if (!DetailsTip.IsMouseOver) CloseDetails(); };
     }
 
@@ -299,9 +242,11 @@ public partial class SklandBrowseView : UserControl
         list.Tag = bonds is [{ IsInferred: true }, ..] ? "Inferred" : null;
     }
 
-    internal void Configure(SklandGuideCatalogue source, Func<int> round, Func<SklandBrowseGuide, SklandBrowseStage, SklandFitReport> fit,
+    internal void Configure(SklandAccountSession account, SklandGuideCatalogue source, Func<int> round, Func<SklandBrowseGuide, SklandBrowseStage, SklandFitReport> fit,
         Func<SklandBrowseGuide, Task> openEditor, Func<string, string, object?> lookup)
     {
+        session = account;
+        session.Changed += source => { if (source != this) InvalidateAccount(); };
         catalogue = source;
         currentRound = round;
         runFit = fit;
@@ -309,71 +254,25 @@ public partial class SklandBrowseView : UserControl
         resolveDetails = lookup;
     }
 
-    internal Task EnsureAccountRestoredAsync() => initialRestore ??=
-        RestoreAccountOnFirstVisit && Directory.Exists(session?.Profile ?? SklandSessionWindow.UserProfile)
-            ? RestoreAccountAsync() : Task.CompletedTask;
-
-    private async Task RestoreAccountAsync()
-    {
-        int revision = queryRevision;
-        restoringAccount = true;
-        if (section == "square" && Status.Text == restoreError) Status.Text = "";
-        restoreError = null;
-        UpdateAccount();
-        AccountRestoreChanged?.Invoke();
-        await Dispatcher.Yield(DispatcherPriority.Background);
-        try { await Session.RestoreAccountAsync(); await CheckFavoritesOwnerAsync(); }
-        catch (Exception ex) when (AccountError(ex))
-        {
-            restoreError = "暂时无法确认登录状态，可点「重试」。" + ex.Message;
-            if (section == "square" && revision == queryRevision)
-                Status.Text = restoreError;
-        }
-        finally
-        {
-            restoringAccount = false;
-            UpdateAccount();
-            AccountRestoreChanged?.Invoke();
-        }
-        if (restoreError == null && SignedIn) _ = CompleteSquareRestoreAsync(revision);
-    }
-
-    private async Task CompleteSquareRestoreAsync(int revision)
-    {
-        if (firstSquareRead is { } firstRead) await firstRead;
-        if (section == "square" && revision == queryRevision && loaded && !squareInteracted && !composing
-            && !loading && !accountBusy)
-            await LoadAsync(false, silent: true);
-    }
-
     internal async Task ShowAsync()
     {
-        if (section == "collected") { await OpenFavoritesAsync(); return; }
-        if (section == "square")
-        {
-            _ = EnsureAccountRestoredAsync();
-            if (accountBusy) return;
-            if (loaded) { RefreshRunFit(); return; }
-            var read = firstSquareRead ??= LoadAsync(false);
-            try { await read; }
-            finally { if (firstSquareRead == read) firstSquareRead = null; }
-            return;
-        }
-        await EnsureAccountRestoredAsync();
+        await session.LoadAsync();
+        UpdateAccount();
         if (accountBusy) return;
-        if (!loaded) await LoadAsync(false);
-        else RefreshRunFit();
+        RefreshRunFit();
+        if (loaded && section != "collected") return;
+        await LoadAsync(false);
     }
 
-    private async Task LoadAsync(bool append, bool silent = false, bool refresh = false)
+    private async Task LoadAsync(bool append, bool refresh = false)
     {
-        if (section == "collected") { await OpenFavoritesAsync(); return; }
-        if (loading || (restoringAccount && section != "square")) return;
+        if (section == "collected") { await OpenFavoritesAsync(refresh); return; }
+        if (loading) return;
         searchDelay.Stop();
         if (section != "square" && !SignedIn)
         {
             CountText.Text = "";
-            Status.Text = restoreError ?? "请点击「登录」查看我发布的攻略。";
+            Status.Text = session.LoadError ?? "请点击「登录」查看我发布的攻略。";
             return;
         }
         using var read = new CancellationTokenSource();
@@ -381,52 +280,57 @@ public partial class SklandBrowseView : UserControl
         int revision = queryRevision;
         var query = section == "square" ? new SklandGuideQuery(Search.Text.Trim(), CheckedOptions(Core).FirstOrDefault()?.Id,
             CheckedOptions(Extra).Select(o => o.Id).ToArray(), CheckedOptions(Strategy).FirstOrDefault()?.Id) { SortType = SortOrder.SelectedIndex + 1 } : SklandGuideQuery.Empty;
-        bool useSession = SignedIn && !restoringAccount;
+        var current = session.Current;
         loading = true;
         More.IsEnabled = false;
         UpdateAccount();
-        if (!silent) Status.Text = "正在读取森空岛攻略…";
+        Status.Text = "正在读取森空岛攻略…";
         try
         {
             SklandBrowsePage? page = null;
             if (section == "square" && prefetchedPage is { } prefetch)
             {
                 prefetchedPage = null;
-                if (!useSession && !append && !refresh && query.SortType == 1 && !query.Parameters().Any())
+                if (current == null && !append && !refresh && query.SortType == 1 && !query.Parameters().Any())
                     page = await prefetch.WaitAsync(read.Token);
             }
             await EnsureFiltersAsync();
             if (revision != queryRevision) return;
-            page ??= useSession ? await session!.LoadAsync(section, append ? next : null, query, read.Token, options?.Season)
+            page ??= current != null ? await session.Client.LoadGuidePageAsync(current.Cred, current.Role,
+                section, append ? next : null, query, options!.Season, read.Token)
                 : await catalogue.LoadAsync(append ? next : null, query, read.Token);
-            if (revision != queryRevision || silent && (squareInteracted || composing)) return;
+            if (revision != queryRevision) return;
             if (!append) guides.Clear();
             var ids = guides.Select(g => g.Id).ToHashSet();
             guides.AddRange(page.Guides.Where(g => ids.Add(g.Id)));
             next = page.Next;
             loaded = true;
-            Status.Text = restoreError ?? (!useSession ? "已加载匿名可见结果，登录可查看更多。" : next != null ? "可继续加载下一页。" : section != "square"
+            Status.Text = session.LoadError ?? (current == null ? "已加载匿名可见结果，登录可查看更多。" : next != null ? "可继续加载下一页。" : section != "square"
                 ? guides.Count == 0 ? "此账号在本赛季暂无攻略。" : "已加载全部攻略。" : "已加载本次查询的全部结果。");
             if (refresh) Status.Text = $"已刷新 {DateTime.Now:HH:mm} · {Status.Text}";
-            More.Visibility = next == null || !useSession ? Visibility.Collapsed : Visibility.Visible;
+            More.Visibility = next == null || current == null ? Visibility.Collapsed : Visibility.Visible;
             Filter();
-            if (!append && !silent) ListScroll.ScrollToTop();
+            if (!append) ListScroll.ScrollToTop();
         }
-        catch (Exception ex) when (AccountError(ex) || ex is InvalidDataException or HttpRequestException or OperationCanceledException or KeyNotFoundException)
+        catch (Exception ex) when (GuideReadError(ex))
         {
-            if (!silent && revision == queryRevision)
+            AppLogger.Warn("Skland", $"加载攻略列表失败: {ex.GetType().Name}");
+            if (revision == queryRevision)
             {
                 CountText.Text = "本次查询未完成。";
                 ClearEmpty.Visibility = Visibility.Collapsed;
-                ShowAccountError("加载失败，可点刷新重试。" + ex.Message);
+                Status.Text = "加载失败，可点刷新重试。" + ex.Message;
             }
         }
         finally
         {
-            activeRead = null;
-            loading = false;
-            Refresh.IsEnabled = More.IsEnabled = true;
-            UpdateAccount();
+            if (activeRead == read)
+            {
+                activeRead = null;
+                loading = false;
+                More.IsEnabled = true;
+                UpdateAccount();
+            }
         }
     }
 
@@ -522,7 +426,6 @@ public partial class SklandBrowseView : UserControl
         if (resetting || catalogue == null) return;
         Filter();
         if (section != "square") return;
-        squareInteracted = true;
         CountText.Text = "正在查找符合条件的攻略…";
         ClearEmpty.Visibility = Visibility.Collapsed;
         queryRevision++;
@@ -558,7 +461,7 @@ public partial class SklandBrowseView : UserControl
     private void OnSortChanged(object sender, SelectionChangedEventArgs e) => QueryChanged();
 
     private void OnGuideSite(object sender, RoutedEventArgs e) =>
-        OpenBrowser(SklandSessionWindow.Home, Status);
+        OpenBrowser(SklandGuideImporter.GuideHomeUrl, Status);
 
     private void OnOpenOriginal(object sender, RoutedEventArgs e)
     {
@@ -594,8 +497,7 @@ public partial class SklandBrowseView : UserControl
     private async void OnRefresh(object sender, RoutedEventArgs e)
     {
         if (section == "collected" && favoritesCancellation != null) { favoritesCancellation.Cancel(); UpdateAccount(); return; }
-        if (section == "square") squareInteracted = true;
-        if (accountBusy || restoringAccount && section != "square")
+        if (accountBusy)
         {
             Status.Text = "正在处理账号请求，请稍后刷新。";
             return;
@@ -604,14 +506,12 @@ public partial class SklandBrowseView : UserControl
     }
     private async void OnMore(object sender, RoutedEventArgs e)
     {
-        if (section == "square") squareInteracted = true;
         if (!accountBusy) await LoadAsync(true);
     }
     private void OnSearch(object sender, TextChangedEventArgs e) => QueryChanged();
     private void OnLocalSearch(object sender, TextChangedEventArgs e)
     {
         if (catalogue == null) return;
-        if (section == "square" && !resetting) squareInteracted = true;
         Filter();
     }
 
@@ -621,7 +521,6 @@ public partial class SklandBrowseView : UserControl
     private void OnOpen(object sender, RoutedEventArgs e) => Open((SklandBrowseGuide)((Button)sender).DataContext);
     internal void Open(SklandBrowseGuide guide)
     {
-        if (section == "square") squareInteracted = true;
         CloseDetails();
         Square.Visibility = Visibility.Collapsed;
         Detail.DataContext = guide;

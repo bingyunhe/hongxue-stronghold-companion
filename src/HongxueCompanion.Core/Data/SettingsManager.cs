@@ -6,6 +6,12 @@ using HongxueCompanion.Core.Services;
 
 namespace HongxueCompanion.Core.Data;
 
+public sealed record NavigationVisibility(bool Codex = true, bool Tracking = true, bool Lineups = true, bool RunInfo = true)
+{
+    internal NavigationVisibility EnsureVisible() =>
+        Codex || Tracking || Lineups || RunInfo ? this : this with { Codex = true };
+}
+
 public class SettingsManager
 {
     private const string OperatorFilterSectionsFile = "operator-filter-sections.json";
@@ -350,6 +356,42 @@ public class SettingsManager
     {
         await SavePreferenceAsync("multiple-lineups.json", JsonSerializer.Serialize(enabled));
     }
+
+    public async Task<bool> LoadAutoRecognitionEnabledAsync()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "auto-recognition.json")));
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return true; }
+        catch (JsonException)
+        {
+            AppLogger.Warn("Settings", "自动识别总开关设置无效，恢复默认开启");
+            return true;
+        }
+    }
+
+    public Task SaveAutoRecognitionEnabledAsync(bool enabled) =>
+        SavePreferenceAsync("auto-recognition.json", JsonSerializer.Serialize(enabled));
+
+    public async Task<NavigationVisibility> LoadNavigationVisibilityAsync()
+    {
+        try
+        {
+            var json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "navigation-visibility.json"));
+            return (JsonSerializer.Deserialize<NavigationVisibility>(json, JsonOptions)
+                ?? throw new JsonException("导航栏设置为空")).EnsureVisible();
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(); }
+        catch (JsonException)
+        {
+            AppLogger.Warn("Settings", "导航栏设置无效，恢复显示全部栏位");
+            return new();
+        }
+    }
+
+    public Task SaveNavigationVisibilityAsync(NavigationVisibility visibility) =>
+        SavePreferenceAsync("navigation-visibility.json", JsonSerializer.Serialize(visibility.EnsureVisible(), JsonOptions));
 
     public async Task<bool> LoadAutomaticPurchaseTrackingAsync()
     {

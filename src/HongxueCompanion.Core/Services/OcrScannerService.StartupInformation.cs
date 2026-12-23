@@ -14,7 +14,7 @@ public partial class OcrScannerService
     internal async Task<bool> TryStartupInformationAsync(byte[] observed,
         GameConnectionService? connection, int run, long capture)
     {
-        if (!StartupInformationEnabled || _startupOpportunityConsumed || _startupCancelled ||
+        if (!AutoRecognitionEnabled || !StartupInformationEnabled || _startupOpportunityConsumed || _startupCancelled ||
             connection is null ||
             RecordStartupInformationAsync is not { } record || EconomyReader is not { } economy) return false;
         var result = await OpenAndRecordInformationAsync(observed, connection, run, capture, economy,

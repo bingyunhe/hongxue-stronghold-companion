@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
-using System.Text;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -17,8 +17,6 @@ using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.ViewModels;
 using HongxueCompanion.Tests.Services;
 using FluentAssertions;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
 
 namespace HongxueCompanion.Tests.Views;
 
@@ -43,7 +41,13 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
         Complete(Task.WhenAll(ops, custom, covenants, strategies));
         var operators = ops.Result.Concat(custom.Result).ToList();
         var calc = new CovenantCalculator(operators, covenants.Result.Covenants, covenants.Result.JobChangeEquipmentToCovenant);
-        using var handler = new CatalogueHandler(SklandGuideQueryTests.BrowsePage().ToJsonString(),
+        var page = SklandGuideQueryTests.BrowsePage();
+        var second = page["data"]!["list"]![1]!;
+        second["poster"]!["nickname"] = "这是一位名字很长很长的攻略作者";
+        second["guide"]!["auditStatus"] = 1;
+        second["rts"] = JsonNode.Parse("""{"collected":"9","liked":"123"}""");
+        second["rel"] = JsonNode.Parse("""{"collected":false,"liked":true}""");
+        using var handler = new CatalogueHandler(page.ToJsonString(),
             """{"code":0,"data":{"versionInfo":{"seasonId":"act3autochess"},"bonds":[],"strategies":[]}}""");
         using var http = new System.Net.Http.HttpClient(handler);
         var dir = Directory.CreateTempSubdirectory("guide-view-");
@@ -83,6 +87,20 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
             Assert.Equal(2, view.Cards.Items.Count);
             var cards = Descendants<Button>(view.Cards).Where(b => b.Tag == null).ToArray();
             Assert.Equal(2, cards.Length);
+            var authors = cards.Select(c => Descendants<TextBlock>(c).Single(t => t.Text == ((SklandBrowseGuide)c.DataContext).Author)).ToArray();
+            var dates = cards.Select(c => Descendants<TextBlock>(c).Single(t => t.Text == ((SklandBrowseGuide)c.DataContext).ShortPublished)).ToArray();
+            var collect = cards.Select(c => Descendants<Button>(c).Single(b => Equals(b.Tag, "collected"))).ToArray();
+            var like = cards.Select(c => Descendants<Button>(c).Single(b => Equals(b.Tag, "liked"))).ToArray();
+            Assert.Equal(("★ 45", "已收藏 45"), (collect[0].Content, collect[0].ToolTip));
+            Assert.Equal(("☆ 9", "收藏 9"), (collect[1].Content, collect[1].ToolTip));
+            Assert.Equal(("♡ 12", "赞 12"), (like[0].Content, like[0].ToolTip));
+            Assert.Equal(("♥ 123", "已赞 123"), (like[1].Content, like[1].ToolTip));
+            Assert.Equal(authors[1].Text, authors[1].ToolTip);
+            Assert.Equal(TextTrimming.CharacterEllipsis, authors[1].TextTrimming);
+            Assert.Equal(TextWrapping.NoWrap, authors[1].TextWrapping);
+            Assert.Contains(Descendants<TextBlock>(cards[1]), t => t.Text == "审核中" && t.IsVisible);
+            foreach (FrameworkElement[] column in new FrameworkElement[][] { authors, dates, collect, like })
+                Assert.Equal(column[0].TranslatePoint(new(), view.Cards).X, column[1].TranslatePoint(new(), view.Cards).X, 1);
             Assert.Empty(Descendants<CovenantIcon>(view.Cards));
             var portraits = Descendants<Grid>(cards[0]).Where(g => Equals(g.Tag, "Operator")).ToArray();
             Assert.Equal(9, portraits.Length);
@@ -118,7 +136,7 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
             SaveVisual((FrameworkElement)PresentationSource.FromVisual(tip).RootVisual, $"browse-{theme}-{night}-hover");
             tip.Close();
             var account = view.Account.Content;
-            view.Account.Content = "退出";
+            view.Account.Content = "账号";
             Capture("toolbar");
             VerifyToolbar(view);
             view.Account.Content = account;
@@ -220,13 +238,14 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
         ThemeManager.Apply(theme, night);
         var owner = new Window { Width = 400, Height = 600, Left = -20000, Top = -20000, ShowInTaskbar = false, ShowActivated = false };
         owner.Show();
-        var session = new SklandSessionWindow(owner, Path.Combine(Path.GetTempPath(), "skland-preview", "Browser"));
+        var directory = Path.Combine(Path.GetTempPath(), "skland-preview");
+        var session = new SklandAccountSession(new(directory), directory);
         var lineup = new Lineup { Name = "精准开局转叙拉古", Strategies = [new() { StrategyId = "primary" }, new() { StrategyId = "alternate" }],
             Slots = [new() { OperatorName = "迷迭香", IsElite = true }], EarlySlots = [new() { OperatorName = "角峰" }],
             EditorStages = [new() { Id = "early", Name = "前期", StartRound = 1, EndRound = 4, OperationIdea = "先保血量，预留转职装备。" },
                 new() { Id = "final", Name = "成型阵容", IsFinal = true, RecommendedEquipments = ["人事部文档"] }] };
         var window = new SklandPublishWindow(lineup,
-            [new() { Id = "primary", Name = "众志合一" }, new() { Id = "alternate", Name = "变形者集群" }], session)
+            [new() { Id = "primary", Name = "众志合一" }, new() { Id = "alternate", Name = "变形者集群" }], session, new CovenantCalculator([], [], new Dictionary<string, string>()))
             { Owner = owner, Height = 600, Opacity = 0, ShowInTaskbar = false, ShowActivated = false };
         try
         {
@@ -405,7 +424,6 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
         public bool Offline;
         public Uri? LastIndex;
         public TaskCompletionSource? HoldSearch;
-        public TaskCompletionSource? HoldIndex;
         protected override async Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken token)
         {
             Calls++;
@@ -418,7 +436,6 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
                 uri.AbsolutePath.Should().EndWith("/index");
                 uri.Query.Should().Contain("source=COMMUNITY").And.Contain("seasonId=act3autochess");
                 LastIndex = uri;
-                if (HoldIndex != null) await HoldIndex.Task.WaitAsync(token);
                 var title = System.Web.HttpUtility.ParseQueryString(uri.Query)["titleKeyword"];
                 if (title == "旧查询" && HoldSearch != null) await HoldSearch.Task;
                 if (title == null) json = index;
@@ -434,227 +451,188 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
         }
     }
 
+    private static void WaitForGuide(Func<bool> condition)
+    {
+        var watch = Stopwatch.StartNew();
+        while (!condition() && watch.Elapsed < TimeSpan.FromSeconds(10))
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
+        Assert.True(condition());
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("search")]
+    [InlineData("filter")]
+    [InlineData("tab")]
+    [InlineData("detail")]
+    [InlineData("restore-failure")]
+    [InlineData("prefetch-failure")]
+    [InlineData("public-pending")]
+    public Task FirstGuideRequestUsesAvailableAccount(string action) =>
+        ui.RunAsync(() => VerifyFirstSquare(action), $"Direct-first-{action}");
+
     internal static void VerifyFirstSquare(string action)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-        var json = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestData", "skland-guide-import.json")))!;
-        var payload = json["data"]!;
-        var post = payload["guide"]!;
-        post["rel"] = JsonNode.Parse("""{"collected":false,"liked":false}""");
-        post["rts"] = JsonNode.Parse("""{"collected":"0","liked":"0"}""");
-        payload["list"] = new JsonArray(post.DeepClone());
-        payload["hasMore"] = true;
-        payload["pageToken"] = "public-next";
-        const string options = """
-            {"code":0,"data":{"versionInfo":{"seasonId":"act3autochess"},"bonds":[
-                {"bondType":1,"bondId":"iberiaShip","name":"伊比利亚"}],"strategies":[]}}
-            """;
-        using var handler = new CatalogueHandler(json.ToJsonString(), options);
-        using var http = new System.Net.Http.HttpClient(handler);
-        var view = new App.Views.SklandBrowseView { RestoreAccountOnFirstVisit = true };
-        view.Configure(new SklandGuideCatalogue(http), () => 1, (_, _) => new(""), _ => Task.CompletedTask, (_, _) => null);
-        var owner = new Window { Content = view, Width = 450, Height = 800, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
-        owner.Show();
-        var profile = Path.Combine(Path.GetTempPath(), "skland-first-square-" + Guid.NewGuid().ToString("N"));
-        var browserExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool browserStarted = false;
+        var page = SklandGuideQueryTests.BrowsePage();
+        var dir = Directory.CreateTempSubdirectory("guide-direct-");
+        var account = new SklandCredential("fixture", new("game", "博士", "官服", true), "");
+        var store = new SklandCredentialStore(dir.FullName);
+        bool signed = action is not ("restore-failure" or "prefetch-failure" or "public-pending");
+        if (signed) Complete(store.SaveAsync(account));
+        if (action == "restore-failure") File.WriteAllBytes(Path.Combine(dir.FullName, SklandCredentialStore.FileName), [1, 2]);
+        int calls = 0;
+        var reads = new List<Uri>();
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var http = new HttpClient(new SklandDirectClientTests.Handler(async request =>
+        {
+            if (++calls == 1 && action == "prefetch-failure") throw new HttpRequestException();
+            var uri = request.RequestUri!;
+            if (uri.AbsolutePath.EndsWith("/refresh")) return SklandDirectClientTests.Json("""{"code":0,"data":{"token":"test"}}""");
+            Assert.Equal(signed, request.Headers.Contains("sk-game-role"));
+            if (uri.AbsolutePath.EndsWith("/resource"))
+                return SklandDirectClientTests.Json("""
+                    {"code":0,"data":{"versionInfo":{"seasonId":"act3autochess"},"bonds":[
+                        {"bondType":1,"bondId":"iberiaShip","name":"伊比利亚"}],"strategies":[]}}
+                    """);
+            reads.Add(uri);
+            if (action == "public-pending") await hold.Task;
+            var copy = page.DeepClone();
+            copy["data"]!["hasMore"] = !uri.Query.Contains("pageToken=next");
+            copy["data"]!["pageToken"] = "next";
+            var item = copy["data"]!["list"]![0]!;
+            item["rel"]!["liked"] = signed;
+            item["rel"]!["collected"] = signed;
+            if (System.Web.HttpUtility.ParseQueryString(uri.Query)["titleKeyword"] is { } title)
+                item["guide"]!["title"] = title;
+            return SklandDirectClientTests.Json(copy.ToJsonString());
+        }));
+        var session = new SklandAccountSession(store, dir.FullName) { Client = new SklandDirectClient(http) };
+        var view = new App.Views.SklandBrowseView();
+        view.Configure(session, new SklandGuideCatalogue(http), () => 1, (_, _) => new(""), _ => Task.CompletedTask, (_, _) => null);
+        var owner = new Window { Content = view, Width = 450, Height = 600, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
         try
         {
-            if (action is not ("search" or "public-pending"))
-            {
-                handler.Offline = action == "prefetch-failure";
-                Complete(view.PrefetchAsync());
-                handler.Calls.Should().Be(handler.Offline ? 1 : 2);
-                owner.OwnedWindows.OfType<SklandSessionWindow>().Should().BeEmpty();
-                handler.Offline = false;
-            }
-
-            var session = new SklandSessionWindow(owner, profile) { Left = -20000, Top = -20000,
-                WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false };
-            typeof(App.Views.SklandBrowseView).GetField("session", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(view, session);
-            session.Show();
-            session.UpdateLayout();
-            var browser = Descendants<WebView2>(session).Single();
-            var create = CoreWebView2Environment.CreateAsync(userDataFolder: profile,
-                options: new CoreWebView2EnvironmentOptions("--disable-background-networking"));
-            Complete(create);
-            var environment = create.Result;
-            environment.BrowserProcessExited += (_, _) => browserExited.TrySetResult();
-            Complete(browser.EnsureCoreWebView2Async(environment));
-            browserStarted = true;
-            var web = browser.CoreWebView2;
-            var install = web.AddScriptToExecuteOnDocumentCreatedAsync("""
-                Object.defineProperty(navigator, 'onLine', { value: true });
-                window.fixture = { scans: 0, accountCalls: 0, staticCalls: 0, reads: [] };
-                const resources = performance.getEntriesByType.bind(performance);
-                performance.getEntriesByType = type => { fixture.scans++; return resources(type); };
-                fixture.login = new Promise((resolve, reject) => {
-                    fixture.accept = resolve;
-                    fixture.fail = () => reject(Error('模拟恢复失败'));
-                });
-                fixture.login.catch(() => {});
-                """);
-            Complete(install);
-            web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-            web.WebResourceRequested += (_, e) =>
-            {
-                var path = new Uri(e.Request.Uri).AbsolutePath;
-                var assetDirectory = action == "public-pending" ? "game-tools" : "game-tools-arknights";
-                var body = path switch
-                {
-                    "/arknights/stronghold-guide" => $$"""
-                        <!doctype html>
-                        <script type="module" src="https://assets.skland.com/_static_assets/{{assetDirectory}}/entry_index-fixture.js"></script>
-                        <script type="module" src="https://assets.skland.com/_static_assets/{{assetDirectory}}/dist-fixture.js"></script>
-                        """,
-                    _ when path == $"/_static_assets/{assetDirectory}/entry_index-fixture.js" => $$"""
-                        export const aStyled = new Proxy(() => {}, {
-                            get(target, key) {
-                                if (!(key in target)) throw Error('not tagName or tagName is not exist');
-                                return Reflect.get(target, key);
-                            }
-                        });
-                        export const decoy = { ready() { throw Error('wrong account'); } };
-                        export const {{(action == "public-pending" ? "n" : "z")}} = { login() {}, ready() { fixture.accountCalls++; return fixture.login; },
-                            isLogin: true, userInfo: { user: { id: 'fixture', nickname: '回归账号' } } };
-                        """,
-                    _ when path == $"/_static_assets/{assetDirectory}/dist-fixture.js" => """
-                        export { aStyled } from './entry_index-fixture.js';
-                        const page = { list: [{ guide: { id: 'fixture-guide', title: '已登录攻略', seasonId: 'act3autochess', versionId: 'fixture',
-                            strategyIds: [], publishAt: 0, applicableScope: '', tabs: [{ type: 'FORMATION', description: '', operators: [], equips: [] }] },
-                            relation: { liked: true, collected: true }, stats: { liked: 1, collected: 1 },
-                            season: { name: '赛季', phaseName: '阶段' }, poster: { nickname: '作者' } }],
-                            seasonResourceMap: { act3autochess: { versionResourceMap: { fixture: { operatorMap: {}, equipMap: {}, strategyMap: {} } } } },
-                            hasMore: true, pageToken: 'signed-next' };
-                        export const client = {
-                            getStaticInfo() { fixture.staticCalls++; return Promise.resolve({ latestSeasonId: 'fallback' }); },
-                            getGuideList(query) { fixture.lastSort = query.sortType; fixture.reads.push(['square', query.seasonId]); return { ...page, hasMore: !query.pageToken }; },
-                            getMyGuideList(query) { fixture.reads.push(['published', query.seasonId]); return page; },
-                            getMyCollectedList(query) { fixture.reads.push(['collected', query.seasonId]); return page; }
-                        };
-                        """,
-                    _ => ""
-                };
-                var type = path.EndsWith(".js", StringComparison.Ordinal) ? "text/javascript" : "text/html";
-                e.Response = environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(body)), 200, "OK",
-                    $"Content-Type: {type}; charset=utf-8\r\nAccess-Control-Allow-Origin: https://game.skland.com\r\n");
-            };
-            session.Hide();
-
-            string Script(string source)
-            {
-                var result = web.ExecuteScriptAsync(source);
-                Complete(result);
-                return result.Result;
-            }
-            void WaitFor(Func<bool> condition)
-            {
-                var watch = Stopwatch.StartNew();
-                while (!condition() && watch.Elapsed < TimeSpan.FromSeconds(10))
-                    Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
-                condition().Should().BeTrue(view.Status.Text);
-            }
-
-            if (action == "public-pending") handler.HoldIndex = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            var firstScreen = view.ShowAsync();
+            owner.Show();
+            var prefetch = view.PrefetchAsync();
+            if (action != "public-pending") Complete(prefetch);
+            Assert.Equal(signed ? 0 : action == "prefetch-failure" ? 1 : 2, calls);
+            var first = view.ShowAsync();
             if (action == "public-pending")
             {
-                WaitFor(() => handler.LastIndex != null && Script("window.fixture?.accountCalls") == "1");
-                Script("fixture.accept()");
-                WaitFor(() => Equals(view.Account.Content, "退出"));
-                Script("fixture.reads.length").Should().Be("0");
-                firstScreen.IsCompleted.Should().BeFalse();
-                handler.HoldIndex!.SetResult();
+                Assert.False(first.IsCompleted);
+                hold.SetResult();
             }
-            else if (action is not ("search" or "prefetch-failure"))
-                firstScreen.IsCompletedSuccessfully.Should().BeTrue("the prefetched screen needs no further I/O");
-            Complete(firstScreen);
-            handler.Calls.Should().Be(action == "prefetch-failure" ? 3 : 2);
-            var publicGuide = (SklandBrowseGuide)view.Cards.Items[0];
-            if (action != "public-pending")
-            {
-                publicGuide.IsLiked.Should().BeFalse();
-                publicGuide.IsCollected.Should().BeFalse();
-                view.More.Visibility.Should().Be(Visibility.Collapsed);
-                view.Account.Content.Should().Be("正在连接");
-                WaitFor(() => Script("window.fixture?.accountCalls") == "1");
-            }
-
+            Complete(first);
+            Assert.Single(reads);
+            Assert.Equal(signed ? "账号" : "登录", view.Account.Content);
+            Assert.Equal(signed ? Visibility.Visible : Visibility.Collapsed, view.More.Visibility);
+            var guide = (SklandBrowseGuide)view.Cards.Items[0];
+            Assert.Equal(signed, guide.IsLiked);
+            Assert.Equal(signed, guide.IsCollected);
             switch (action)
             {
+                case "restore-failure":
+                    Assert.Contains("重新登录", view.Status.Text);
+                    break;
                 case "search":
                     view.Search.Text = "正在查找的攻略";
-                    WaitFor(() => view.Cards.Items.OfType<SklandBrowseGuide>().Any(g => g.Title == view.Search.Text));
+                    WaitForGuide(() => view.Cards.Items.OfType<SklandBrowseGuide>().Any(g => g.Title == view.Search.Text));
                     break;
                 case "filter":
                     var chip = (System.Windows.Controls.Primitives.ToggleButton)view.Core.Children[1];
                     chip.IsChecked = true;
                     chip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    WaitFor(() => handler.LastIndex!.Query.Contains("seasonBondId=iberiaShip") && view.Refresh.IsEnabled);
+                    WaitForGuide(() => reads.Last().Query.Contains("seasonBondId=iberiaShip") && view.Refresh.IsEnabled);
                     break;
                 case "tab":
                     view.OwnTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    WaitForGuide(() => reads.Last().AbsolutePath.EndsWith("/my-guides"));
+                    Assert.Equal(Visibility.Collapsed, view.SortOrder.Visibility);
+                    Assert.True(view.OwnTab.IsChecked);
                     break;
                 case "detail":
-                    view.Open(publicGuide);
+                    view.Open(guide);
+                    Assert.Same(guide, view.Detail.DataContext);
+                    break;
+                case "default":
+                    view.More.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    WaitForGuide(() => view.More.Visibility == Visibility.Collapsed);
+                    Assert.Contains("pageToken=next", reads.Last().Query);
+                    view.SortOrder.SelectedIndex = 1;
+                    WaitForGuide(() => reads.Last().Query.Contains("sortType=2") && view.More.IsVisible);
+                    Assert.Equal(5, calls);
                     break;
             }
-            var currentCards = view.Cards.ItemsSource;
-            if (action != "public-pending") Script(action == "restore-failure" ? "fixture.fail()" : "fixture.accept()");
-            WaitFor(() => Equals(view.Account.Content, action == "restore-failure" ? "重试" : "退出"));
-
-            if (action is "default" or "prefetch-failure" or "public-pending")
-            {
-                WaitFor(() => view.More.Visibility == Visibility.Visible);
-                var guide = (SklandBrowseGuide)view.Cards.Items[0];
-                guide.IsLiked.Should().BeTrue();
-                guide.IsCollected.Should().BeTrue();
-                Script("fixture.reads").Should().Be("""[["square","act3autochess"]]""");
-                Script("fixture.lastSort").Should().Be("1");
-                int scans = int.Parse(Script("fixture.scans"));
-                view.More.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                WaitFor(() => view.More.Visibility == Visibility.Collapsed);
-                Script("fixture.scans").Should().Be(scans.ToString());
-                Script("fixture.staticCalls").Should().Be("0");
-
-                Complete(session.LoadAsync("collected", null, SklandGuideQuery.Empty, CancellationToken.None));
-                Complete(session.LoadAsync("published", null, SklandGuideQuery.Empty, CancellationToken.None));
-                Script("fixture.staticCalls").Should().Be("1");
-                Script("fixture.scans").Should().Be(scans.ToString());
-                Script("fixture.reads").Should().Be("""[["square","act3autochess"],["square","act3autochess"],["collected","fallback"],["published","fallback"]]""");
-                view.SortOrder.SelectedIndex = 1;
-                WaitFor(() => Script("fixture.lastSort") == "2" && view.More.IsVisible);
-            }
-            else if (action == "tab")
-            {
-                WaitFor(() => view.More.Visibility == Visibility.Visible);
-                view.SortOrder.Visibility.Should().Be(Visibility.Collapsed);
-                view.OwnTab.IsChecked.Should().BeTrue();
-                Script("fixture.reads").Should().Be("""[["published","act3autochess"]]""");
-                Script("fixture.staticCalls").Should().Be("0");
-            }
-            else
-            {
-                view.Cards.ItemsSource.Should().BeSameAs(currentCards);
-                Script("fixture.reads.length").Should().Be("0");
-                if (action == "detail") view.Detail.DataContext.Should().BeSameAs(publicGuide);
-                if (action == "restore-failure") view.Status.Text.Should().Contain("重试").And.Contain("模拟恢复失败");
-            }
         }
-        finally
-        {
-            owner.Close();
-            if (browserStarted) Complete(browserExited.Task);
-            for (var attempt = 0; Directory.Exists(profile); attempt++)
-            {
-                try { Directory.Delete(profile, true); break; }
-                catch (IOException ex) when (attempt < 10 && (ex.HResult & 0xffff) is 32 or 33)
-                {
-                    Complete(Task.Delay(200));
-                }
-            }
-        }
+        finally { owner.Close(); dir.Delete(true); }
     }
+
+    [Theory]
+    [InlineData(29, 0)]
+    [InlineData(31, 1)]
+    public Task FavoritesRespectAgeManualRefreshRoleAndInvalidLogin(int age, int expected) => ui.RunAsync(() =>
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var dir = Directory.CreateTempSubdirectory("guide-favorites-");
+        var page = SklandGuideQueryTests.BrowsePage();
+        var account = new SklandCredential("fixture", new("one", "博士", "官服", true), "");
+        var session = new SklandAccountSession(new(dir.FullName), dir.FullName);
+        Complete(session.SaveAsync(account, null));
+        var cache = new SklandFavoritesCache(account.FavoritesPath(dir.FullName));
+        var guides = SklandGuideCatalogue.ReadPage(JsonSerializer.SerializeToElement(page["data"]), null).Guides;
+        cache.Save(new(account.ArchiveKey, "act3autochess", DateTimeOffset.Now.AddMinutes(-age), guides));
+        int pulls = 0;
+        bool reject = false;
+        using var http = new HttpClient(new SklandDirectClientTests.Handler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/collected")) pulls++;
+            var body = path.Split('/').Last() switch
+            {
+                "refresh" => """{"code":0,"data":{"token":"test"}}""",
+                "resource" => """{"code":0,"data":{"versionInfo":{"seasonId":"act3autochess"},"bonds":[],"strategies":[]}}""",
+                "collected" when reject => """{"code":10000}""",
+                "like" or "cancel-collect" => """{"code":0,"data":{}}""",
+                _ => page.ToJsonString()
+            };
+            return Task.FromResult(SklandDirectClientTests.Json(body));
+        }));
+        session.Client = new SklandDirectClient(http);
+        var view = new App.Views.SklandBrowseView();
+        view.Configure(session, new SklandGuideCatalogue(http), () => 1, (_, _) => new(""), _ => Task.CompletedTask, (_, _) => null);
+        var owner = new Window { Content = view, Width = 450, Height = 600, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            owner.Show();
+            Complete(view.ShowAsync());
+            view.SavedTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Complete(view.ShowAsync());
+            Assert.Equal(2, view.Cards.Items.Count);
+            Assert.Equal(expected, pulls);
+            view.Refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitForGuide(() => pulls == expected + 1 && Equals(view.Refresh.Content, "同步收藏"));
+            owner.UpdateLayout();
+            Descendants<Button>(view.Cards).First(b => b.Name == "Like").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitForGuide(() => cache.Read()!.Guides[0].IsLiked);
+            owner.UpdateLayout();
+            Descendants<Button>(view.Cards).First(b => b.Name == "Collect").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitForGuide(() => cache.Read()!.Guides.Count == 1);
+            Complete(view.ShowAsync());
+            Assert.Equal(expected + 1, pulls);
+            reject = true;
+            view.Refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitForGuide(() => view.Status.Text.Contains("重新登录"));
+            Assert.Single(view.Cards.Items);
+            Assert.Single(cache.Read()!.Guides);
+            Complete(session.SaveAsync(account with { Role = account.Role with { Uid = "two" } }, null));
+            Assert.Empty(view.Cards.Items);
+            Complete(view.ShowAsync());
+            Assert.Empty(view.Cards.Items);
+            Assert.Single(cache.Read()!.Guides);
+        }
+        finally { owner.Close(); dir.Delete(true); }
+    }, $"Favorites-{age}");
 
     internal static void VerifyBrowse()
     {
@@ -712,7 +690,7 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
             cards.Items.Count.Should().Be(1, ((TextBlock)view.FindName("Status")).Text);
             var accountText = view.Account.Content;
-            view.Account.Content = "退出";
+            view.Account.Content = "账号";
             foreach (var (theme, night) in new[] { (GameShopTheme.Terminal, false), (GameShopTheme.Closure, false), (GameShopTheme.Closure, true) })
             foreach (var width in new[] { 380, 420 })
             {
@@ -730,33 +708,8 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
             view.OwnTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             view.Status.Text.Should().Contain("请点击「登录」查看我发布的攻略");
             handler.Calls.Should().Be(publicCalls);
-            panel.OwnedWindows.OfType<SklandSessionWindow>().Should().BeEmpty();
             view.PublicTab.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Complete(view.ShowAsync());
-            var login = new SklandSessionWindow(panel, Path.Combine(dir, "Browser")) { ShowActivated = false };
-            foreach (var (scale, night) in new[] { (1.0, false), (1.25, true) })
-            {
-                ThemeManager.Apply(GameShopTheme.Closure, night);
-                panel.Appearance.UiScale = scale;
-                login.Show();
-                login.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
-                WindowUiScale.Refresh(panel.Appearance);
-                login.UpdateLayout();
-                WindowUiScale.ScaleOf(login).Should().Be(scale);
-                var done = Descendants<Button>(login).Single(b => Equals(b.Content, "完成登录"));
-                done.IsVisible.Should().BeTrue();
-                var root = (FrameworkElement)login.Content;
-                var bounds = done.TransformToAncestor(root).TransformBounds(new Rect(done.RenderSize));
-                bounds.IsEmpty.Should().BeFalse();
-                bounds.Width.Should().BeGreaterThan(0);
-                bounds.Height.Should().BeGreaterThan(0);
-                new Rect(root.RenderSize).Contains(bounds).Should().BeTrue();
-                SaveVisual((FrameworkElement)done.Parent, "login-toolbar-" + night);
-                login.Hide();
-                login.IsVisible.Should().BeFalse();
-            }
-            panel.Appearance.UiScale = 1;
-            WindowUiScale.Refresh(panel.Appearance);
             void WaitFor(Func<bool> condition)
             {
                 var deadline = Stopwatch.StartNew();
@@ -1079,7 +1032,8 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
         using var handler = new CatalogueHandler(json.ToJsonString(), options);
         using var client = new System.Net.Http.HttpClient(handler);
         var view = new App.Views.SklandBrowseView();
-        view.Configure(new SklandGuideCatalogue(client), () => 1, (_, _) => new(""), _ => Task.CompletedTask, (_, _) => null);
+        var directory = Path.Combine(Path.GetTempPath(), "skland-local-" + Guid.NewGuid().ToString("N"));
+        view.Configure(new SklandAccountSession(new(directory), directory), new SklandGuideCatalogue(client), () => 1, (_, _) => new(""), _ => Task.CompletedTask, (_, _) => null);
         var surface = new Border { Child = view };
         surface.SetResourceReference(Border.BackgroundProperty, "PanelBackgroundBrush");
         var host = new Window { Content = surface, Width = 430, Height = 760, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };

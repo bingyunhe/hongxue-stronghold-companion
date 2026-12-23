@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 
@@ -25,6 +26,33 @@ public sealed class SklandPublishDraftTests
         Assert.Equal("角峰", Assert.Single(draft.Tabs[0].Operators).Name);
         Assert.True(Assert.Single(draft.Tabs[1].Operators).Elite);
         Assert.Equal(new[] { "装备甲", "装备乙" }, draft.Tabs[1].Gear);
+    }
+
+    [Fact]
+    public void MapsEveryStageAndRejectsUnknownOrAmbiguousSeasonResources()
+    {
+        var draft = new SklandPublishDraft("阵容", "单人", ["st"], [
+            new("开局", false, 1, 4, [new("角峰", false, "", "")], [], "先存钱"),
+            new("成型", true, null, null, [new("角峰", true, "skill", "mod")], ["装备"], "完成")]);
+        const string json = """
+            {"strategies":[{"strategyId":"st"}],"chars":[{"name":"角峰","charId":"op"}],"items":[{"name":"装备","itemId":"gear"}]}
+            """;
+        var body = JsonSerializer.SerializeToElement(draft.CreateBody(JsonSerializer.Deserialize<JsonElement>(json)));
+        Assert.Equal("单人", body.GetProperty("applicableScope").GetString());
+        Assert.Equal("st", body.GetProperty("strategyIds")[0].GetString());
+        var tabs = body.GetProperty("tabs");
+        Assert.Equal(2, tabs[0].GetProperty("tabType").GetInt32());
+        Assert.Equal(1, tabs[0].GetProperty("startRound").GetInt32());
+        Assert.Equal(4, tabs[0].GetProperty("endRound").GetInt32());
+        Assert.Equal("先存钱", tabs[0].GetProperty("operationIdea").GetString());
+        Assert.Equal(0, tabs[0].GetProperty("recChars")[0].GetProperty("mergeLevel").GetInt32());
+        Assert.Equal(1, tabs[1].GetProperty("tabType").GetInt32());
+        Assert.Equal("gear", tabs[1].GetProperty("recItems")[0].GetProperty("itemId").GetString());
+        Assert.Equal("""{"charId":"op","mergeLevel":1,"skillId":"skill","moduleId":"mod"}""", tabs[1].GetProperty("recChars")[0].GetRawText());
+        foreach (var invalid in new[] { "{}", json.Replace("st\"", "old\""), json.Replace("角峰", "旧名"), json.Replace("装备", "旧名"),
+            json.Replace("\"chars\":[", "\"chars\":[{\"name\":\"角峰\",\"charId\":\"other\"},") })
+            Assert.Contains("当前赛季", Assert.Throws<InvalidDataException>(() =>
+                draft.CreateBody(JsonSerializer.Deserialize<JsonElement>(invalid))).Message);
     }
 
     [Fact]

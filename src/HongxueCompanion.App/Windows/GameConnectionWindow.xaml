@@ -156,7 +156,7 @@
                                  ToolTip="优先连接 PC 客户端，找不到时检测模拟器。" Checked="OnSourceChanged" />
                     <RadioButton x:Name="PcMode" GroupName="Source" Content="PC 客户端" Margin="2,0" Style="{StaticResource SourceCard}"
                                  Tag="M 3 4.5 H 21 V 16.5 H 3 Z M 9 20 H 15 M 12 16.5 V 20"
-                                 ToolTip="读取明日方舟 PC 窗口。游戏需要在前台，不能被其他窗口挡住。" Checked="OnSourceChanged" />
+                                 ToolTip="优先直接截取游戏窗口，支持遮挡。请勿最小化游戏。" Checked="OnSourceChanged" />
                     <RadioButton x:Name="AdbMode" GroupName="Source" Content="模拟器 / ADB" Margin="4,0,0,0" Style="{StaticResource SourceCard}"
                                  Tag="M 2.5 6 H 21.5 V 18 H 2.5 Z M 6 12 H 6.1 M 18 10.5 V 13.5"
                                  ToolTip="通过 ADB 后台截图，被遮挡也能识别。需横屏 16∶9。" Checked="OnSourceChanged" />
@@ -249,6 +249,16 @@
                               IsChecked="True" Checked="OnInputChanged" Unchecked="OnInputChanged"
                               ToolTip="优先读取当前操作的官服或B服；不会跨到其他模拟器实例。"
                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                </StackPanel>
+
+                <StackPanel x:Name="PcCaptureSettings" Margin="0,10,0,0">
+                    <DockPanel>
+                        <TextBlock Text="PC 截屏方式" Style="{StaticResource Caption}" Margin="0,0,12,0" />
+                        <ComboBox x:Name="PcCaptureSelector" Height="32" SelectedValuePath="Method" DisplayMemberPath="Label"
+                                  SelectionChanged="OnInputChanged" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0"
+                               Text="窗口截图支持遮挡，请勿最小化游戏。失败时回退到传统截图，需保持游戏在前台且无遮挡。" />
                 </StackPanel>
 
                 <!-- PC: what was found -->

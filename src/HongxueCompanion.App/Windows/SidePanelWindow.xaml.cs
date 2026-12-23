@@ -65,6 +65,7 @@ public partial class SidePanelWindow : Window
     private bool _isCheckingForUpdates;
     private bool _hasCheckedForUpdates;
     private readonly SettingsManager _settingsManager;
+    internal SklandAccountSession SklandAccount { get; }
     private SidePanelPositionSettings _positionSettings;
     private RECT? _lastGameRect;
     private IntPtr _lastTopmostForeground;
@@ -259,7 +260,9 @@ public partial class SidePanelWindow : Window
         TrackingView.DataContext = trackingVm;
         EnemyView.DataContext = enemyVm;
         TrackingView.DeployPage.RoundEnemyPanel.DataContext = enemyVm;
-        HistoryView.Configure(SklandView, new SklandHistoryCache(Path.Combine(settingsManager.DataDirectory, "skland-history.json")),
+        SklandAccount = new(new SklandCredentialStore(settingsManager.PreferencesDirectory), settingsManager.DataDirectory);
+        HistoryView.Configure(SklandAccount, new SklandHistoryCache(Path.Combine(settingsManager.DataDirectory, "skland-history.json")),
+            new SklandAvatarCache(settingsManager.DataDirectory),
             names => new SklandHistoryService(_allOperators, _allEquipment, _allStrategies, lineupVm.Calculator, names),
             () => _codexBosses, () => PlannerVm.CovenantDetails, OpenEditorAsync, PublishLineupToSklandAsync);
         LineupView.DataContext = lineupVm;
@@ -271,7 +274,7 @@ public partial class SidePanelWindow : Window
         IsOperatorUnavailable = Unavailable;
         operatorVm.SetBanChecker(Unavailable);
         var guideOperators = allOperators.GroupBy(op => op.Name).ToDictionary(group => group.Key, group => group.First());
-        SklandView.Configure(_lineupShareService.CreateGuideCatalogue(), () => GameStateVm.CurrentRound,
+        SklandView.Configure(SklandAccount, _lineupShareService.CreateGuideCatalogue(), () => GameStateVm.CurrentRound,
             (guide, stage) => SklandGuideFit.Analyze(guide, stage, guideOperators, BanVm,
                 PlannerVm.Strategy, LineupVm.HasRunInfo, _customRun), guide =>
         {
@@ -285,6 +288,10 @@ public partial class SidePanelWindow : Window
             "Covenant" => PlannerVm.CovenantDetails.FirstOrDefault(c => c.Name == key),
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         });
+        SklandView.IsVisibleChanged += async (_, e) =>
+        {
+            if ((bool)e.NewValue) await SklandView.ShowAsync();
+        };
         WireLineupView();
 
         OperatorView.IsTrackedCheck = trackingVm.IsTracked;
@@ -823,14 +830,23 @@ public partial class SidePanelWindow : Window
             && (User32.GetWindowLong(foreground, User32.GWL_EXSTYLE) & 8) == 0)
             insertAfter = foreground;
         User32.SetWindowLayer(hwnd, insertAfter);
+        if (!topmost) return;
+
         // Windows can promote an owned dialog while leaving its owner behind another app.
-        if (topmost && (User32.GetWindowLong(hwnd, User32.GWL_EXSTYLE) & 8) == 0 && OwnedWindows.Count > 0)
+        var dialogs = OwnedWindows;
+        if (dialogs.Count == 0) return;
+        if ((User32.GetWindowLong(hwnd, User32.GWL_EXSTYLE) & 8) == 0)
         {
-            foreach (Window dialog in OwnedWindows)
+            foreach (Window dialog in dialogs)
             {
                 if (dialog.IsVisible) User32.SetWindowLayer(new WindowInteropHelper(dialog).Handle, new IntPtr(-2));
             }
             User32.SetWindowLayer(hwnd, new IntPtr(-1));
+        }
+        // A modal dialog disables the sidebar, so it must be raised last on both paths.
+        foreach (Window dialog in dialogs)
+        {
+            if (dialog.IsVisible) User32.SetWindowLayer(new WindowInteropHelper(dialog).Handle, new IntPtr(-1));
         }
     }
 
@@ -1006,10 +1022,49 @@ public partial class SidePanelWindow : Window
         }
     }
 
+    public void InitNavigation(NavigationVisibility visibility)
+    {
+        CodexNavigationToggle.IsChecked = visibility.Codex;
+        TrackingNavigationToggle.IsChecked = visibility.Tracking;
+        LineupsNavigationToggle.IsChecked = visibility.Lineups;
+        RunInfoNavigationToggle.IsChecked = visibility.RunInfo;
+        ApplyNavigation();
+    }
+
+    private void ApplyNavigation()
+    {
+        CheckBox[] switches = [CodexNavigationToggle, TrackingNavigationToggle, LineupsNavigationToggle, RunInfoNavigationToggle];
+        int count = switches.Count(toggle => toggle.IsChecked == true);
+        for (int i = 0; i < switches.Length; i++)
+        {
+            var toggle = switches[i];
+            bool visible = toggle.IsChecked == true;
+            ((TabItem)MainTabs.Items[i]).Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            toggle.IsEnabled = !visible || count > 1;
+            toggle.ToolTip = visible && count == 1 ? "至少保留一个导航栏位" : null;
+        }
+        if (MainTabs.SelectedItem is not TabItem { Visibility: Visibility.Visible })
+            MainTabs.SelectedItem = MainTabs.Items.Cast<TabItem>().First(tab => tab.Visibility == Visibility.Visible);
+    }
+
+    private async void OnNavigationChanged(object sender, RoutedEventArgs e)
+    {
+        ApplyNavigation();
+        var visibility = new NavigationVisibility(CodexNavigationToggle.IsChecked == true, TrackingNavigationToggle.IsChecked == true,
+            LineupsNavigationToggle.IsChecked == true, RunInfoNavigationToggle.IsChecked == true);
+        await SavePreferenceAsync(() => _settingsManager.SaveNavigationVisibilityAsync(visibility), NavigationOptions);
+    }
+
     /// <summary>Switching tabs fades the new page in with a short upward slide.</summary>
     private void OnMainTabChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!ReferenceEquals(e.OriginalSource, MainTabs) || !IsLoaded) return;
+        if (MainTabs.SelectedItem is TabItem { Visibility: Visibility.Collapsed })
+        {
+            MainTabs.SelectedItem = e.RemovedItems.OfType<TabItem>().FirstOrDefault(tab => tab.Visibility == Visibility.Visible)
+                ?? MainTabs.Items.Cast<TabItem>().First(tab => tab.Visibility == Visibility.Visible);
+            return;
+        }
         Dispatcher.BeginInvoke(ApplyPageScale, DispatcherPriority.Loaded);
         if (MainTabs.SelectedItem is TabItem { Content: FrameworkElement page }) PageTransition.SlideIn(page, fromY: 8);
     }
@@ -1425,6 +1480,22 @@ public partial class SidePanelWindow : Window
         await SavePreferenceAsync(() => _settingsManager.SaveShowBoardOverlayAsync(enabled), BoardOverlayToggle);
     }
 
+    public event Action<bool>? AutoRecognitionChanged;
+
+    public void InitAutoRecognition(bool enabled)
+    {
+        AutoRecognitionToggle.IsChecked = enabled;
+        AutoRecognitionToggle.Checked += OnAutoRecognitionChanged;
+        AutoRecognitionToggle.Unchecked += OnAutoRecognitionChanged;
+    }
+
+    private async void OnAutoRecognitionChanged(object sender, RoutedEventArgs e)
+    {
+        bool enabled = AutoRecognitionToggle.IsChecked == true;
+        AutoRecognitionChanged?.Invoke(enabled);
+        await SavePreferenceAsync(() => _settingsManager.SaveAutoRecognitionEnabledAsync(enabled), AutoRecognitionToggle);
+    }
+
     public event Action<bool>? AutomaticPurchaseTrackingChanged;
     public event Action<bool>? AutomaticRoundEnemiesChanged;
 
@@ -1741,6 +1812,7 @@ public partial class SidePanelWindow : Window
     /// <summary>Opens the 阵容 tab on 我的阵容 (with 本局推荐 in view) or on 规划.</summary>
     public void ShowLineupsSegment(bool planner)
     {
+        if (LineupsTab.Visibility != Visibility.Visible) return;
         MainTabs.SelectedItem = LineupsTab;
         LineupsSegment.SelectedIndex = planner ? 1 : 0;
         if (!planner)
@@ -1752,7 +1824,6 @@ public partial class SidePanelWindow : Window
 
     internal void EnableSklandStartup()
     {
-        SklandView.RestoreAccountOnFirstVisit = true;
         Loaded += PrefetchSklandOnLoaded;
     }
 
@@ -1764,7 +1835,7 @@ public partial class SidePanelWindow : Window
         if (IsLoaded) await SklandView.PrefetchAsync();
     }
 
-    private async void OnLineupsSegmentChanged(object sender, SelectionChangedEventArgs e)
+    private void OnLineupsSegmentChanged(object sender, SelectionChangedEventArgs e)
     {
         e.Handled = true;
         if (SklandView is null) return;
@@ -1773,11 +1844,7 @@ public partial class SidePanelWindow : Window
         PlannerView.Visibility = active == PlannerView ? Visibility.Visible : Visibility.Collapsed;
         SklandView.Visibility = active == SklandView ? Visibility.Visible : Visibility.Collapsed;
         if (IsLoaded) PageTransition.SlideIn(active, fromY: 8);
-        if (active == SklandView)
-        {
-            UpdateLineupRunInfo();
-            await SklandView.ShowAsync();
-        }
+        if (active == SklandView) UpdateLineupRunInfo();
     }
 
     private void OnRunInfoSegmentChanged(object sender, SelectionChangedEventArgs e)
@@ -1794,15 +1861,17 @@ public partial class SidePanelWindow : Window
         try
         {
             _ = SklandPublishDraft.FromLineup(lineup);
-            if (SklandView.SignedSession == null && !await SklandView.ConnectAsync())
+            await SklandAccount.LoadAsync();
+            if (SklandAccount.Current == null)
             {
-                ShowToast(SklandView.Status.Text);
-                return;
+                if (!await SklandAccount.ManageAsync(this, this) || SklandAccount.Current == null) return;
             }
-            var preview = new SklandPublishWindow(lineup, _allStrategies, SklandView.SignedSession!) { Owner = this };
+            var preview = new SklandPublishWindow(lineup, _allStrategies, SklandAccount, LineupVm.Calculator) { Owner = this };
             preview.ShowDialog();
         }
         catch (InvalidDataException ex) { ShowToast(ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+        { ShowToast("无法更新本机凭据，请检查配置目录权限。"); }
     }
 
     private readonly Dictionary<int, ReferenceCatalogueView> _referencePages = [];

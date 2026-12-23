@@ -8,6 +8,35 @@ namespace HongxueCompanion.Tests.Data;
 public class SettingsManagerTests : IDisposable
 {
     [Fact]
+    public async Task AutoRecognitionDefaultsOnAndPersistsBothValues()
+    {
+        Assert.True(await _manager.LoadAutoRecognitionEnabledAsync());
+        foreach (var enabled in new[] { false, true })
+        {
+            await _manager.SaveAutoRecognitionEnabledAsync(enabled);
+            Assert.Equal(enabled, await new SettingsManager(_tempDir).LoadAutoRecognitionEnabledAsync());
+        }
+    }
+
+    [Fact]
+    public async Task NavigationPreservesOriginalSlotsAndAlwaysHasAVisiblePage()
+    {
+        var path = Path.Combine(_manager.PreferencesDirectory, "navigation-visibility.json");
+        Assert.Equal(new NavigationVisibility(), await _manager.LoadNavigationVisibilityAsync());
+        await File.WriteAllTextAsync(path, """{"Tracking":false}""");
+        Assert.Equal(new NavigationVisibility(Tracking: false), await _manager.LoadNavigationVisibilityAsync());
+        var selected = new NavigationVisibility(false, true, false, true);
+        await _manager.SaveNavigationVisibilityAsync(selected);
+        Assert.Equal(selected, await new SettingsManager(_tempDir).LoadNavigationVisibilityAsync());
+        var none = new NavigationVisibility(false, false, false, false);
+        var fallback = none with { Codex = true };
+        await _manager.SaveNavigationVisibilityAsync(none);
+        Assert.Equal(fallback, System.Text.Json.JsonSerializer.Deserialize<NavigationVisibility>(await File.ReadAllTextAsync(path)));
+        await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(none));
+        Assert.Equal(fallback, await _manager.LoadNavigationVisibilityAsync());
+    }
+
+    [Fact]
     public async Task UpdateProxyPersistsOnlyValidValuesAndCanBeCleared()
     {
         var path = Path.Combine(_tempDir, "settings", "update-proxy.json");

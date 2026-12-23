@@ -72,6 +72,15 @@
     <SolidColorBrush x:Key="WarningTextBrush" Color="#FFF5AC6A" />
     <SolidColorBrush x:Key="WarningMutedBrush" Color="#CCF2994A" />
     <SolidColorBrush x:Key="WarningTintBrush" Color="#1FF2994A" />
+    <SolidColorBrush x:Key="StrategyTowerBrush" Color="#FFF59E0B" />
+    <SolidColorBrush x:Key="StrategyTileBrush" Color="#FF161B22" />
+    <SolidColorBrush x:Key="StrategyTileBorderBrush" Color="#8CF59E0B" />
+    <SolidColorBrush x:Key="MasterTileBorderBrush" Color="#FF6EE7D8" />
+    <SolidColorBrush x:Key="StrategyBadgeBrush" Color="#21F59E0B" />
+    <SolidColorBrush x:Key="StrategyBadgeBorderBrush" Color="#73F59E0B" />
+    <SolidColorBrush x:Key="StrategyBadgeTextBrush" Color="#FFFBBF24" />
+    <SolidColorBrush x:Key="MasterBadgeBorderBrush" Color="#FF6EE7D8" />
+    <SolidColorBrush x:Key="MasterBadgeTextBrush" Color="#FFA5F3FC" />
     <SolidColorBrush x:Key="PrimaryActionBrush" Color="#FF0F7F76" />
     <SolidColorBrush x:Key="PrimaryActionHoverBrush" Color="#FF14958A" />
     <SolidColorBrush x:Key="AccentBrush" Color="#FF6FE0D3" />

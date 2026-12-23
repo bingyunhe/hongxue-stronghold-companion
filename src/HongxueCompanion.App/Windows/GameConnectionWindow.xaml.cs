@@ -28,7 +28,7 @@ public partial class GameConnectionWindow : Window
     /// <summary>An ADB connection that passed the test for the current fields.</summary>
     private GameConnectionService? _tested;
     private GameConnectionService? _autoCandidate;
-    private readonly Func<GameConnectionSettings, GameConnectionService> _createAutoConnection;
+    private readonly Func<GameConnectionSettings, GameConnectionService> _createConnection;
 
     internal sealed record DeviceChoice(AdbDeviceInfo Device)
     {
@@ -50,10 +50,18 @@ public partial class GameConnectionWindow : Window
     {
         _capture = capture;
         _settings = settings;
-        _createAutoConnection = createAutoConnection;
+        _createConnection = createAutoConnection;
         InitializeComponent();
         WindowUiScale.PrepareCentered(this);
         var saved = capture.Connection.Settings;
+        PcCaptureSelector.ItemsSource = new[]
+        {
+            new { Method = PcCaptureMethod.Auto, Label = "自动（优先 FramePool）" },
+            new { Method = PcCaptureMethod.FramePool, Label = "FramePool · 窗口截图" },
+            new { Method = PcCaptureMethod.PrintWindow, Label = "PrintWindow · 窗口截图" },
+            new { Method = PcCaptureMethod.Legacy, Label = "Legacy · 传统截图" },
+        };
+        PcCaptureSelector.SelectedValue = Enum.IsDefined(saved.PcCaptureMethod) ? saved.PcCaptureMethod : PcCaptureMethod.Auto;
         AdbPathBox.Text = saved.AdbPath;
         AdbSerialBox.Text = saved.AdbSerial;
         FollowFocusedGameToggle.IsChecked = saved.FollowFocusedGame;
@@ -108,9 +116,16 @@ public partial class GameConnectionWindow : Window
         if (IsAuto && IsLoaded) await DetectAutoAsync();
     }
 
+    private string? ActivePcDetails()
+    {
+        var connection = _capture.Connection;
+        return connection.ActiveSource == GameCaptureSource.Pc ? connection.ConnectionStatus.CaptureDetails : null;
+    }
+
     private void UpdateMode()
     {
         AdbSettings.Visibility = IsAdb ? Visibility.Visible : Visibility.Collapsed;
+        PcCaptureSettings.Visibility = IsAdb ? Visibility.Collapsed : Visibility.Visible;
         PcSettings.Visibility = !IsAdb && !IsAuto ? Visibility.Visible : Visibility.Collapsed;
         AutoSettings.Visibility = IsAuto ? Visibility.Visible : Visibility.Collapsed;
         NoDevicesText.Visibility = DeviceSelector.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -127,14 +142,17 @@ public partial class GameConnectionWindow : Window
         else
         {
             ApplyButton.Content = "保存并应用";
-            var pc = new GameConnectionService(new GameConnectionSettings { Source = GameCaptureSource.Pc });
+            using var pc = _createConnection(new GameConnectionSettings { Source = GameCaptureSource.Pc });
             var window = pc.FindGameWindow();
             var rect = pc.GetViewport(window);
             PcWindowText.Text = rect is { } r ? $"当前：明日方舟 · {r.Right - r.Left}×{r.Bottom - r.Top}"
                 : window != IntPtr.Zero ? "找到了明日方舟窗口，但它现在最小化了" : "没有找到明日方舟窗口，打开游戏后会自动连接";
-            if (rect is not null) SetStatus(Tone.Ok, "已找到游戏窗口", "商店、Ban 位和地图识别都从这个窗口截图");
+            if (rect is not null)
+            {
+                const string subtitle = "商店、Ban 位和地图识别都从这个窗口截图";
+                SetStatus(Tone.Ok, "已找到游戏窗口", ActivePcDetails() is { Length: > 0 } details ? $"{subtitle}\n{details}" : subtitle);
+            }
             else SetStatus(Tone.Neutral, "等待游戏窗口", "保存后，打开或恢复明日方舟窗口即可识别");
-            pc.Dispose();
         }
     }
 
@@ -144,7 +162,7 @@ public partial class GameConnectionWindow : Window
     {
         if (_busy) return;
         _autoCandidate?.Dispose();
-        _autoCandidate = _createAutoConnection(NewSettings(false, null) with { Source = GameCaptureSource.Auto });
+        _autoCandidate = _createConnection(NewSettings(false, null) with { Source = GameCaptureSource.Auto });
         SetBusy(true);
         SetStatus(Tone.Busy, "正在自动检测…", "");
         try
@@ -152,7 +170,8 @@ public partial class GameConnectionWindow : Window
             await _autoCandidate.DetectAutoSourceAsync();
             var source = _autoCandidate.ActiveSource;
             SetStatus(source == null ? Tone.Neutral : Tone.Ok, _autoCandidate.Status,
-                source == null ? "保存后会继续检测，也可以在这里重新检测。" : "");
+                source == null ? "保存后会继续检测，也可以在这里重新检测。" :
+                source == GameCaptureSource.Pc ? ActivePcDetails() ?? "" : "");
         }
         finally { SetBusy(false); }
     }
@@ -193,6 +212,11 @@ public partial class GameConnectionWindow : Window
     {
         if (_loading) return;
         InvalidateTest();
+        if (sender == PcCaptureSelector)
+        {
+            _autoCandidate?.Dispose();
+            _autoCandidate = null;
+        }
         if (sender == AdbPathBox || sender == AdbSerialBox)
         {
             _manualEdited = true;
@@ -343,6 +367,7 @@ public partial class GameConnectionWindow : Window
     private GameConnectionSettings NewSettings(bool adb, DesktopWindowInfo? window) => new()
     {
         Source = adb ? GameCaptureSource.Adb : GameCaptureSource.Pc,
+        PcCaptureMethod = (PcCaptureMethod)PcCaptureSelector.SelectedValue,
         AdbPath = AdbPathBox.Text.Trim(),
         AdbSerial = AdbSerialBox.Text.Trim(),
         WindowTitle = window?.Name ?? _capture.Connection.Settings.WindowTitle,
@@ -362,7 +387,7 @@ public partial class GameConnectionWindow : Window
         if (_busy) return;
         if (IsAuto)
         {
-            await ApplyAsync(_autoCandidate ?? _createAutoConnection(NewSettings(false, null) with { Source = GameCaptureSource.Auto }));
+            await ApplyAsync(_autoCandidate ?? _createConnection(NewSettings(false, null) with { Source = GameCaptureSource.Auto }));
             return;
         }
         if (!IsAdb)
@@ -443,6 +468,7 @@ public partial class GameConnectionWindow : Window
     {
         _busy = busy;
         ApplyButton.IsEnabled = CancelButton.IsEnabled = !busy;
+        PcCaptureSelector.IsEnabled = !busy;
         AutoSettings.IsEnabled = AdbSettings.IsEnabled = AutoMode.IsEnabled = PcMode.IsEnabled = AdbMode.IsEnabled = !busy;
     }
 

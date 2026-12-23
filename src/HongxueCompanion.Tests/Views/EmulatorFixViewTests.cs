@@ -317,6 +317,18 @@ internal static class EmulatorFixViewTests
         void Save(string name) => SaveConnection(content, dialog.Background, Path.Combine(output, name));
     }
 
+    private sealed class PcFrame : IGameWin32Controller
+    {
+        public byte[] Capture(int maxWidth)
+        {
+            using var frame = new System.Drawing.Bitmap(5, 3, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            frame.SetPixel(1, 1, System.Drawing.Color.Blue);
+            return ImageBytes.Encode(frame);
+        }
+
+        public void Dispose() { }
+    }
+
     public static void VerifyAutoConnectionLayout()
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
@@ -326,7 +338,9 @@ internal static class EmulatorFixViewTests
         var pc = new IntPtr(1);
         var hasEmulator = true;
         var emulator = new GameConnectionService.EmulatorWindow(new IntPtr(2), "MuMu 测试实例", 2, EmulatorKind.MuMu);
-        var dialog = new GameConnectionWindow(new ScreenCaptureService(), new SettingsManager(folder),
+        using var capture = new ScreenCaptureService(new GameConnectionService(new()
+            { Source = GameCaptureSource.Pc, PcCaptureMethod = PcCaptureMethod.Legacy }));
+        var dialog = new GameConnectionWindow(capture, new SettingsManager(folder),
             settings => new(settings, IntPtr.Zero, _ => [], findPcWindow: () => pc,
                 findAutoEmulator: configured => hasEmulator ? new(configured, emulator) : null))
         { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, WindowStartupLocation = WindowStartupLocation.Manual };
@@ -342,10 +356,30 @@ internal static class EmulatorFixViewTests
         cards[0].IsChecked = true;
         WaitForDetection();
         statusTitle.Text.Should().Be("已找到明日方舟 PC 客户端");
-        pc = IntPtr.Zero;
+        statusText.Text.Should().BeEmpty();
+        capture.Connection.CapturePcWin32Screen(pc, 720);
         retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         WaitForDetection();
+        statusTitle.Text.Should().Be("已找到明日方舟 PC 客户端");
+        statusText.Text.Should().Be("Legacy · 传统截图");
+        pc = new WindowInteropHelper(dialog).Handle;
+        capture.SetConnection(new GameConnectionService(new() { Source = GameCaptureSource.Pc }, default, _ => [],
+            connectWin32: (_, _) => new PcFrame()));
+        capture.Connection.CapturePcWin32Screen(pc, 720);
+        var details = capture.Connection.ConnectionStatus.CaptureDetails;
+        details.Should().MatchRegex(@"^FramePool · 截图耗时 · \d+ ms$");
+        retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        WaitForDetection();
+        statusTitle.Text.Should().Be("已找到明日方舟 PC 客户端");
+        statusText.Text.Should().Be(details);
+        cards[1].IsChecked = true;
+        statusTitle.Text.Should().Be("已找到游戏窗口");
+        statusText.Text.Should().Be($"商店、Ban 位和地图识别都从这个窗口截图\n{details}");
+        pc = IntPtr.Zero;
+        cards[0].IsChecked = true;
+        WaitForDetection();
         statusTitle.Text.Should().Contain("已匹配模拟器").And.Contain(emulator.Name);
+        statusText.Text.Should().BeEmpty();
         hasEmulator = false;
         retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         WaitForDetection();

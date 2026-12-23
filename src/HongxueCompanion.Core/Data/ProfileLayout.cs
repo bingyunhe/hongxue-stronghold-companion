@@ -5,6 +5,7 @@ internal static class ProfileLayout
     private static readonly HashSet<string> Preferences = new(StringComparer.OrdinalIgnoreCase)
     {
         "appearance.json", "assistant-hotkey.json", "automatic-current-run-filters.json", "automatic-purchases.json",
+        "auto-recognition.json", "navigation-visibility.json",
         "automatic-round-enemies.json", "board-overlay.json", "close-behavior.json", "enemy-hotkey.json",
         "enemy-route-overlay.json", "game-connection.json", "game-start.json", "game-theme.json", "game-theme-auto.json",
         "guide-hotkey.json", "guide-window.json", "light-theme.json", "multiple-lineups.json", "operator-filter-sections.json",

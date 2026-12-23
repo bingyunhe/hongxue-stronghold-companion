@@ -29,17 +29,13 @@ public class ScreenCaptureService : IDisposable
 
     /// <summary>
     /// Maximum capture width in pixels. Screenshots wider than this are scaled down
-    /// proportionally before PNG encoding, reducing both encode time and all
+    /// proportionally before encoding, reducing both encode time and all
     /// downstream MAA decode/processing costs. Has no effect on windows narrower than this.
     /// </summary>
     public int MaxCaptureWidth { get; init; } = 1920;
 
     /// <summary>
-    /// Captures the Arknights game window by reading pixels directly from the screen
-    /// via BitBlt (Graphics.CopyFromScreen). This works with hardware-accelerated
-    /// renderers (DirectX/Vulkan) that do not honour PrintWindow/GDI capture.
-    /// Requires the window to be visible and not fully occluded.
-    /// Returns PNG bytes, or null if the window is not found.
+    /// Captures the selected source. PC window capture falls back to foreground desktop pixels.
     /// </summary>
     public byte[]? CaptureScreen() => CaptureScreen(false, out _);
 
@@ -173,7 +169,8 @@ public class ScreenCaptureService : IDisposable
         return ImageBytes.Encode(scaled);
     }
 
-    public byte[]? CaptureCleanGameClient(IntPtr game) => CaptureUncoveredGameClient(game) ?? CaptureRosterWindow(game);
+    public byte[]? CaptureCleanGameClient(IntPtr game) =>
+        Connection.CapturePcWin32Screen(game, MaxCaptureWidth) ?? CaptureUncoveredGameClient(game) ?? CaptureRosterWindow(game);
 
     public byte[]? CaptureBoardWindow(GameConnectionService connection)
     {
@@ -231,6 +228,13 @@ public class ScreenCaptureService : IDisposable
         {
             AppLogger.Warn("ScreenCapture", "Arknights window is minimized — skipping capture");
             return null;
+        }
+
+        if (!User32.IsWindowVisible(hwnd)) return null;
+        if (connection.CapturePcWin32Screen(hwnd, MaxCaptureWidth) is { } frame)
+        {
+            uncovered = true;
+            return frame;
         }
 
         // CopyFromScreen cannot see through another application's foreground window.

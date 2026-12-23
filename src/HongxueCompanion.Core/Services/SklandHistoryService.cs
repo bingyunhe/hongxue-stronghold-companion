@@ -8,22 +8,40 @@ public sealed record SklandHistoryOperator(string CharId, bool IsElite, string S
 {
     public string[] EquipmentIds { get; init; } = [];
 }
-public sealed record SklandHistoryCovenant(string Id, int Layer)
+public sealed record SklandHistoryCovenant(string Id, int Layer, int Activate = 0)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsStunt => SklandHistoryService.NormalizeBondId(Id) == "sunt";
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsStacking => Layer > 0 && !IsStunt;
 }
-public sealed record SklandHistoryBoss(string Id, bool IsKilled);
+public sealed record SklandHistoryBoss(string Id, bool IsKilled, bool IsHidden = false);
 public sealed record SklandHistoryNames(Dictionary<string, string> Operators, Dictionary<string, string> Equipment,
-    Dictionary<string, string> Covenants, Dictionary<string, string> Skills, Dictionary<string, string> Modules);
+    Dictionary<string, string> Covenants, Dictionary<string, string> Skills, Dictionary<string, string> Modules)
+{
+    public Dictionary<string, string> Strategies { get; init; } = [];
+    public Dictionary<string, string> Bosses { get; init; } = [];
+    internal bool IsEmpty => Operators.Count + Equipment.Count + Covenants.Count + Skills.Count + Modules.Count
+        + Strategies.Count + Bosses.Count == 0;
+}
 
 public sealed record SklandHistoryRecord(string Id, string StrategyId, SklandHistoryOperator[] Operators,
     string[] EquipmentIds, bool Success, DateTimeOffset? StartTime, DateTimeOffset? EndTime, int? CoinSpent, int? Kills,
     SklandHistoryCovenant[] Covenants, SklandHistoryBoss[] Bosses, string ModeType, string Difficulty, int? PassRound,
     string VersionId, string SeasonId = "", SklandHistoryNames? Names = null)
 {
+    public string ModeLabel { get; init; } = "";
+    public int? TrophyBefore { get; init; }
+    public int? TrophyAfter { get; init; }
+    public string Title { get; init; } = "";
+    public bool IsOfficialFavorite { get; init; }
+    public string SceneId { get; init; } = "";
+    public int? TeamComplete { get; init; }
+    public int? SyncCnt { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string DifficultyLabel => string.IsNullOrWhiteSpace(ModeLabel) ? SklandSeasonStatistics.Difficulty(this) : ModeLabel;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string TrophyBadge => TrophyAfter - TrophyBefore is > 0 and var gain ? $"+{gain}" : "";
     public bool IsFavorite { get; init; }
     public DateTimeOffset? PlayedAt => EndTime ?? StartTime;
     public SklandHistoryMode Mode => ModeType.ToUpperInvariant() switch
@@ -37,11 +55,13 @@ public sealed record SklandHistoryRecord(string Id, string StrategyId, SklandHis
 public enum SklandHistoryMode { All, Solo, Cooperative }
 public enum SklandHistoryDates { All, Today, Last7Days, Last30Days }
 
-public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnumerable<Equipment> equipment,
+public sealed partial class SklandHistoryService(IEnumerable<Operator> operators, IEnumerable<Equipment> equipment,
     IEnumerable<Strategy> strategies, CovenantCalculator calculator, IReadOnlyDictionary<string, string> avatarNames)
 {
     private readonly Dictionary<string, Operator> operatorsByName =
         operators.GroupBy(op => op.Name).ToDictionary(group => group.Key, group => group.First());
+    private readonly Dictionary<string, Operator> operatorsBySourceId =
+        operators.Where(op => op.SourceCharId.Length > 0).ToDictionary(op => op.SourceCharId);
     private readonly Dictionary<string, Equipment> equipmentByName =
         equipment.GroupBy(item => item.Name).ToDictionary(group => group.Key, group => group.First());
     private readonly Dictionary<string, Strategy> strategiesById =
@@ -85,12 +105,23 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
             Flag(Field(row, "completeState", "success")), Timestamp(Field(row, "gameStartTs", "startTime")),
             Timestamp(Field(row, "gameEndTs", "endTime")), Number(Field(row, "coinCost", "coinSpent", "costCoin", "costGold")),
             Number(Field(row, "killCnt", "kills", "killCount", "enemyKilled")), Items(row, "bondInfo")
-                .Select(bond => new SklandHistoryCovenant(NormalizeBondId(Text(bond, "bondId")), Number(Field(bond, "layer")) ?? 0))
+                .Select(bond => new SklandHistoryCovenant(NormalizeBondId(Text(bond, "bondId")), Number(Field(bond, "layer")) ?? 0,
+                    Number(Field(bond, "activate")) ?? 0))
                 .Where(bond => bond.Id.Length > 0).ToArray(),
-            Items(row, "acBossInfo").Select(boss => new SklandHistoryBoss(Text(boss, "bossId"), Flag(Field(boss, "isKilled"))))
+            Items(row, "acBossInfo").Select(boss => new SklandHistoryBoss(Text(boss, "bossId"), Flag(Field(boss, "isKilled")),
+                Flag(Field(boss, "isHidden"))))
                 .Where(boss => boss.Id.Length > 0).ToArray(),
             Text(row, "modeType"), Text(row, "modeDifficulty", "difficulty"), Number(Field(row, "passRound")),
-            Text(row, "versionId"), Text(row, "activityId", "seasonId"));
+            Text(row, "versionId"), Text(row, "activityId", "seasonId"))
+        {
+            ModeLabel = PlainText(Text(row, "mode")),
+            TrophyBefore = Number(Field(row, "trophyBefore")),
+            TrophyAfter = Number(Field(row, "trophyAfter")),
+            Title = PlainText(Text(row, "titleId", "title")),
+            SceneId = Text(row, "sceneId"),
+            TeamComplete = Number(Field(row, "teamComplete")),
+            SyncCnt = Number(Field(row, "syncCnt"))
+        };
     }
 
     private static IEnumerable<string> ReadEquipmentIds(JsonElement owner) => Items(owner, "equips")
@@ -99,6 +130,7 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
 
     private static JsonElement Field(JsonElement row, params string[] keys)
     {
+        if (row.ValueKind == JsonValueKind.Undefined) return default;
         foreach (var key in keys)
             if (row.TryGetProperty(key, out var value) && value.ValueKind != JsonValueKind.Null) return value;
         return default;
@@ -117,6 +149,8 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
     private static int? Number(JsonElement value) => value.ValueKind switch
     {
         JsonValueKind.Undefined => null,
+        JsonValueKind.True => 1,
+        JsonValueKind.False => 0,
         JsonValueKind.Number => value.GetInt32(),
         _ => int.Parse(value.GetString()!, CultureInfo.InvariantCulture)
     };
@@ -167,7 +201,9 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
         foreach (var record in local.Concat(fetched))
         {
             byId.TryGetValue(record.Id, out var previous);
-            var names = record.Names ?? (previous?.VersionId == record.VersionId && previous.SeasonId == record.SeasonId ? previous.Names : null);
+            var names = record.Names;
+            if (names is null or { IsEmpty: true } && previous?.VersionId == record.VersionId && previous.SeasonId == record.SeasonId)
+                names = previous.Names;
             byId[record.Id] = record with { Names = names, IsFavorite = previous?.IsFavorite ?? record.IsFavorite };
         }
         return byId.Values.OrderByDescending(record => record.PlayedAt).ThenBy(record => record.Id, StringComparer.Ordinal).ToArray();
@@ -176,7 +212,8 @@ public sealed class SklandHistoryService(IEnumerable<Operator> operators, IEnume
     public Operator? FindOperator(SklandHistoryRecord record, string id)
     {
         var name = record.Names?.Operators.GetValueOrDefault(id) ?? id;
-        return operatorsByName.GetValueOrDefault(name) ?? (avatarNames.TryGetValue(id + ".png", out var localName)
+        return operatorsByName.GetValueOrDefault(name) ?? operatorsBySourceId.GetValueOrDefault(id)
+            ?? (avatarNames.TryGetValue(id + ".png", out var localName)
             ? operatorsByName.GetValueOrDefault(localName) : null);
     }
 

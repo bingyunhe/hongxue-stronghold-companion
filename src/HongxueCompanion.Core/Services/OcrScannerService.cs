@@ -314,15 +314,68 @@ public partial class OcrScannerService : IDisposable
         _shopFrameTimer.Elapsed += (_, _) => SampleOpenShop();
     }
 
+    private volatile bool _autoRecognitionEnabled = true;
+    public bool AutoRecognitionEnabled
+    {
+        get => _autoRecognitionEnabled;
+        set
+        {
+            lock (_runLock)
+            {
+                if (_disposed || value == _autoRecognitionEnabled) return;
+                _autoRecognitionEnabled = value;
+                if (value)
+                {
+                    Start();
+                    return;
+                }
+
+                // Invalidate any frame or input decision still awaiting OCR.
+                _runRevision++;
+                _purchaseShopOpen = _sampleChangingShelf = false;
+                _shopFrames.Clear();
+                _namedShelf = null;
+                _purchases.Reset("recognition-off");
+                _purchaseEconomy = null;
+                _bufferedPanel = null;
+                _roundEnemyState.StopReading("已停止识别，可手动重试。");
+                _placementOverlayPaused = false;
+                _banScreenActive = false;
+                _openingMiss = null;
+                _checkedFrame = null;
+                _board.Reset();
+                _boardView = null;
+                _stabilizer.Reset();
+                _gameState.ShopItems = [];
+                UpdateScanInterval();
+            }
+            BoardChanged?.Invoke(null);
+            RoundEnemiesChanged?.Invoke();
+            GameStateUpdated?.Invoke(_gameState);
+        }
+    }
+
     public void Start()
     {
-        lock (_runLock) { _scanTimer.Start(); UpdateScanInterval(); }
+        lock (_runLock)
+        {
+            if (_disposed || !AutoRecognitionEnabled) return;
+            _scanTimer.Start();
+            UpdateScanInterval();
+        }
     }
 
     // Called under _runLock; changing an unchanged interval would restart the timer.
     private void UpdateScanInterval()
     {
         if (_disposed) return;
+        if (!AutoRecognitionEnabled)
+        {
+            _panelProbeTimer.Stop();
+            _shopFrameTimer.Stop();
+            _scanTimer.Enabled = _roundEnemyState.ManualPending;
+            return;
+        }
         var connection = _getConnection?.Invoke();
         var interval = _normalScanIntervalMs;
         if (_runEnded) interval = Math.Max(interval, 2000);
@@ -362,7 +415,7 @@ public partial class OcrScannerService : IDisposable
         int run;
         lock (_runLock)
         {
-            if (_disposed || _capturingShop || !_purchaseShopOpen || !_automaticPurchaseTracking ||
+            if (_disposed || !AutoRecognitionEnabled || _capturingShop || !_purchaseShopOpen || !_automaticPurchaseTracking ||
                 _pauseBanScreenDetection || _banScreenActive) return;
             connection = _getConnection?.Invoke();
             manual = _manualField != 0;
@@ -559,15 +612,23 @@ public partial class OcrScannerService : IDisposable
     internal async Task ScanAsync(bool periodic)
     {
         // Reuse a normal scan tick for capture only. Enhanced MuMu already has its own producer.
-        if (periodic && (Volatile.Read(ref _manualField) != 0 || Volatile.Read(ref _sampleChangingShelf)))
+        if (AutoRecognitionEnabled && periodic && (Volatile.Read(ref _manualField) != 0 || Volatile.Read(ref _sampleChangingShelf)))
         {
             if (!_shopFrameTimer.Enabled) SampleOpenShop();
             return;
         }
         // Skip if a previous scan is still running.
+        bool manualOnly;
         lock (_runLock)
         {
-            if (_disposed || _manualField != 0 || Interlocked.CompareExchange(ref _scanning, 1, 0) != 0) return;
+            manualOnly = !AutoRecognitionEnabled;
+            if (_disposed || (manualOnly && !_roundEnemyState.ManualPending) || _manualField != 0 ||
+                Interlocked.CompareExchange(ref _scanning, 1, 0) != 0) return;
+        }
+        if (manualOnly)
+        {
+            await ScanManualEnemiesAsync();
+            return;
         }
 
         GameConnectionService? connection = null;
@@ -591,12 +652,13 @@ public partial class OcrScannerService : IDisposable
             var dialogEpoch = DesktopDialogEpoch;
             if (connection is { IsAdb: false } && (dialogEpoch & 1) != 0) return;
             captureRevision = connection?.CaptureRevision ?? 0;
+            if (!AutoRecognitionEnabled) return;
             if (!ReferenceEquals(connection, _lastConnection) || captureRevision != _lastCaptureRevision)
             {
                 _lastConnection = connection;
                 _lastCaptureRevision = captureRevision;
                 ResetTerminalLevel();
-                _stabilizer.Reset();
+                lock (_runLock) _stabilizer.Reset();
                 _themeCandidate = null;
                 _themeConfirmations = 0;
                 _informationState = new InformationScreenState();
@@ -614,6 +676,7 @@ public partial class OcrScannerService : IDisposable
             bool awaitingEnemyPanel, returnTimedOut;
             lock (_runLock)
             {
+                if (!AutoRecognitionEnabled) return;
                 runRevision = _runRevision;
                 returnTimedOut = false;
                 if (_roundEnemyState.ReturnWatch is { } watch && CaptureTick() > watch.Until)
@@ -636,6 +699,7 @@ public partial class OcrScannerService : IDisposable
             var bufferedShop = TakeShopFrame(captureRevision, runRevision);
             // Bind recovery to capture time. A queued image may predate a more recent panel action.
             var markerBoard = bufferedShop == null ? PendingMarkerBoard() : bufferedShop.MarkerBoard;
+            if (!AutoRecognitionEnabled) return;
             var (screenshot, uncovered) = bufferedShop != null ? (bufferedShop.Bytes, false) :
                 CaptureForScan();
             var frameTick = bufferedShop?.Tick ?? CaptureTick();
@@ -645,7 +709,7 @@ public partial class OcrScannerService : IDisposable
             catchingUp = bufferedShop != null && (bufferedShop.DuringManual || queuedMs > InteractiveShopFrameAgeMs);
             if (bufferedShop != null) capturedAt = DateTimeOffset.Now.AddMilliseconds(frameTick - CaptureTick());
             var captureMs = elapsed.ElapsedMilliseconds - stageStart;
-            if (!IsCurrentCapture(connection, captureRevision)) return;
+            if (!AutoRecognitionEnabled || !IsCurrentCapture(connection, captureRevision)) return;
             if (screenshot == null)
             {
                 if (_runEnded) return;
@@ -674,7 +738,7 @@ public partial class OcrScannerService : IDisposable
                     PublishShopItems([]);
                 else
                     // 切换到辅助窗口时暂时无法截图，保留最后一次识别供追踪切换使用。
-                    _stabilizer.Reset();
+                    lock (_runLock) _stabilizer.Reset();
                 return;
             }
 
@@ -830,7 +894,7 @@ public partial class OcrScannerService : IDisposable
                 if (!_pauseBanScreenDetection) checkRearm = ObserveBanScreen(isOpening);
             }
 
-            if (!IsCurrentCapture(connection, captureRevision)) return;
+            if (!AutoRecognitionEnabled || !IsCurrentCapture(connection, captureRevision)) return;
 
             if (!catchingUp && !_pauseBanScreenDetection && !_banScreenActive && CustomRosterReader is { } customReader
                 && CurrentEconomy?.Round is null or <= 1 && Pixels() is { } customPixels && CustomRosterReader.MayBeOpening(customPixels))
@@ -877,11 +941,11 @@ public partial class OcrScannerService : IDisposable
                     observedEnemyFrame = true;
                 }
             }
-            if (!IsCurrentCapture(connection, captureRevision)) return;
+            if (!AutoRecognitionEnabled || !IsCurrentCapture(connection, captureRevision)) return;
 
             if (!catchingUp && !_pauseBanScreenDetection)
                 await ReadRegulationLevelAsync(screenshot, imgWidth, imgHeight, connection, runRevision, captureRevision);
-            if (!IsCurrentCapture(connection, captureRevision)) return;
+            if (!AutoRecognitionEnabled || !IsCurrentCapture(connection, captureRevision)) return;
 
             if (_pauseBanScreenDetection || _banScreenActive)
             {
@@ -925,6 +989,7 @@ public partial class OcrScannerService : IDisposable
                 !confirmingEnemyPanel && !observedEnemyFrame;
             if (checkStartup && boardMatch != null &&
                 await TryStartupInformationAsync(screenshot, connection, runRevision, captureRevision)) return;
+            if (!AutoRecognitionEnabled) return;
             if (!catchingUp) ReadGameTheme(screenshot);
             stageStart = elapsed.ElapsedMilliseconds;
             if (!ReferenceEquals(screenshot, sampledFrame)) balance = null;
@@ -965,6 +1030,7 @@ public partial class OcrScannerService : IDisposable
             // Keep one intervening capture without starting another recognition pass.
             if (automaticPurchases && !catchingUp && trackedShelf == null && _namedShelf != null)
                 lock (_runLock) _sampleChangingShelf = true;
+            if (!AutoRecognitionEnabled) return;
             var rawItems = trackedShelf ?? await _shopReader.ReadFreshAsync(shopPixels, _shopNames, frameTick);
             lock (_runLock) _sampleChangingShelf = false;
             var shopMs = trackedShelf is null ? elapsed.ElapsedMilliseconds - stageStart : 0;
@@ -979,7 +1045,7 @@ public partial class OcrScannerService : IDisposable
                     rawItems.Any(card => !previousShelf.Cards.Any(prior => ShopPurchaseDetector.SameNamedSlot(prior, card))))
                     _namedShelf = null;
             }
-            if (!IsCurrentCapture(connection, captureRevision)) return;
+            if (!AutoRecognitionEnabled || !IsCurrentCapture(connection, captureRevision)) return;
             shopOpenThisScan = _shopReader.IsShopOpen;
             if (!catchingUp && !observedEnemyFrame && shopOpenThisScan != _purchaseShopOpen)
             {
@@ -997,6 +1063,7 @@ public partial class OcrScannerService : IDisposable
             }
             if (checkStartup && boardMatch == null && shopOpenThisScan &&
                 await TryStartupInformationAsync(screenshot, connection, runRevision, captureRevision)) return;
+            if (!AutoRecognitionEnabled) return;
             rawText = _shopReader.DiagnosticText;
             diagnosticItems = rawItems.Select(item => new { item.Name, item.Price,
                 Region = new { item.OcrRegion.X, item.OcrRegion.Y, item.OcrRegion.Width, item.OcrRegion.Height } }).ToArray();
@@ -1160,7 +1227,7 @@ public partial class OcrScannerService : IDisposable
                     PurchasesDetected?.Invoke(purchased, captureRevision, runRevision);
                 }
             }
-            if (!IsCurrentCapture(connection, captureRevision)) return;
+            if (!AutoRecognitionEnabled || !IsCurrentCapture(connection, captureRevision)) return;
             if (catchingUp) return;
             bool boardRecoveredForStatus = false;
             if (!deferred && !observedEnemyFrame && boardMatch is null && RunRevision == runRevision)
@@ -1198,6 +1265,7 @@ public partial class OcrScannerService : IDisposable
                 }
                 fieldSettled = _lastFieldDrag is not long drag || frameTick - drag >= 180;
             }
+            if (!AutoRecognitionEnabled) return;
             if (AutomaticLiveField && fieldSettled && !shopOccluded && LiveReader is not null && boardMatch is not null && IsCurrentCapture(connection, captureRevision) &&
                 (economy ?? CurrentEconomy) is { Round: int fieldRound, IsPreparation: true } fieldHud)
             {
@@ -1234,9 +1302,11 @@ public partial class OcrScannerService : IDisposable
             ObservePassiveCover(DesktopWindowAt, connection,captureRevision,new(imgWidth,imgHeight),frameTick,
                 prepForStatus && boardMatch == null && !boardRecoveredForStatus,
                 prepForStatus && AutomaticLiveField && !fieldReadForStatus);
+            if (!AutoRecognitionEnabled) return;
             if (shopOpenThisScan || _shopReader.Upgrade != null)
                 await ReadTerminalLevelAsync(screenshot, imgWidth, imgHeight, connection, captureRevision);
             if (connection is { IsAdb: false } && DesktopDialogEpoch != dialogEpoch) return;
+            if (!AutoRecognitionEnabled) return;
             if (!observedEnemyFrame && RoundEnemyReader is not null && (boardMatch is not null || CurrentEconomy?.IsPreparation == true
                 || shopOpenThisScan || ProbeRoundEnemyPanel(screenshot)))
             {
@@ -1276,7 +1346,7 @@ public partial class OcrScannerService : IDisposable
                 _sampleChangingShelf = false;
                 if (!observedEnemyFrame && (_roundEnemyState.AwaitingPanel || _roundEnemyState.OpenedPanel.HasValue))
                     _roundEnemyState.PauseConfirmationClock(captureLost: diagnosticFrame is null || _pauseBanScreenDetection || _banScreenActive);
-                _purchaseShopOpen = shopOpenThisScan && !_pauseBanScreenDetection && IsCurrentCapture(connection, captureRevision);
+                _purchaseShopOpen = AutoRecognitionEnabled && shopOpenThisScan && !_pauseBanScreenDetection && IsCurrentCapture(connection, captureRevision);
                 long now = CaptureTick();
                 bool idle = !validFrame && _lastValidFrameTick is long last && now - last >= IdleCleanupMs;
                 if (idle || (validFrame && _lastValidShopOpen && !_purchaseShopOpen))
@@ -1381,7 +1451,7 @@ public partial class OcrScannerService : IDisposable
     {
         if (TerminalReader is null || DateTime.UtcNow < _nextTerminalRead) return;
         var level = await TerminalReader.ReadAsync(screenshot, width, height, ThemeProvider?.Invoke() ?? _shopReader.Theme, _shopReader.Upgrade);
-        if (!IsCurrentCapture(connection, captureRevision)) return;
+        if (!AutoRecognitionEnabled || !IsCurrentCapture(connection, captureRevision)) return;
         // Not visible (battle, menus): look again a little later. Confirming a change reads again soon.
         _nextTerminalRead = DateTime.UtcNow + (level is null ? TerminalReadInterval * 2 : TerminalReadInterval);
         if (level is not null && (level != _terminalTracker.Level || _terminalTracker.IsRestored))
@@ -1497,6 +1567,7 @@ public partial class OcrScannerService : IDisposable
             _fieldGame = Guid.NewGuid();
             _fieldObservations = [];
             _roundEnemyState.Reset();
+            if (!AutoRecognitionEnabled) UpdateScanInterval();
             _bufferedPanel = null;
             _purchases.Reset("economy-reset");
             _purchaseEconomy = null;
@@ -1612,9 +1683,11 @@ public partial class OcrScannerService : IDisposable
 
     private void PublishShopItems(IReadOnlyList<ShopItem> items)
     {
-        if (!_stabilizer.TryUpdate(items, out var stableItems))
-            return;
-        _gameState.ShopItems = stableItems.ToList();
+        lock (_runLock)
+        {
+            if (!AutoRecognitionEnabled || !_stabilizer.TryUpdate(items, out var stableItems)) return;
+            _gameState.ShopItems = stableItems.ToList();
+        }
         GameStateUpdated?.Invoke(_gameState);
     }
 
