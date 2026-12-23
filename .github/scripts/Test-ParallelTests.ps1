@@ -14,13 +14,14 @@ try {
     foreach ($case in $cases) {
         $folder = Join-Path $root $case
         New-Item -ItemType Directory -Path $folder | Out-Null
-        $expected = @('Core.Pass', 'Core.Skip', 'Ui.A', 'Ui.B', 'Ui.C', 'Ui.D', 'Update.Pass')
+        $expected = @('Core.Pass', 'Core.Skip', 'Ui.A', 'Ui.B', 'Ui.C', 'Ui.D', 'Ui.E', 'Update.Pass')
         $groups = [ordered]@{
             core = @(@{Name='Core.Pass'; Outcome='Passed'}, @{Name='Core.Skip'; Outcome='NotExecuted'})
             'ui-a' = @(@{Name='Ui.A'; Outcome='Passed'})
             'ui-b' = @(@{Name='Ui.B'; Outcome='Passed'})
             'ui-c' = @(@{Name='Ui.C'; Outcome='Passed'})
             'ui-d' = @(@{Name='Ui.D'; Outcome='Passed'})
+            'ui-e' = @(@{Name='Ui.E'; Outcome='Passed'})
             update = @(@{Name='Update.Pass'; Outcome='Passed'})
         }
         switch ($case) {
@@ -53,7 +54,7 @@ try {
         if ($case -in @('valid', 'truncated-names', 'unicode-display')) {
             $report = Get-Content -LiteralPath (Join-Path $folder 'timing-summary.json') -Raw | ConvertFrom-Json
             $extra = [int]($case -eq 'truncated-names')
-            if ($report.Executed -ne (7 + $extra) -or $report.Passed -ne (6 + $extra) -or $report.Skipped -ne 1 -or $report.Failed -ne 0) {
+            if ($report.Executed -ne (8 + $extra) -or $report.Passed -ne (7 + $extra) -or $report.Skipped -ne 1 -or $report.Failed -ne 0) {
                 throw 'Incorrect test counts in timing summary.'
             }
         }
@@ -85,7 +86,7 @@ try {
 
         if ($case -eq 'failed-with-attachments') {
             $env:GITHUB_STEP_SUMMARY = $stepSummary
-            & "$PSScriptRoot/Write-TestFailureSummary.ps1" -Group ui-b -ResultsDirectory $folder
+            & "$PSScriptRoot/Write-TestFailureSummary.ps1" -Group ui-e -ResultsDirectory $folder
             $env:GITHUB_STEP_SUMMARY = $null
         } else {
             & "$PSScriptRoot/Write-TestFailureSummary.ps1" -Group core -ResultsDirectory $folder -StepSummaryPath $stepSummary

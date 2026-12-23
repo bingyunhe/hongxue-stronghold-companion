@@ -17,7 +17,8 @@ $public = 'Category!=LocalScreenshot'
     core = "$public&FullyQualifiedName!~$views&FullyQualifiedName!~$update&FullyQualifiedName!~$shop"
     'ui-a' = "$public&FullyQualifiedName!=$funding&($($shardA -join '|'))"
     'ui-b' = "$public&($($shardB -join '|')|FullyQualifiedName=$funding)"
-    'ui-c' = "$public&FullyQualifiedName~$views&$other"
+    'ui-c' = "$public&FullyQualifiedName~${views}Skland&$other"
     'ui-d' = "$public&($($shardD -join '|'))"
+    'ui-e' = "$public&FullyQualifiedName~$views&FullyQualifiedName!~${views}Skland&$other"
     update = "$public&(FullyQualifiedName~$update|FullyQualifiedName~$shop)"
 }
