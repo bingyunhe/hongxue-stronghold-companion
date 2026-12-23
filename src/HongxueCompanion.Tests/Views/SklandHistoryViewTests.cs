@@ -21,6 +21,7 @@ using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.ViewModels;
 using HongxueCompanion.Tests.Services;
+using static HongxueCompanion.Tests.Views.UiVisualAssertions;
 using CultureInfo = System.Globalization.CultureInfo;
 
 namespace HongxueCompanion.Tests.Views;
@@ -448,7 +449,6 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 Assert.Equal(image.PixelHeight, png.PixelHeight);
                 Assert.Equal(image.PixelWidth, png.PixelWidth);
                 Assert.Equal(192, png.DpiX, 1);
-                new FormatConvertedBitmap(png, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, png.PixelWidth * 4, 0);
                 if (badgeCount > 0)
                 {
                     var origin = dialog.ReportTower.TranslatePoint(default, dialog.ReportBody);
@@ -478,14 +478,11 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                     Assert.Equal(offset, scroll.VerticalOffset);
                     after.Position = 0;
                     var current = BitmapFrame.Create(after);
-                    var (diffPixels, maxChannelDiff, maxAlphaDiff, first) = CompareExportPixels(png, pixels, current, dialog.ReportBody);
                     // DirectWrite can slightly vary a few antialiased glyph edges between renders.
-                    Assert.True(png.PixelWidth == current.PixelWidth && png.PixelHeight == current.PixelHeight &&
-                        maxChannelDiff <= 16 && maxAlphaDiff == 0 && diffPixels <= 64,
-                        $"Header and scrolling must not affect exported pixels at offset {offset}. " +
-                        $"Before: {png.PixelWidth}x{png.PixelHeight}, {initialLayout}. " +
-                        $"After: {current.PixelWidth}x{current.PixelHeight}, {Layout()}. " +
-                        $"diffPixels={diffPixels}, maxChannelDiff={maxChannelDiff}, maxAlphaDiff={maxAlphaDiff}, first={first}.");
+                    AssertImagesEquivalent(png, current, maxDiffPixels: 64, maxRgbDiff: 16,
+                        label: $"skland-report-{theme}",
+                        context: $"Export at offset {offset}. Before: {initialLayout}. After: {Layout()}.",
+                        hitTest: (x, y) => DescribeExportHit(current, dialog.ReportBody, x, y));
                 }
                 scroll.ScrollToVerticalOffset(100.375);
                 Pump(dialog);
@@ -531,46 +528,15 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         }
     }, $"Skland-report-{night}-{badgeCount}");
 
-    private static (int DiffPixels, int MaxChannelDiff, int MaxAlphaDiff, string First) CompareExportPixels(
-        BitmapSource before, byte[] pixels, BitmapSource after, Border body)
+    private static string DescribeExportHit(BitmapSource image, Border body, int x, int y)
     {
-        int width = before.PixelWidth, height = before.PixelHeight;
-        int newWidth = after.PixelWidth, newHeight = after.PixelHeight;
-        var current = new byte[newWidth * newHeight * 4];
-        new FormatConvertedBitmap(after, PixelFormats.Bgra32, null, 0).CopyPixels(current, newWidth * 4, 0);
-        static uint? Pixel(byte[] data, int width, int height, int x, int y) =>
-            x < width && y < height ? BitConverter.ToUInt32(data, (y * width + x) * 4) : null;
-        static string Rgba(uint? pixel) => pixel is uint c
-            ? $"({c >> 16 & 255},{c >> 8 & 255},{c & 255},{c >> 24})" : "outside image";
-
-        int diffPixels = 0, maxChannelDiff = 0, maxAlphaDiff = 0;
-        string first = "none";
-        for (int y = 0; y < Math.Max(height, newHeight); y++)
-        for (int x = 0; x < Math.Max(width, newWidth); x++)
-        {
-            var a = Pixel(pixels, width, height, x, y);
-            var b = Pixel(current, newWidth, newHeight, x, y);
-            if (a == b) continue;
-            diffPixels++;
-            if (a.HasValue && b.HasValue)
-            {
-                int i = (y * width + x) * 4, j = (y * newWidth + x) * 4;
-                for (int channel = 0; channel < 3; channel++)
-                    maxChannelDiff = Math.Max(maxChannelDiff, Math.Abs(pixels[i + channel] - current[j + channel]));
-                maxAlphaDiff = Math.Max(maxAlphaDiff, Math.Abs(pixels[i + 3] - current[j + 3]));
-            }
-            if (diffPixels != 1) continue;
-
-            // Map the pixel center back through the 2x export and its horizontal centering.
-            var point = new Point((x + 0.5) / 2 - (after.Width - body.ActualWidth) / 2, (y + 0.5) / 2);
-            var control = Hit(point);
-            first = $"({x},{y}) RGBA {Rgba(a)} -> {Rgba(b)}, hit={control}";
-            // Antialiased edges can color pixels whose centers fall just outside the visual.
-            var neighbors = new[] { new Vector(0, 0.5), new Vector(0.5, 0), new Vector(0, -0.5), new Vector(-0.5, 0) }
-                .Select(delta => Hit(point + delta)).Where(name => name != control).Distinct().ToArray();
-            if (neighbors.Length > 0) first += $", adjacent={string.Join(", ", neighbors)}";
-        }
-        return (diffPixels, maxChannelDiff, maxAlphaDiff, first);
+        // Map the pixel center back through the 2x export and its horizontal centering.
+        var point = new Point((x + 0.5) / 2 - (image.Width - body.ActualWidth) / 2, (y + 0.5) / 2);
+        var control = Hit(point);
+        // Antialiased edges can color pixels whose centers fall just outside the visual.
+        var neighbors = new[] { new Vector(0, 0.5), new Vector(0.5, 0), new Vector(0, -0.5), new Vector(-0.5, 0) }
+            .Select(delta => Hit(point + delta)).Where(name => name != control).Distinct().ToArray();
+        return neighbors.Length == 0 ? control : $"{control}, adjacent={string.Join(", ", neighbors)}";
 
         string Hit(Point point)
         {
@@ -1195,8 +1161,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             var seasonImage = Render(root, panel.Background);
             VerifyContrast(contrasts, $"{width}-season-account", seasonImage, view.Nickname, root, view.Nickname.Foreground, new Point(1, 0));
             Save(seasonImage, Path.Combine(output, $"{theme}-{night}-{width}-season.png"));
-            view.Games.BringIntoView();
-            Pump(panel);
+            EnsureVisibleForContrast(view.Games, view.SeasonScroll);
             var totalsImage = Render(root, panel.Background);
             VerifyContrast(contrasts, $"{width}-season-total", totalsImage, view.Games, root, view.Games.Foreground, new Point(-1, 2));
             Save(totalsImage, Path.Combine(output, $"{theme}-{night}-{width}-totals.png"));
@@ -1377,10 +1342,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             }
             foreach (var text in new[] { squadTitle, skillName, moduleName })
             {
-                text.BringIntoView();
-                Pump(detail);
-                Assert.InRange(text.TranslatePoint(new Point(), view.DetailsScroll).Y, -0.5,
-                    view.DetailsScroll.ViewportHeight - text.ActualHeight + 0.5);
+                EnsureVisibleForContrast(text, view.DetailsScroll);
                 var detailImage = Render(detail, panel.Background);
                 VerifyContrast(contrasts, $"{width}-detail-{text.Text}", detailImage, text, detail, text.Foreground, new Point(1, 1));
             }
@@ -2102,33 +2064,5 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(drawing);
         return bitmap;
-    }
-
-    private static void Save(BitmapSource image, string path)
-    {
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
-        using var stream = File.Create(path);
-        encoder.Save(stream);
-    }
-
-    private static void VerifyContrast(IDictionary<string, double> ratios, string key, BitmapSource image,
-        FrameworkElement element, Visual root, Brush foreground, Point sample)
-    {
-        var point = element.TranslatePoint(sample, (UIElement)root);
-        Assert.True(point.X >= 0 && point.X < image.PixelWidth && point.Y >= 0 && point.Y < image.PixelHeight,
-            $"{key} ({element.Name}) sample {point} outside {image.PixelWidth}×{image.PixelHeight} screenshot.");
-        var pixel = new byte[4];
-        image.CopyPixels(new Int32Rect((int)point.X, (int)point.Y, 1, 1), pixel, 4, 0);
-        Assert.Equal(255, pixel[3]);
-        var ink = Assert.IsType<SolidColorBrush>(foreground).Color;
-        static double Linear(double channel) => channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
-        static double Luminance(double r, double g, double b) => .2126 * Linear(r / 255) + .7152 * Linear(g / 255) + .0722 * Linear(b / 255);
-        var alpha = ink.A / 255d;
-        var light = Luminance(ink.R * alpha + pixel[2] * (1 - alpha), ink.G * alpha + pixel[1] * (1 - alpha), ink.B * alpha + pixel[0] * (1 - alpha));
-        var dark = Luminance(pixel[2], pixel[1], pixel[0]);
-        var ratio = (Math.Max(light, dark) + .05) / (Math.Min(light, dark) + .05);
-        ratios[key] = Math.Round(ratio, 2);
-        Assert.True(ratio >= 4.5, $"{key} contrast {ratio:F2} with ink {ink} and background {Color.FromRgb(pixel[2], pixel[1], pixel[0])}");
     }
 }

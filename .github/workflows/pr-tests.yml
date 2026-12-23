@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [core, ui-a, ui-b, ui-c, ui-d, update]
+        group: [core, ui-a, ui-b, ui-c, ui-d, ui-e, update]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
