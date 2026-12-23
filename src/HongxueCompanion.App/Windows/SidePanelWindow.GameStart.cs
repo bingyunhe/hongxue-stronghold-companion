@@ -82,7 +82,7 @@ public partial class SidePanelWindow
     public void NavigateAfterGameStart()
     {
         UpdateLineupRunInfo();
-        if (!_gameStartSettings.AutoNavigate) return;
+        if (!_gameStartSettings.AutoNavigate || LineupsTab.Visibility != Visibility.Visible) return;
         bool lineups = _gameStartSettings.FixedTarget == GameStartFixedTarget.Lineups
             || (_gameStartSettings.FixedTarget == GameStartFixedTarget.None
                 && LineupVm.Recommendations.Any(r => r.Kind is RecommendationKind.Usable or RecommendationKind.BannedButFine or RecommendationKind.NeedsRepair));

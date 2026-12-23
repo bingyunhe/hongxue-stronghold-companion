@@ -1,4 +1,4 @@
-"""Add verified deltas from the two most recent earlier stable releases."""
+"""Add verified deltas from the three most recent earlier stable releases."""
 
 import hashlib
 import json
@@ -44,7 +44,7 @@ def create_release_delta(repository, tag, publish):
 
     full = publish / f"hongxue-stronghold-companion-{tag}-win-x64.zip"
     deltas = []
-    for _, previous_tag in sorted(earlier, reverse=True)[:2]:
+    for _, previous_tag in sorted(earlier, reverse=True)[:3]:
         with TemporaryDirectory(prefix="release-delta-") as scratch:
             download = Path(scratch)
             base = download / f"hongxue-stronghold-companion-{previous_tag}-win-x64.zip"

@@ -81,7 +81,7 @@ public partial class ThemeAndHighlightTests
 {
     [Fact]
     public void SklandGuideSite_UsesStrongholdGuideHome() =>
-        Assert.Equal("https://game.skland.com/arknights/stronghold-guide", SklandSessionWindow.Home);
+        Assert.Equal("https://game.skland.com/arknights/stronghold-guide", SklandGuideImporter.GuideHomeUrl);
 
     [Theory]
     [InlineData(GameShopTheme.Closure, false)]

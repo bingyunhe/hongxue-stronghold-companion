@@ -36,9 +36,10 @@ public sealed partial class RoundEnemyTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ThreeEnemiesReturnAfterAtMostOneDownwardProbe(bool brokenRim)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ThreeEnemiesReturnAfterAtMostOneDownwardProbe(bool brokenRim, bool manualOnly)
     {
         string samples = Path.Combine(AppContext.BaseDirectory, "TestData");
         using var panel = new Bitmap(Path.Combine(samples, "palace-round8-enemy-panel.png"));
@@ -63,34 +64,80 @@ public sealed partial class RoundEnemyTests
         }
         var open = ImageBytes.Encode(panel);
         var returned = ImageBytes.Encode(board);
-        var live = open;
+        var live = manualOnly ? returned : open;
         var clicks = new List<Point>();
         int scrolls = 0;
         using var ocr = new MaaOcrEngine(Path.Combine(AppContext.BaseDirectory, "data"));
         var routes = await HongxueCompanion.Core.Data.GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory);
-        using var connection = new GameConnectionService();
-        using var scanner = new OcrScannerService(() => live, new GarrisonOcrStrategy(), new ShopReader(ocr, []),
-            ocr, new(), [], getConnection: () => connection)
+        int captures = 0, backgroundFrames = 0;
+        using var connection = manualOnly
+            ? new GameConnectionService(new() { Source = HongxueCompanion.Core.Models.GameCaptureSource.Adb })
+            : new GameConnectionService();
+        using var scanner = new OcrScannerService(() => { captures++; return live; }, new GarrisonOcrStrategy(), new ShopReader(ocr, []),
+            ocr, new(), [], intervalMs: 120, getConnection: () => connection)
         {
+            AutoRecognitionEnabled = !manualOnly, AutomaticRoundEnemies = manualOnly,
+            CaptureScanFrame = () => { backgroundFrames++; return (live, false); },
             RoundEnemyReader = new(ocr, routes), EconomyReader = new(ocr),
             RoundEnemyScroll = (_, _, _, _, pulses) => { Assert.True(pulses > 0); scrolls++; return true; },
-            SendCapturedClick = (_, point, _, _) => { clicks.Add(point); live = returned; return ClickResult.Sent; }
+            SendCapturedClick = (_, point, _, _) => { clicks.Add(point); live = manualOnly && clicks.Count == 1 ? open : returned; return ClickResult.Sent; }
         };
-        var hud = await scanner.EconomyReader.ReadPreparationAsync(open, panel.Width, panel.Height);
-        Assert.Equal(8, hud.Round);
-        var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
-        tracker.Observe(hud);
-        tracker.Observe(hud);
-        Assert.Null(scanner.RequestRoundEnemyRead());
-        await scanner.ObserveRoundEnemiesAsync(open, hud, true, connection, scanner.RunRevision,
-            connection.CaptureRevision, Environment.TickCount64);
+        if (manualOnly)
+        {
+            Assert.Null(await scanner.RequestRoundEnemyReadAsync());
+            Assert.True(SpinWait.SpinUntil(() => !OcrScannerServiceTests.TimerEnabled(scanner, "_scanTimer"), 15000));
+            int finished = captures;
+            await scanner.ScanAsync(periodic: true);
+            await scanner.ScanNowAsync();
+            Assert.Equal(finished, captures);
+            Assert.Equal(0, backgroundFrames);
+            Assert.False(OcrScannerServiceTests.TimerEnabled(scanner, "_panelProbeTimer"));
+            Assert.False(OcrScannerServiceTests.TimerEnabled(scanner, "_shopFrameTimer"));
+        }
+        else
+        {
+            var hud = await scanner.EconomyReader.ReadPreparationAsync(open, panel.Width, panel.Height);
+            Assert.Equal(8, hud.Round);
+            var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
+            tracker.Observe(hud);
+            tracker.Observe(hud);
+            Assert.Null(scanner.RequestRoundEnemyRead());
+            await scanner.ObserveRoundEnemiesAsync(open, hud, true, connection, scanner.RunRevision,
+                connection.CaptureRevision, Environment.TickCount64);
+        }
         Assert.Equal(["Dor-1号失败品", "莱茵生命防卫科高级成员", "弧光镜卫"], scanner.CurrentRoundEnemies!.Names);
         Assert.True(scanner.CurrentRoundEnemies.HasCompleteList);
         Assert.Equal(brokenRim ? 1 : 0, scrolls);
-        var click = Assert.Single(clicks);
+        if (manualOnly) Assert.Equal(RoundEnemyReader.Inspect(board, true).Button, clicks[0]);
+        var click = Assert.Single(clicks.Skip(manualOnly ? 1 : 0));
         Assert.InRange(click.X, 479, 485);
         Assert.InRange(click.Y, 29, 35);
         Assert.Equal("已返回棋盘。", scanner.CurrentRoundEnemies.Hint);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManualOnlyReadStopsOnCaptureLossOrTimeout(bool timeout)
+    {
+        using var frame = new Bitmap(1280, 720);
+        var bytes = ImageBytes.Encode(frame);
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(engine => engine.RecognizeRegionAsync(bytes, 0, 0, 768, 64))
+            .ReturnsAsync([new("回合14", default), new("休息一下", default)]);
+        int captures = 0;
+        using var scanner = new OcrScannerService(() => ++captures == 1 ? bytes : null,
+            new GarrisonOcrStrategy(), new ShopReader(ocr.Object, []), ocr.Object, new(), [])
+        {
+            AutoRecognitionEnabled = false, EconomyReader = new(ocr.Object), RoundEnemyReader = new(ocr.Object),
+            CaptureTick = () => Environment.TickCount64 + (timeout ? 16000 : 0)
+        };
+        Assert.Null(await scanner.RequestRoundEnemyReadAsync());
+        Assert.True(SpinWait.SpinUntil(() => !OcrScannerServiceTests.TimerEnabled(scanner, "_scanTimer"), 5000));
+        Assert.False(scanner.CurrentRoundEnemies!.IsReading);
+        Assert.Contains(timeout ? "超时" : "未取得游戏画面", scanner.CurrentRoundEnemies.Hint);
+        await scanner.ScanAsync(periodic: true);
+        Assert.Equal(timeout ? 1 : 2, captures);
     }
 
     [Theory]

@@ -1,0 +1,389 @@
+<Window x:Class="HongxueCompanion.App.Windows.SklandReportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
+        Title="卫戍协议个人战报" Width="720" Height="760" MinWidth="680" MinHeight="460" WindowStartupLocation="CenterOwner"
+        WindowStyle="None" ResizeMode="CanResize" ShowInTaskbar="False" Icon="{StaticResource AspaLogo}"
+        Background="{DynamicResource PanelBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
+        FocusVisualStyle="{x:Null}">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="5" GlassFrameThickness="0"/>
+    </WindowChrome.WindowChrome>
+    <Window.Resources>
+        <LinearGradientBrush x:Key="DayBanner" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#2B2044" Offset="0"/><GradientStop Color="#3D2C6B" Offset="0.55"/><GradientStop Color="#2A345C" Offset="1"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="NightBanner" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#211936" Offset="0"/><GradientStop Color="#34255C" Offset="0.55"/><GradientStop Color="#1E2847" Offset="1"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="DayMasterBadge" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#EAFAF7" Offset="0"/><GradientStop Color="#EEF6FF" Offset="0.52"/><GradientStop Color="#F5EEFF" Offset="1"/>
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="NightMasterBadge" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#2E5EEAD4" Offset="0"/><GradientStop Color="#297DD3FC" Offset="0.52"/><GradientStop Color="#33C4B5FD" Offset="1"/>
+        </LinearGradientBrush>
+        <Style x:Key="BannerPill" TargetType="Border">
+            <Setter Property="Background" Value="#24FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#38FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="5"/>
+            <Setter Property="Padding" Value="8,2"/>
+            <Setter Property="Margin" Value="6,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextElement.FontSize" Value="11"/>
+            <Setter Property="TextElement.FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="Kpi" TargetType="Border" BasedOn="{StaticResource BannerPill}">
+            <Setter Property="Background" Value="#17FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#1FFFFFFF"/>
+            <Setter Property="Margin" Value="4,0"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="9,6"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+        </Style>
+        <Style x:Key="KpiValue" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{DynamicResource NumberFontFamily}"/>
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="FontWeight" Value="ExtraBold"/>
+            <Setter Property="Foreground" Value="#F8F6FC"/>
+        </Style>
+        <Style x:Key="KpiDetail" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#86EFAC"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <ItemsPanelTemplate x:Key="HorizontalItems">
+            <StackPanel Orientation="Horizontal"/>
+        </ItemsPanelTemplate>
+        <DataTemplate x:Key="SquadSlot">
+            <Grid Width="34" Height="34" Margin="0,0,5,0" ToolTip="{Binding Name}">
+                <controls:Avatar Source="{Binding IconPath}" Text="{Binding Name}" CornerRadius="0"/>
+                <Border x:Name="Elite" Visibility="Collapsed" BorderBrush="{DynamicResource EliteBrush}" BorderThickness="1.5" CornerRadius="0">
+                    <TextBlock Text="精" FontSize="9" FontWeight="Bold" Padding="2,0" VerticalAlignment="Top"
+                               HorizontalAlignment="Right" Background="#FBBF24" Foreground="#302100"/>
+                </Border>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsElite}" Value="True"><Setter TargetName="Elite" Property="Visibility" Value="Visible"/></DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="DefeatedBoss">
+            <Grid Width="24" Height="24" Margin="6,0,3,0" ToolTip="{Binding Name}">
+                <controls:Avatar Source="{Binding IconPath}" Text="{Binding Name}" CornerRadius="0"/>
+                <Border x:Name="HiddenBoss" Visibility="Collapsed" BorderBrush="{DynamicResource EliteBrush}" BorderThickness="1">
+                    <TextBlock Text="隐" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="-3,-3,0,0"
+                               FontWeight="Bold" FontSize="9" Padding="1,0" Background="#FBBF24" Foreground="#302100"/>
+                </Border>
+                <Border CornerRadius="5" Background="#158049" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="0,0,-3,-2">
+                    <TextBlock Text="✓" FontSize="10" FontWeight="Bold" Foreground="White" Padding="1,0"/>
+                </Border>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsHidden}" Value="True"><Setter TargetName="HiddenBoss" Property="Visibility" Value="Visible"/></DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <Style x:Key="SectionMark" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource AccentSolidBrush}"/>
+            <Setter Property="Width" Value="3"/>
+            <Setter Property="Height" Value="12"/>
+            <Setter Property="CornerRadius" Value="1.5"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style x:Key="Note" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="Badge" TargetType="Border">
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="7,2"/>
+            <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}"/>
+            <Setter Property="TextElement.FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="TitleItems" TargetType="ItemsControl">
+            <Setter Property="Margin" Value="-2.5,4,-2.5,-2.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="ItemsPanel">
+                <Setter.Value><ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate></Setter.Value>
+            </Setter>
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <Border Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="5" Margin="2.5" Padding="8,4">
+                            <DockPanel x:Name="Row">
+                                <TextBlock DockPanel.Dock="Right" FontSize="13" FontWeight="ExtraBold" Margin="4,0,0,0"
+                                           VerticalAlignment="Center" FontFamily="{DynamicResource NumberFontFamily}" Text="{Binding Count}"
+                                           Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
+                                <TextBlock FontSize="11.5" FontWeight="SemiBold" Text="{Binding Name}" VerticalAlignment="Center"
+                                           TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            </DockPanel>
+                        </Border>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding Count}" Value="0"><Setter TargetName="Row" Property="Opacity" Value="0.48"/></DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="MissingTitles" TargetType="TextBlock" BasedOn="{StaticResource Note}">
+            <Setter Property="Text" Value="暂无称号明细，请同步战绩"/>
+            <Setter Property="Margin" Value="0,9,0,0"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasItems}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Background="{DynamicResource PanelBackgroundBrush}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Border x:Name="ReportTitleBar" Style="{StaticResource DialogTitleBar}" MouseLeftButtonDown="OnDrag">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Tag="{StaticResource IconClose}" ToolTip="关闭"
+                            Style="{StaticResource DialogCloseButton}" FocusVisualStyle="{x:Null}" Click="OnClose"/>
+                    <TextBlock Text="卫戍协议个人战报" Style="{StaticResource DialogTitleText}"/>
+                    <TextBlock x:Name="Subtitle" FontSize="11" Foreground="{DynamicResource TitleTextBrush}"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+            </Border>
+            <Border x:Name="ReportFooter" Grid.Row="2" Style="{StaticResource DialogFooter}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="保存 PNG 长图…" Style="{StaticResource DialogPrimaryButton}"
+                            FocusVisualStyle="{x:Null}" Click="OnSave"/>
+                    <Button DockPanel.Dock="Right" Content="复制分享图" Style="{StaticResource DialogSecondaryButton}"
+                            FocusVisualStyle="{x:Null}" Click="OnCopy"/>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,6,0">
+                        <TextBlock Style="{StaticResource Note}" Text="分享图包含博士名和头像，不含 UID 与凭据"/>
+                        <TextBlock x:Name="ExportStatus" AutomationProperties.LiveSetting="Polite">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                                    <Style.Triggers>
+                                        <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <ScrollViewer x:Name="ReportScroll" Grid.Row="1" Style="{StaticResource SidePanelScrollViewer}"
+                          Background="{DynamicResource PanelBackgroundBrush}" CanContentScroll="False">
+                <Border x:Name="ReportBody" VerticalAlignment="Top" Background="{DynamicResource PanelBackgroundBrush}" Padding="12">
+                    <StackPanel x:Name="ReportContent">
+                        <Border x:Name="Banner" CornerRadius="8" Padding="14,13" Margin="0,0,0,10" TextElement.Foreground="#F8F6FC">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,11">
+                                    <controls:SklandDoctorAvatar x:Name="DoctorAvatar" Width="44" Height="44" Margin="0,0,10,0"/>
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource BannerPill}">
+                                        <TextBlock x:Name="ArchiveCount" Foreground="White"/>
+                                    </Border>
+                                    <Border DockPanel.Dock="Right" Style="{StaticResource BannerPill}" MaxWidth="145">
+                                        <TextBlock x:Name="SeasonName" Foreground="White" TextWrapping="Wrap"/>
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="DoctorName" FontSize="16" FontWeight="Bold" Foreground="#F8F6FC" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="Progress" FontSize="11" Foreground="#E3DFF4" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <UniformGrid x:Name="Metrics" Columns="4" Margin="-4,0">
+                                    <Border Style="{StaticResource Kpi}">
+                                        <StackPanel>
+                                            <TextBlock x:Name="Trophies" Style="{StaticResource KpiValue}" Foreground="#FBBF24"/>
+                                            <TextBlock Text="累计奖杯" Foreground="#E3DFF4"/>
+                                            <TextBlock x:Name="Likes" Style="{StaticResource KpiDetail}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Kpi}">
+                                        <StackPanel>
+                                            <TextBlock x:Name="Games" Style="{StaticResource KpiValue}"/>
+                                            <TextBlock Text="归档总局数" Foreground="#E3DFF4"/>
+                                            <TextBlock x:Name="Completion" Style="{StaticResource KpiDetail}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Kpi}">
+                                        <StackPanel>
+                                            <TextBlock x:Name="Peak" Style="{StaticResource KpiValue}"/>
+                                            <TextBlock Text="最高叠层峰值" Foreground="#E3DFF4"/>
+                                            <TextBlock x:Name="PeakName" Style="{StaticResource KpiDetail}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Kpi}">
+                                        <StackPanel>
+                                            <TextBlock x:Name="BossKills" Style="{StaticResource KpiValue}"/>
+                                            <TextBlock Text="Boss 击杀" Foreground="#E3DFF4"/>
+                                            <TextBlock x:Name="HiddenKills" Style="{StaticResource KpiDetail}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+                        <Grid x:Name="Playstyle" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1.25*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Style="{StaticResource SettingsCard}" Margin="0,0,9,0">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Border x:Name="MasterBadge" DockPanel.Dock="Right" CornerRadius="4" Padding="5,2,7,2"
+                                                Visibility="Collapsed" BorderThickness="1" Background="{DynamicResource StrategyBadgeBrush}"
+                                                BorderBrush="{DynamicResource StrategyBadgeBorderBrush}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Control x:Name="ReportTower" Style="{StaticResource StrategyTower}" Margin="0,0,5,0"/>
+                                                <TextBlock x:Name="StrategyBadgeText" Style="{StaticResource Note}" FontWeight="Bold"
+                                                           Foreground="{DynamicResource StrategyBadgeTextBrush}"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <TextBlock Text="本命策略" Style="{StaticResource Note}" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,6">
+                                        <controls:Avatar x:Name="StrategyIcon" Width="24" Height="24" Margin="0,0,6,0" CornerRadius="0"/>
+                                        <TextBlock x:Name="StrategyName" Style="{StaticResource Heading}" FontSize="14" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="StrategyNote" Style="{StaticResource Note}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="1" Style="{StaticResource SettingsCard}" Margin="0,0,9,0">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Border x:Name="LayerBadge" DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{DynamicResource AccentTintBrush}">
+                                            <TextBlock x:Name="PeakLayer" Style="{StaticResource Note}" Foreground="{DynamicResource AccentBrush}"/>
+                                        </Border>
+                                        <TextBlock Text="招牌盟约" Style="{StaticResource Note}" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,6">
+                                        <controls:CovenantIcon x:Name="BondIcon" Width="24" Height="24" Margin="0,0,6,0"/>
+                                        <TextBlock x:Name="BondName" Style="{StaticResource Heading}" FontSize="14" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="BondNote" Style="{StaticResource Note}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource SettingsCard}">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,9">
+                                        <TextBlock DockPanel.Dock="Right" Text="出场次数" Style="{StaticResource Note}" FontSize="10"/>
+                                        <TextBlock Text="出勤王干员 Top 5" Style="{StaticResource Note}" FontWeight="SemiBold"/>
+                                    </DockPanel>
+                                    <ItemsControl x:Name="TopOperators">
+                                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="5"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate><DataTemplate>
+                                            <StackPanel ToolTip="{Binding Name}">
+                                                <controls:Avatar Source="{Binding IconPath}" Text="{Binding Name}" CornerRadius="0" Width="38" Height="38"/>
+                                                <TextBlock Text="{Binding Games, StringFormat={}{0} 场}" Style="{StaticResource Note}" Margin="0,3,0,0"
+                                                           FontSize="10.5" FontWeight="SemiBold" TextAlignment="Center"/>
+                                            </StackPanel>
+                                        </DataTemplate></ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock x:Name="NoOperators" Style="{StaticResource Note}" Text="暂无干员记录"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <Border x:Name="HighlightCard" Style="{StaticResource SettingsCard}" Margin="0,0,0,10" Padding="0,9,11,9"
+                                BorderBrush="{DynamicResource AccentBorderBrush}">
+                            <DockPanel>
+                                <Border Background="{DynamicResource AccentSolidBrush}" Width="3.5" CornerRadius="2" Margin="0,0,10,0"/>
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,8">
+                                        <TextBlock x:Name="MatchDate" DockPanel.Dock="Right" Margin="8,0,0,0" Style="{StaticResource Note}"/>
+                                        <ItemsControl x:Name="MatchBosses" DockPanel.Dock="Right" ItemsPanel="{StaticResource HorizontalItems}"
+                                                      ItemTemplate="{StaticResource DefeatedBoss}" VerticalAlignment="Center"/>
+                                        <Border x:Name="MatchLayerBadge" DockPanel.Dock="Right" Style="{StaticResource Badge}" VerticalAlignment="Center"
+                                                Background="{DynamicResource AccentTintBrush}">
+                                            <TextBlock x:Name="MatchLayer" Style="{StaticResource Note}" Foreground="{DynamicResource AccentBrush}"/>
+                                        </Border>
+                                        <WrapPanel VerticalAlignment="Center">
+                                            <Border Style="{StaticResource Badge}" Background="{DynamicResource AccentTintBrush}">
+                                                <TextBlock x:Name="HighlightTitle" Style="{StaticResource Note}" Foreground="{DynamicResource AccentBrush}"/>
+                                            </Border>
+                                            <TextBlock x:Name="MatchDifficulty" Style="{StaticResource Heading}" Margin="6,0"/>
+                                            <TextBlock x:Name="MatchSummary" Style="{StaticResource Note}"/>
+                                        </WrapPanel>
+                                    </DockPanel>
+                                    <DockPanel>
+                                        <ItemsControl x:Name="MatchSquad" ItemsPanel="{StaticResource HorizontalItems}" ItemTemplate="{StaticResource SquadSlot}"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="MatchCosts" Style="{StaticResource Note}" TextAlignment="Right"/>
+                                            <TextBlock x:Name="MatchSync" Style="{StaticResource Note}" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource SuccessTextBrush}" TextAlignment="Right"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <Grid x:Name="Overview">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.08*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="RadarCard" Style="{StaticResource SettingsCard}" Margin="0,0,10,0">
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top">
+                                        <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{DynamicResource AccentTintBrush}">
+                                            <TextBlock x:Name="NormalTotal" Style="{StaticResource Note}" Foreground="{DynamicResource AccentBrush}"/>
+                                        </Border>
+                                        <Border Style="{StaticResource SectionMark}"/>
+                                        <TextBlock Style="{StaticResource Heading}" Text="已获得称号 · 官方六维"/>
+                                    </DockPanel>
+                                    <TextBlock DockPanel.Dock="Bottom" TextAlignment="Center" Style="{StaticResource Note}"
+                                               Text="数据来自森空岛官方称号维度统计（与官方 App 口径一致）"/>
+                                    <controls:SklandTitleRadar x:Name="Radar"/>
+                                </DockPanel>
+                            </Border>
+                            <StackPanel x:Name="TitleColumn" Grid.Column="1">
+                                <Border Style="{StaticResource SettingsCard}">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Right" Style="{StaticResource Badge}">
+                                                <TextBlock x:Name="NormalCount" Style="{StaticResource Note}"/>
+                                            </Border>
+                                            <Border Style="{StaticResource SectionMark}"/>
+                                            <TextBlock Style="{StaticResource Heading}" Text="称号总览"/>
+                                        </DockPanel>
+                                        <ItemsControl x:Name="NormalTitles" Style="{StaticResource TitleItems}"/>
+                                        <TextBlock Style="{StaticResource MissingTitles}" DataContext="{Binding ElementName=NormalTitles}"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource SettingsCard}" Margin="0,8,0,0">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Right" Style="{StaticResource Badge}" Background="{DynamicResource EliteTintBrush}">
+                                                <TextBlock x:Name="SpecialTotal" Style="{StaticResource Note}" Foreground="{DynamicResource EliteTextBrush}"/>
+                                            </Border>
+                                            <Border Style="{StaticResource SectionMark}" Background="{DynamicResource EliteBrush}"/>
+                                            <TextBlock Style="{StaticResource Heading}" Text="趣味称号"/>
+                                        </DockPanel>
+                                        <ItemsControl x:Name="SpecialTitles" Style="{StaticResource TitleItems}" Foreground="{DynamicResource EliteTextBrush}"/>
+                                        <TextBlock Style="{StaticResource MissingTitles}" DataContext="{Binding ElementName=SpecialTitles}"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                        <Border x:Name="ActivityCard" Style="{StaticResource SettingsCard}" Margin="0,10,0,0">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,7">
+                                    <Border Style="{StaticResource SectionMark}"/>
+                                    <TextBlock Style="{StaticResource Heading}" Text="对局活跃度日历（近 16 周 · 本地归档）" Margin="0,0,16,0"/>
+                                    <TextBlock x:Name="ActivityTotals" Style="{StaticResource Note}" TextAlignment="Right"/>
+                                </DockPanel>
+                                <controls:SklandActivityGrid x:Name="ActivityGrid"/>
+                                <DockPanel Margin="0,6,0,0">
+                                    <controls:SklandActivityLegend DockPanel.Dock="Right"/>
+                                    <TextBlock x:Name="ActivitySummary" Style="{StaticResource Note}"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</Window>

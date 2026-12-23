@@ -66,7 +66,7 @@ public partial class App : Application
     internal static void DrawGameOverlay(OverlayWindow overlay, OcrScannerService scanner,
         Core.Models.GarrisonBoardData? boardData, bool showPlan, bool showBoard, bool showRoutes)
     {
-        scanner.ShowPlacementOverlay = showPlan || showRoutes || showBoard;
+        scanner.ShowPlacementOverlay = scanner.AutoRecognitionEnabled && (showPlan || showRoutes || showBoard);
         var match = scanner.ShowPlacementOverlay && !scanner.BoardMarkersHidden ? scanner.CurrentBoard : null;
         overlay.UpdateBoard(match?.Map, match == null ? null : match.OverlayProjection ?? boardData?.Cameras[match.Camera],
             showBoard, showRoutes);
@@ -380,6 +380,7 @@ public partial class App : Application
             CaptureScanFrame = captureService.CaptureScanFrame,
             CaptureRosterWindow = captureService.CaptureCleanGameClient,
             CaptureBoardWindow = captureService.CaptureBoardWindow,
+            AutoRecognitionEnabled = await _settingsManager.LoadAutoRecognitionEnabledAsync(),
             StartupInformationEnabled = await _settingsManager.LoadStartupInformationAsync(),
             AutomaticRoundEnemies = await _settingsManager.LoadAutomaticRoundEnemiesAsync(),
             AutomaticPurchaseTracking = await _settingsManager.LoadAutomaticPurchaseTrackingAsync(),
@@ -405,6 +406,8 @@ public partial class App : Application
         {
             LoadoutIcons = loadoutIcons
         };
+        sidePanel.InitNavigation(await _settingsManager.LoadNavigationVisibilityAsync());
+        sidePanel.InitAutoRecognition(_ocrScanner.AutoRecognitionEnabled);
         sidePanel.InitUpdateProxy(await _settingsManager.LoadUpdateProxyAsync());
         sidePanel.InitOperatorFilterSections(await _settingsManager.LoadOperatorFilterSectionsAsync());
         sidePanel.EnableSklandStartup();
@@ -433,6 +436,7 @@ public partial class App : Application
 
         sidePanel.ReadOverlayWindow = overlay.CaptureSnapshot;
         var informationScroll = new MaaScrollService();
+        bool automaticInformation = false;
         Action<string>? recordScrollCover = null;
         var customReader = new CustomRosterReader(ocrEngine, customOperators);
         _ocrScanner.CustomRosterReader = customReader;
@@ -451,8 +455,9 @@ public partial class App : Application
             var connection = captureService.Connection;
             if (connection.Settings.Source == GameCaptureSource.Auto) connection.FindGameWindow();
             var revision = connection.CaptureRevision;
-            bool Current() => ReferenceEquals(connection, captureService.Connection) && revision == connection.CaptureRevision;
-            Task<byte[]?> Capture() => Task.Run(captureService.CaptureScreen);
+            bool Current() => (!automaticInformation || _ocrScanner.AutoRecognitionEnabled) &&
+                ReferenceEquals(connection, captureService.Connection) && revision == connection.CaptureRevision;
+            Task<byte[]?> Capture() => Task.Run(() => Current() ? captureService.CaptureScreen() : null);
             if (connection.IsAdb)
             {
                 if (scrollDirection == 0) return Current() ? (await Capture(), true) : (null, false);
@@ -569,6 +574,7 @@ public partial class App : Application
         {
             var foreground = Core.Interop.User32.GetForegroundWindow();
             sidePanel.UpdateTopmost(_windowTracker.CurrentGameWindowHandle, foreground);
+            if (!_ocrScanner.AutoRecognitionEnabled) return;
             var panelHandle = new System.Windows.Interop.WindowInteropHelper(sidePanel).Handle;
             var viewport = _windowTracker.CurrentViewport;
             var game = _windowTracker.CurrentGameWindowHandle;
@@ -645,6 +651,7 @@ public partial class App : Application
         {
             Dispatcher.Invoke(() =>
             {
+                if (!_ocrScanner.AutoRecognitionEnabled && state.ShopItems.Count != 0) return;
                 Core.GameState.GameStateUpdater.UpdateShopTracking(
                     state.ShopItems, _shopTrackingEntries);
 
@@ -721,7 +728,29 @@ public partial class App : Application
             deploy.ApplyRecognizedPurchases(names, purchase.OfferedAt, purchase.Round, purchase.Cards);
         });
         void RefreshGameOverlay() => DrawGameOverlay(overlay, _ocrScanner, boardData, deploy.ShowInGame, showBoard, showRoutes);
-        deploy.PlanChanged += plan => overlay.UpdatePlacements(plan);
+        deploy.PlanChanged += plan => overlay.UpdatePlacements(_ocrScanner.AutoRecognitionEnabled ? plan : null);
+        void ClearOverlay()
+        {
+            _lastShopItems = [];
+            overlay.HideForGame("已关闭自动识别");
+            overlay.UpdateShopItems([]);
+            overlay.UpdateBoard(null, null, false, false);
+            overlay.UpdatePlacements(null);
+            overlay.HideBanInputBlockOverlay();
+            overlay.HideBanTimedMessageOverlay();
+        }
+        sidePanel.AutoRecognitionChanged += enabled =>
+        {
+            _ocrScanner.AutoRecognitionEnabled = enabled;
+            if (enabled)
+            {
+                overlay.UpdatePlacements(deploy.ShowInGame ? deploy.CurrentPlan : null);
+                RefreshGameOverlay();
+                UpdateOverlayPosition(refreshShopItems: true);
+            }
+            else ClearOverlay();
+            AppLogger.Info("Settings", $"AutoRecognitionEnabled={enabled}");
+        };
         RefreshGameOverlay();
         deploy.ShowInGameChanged += _ => RefreshGameOverlay();
         _ocrScanner.BoardChanged += match => Dispatcher.Invoke(() =>
@@ -770,7 +799,7 @@ public partial class App : Application
                 _sidePanel?.SetBanProcessingMaskVisible(
                     busy,
                     "ban位识别中，请勿操作鼠标");
-                if (busy) _overlay?.ShowBanInputBlockOverlay();
+                if (busy && _ocrScanner?.AutoRecognitionEnabled == true) _overlay?.ShowBanInputBlockOverlay();
                 else _overlay?.HideBanInputBlockOverlay();
             });
         };
@@ -808,7 +837,7 @@ public partial class App : Application
         {
             Dispatcher.Invoke(() =>
             {
-                if (_windowTracker.IsGameFocused) _overlay?.ShowBanTimedMessageOverlay(message);
+                if (_ocrScanner.AutoRecognitionEnabled && _windowTracker.IsGameFocused) _overlay?.ShowBanTimedMessageOverlay(message);
             });
         };
         _banScreenAnalyzer.HideGameOverlayMessageRequested += () =>
@@ -840,7 +869,8 @@ public partial class App : Application
         // Both entry points classify the same captured page before deciding whether to reset progress.
         async Task<bool> RecordInformationAsync(bool showGameResult = true, bool manual = false)
         {
-            if (!_informationScanGate.Wait(0)) return false;
+            if ((!manual && !_ocrScanner.AutoRecognitionEnabled) || !_informationScanGate.Wait(0)) return false;
+            automaticInformation = !manual;
             try
             {
                 var connection = captureService.Connection;
@@ -866,6 +896,7 @@ public partial class App : Application
             }
             finally
             {
+                automaticInformation = false;
                 recordScrollCover = null;
                 _informationScanGate.Release();
             }
@@ -971,7 +1002,8 @@ public partial class App : Application
         _sidePanel.Show();
         if (_settingsManager.DeployPoolRecoveryNotice is { } recoveryNotice)
             ConfirmDialog.Tell(_sidePanel, "已恢复干员拥有状态", recoveryNotice);
-        _overlay.Show();
+        if (_ocrScanner.AutoRecognitionEnabled) _overlay.Show();
+        else ClearOverlay();
         _assistantTray = new AssistantTray(_sidePanel, _overlay);
         _assistantTray.VisibilityChanged += () =>
         {
@@ -984,7 +1016,7 @@ public partial class App : Application
         await _sidePanel.InitEnemyHotkeyAsync();
         ShutdownMode = ShutdownMode.OnLastWindowClose;
         _windowTracker.Start();
-        _ocrScanner.Start();
+        if (_ocrScanner.AutoRecognitionEnabled) _ocrScanner.Start();
         AppLogger.Info("App", "Startup complete");
         AppLogger.SetGamePresenceCheck(() => captureService.Connection.IsAdb || _windowTracker.IsGameFound);
 
@@ -1000,7 +1032,7 @@ public partial class App : Application
         Core.GameState.GameStateUpdater.UpdateShopTracking(
             _lastShopItems, _shopTrackingEntries);
         Dispatcher.Invoke(() => _overlay.UpdateShopItems(_lastShopItems));
-        if (scanIfEmpty && _lastShopItems.Count == 0 && trackingVm.AllEntries.Any(e => !e.IsAcquired))
+        if (_ocrScanner?.AutoRecognitionEnabled == true && scanIfEmpty && _lastShopItems.Count == 0 && trackingVm.AllEntries.Any(e => !e.IsAcquired))
             _ = _ocrScanner!.ScanNowAsync();
     }
 

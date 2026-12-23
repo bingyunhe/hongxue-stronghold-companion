@@ -18,9 +18,60 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
 
-internal static class ForceTopmostViewTests
+[Collection("WPF")]
+public sealed class ForceTopmostViewTests(WpfTestHost ui)
 {
-    public static void Verify(GameShopTheme theme, bool night)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ModalStaysAbovePanelAcrossFocusChanges(bool forced) => ui.RunAsync(() =>
+    {
+        var folder = Directory.CreateTempSubdirectory("modal-topmost-");
+        var calculator = new CovenantCalculator([], [], new Dictionary<string, string>());
+        var panel = new SidePanelWindow(new(), new(), new(), new(), new(), new(),
+            new(new LineupStore(Path.Combine(folder.FullName, "lineups"), calculator.EquipmentRules), calculator),
+            new(calculator.EquipmentRules, folder.FullName), [], [], [], new SettingsManager(folder.FullName),
+            GameShopTheme.Closure, new() { ForceTopmost = forced })
+        { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Width = 376, Height = 600 };
+        var game = new Window { Topmost = true, Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Width = 400, Height = 300 };
+        var other = new Window { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Width = 100, Height = 100 };
+        try
+        {
+            panel.Show(); game.Show(); other.Show();
+            var hwnd = new WindowInteropHelper(panel).Handle;
+            var gameHwnd = new WindowInteropHelper(game).Handle;
+            var otherHwnd = new WindowInteropHelper(other).Handle;
+            var dialog = new CloseBehaviorDialog { Owner = panel, Opacity = 0, ShowActivated = false };
+            var check = panel.Dispatcher.InvokeAsync(() =>
+            {
+                try
+                {
+                    var child = new WindowInteropHelper(dialog).Handle;
+                    User32.IsWindowVisible(child).Should().BeTrue();
+                    const int gwlStyle = -16, wsDisabled = 0x08000000;
+                    (User32.GetWindowLong(hwnd, gwlStyle) & wsDisabled).Should().NotBe(0);
+                    if (forced) User32.SetWindowLayer(child, new IntPtr(-1));
+                    foreach (var foreground in new[] { gameHwnd, otherHwnd, child, gameHwnd })
+                    {
+                        if (foreground == gameHwnd) User32.SetWindowLayer(gameHwnd, new IntPtr(-1));
+                        var focus = User32.GetForegroundWindow();
+                        panel.UpdateTopmost(gameHwnd, foreground);
+                        User32.GetForegroundWindow().Should().Be(focus);
+                        var expected = forced || foreground != otherHwnd;
+                        ((User32.GetWindowLong(hwnd, User32.GWL_EXSTYLE) & 8) != 0).Should().Be(expected);
+                        if (expected) (User32.GetWindowLong(child, User32.GWL_EXSTYLE) & 8).Should().NotBe(0);
+                        Above(child, hwnd).Should().BeTrue("the disabled sidebar must never cover its modal dialog");
+                    }
+                }
+                finally { dialog.Close(); }
+            }, DispatcherPriority.ApplicationIdle);
+            dialog.ShowDialog();
+            check.Task.GetAwaiter().GetResult();
+        }
+        finally { panel.Close(); game.Close(); other.Close(); folder.Delete(true); }
+    }, $"ModalTopmost-{forced}");
+
+    internal static void Verify(GameShopTheme theme, bool night)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var folder = Path.Combine(Path.GetTempPath(), "force-topmost-" + Guid.NewGuid().ToString("N"));

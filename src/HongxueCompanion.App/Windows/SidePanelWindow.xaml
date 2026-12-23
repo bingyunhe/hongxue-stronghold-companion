@@ -303,7 +303,7 @@
                             </Grid>
                         </DockPanel>
                     </TabItem>
-                    <TabItem Header="追踪" Tag="{StaticResource IconTracking}">
+                    <TabItem x:Name="TrackingTab" Header="追踪" Tag="{StaticResource IconTracking}">
                         <views:TrackingView x:Name="TrackingView" />
                     </TabItem>
                     <!-- 阵容: saved lineups (search / 筛选 / 本局推荐) and the planner behind one segment -->
@@ -570,6 +570,15 @@
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
                                         <DockPanel>
+                                            <CheckBox x:Name="AutoRecognitionToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
+                                                      VerticalAlignment="Center" AutomationProperties.Name="自动识别总开关" IsChecked="True" />
+                                            <StackPanel Margin="0,0,8,0">
+                                                <TextBlock Text="自动识别总开关" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="关闭后停用全部后台自动识别与游戏内叠层，助手仅作为图鉴与攻略工具；手动点击「截屏录入」与「识别小怪」仍可正常使用。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
+                                        <DockPanel>
                                             <CheckBox x:Name="HideOverlayWithAssistantToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
                                                       VerticalAlignment="Center" AutomationProperties.Name="隐藏助手时隐藏覆盖层" />
                                             <StackPanel Margin="0,0,8,0">
@@ -597,7 +606,7 @@
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
-                                        <DockPanel>
+                                        <DockPanel IsEnabled="{Binding IsChecked, ElementName=AutoRecognitionToggle}">
                                             <CheckBox x:Name="AutomaticPurchaseTrackingToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                       AutomationProperties.Name="自动标记购买" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
@@ -609,7 +618,7 @@
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
-                                        <DockPanel>
+                                        <DockPanel IsEnabled="{Binding IsChecked, ElementName=AutoRecognitionToggle}">
                                             <CheckBox x:Name="AutomaticRoundEnemiesToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                       AutomationProperties.Name="每回合自动识别小怪" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
@@ -621,7 +630,7 @@
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
-                                        <DockPanel>
+                                        <DockPanel IsEnabled="{Binding IsChecked, ElementName=AutoRecognitionToggle}">
                                             <CheckBox x:Name="StartupInformationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                       AutomationProperties.Name="中途启动自动识别对局信息" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
@@ -637,7 +646,7 @@
                                 <TextBlock Text="游戏内叠层显示" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
-                                        <DockPanel>
+                                        <DockPanel IsEnabled="{Binding IsChecked, ElementName=AutoRecognitionToggle}">
                                             <CheckBox x:Name="PlacementOverlayToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
                                                       AutomationProperties.Name="推荐站位" VerticalAlignment="Center" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
@@ -646,7 +655,7 @@
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
-                                        <DockPanel>
+                                        <DockPanel IsEnabled="{Binding IsChecked, ElementName=AutoRecognitionToggle}">
                                             <CheckBox x:Name="BoardOverlayToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" VerticalAlignment="Center"
                                                       AutomationProperties.Name="游戏内显示部署格" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
@@ -655,7 +664,7 @@
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
-                                        <DockPanel>
+                                        <DockPanel IsEnabled="{Binding IsChecked, ElementName=AutoRecognitionToggle}">
                                             <CheckBox x:Name="EnemyRouteOverlayToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
                                                       AutomationProperties.Name="显示小怪路线" VerticalAlignment="Center" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
@@ -697,6 +706,31 @@
                                     </StackPanel>
                                 </Border>
 
+                                <TextBlock Text="导航栏显示" Style="{StaticResource SettingsCaption}" />
+                                <Border Style="{StaticResource SettingsCard}">
+                                    <UniformGrid x:Name="NavigationOptions" Columns="2" Margin="-6,-4">
+                                        <DockPanel Margin="6,5">
+                                            <CheckBox x:Name="CodexNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
+                                                      AutomationProperties.Name="图鉴" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
+                                            <TextBlock Text="图鉴" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </DockPanel>
+                                        <DockPanel Margin="6,5">
+                                            <CheckBox x:Name="TrackingNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
+                                                      AutomationProperties.Name="追踪" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
+                                            <TextBlock Text="追踪" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </DockPanel>
+                                        <DockPanel Margin="6,5">
+                                            <CheckBox x:Name="LineupsNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
+                                                      AutomationProperties.Name="阵容" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
+                                            <TextBlock Text="阵容" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </DockPanel>
+                                        <DockPanel Margin="6,5">
+                                            <CheckBox x:Name="RunInfoNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
+                                                      AutomationProperties.Name="对局信息" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
+                                            <TextBlock Text="对局信息" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </DockPanel>
+                                    </UniformGrid>
+                                </Border>
                                 <TextBlock Text="界面缩放" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>

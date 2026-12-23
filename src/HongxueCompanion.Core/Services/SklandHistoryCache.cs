@@ -5,7 +5,8 @@ using System.Text.Json;
 namespace HongxueCompanion.Core.Services;
 
 public sealed record SklandHistoryAccount(string Nickname, string? AvatarUrl, DateTimeOffset UpdatedAt);
-public sealed record SklandHistorySnapshot(string? Account, SklandHistoryAccount? Profile, SklandHistoryRecord[] Records);
+public sealed record SklandHistorySnapshot(string? Account, SklandHistoryAccount? Profile, SklandHistoryRecord[] Records,
+    Dictionary<string, SklandCareerSummary> Careers);
 
 public sealed class SklandHistoryCache(string path)
 {
@@ -14,7 +15,8 @@ public sealed class SklandHistoryCache(string path)
         + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
 
     private sealed record Archive(string? LastAccount, Dictionary<string, SklandHistoryRecord[]> Accounts,
-        Dictionary<string, SklandHistoryAccount>? Profiles = null);
+        Dictionary<string, SklandHistoryAccount>? Profiles = null,
+        Dictionary<string, Dictionary<string, SklandCareerSummary>>? Careers = null);
 
     public SklandHistoryRecord[] Read(string? account) => Snapshot(account).Records;
 
@@ -27,7 +29,8 @@ public sealed class SklandHistoryCache(string path)
     {
         var selected = account ?? archive.LastAccount;
         return new(selected, selected == null ? null : archive.Profiles?.GetValueOrDefault(selected),
-            selected != null && archive.Accounts.TryGetValue(selected, out var records) ? records : []);
+            selected != null && archive.Accounts.TryGetValue(selected, out var records) ? records : [],
+            selected == null ? [] : archive.Careers?.GetValueOrDefault(selected) ?? []);
     }
 
     public SklandHistoryRecord[] SelectAccount(string account) => SelectAccountSnapshot(account).Records;
@@ -50,6 +53,28 @@ public sealed class SklandHistoryCache(string path)
         }
         Save(archive with { LastAccount = account });
         return merged;
+    });
+
+    public SklandHistorySnapshot SaveGarrison(string account, SklandGarrison result, SklandHistoryAccount profile) => Update(archive =>
+    {
+        // Web archives were keyed by community account. Only associate one when a game ID matches.
+        if (!archive.Accounts.TryGetValue(account, out var local))
+        {
+            var ids = result.Records.Select(row => row.Id).ToHashSet();
+            var matches = archive.Accounts.Where(pair => !pair.Key.StartsWith("role:", StringComparison.Ordinal)
+                && pair.Value.Any(row => ids.Contains(row.Id))).Take(2).ToArray();
+            local = matches.Length == 1 ? matches[0].Value : [];
+        }
+        var season = result.Career.ActivityId;
+        var current = local.Select(row => row.IsOfficialFavorite && SklandSeasonStatistics.Season(row) == season
+            ? row with { IsOfficialFavorite = false } : row);
+        archive.Accounts[account] = SklandHistoryService.Merge(current, result.Records);
+        archive = archive with { LastAccount = account, Profiles = archive.Profiles ?? [], Careers = archive.Careers ?? [] };
+        archive.Profiles[account] = profile;
+        if (!archive.Careers.TryGetValue(account, out var careers)) archive.Careers[account] = careers = [];
+        careers[season] = result.Career;
+        Save(archive);
+        return Snapshot(archive, account);
     });
 
     public SklandHistoryRecord[] ToggleFavorite(string account, string id) => Update(archive =>
@@ -91,6 +116,10 @@ public sealed class SklandHistoryCache(string path)
             || records.Any(record => record == null || string.IsNullOrWhiteSpace(record.Id) || record.Operators == null
                 || record.EquipmentIds == null || record.Covenants == null || record.Bosses == null)))
             throw new InvalidDataException("本地森空岛历史战绩存档结构无效。");
+        if (archive.Careers?.Values.Any(seasons => seasons == null || seasons.Values.Any(c =>
+            c?.Seasons == null || c.Medals == null || c.Bp == null || c.Server == null
+            || c.Seasons.Any(season => string.IsNullOrEmpty(season?.Id)))) == true)
+            throw new InvalidDataException("本地森空岛生涯存档结构无效。");
         return archive;
     }
 

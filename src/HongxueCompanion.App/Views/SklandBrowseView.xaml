@@ -94,14 +94,15 @@
             </ControlTemplate></Setter.Value></Setter>
         </Style>
         <Style x:Key="Reaction" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
+            <Setter Property="Height" Value="21"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
             <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
             <Setter Property="FontSize" Value="10.5"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
                 <Border Background="{TemplateBinding Background}" CornerRadius="12" BorderBrush="{TemplateBinding BorderBrush}"
-                        BorderThickness="1" Padding="7,3">
-                    <ContentPresenter VerticalAlignment="Center"/>
+                        BorderThickness="1" Padding="7,2">
+                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
                 </Border>
             </ControlTemplate></Setter.Value></Setter>
             <Style.Triggers>
@@ -318,7 +319,7 @@
             </StackPanel>
             <ScrollViewer x:Name="ListScroll" Style="{StaticResource SidePanelScrollViewer}">
                 <StackPanel>
-                    <ItemsControl x:Name="Cards"><ItemsControl.ItemTemplate><DataTemplate>
+                    <ItemsControl x:Name="Cards" Grid.IsSharedSizeScope="True"><ItemsControl.ItemTemplate><DataTemplate>
                         <Button Style="{StaticResource GuideCard}" Click="OnOpen" AutomationProperties.Name="{Binding Title}"><StackPanel>
                             <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource GuideTitle}" TextElement.FontSize="13"/>
                             <ItemsControl Margin="0,5" DataContext="{Binding Formation}" Loaded="OnCardBondsLoaded" Style="{StaticResource GuideBonds}"/>
@@ -331,18 +332,28 @@
                                 </DataTemplate></ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource LineBrush}" Padding="0,6,0,0" Margin="0,4,0,0">
-                                <DockPanel>
-                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
-                                                IsEnabled="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}">
-                                        <Button x:Name="Collect" Content="{Binding CollectLabel}" Tag="collected" Click="OnReaction" Style="{StaticResource Reaction}" ToolTip="收藏或取消收藏"/>
-                                        <Button x:Name="Like" Content="{Binding LikeLabel}" Tag="liked" Click="OnReaction" Style="{StaticResource Reaction}" Margin="4,0,0,0" ToolTip="点赞或取消点赞"/>
-                                    </StackPanel>
-                                    <WrapPanel VerticalAlignment="Center" Margin="0,0,5,0">
-                                        <TextBlock Text="{Binding Author}" FontSize="10.5" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,5,0"/>
-                                        <TextBlock Text="{Binding ShortPublished}" Style="{StaticResource GuideSecondary}" ToolTip="{Binding Published}" ToolTipService.ShowDuration="10000"/>
-                                        <TextBlock Text="{Binding ReviewStatus}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource WarningTextBrush}" Margin="3,0,0,0"/>
-                                    </WrapPanel>
-                                </DockPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="76"/>
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="CollectWidth"/>
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="LikeWidth"/>
+                                    </Grid.ColumnDefinitions>
+                                    <DockPanel HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ReviewStatus}" FontSize="10" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource WarningTextBrush}" Margin="3,0,0,0"/>
+                                        <TextBlock Text="{Binding Author}" FontSize="10.5" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                                                   TextWrapping="NoWrap" ToolTip="{Binding Author}"/>
+                                    </DockPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding ShortPublished}" Style="{StaticResource GuideSecondary}"
+                                               HorizontalAlignment="Left" Margin="6,0,8,0" ToolTip="{Binding Published}" ToolTipService.ShowDuration="10000"/>
+                                    <Button Grid.Column="2" x:Name="Collect" Content="{Binding CompactCollectLabel}" Tag="collected"
+                                            MinWidth="60" HorizontalContentAlignment="Center" Click="OnReaction" Style="{StaticResource Reaction}"
+                                            IsEnabled="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" ToolTip="{Binding CollectLabel}"/>
+                                    <Button Grid.Column="3" x:Name="Like" Content="{Binding CompactLikeLabel}" Tag="liked"
+                                            MinWidth="54" HorizontalContentAlignment="Center" Margin="4,0,0,0" Click="OnReaction" Style="{StaticResource Reaction}"
+                                            IsEnabled="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" ToolTip="{Binding LikeLabel}"/>
+                                </Grid>
                             </Border>
                         </StackPanel></Button>
                         <DataTemplate.Triggers>

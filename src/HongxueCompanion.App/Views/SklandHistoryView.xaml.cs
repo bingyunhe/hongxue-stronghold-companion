@@ -1,10 +1,12 @@
 using System.IO;
-using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using HongxueCompanion.App.Controls;
+using HongxueCompanion.App.Windows;
+using HongxueCompanion.Core;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
@@ -14,8 +16,12 @@ namespace HongxueCompanion.App.Views;
 
 public partial class SklandHistoryView : UserControl
 {
-    private SklandBrowseView browse = null!;
+    private SklandAccountSession accountSession = null!;
+    private SklandCredential? credential => accountSession?.Current;
+    private CancellationTokenSource? currentSync;
+    private Dictionary<string, SklandCareerSummary> careers = [];
     private SklandHistoryCache cache = null!;
+    private SklandAvatarCache avatars = null!;
     private Func<IReadOnlyDictionary<string, string>, SklandHistoryService> createService = null!;
     private Func<IReadOnlyList<BossInfo>> bosses = null!;
     private Func<IReadOnlyList<PlannerCovenantItem>> covenants = null!;
@@ -32,7 +38,6 @@ public partial class SklandHistoryView : UserControl
     private string defaultChartDifficulty = "";
     private bool updatingChartFilters;
     private bool working;
-    private int accountRevision;
     private bool syncAttemptedThisSession;
     private Button? detailAnchor;
     private ScrollViewer? originScroll;
@@ -47,6 +52,7 @@ public partial class SklandHistoryView : UserControl
             CloseDetails();
             e.Handled = true;
         };
+        ShowSection();
         Chart.MatchSelected += OpenMatch;
         StrategyOrder.SelectionChanged += (_, _) => RefreshStrategies();
         BondOrder.SelectionChanged += (_, _) => RefreshBonds();
@@ -54,20 +60,28 @@ public partial class SklandHistoryView : UserControl
         Unloaded += (_, _) => CloseDetails();
     }
 
-    internal void Configure(SklandBrowseView sharedAccount, SklandHistoryCache historyCache,
+    internal void Configure(SklandAccountSession session, SklandHistoryCache historyCache,
+        SklandAvatarCache avatarCache,
         Func<IReadOnlyDictionary<string, string>, SklandHistoryService> catalogue, Func<IReadOnlyList<BossInfo>> bossData,
         Func<IReadOnlyList<PlannerCovenantItem>> covenantDetails,
         Func<Lineup, string, Task> openEditor, Func<Lineup, Task> openPublish)
     {
-        browse = sharedAccount;
+        accountSession = session;
+        session.Changed += source =>
+        {
+            if (source == this) return;
+            currentSync?.Cancel();
+            syncAttemptedThisSession = false;
+            if (service != null) LoadArchive(credential?.ArchiveKey);
+            UpdateAccountButton();
+        };
         cache = historyCache;
+        avatars = avatarCache;
         createService = catalogue;
         bosses = bossData;
         covenants = covenantDetails;
         import = openEditor;
         publish = openPublish;
-        browse.AccountChanged += OnAccountChanged;
-        browse.AccountRestoreChanged += OnAccountRestoreChanged;
         IsVisibleChanged += async (_, e) =>
         {
             if (!(bool)e.NewValue)
@@ -77,9 +91,9 @@ public partial class SklandHistoryView : UserControl
             }
             UpdateAccountButton();
             await (initialization ??= LoadLocalAsync());
-            if (!IsVisible) return;
-            await browse.EnsureAccountRestoredAsync();
-            await TryAutoSyncAsync();
+            if (IsVisible && !syncAttemptedThisSession && credential != null && !working
+                && (profile == null || DateTimeOffset.Now - profile.UpdatedAt >= TimeSpan.FromMinutes(15)))
+                await SyncAsync(credential.ActivityId);
         };
     }
 
@@ -93,50 +107,47 @@ public partial class SklandHistoryView : UserControl
             avatarNames = await data.LoadSkinAvatarMapAsync();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        { avatarNames = []; }
+        {
+            AppLogger.Warn("Skland", $"加载头像索引失败: {ex.GetType().Name}");
+            avatarNames = [];
+        }
         try { loadout = await LoadoutIconIndex.LoadAsync(directory); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
-        { System.Diagnostics.Trace.TraceWarning("无法加载技能与模组图标索引。" + ex.Message); }
+        { AppLogger.Warn("Skland", $"加载技能与模组图标索引失败: {ex.GetType().Name}"); }
         service = createService(avatarNames);
-        LoadArchive(browse.SignedSession?.AccountId);
+        await accountSession.LoadAsync();
+        LoadArchive(credential?.ArchiveKey);
+        if (accountSession.LoadError != null)
+        {
+            AppLogger.Warn("Skland", "读取本机登录凭据失败。");
+            SetStatus(accountSession.LoadError);
+        }
         UpdateAccountButton();
-    }
-
-    private async void OnAccountChanged(string? account)
-    {
-        accountRevision++;
-        syncAttemptedThisSession = false;
-        UpdateAccountButton();
-        if (service == null) return;
-        LoadArchive(account);
-        await TryAutoSyncAsync();
-    }
-
-    private async void OnAccountRestoreChanged()
-    {
-        UpdateAccountButton();
-        await TryAutoSyncAsync();
     }
 
     private void LoadArchive(string? account)
     {
         try
         {
-            var snapshot = account == null ? cache.Snapshot(null) : cache.SelectAccountSnapshot(account);
-            archiveAccount = snapshot.Account;
-            profile = snapshot.Profile;
-            records = snapshot.Records;
-            SetStatus(account is null && records.Length > 0 ? "正在查看上次账号的本地存档" : "");
+            ShowArchive(cache.Snapshot(account));
+            SetStatus(account == null && records.Length > 0 ? "正在查看上次账号的本地存档" : "");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            archiveAccount = null;
-            profile = null;
-            records = [];
-            SetStatus("无法读取本地战绩存档。" + ex.Message);
+            AppLogger.Warn("Skland", $"读取本地战绩存档失败: {ex.GetType().Name}");
+            ShowArchive(new(null, null, [], []));
+            SetStatus("无法读取本地战绩存档。");
         }
-        CloseDetails();
-        RefreshScope();
+    }
+
+    private void ShowArchive(SklandHistorySnapshot snapshot, bool preserveDetails = false)
+    {
+        archiveAccount = snapshot.Account;
+        records = snapshot.Records;
+        profile = snapshot.Profile;
+        careers = snapshot.Careers;
+        RefreshScope(preserveDetails);
+        DoctorAvatar.Show(Nickname.Text, avatars.Read(profile?.AvatarUrl));
     }
 
     private void SetStatus(string message, bool synced = false)
@@ -147,87 +158,119 @@ public partial class SklandHistoryView : UserControl
 
     private void UpdateAccountButton()
     {
-        var session = browse.SignedSession;
-        AccountAction.Content = browse.IsRestoringAccount ? "正在连接…" : "同步战绩";
-        AccountAction.ToolTip = session == null ? "使用森空岛官网登录" : $"当前账号：{session.Nickname}";
-        AccountAction.IsEnabled = service != null && !working && !browse.IsRestoringAccount;
+        AccountAction.ToolTip = credential == null ? "登录森空岛并同步" : credential.Role.Label;
+        AccountAction.IsEnabled = RoleAction.IsEnabled = service != null && !working;
+        SeasonFilter.IsEnabled = !working;
     }
-
-    private Task TryAutoSyncAsync() => IsVisible && service != null && !working && !browse.IsRestoringAccount
-        && !syncAttemptedThisSession && browse.SignedSession != null ? SyncAsync(interactive: false) : Task.CompletedTask;
 
     private async void OnAccountAction(object sender, RoutedEventArgs e)
     {
-        if (AccountAction.IsEnabled) await SyncAsync(interactive: true);
-    }
+        if (working) return;
+        if (credential != null && sender == AccountAction)
+        {
+            await SyncAsync(SeasonFilter.SelectedValue is string season && credential.ActivityId != "" ? season : credential.ActivityId);
+            return;
+        }
 
-    private async Task SyncAsync(bool interactive)
-    {
-        var revision = accountRevision;
         working = true;
         UpdateAccountButton();
         try
         {
-            if (browse.SignedSession == null && interactive)
+            if (!await accountSession.ManageAsync(Window.GetWindow(this), this)) return;
+            if (credential == null)
             {
-                SetStatus("正在连接森空岛…");
-                if (!await browse.ConnectAsync())
-                {
-                    SetStatus("未完成登录。" + browse.Status.Text);
-                    return;
-                }
+                SetStatus("已退出登录，保留本地战绩。");
+                return;
             }
-            if (browse.SignedSession is not { AccountId: { } owner } session) return;
-            revision = accountRevision;
-            syncAttemptedThisSession = true;
-            if (interactive) SetStatus("正在读取森空岛战绩…");
-            var fetched = await session.LoadHistoryAsync(owner);
-            if (accountRevision != revision || browse.SignedSession?.AccountId != owner) return;
-            var updated = new SklandHistoryAccount(session.Nickname ?? "", session.AvatarUrl, DateTimeOffset.Now);
-            records = cache.MergeAndSave(owner, fetched, updated);
-            profile = updated;
-            archiveAccount = owner;
-            RefreshScope(preserveDetails: true);
-            SetStatus($"同步完成 · 读取 {fetched.Length} 局", synced: true);
+            if (archiveAccount != credential.ArchiveKey) LoadArchive(credential.ArchiveKey);
         }
-        catch (TimeoutException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
         {
-            if (revision == accountRevision) SetStatus(records.Length == 0 ? "同步战绩超时，请重试。" : "本次同步超时，已保留本地战绩。");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or COMException)
-        {
-            if (revision == accountRevision) SetStatus((records.Length == 0 ? "同步失败。" : "同步失败，已保留本地战绩。") + ex.Message);
+            AppLogger.Warn("Skland", $"更新本机登录凭据失败: {ex.GetType().Name}");
+            SetStatus("无法更新本机凭据，请检查配置目录权限。");
+            return;
         }
         finally
         {
             working = false;
             UpdateAccountButton();
         }
-        await TryAutoSyncAsync();
+        await SyncAsync(credential.ActivityId);
+    }
+
+    private async Task SyncAsync(string activity)
+    {
+        if (credential == null || working) return;
+        using var cancel = new CancellationTokenSource();
+        currentSync = cancel;
+        working = syncAttemptedThisSession = true;
+        UpdateAccountButton();
+        SetStatus("正在读取森空岛战绩…");
+        var previousAvatar = profile?.AvatarUrl;
+        string? nextAvatar = null;
+        var operation = "同步战绩";
+        try
+        {
+            var selected = credential;
+            var result = await accountSession.Client.LoadAsync(selected.Cred, selected.Role.Uid, activity, cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            var summary = result.Career;
+            var name = summary.Nickname.Length > 0 ? summary.Nickname : selected.Role.Nickname;
+            operation = "保存本地战绩存档";
+            var snapshot = cache.SaveGarrison(selected.ArchiveKey, result, new(name, summary.AvatarUrl, DateTimeOffset.Now));
+            operation = "保存本机赛季凭据";
+            await accountSession.SaveSeasonAsync(selected, summary.ActivityId);
+            cancel.Token.ThrowIfCancellationRequested();
+            operation = "显示本地战绩存档";
+            ShowArchive(snapshot, preserveDetails: true);
+            var count = $"读取 {result.Records.Length} 局";
+            SyncNotice.Text = $"已同步 · {count}";
+            SetStatus($"同步完成 · {count}", synced: true);
+            if (DoctorAvatar.Source == null) nextAvatar = summary.AvatarUrl;
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return; }
+        catch (InvalidDataException ex)
+        {
+            AppLogger.Warn("Skland", $"{operation}失败: {ex.GetType().Name}");
+            SetStatus((records.Length == 0 ? "同步失败。" : "同步失败，已保留本地战绩。") + ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            AppLogger.Warn("Skland", $"{operation}失败: {ex.GetType().Name}");
+            SetStatus("无法保存本机战绩或登录信息，请检查配置目录权限。");
+        }
+        finally
+        {
+            currentSync = null;
+            working = false;
+            UpdateAccountButton();
+        }
+        if (nextAvatar == null) return;
+        var photo = await avatars.DownloadChangedAsync(previousAvatar, nextAvatar);
+        if (photo != null && profile?.AvatarUrl == nextAvatar) DoctorAvatar.Show(Nickname.Text, photo);
     }
 
     private void RefreshScope(bool preserveDetails = false)
     {
         updatingScope = true;
-        var selected = SeasonFilter.SelectedValue as string;
-        var seasons = records.Select(SklandSeasonStatistics.Season).Distinct().OrderDescending().ToList();
+        var selected = credential?.ActivityId;
+        var official = careers.Values.SelectMany(c => c.Seasons).DistinctBy(s => s.Id).ToDictionary(s => s.Id, s => s.Label);
+        var seasons = records.Select(SklandSeasonStatistics.Season).Concat(careers.Keys).Concat(official.Keys)
+            .Distinct().OrderDescending().ToList();
         if (seasons.Count == 0) seasons.Add(SklandSeasonStatistics.SequenceOne);
-        SeasonFilter.ItemsSource = seasons.Select(id => new HistoryChoice(id, id == SklandSeasonStatistics.SequenceOne ? "规程·序列I" : id)).ToArray();
+        SeasonFilter.ItemsSource = seasons.Select(id => new HistoryChoice(id, official.GetValueOrDefault(id)
+            ?? (id == SklandSeasonStatistics.SequenceOne ? "规程·序列I" : id))).ToArray();
         SeasonFilter.SelectedValue = selected != null && seasons.Contains(selected) ? selected : seasons[0];
         updatingScope = false;
         RefreshPhases(preserveDetails);
-        var nickname = browse.SignedSession?.Nickname ?? profile?.Nickname;
-        Nickname.Text = !string.IsNullOrWhiteSpace(nickname) ? nickname : archiveAccount != null ? "本地战绩账号" : "森空岛账号";
-        AvatarInitial.Text = System.Globalization.StringInfo.GetNextTextElement(Nickname.Text);
-        var avatar = browse.SignedSession?.AvatarUrl ?? profile?.AvatarUrl;
-        Avatar.ImageSource = Uri.TryCreate(avatar, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps
-            ? new System.Windows.Media.Imaging.BitmapImage(url) : null;
         Updated.Text = profile == null ? "" : $"更新于 {profile.UpdatedAt.LocalDateTime:MM-dd HH:mm}";
     }
 
-    private void OnSeasonChanged(object sender, SelectionChangedEventArgs e)
+    private async void OnSeasonChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!updatingScope && service != null) RefreshPhases();
+        if (updatingScope || service == null || SeasonFilter.SelectedValue is not string season) return;
+        RefreshPhases();
+        if (credential != null) await SyncAsync(season);
     }
 
     private void RefreshPhases(bool preserveDetails = false)
@@ -243,11 +286,17 @@ public partial class SklandHistoryView : UserControl
 
     private void OnSectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (RecordPanel == null) return;
+        if (RecordPanel != null && e.Source == SectionTabs) ShowSection();
+    }
+
+    private void ShowSection()
+    {
         var season = SectionTabs.SelectedIndex == 0;
+        SeasonColumn.Width = season ? new GridLength(0) : new GridLength(0.85, GridUnitType.Star);
+        SeasonFilter.Visibility = season ? Visibility.Collapsed : Visibility.Visible;
         SeasonScroll.Visibility = season ? Visibility.Visible : Visibility.Collapsed;
         RecordPanel.Visibility = season ? Visibility.Collapsed : Visibility.Visible;
-        CloseDetails();
+        if (DetailsCard.IsVisible) CloseDetails();
     }
 
     private void OnFilterChanged(object sender, SelectionChangedEventArgs e)
@@ -271,7 +320,7 @@ public partial class SklandHistoryView : UserControl
         List<HistoryChoice> strategies = [new("", "全部策略")];
         strategies.AddRange(scoped.Where(r => r.StrategyId.Length > 0).GroupBy(r => r.StrategyId)
             .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
-            .Select(g => new HistoryChoice(g.Key, $"{service!.StrategyName(g.Key)}（{g.Count()} 场）")));
+            .Select(g => new HistoryChoice(g.Key, $"{g.First().Names?.Strategies.GetValueOrDefault(g.Key) ?? service!.StrategyName(g.Key)}（{g.Count()} 场）")));
         updatingScope = true;
         StrategyFilter.ItemsSource = strategies;
         StrategyFilter.SelectedValue = strategies.Any(s => s.Id == selected) ? selected : "";
@@ -293,7 +342,8 @@ public partial class SklandHistoryView : UserControl
             _ => true
         }).Where(row => ResultFilter.SelectedIndex switch
         {
-            1 => row.Success, 2 => !row.Success, 3 => row.IsFavorite, _ => true
+            1 => row.Success, 2 => !row.Success, 3 => row.IsFavorite || row.IsOfficialFavorite,
+            4 => row.IsOfficialFavorite, _ => true
         }).Where(row => string.IsNullOrEmpty(strategy) || row.StrategyId == strategy).Select(Card).ToArray();
         if (!preserveDetails && SectionTabs.SelectedIndex == 1 && DetailsCard.DataContext is HistoryCard current
             && !filtered.Any(card => card.Record.Id == current.Record.Id)) CloseDetails();
@@ -315,7 +365,10 @@ public partial class SklandHistoryView : UserControl
             ApplyRecordFilters();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        { SetStatus("收藏保存失败。" + ex.Message); }
+        {
+            AppLogger.Warn("Skland", $"保存本地战绩收藏失败: {ex.GetType().Name}");
+            SetStatus("收藏保存失败。" + ex.Message);
+        }
     }
 
     private async void OnImport(object sender, RoutedEventArgs e)
@@ -393,7 +446,7 @@ public partial class SklandHistoryView : UserControl
         }));
     }
 
-    private sealed record IconEntry(string Name, string? IconPath, object? Details = null, string Badge = "");
+    private sealed record IconEntry(string Name, string? IconPath, object? Details = null, string Badge = "", bool IsHidden = false);
     private sealed record Member(IconEntry Portrait, bool IsElite, IconEntry?[] EquipmentSlots, IconEntry Skill, IconEntry Module);
 
     private sealed class HistoryCard
@@ -403,7 +456,7 @@ public partial class SklandHistoryView : UserControl
         {
             Record = record;
             var strategy = catalogue.FindStrategy(record.StrategyId);
-            Strategy = new(strategy?.Name ?? (record.StrategyId.Length == 0 ? "策略未记录" : record.StrategyId), strategy?.IconPath, strategy);
+            Strategy = new(strategy?.Name ?? record.Names?.Strategies.GetValueOrDefault(record.StrategyId) ?? (record.StrategyId.Length == 0 ? "策略未记录" : record.StrategyId), strategy?.IconPath, strategy);
             IconEntry Gear(string id)
             {
                 var item = catalogue.FindEquipment(record, id);
@@ -429,22 +482,32 @@ public partial class SklandHistoryView : UserControl
             Equipment = record.EquipmentIds.Select(Gear).ToArray();
             IconEntry Bond(string name, string badge) =>
                 new(name, null, covenants.FirstOrDefault(c => c.Name == name), badge);
-            var detailBonds = record.Covenants.Where(b => !b.IsStunt)
-                .Select(b => Bond(catalogue.CovenantName(record, b.Id), b.Layer > 0 ? $"{b.Layer} 层" : "")).ToList();
+            var detailBonds = record.Covenants.Where(b => !b.IsStunt).Select(b =>
+            {
+                var layer = b.Layer > 0 ? $"{b.Layer} 层" : "";
+                var activation = b.Activate > 0 ? $"激活 {b.Activate}" : "";
+                return Bond(catalogue.CovenantName(record, b.Id), (layer + " " + activation).Trim());
+            }).ToList();
             var stunt = CovenantCalculator.StuntGrade(Members.Count(m => m.IsElite));
             if (stunt.Length > 0) detailBonds.Add(Bond(CovenantCalculator.StuntName, stunt));
             Covenants = detailBonds.ToArray();
             CompactSlots = Slots.Take(8).ToArray();
             CompactCovenants = record.Covenants.Where(b => b.IsStacking).OrderByDescending(b => b.Layer)
                 .Select((b, i) => Bond(catalogue.CovenantName(record, b.Id), i == 0 ? b.Layer.ToString() : "")).ToArray();
+            List<string> hidden = [];
             Bosses = record.Bosses.Select(boss =>
             {
                 var model = SklandHistoryService.FindBoss(boss.Id, bosses);
                 var details = model == null ? null : new BossDetails(model);
-                details?.Health.SelectHistoryDifficulty(Difficulty);
-                return new IconEntry(model?.Name ?? boss.Id, model?.IconPath, details,
-                    boss.IsKilled ? "已击杀" : "未击杀");
+                details?.Health.SelectHistoryDifficulty(SklandSeasonStatistics.Difficulty(record));
+                var name = model?.Name ?? record.Names?.Bosses.GetValueOrDefault(boss.Id) ?? boss.Id;
+                var state = boss.IsKilled ? "已击杀" : "未击杀";
+                if (boss.IsHidden) hidden.Add($"{name}（{state}）");
+                return new IconEntry(boss.IsHidden ? "隐秘 · " + name : name, model?.IconPath, details, state, boss.IsHidden);
             }).ToArray();
+            HiddenBossText = hidden.Count == 0 ? "" : "隐秘 Boss：" + string.Join("、", hidden);
+            if (record.TrophyBadge.Length > 0)
+                TrophyChange = $"{record.TrophyBefore} → {record.TrophyAfter} ({record.TrophyBadge})";
         }
 
         public SklandHistoryRecord Record { get; }
@@ -472,7 +535,16 @@ public partial class SklandHistoryView : UserControl
         }
         public string ShortTime => Timestamp("MM-dd HH:mm");
         public string Time => Timestamp("yyyy-MM-dd HH:mm");
-        public string Difficulty => SklandSeasonStatistics.Difficulty(Record);
+        public string Difficulty => Record.DifficultyLabel;
+        public string HiddenBossText { get; }
+        public string TitleText => string.IsNullOrWhiteSpace(Record.Title) ? "" : $"单局称号：{Record.Title}";
+        private string TrophyChange { get; } = "";
+        public string TrophySummary => TrophyChange.Length == 0 ? "" : $"奖杯变动：{TrophyChange}";
+        public string TrophyDetail => TrophyChange.Length == 0 ? "" : $"奖杯 {TrophyChange}";
+        public bool HasMatchExtras => TitleText.Length > 0 || TrophyChange.Length > 0 || HiddenBossText.Length > 0 || Record.IsOfficialFavorite;
+        public string OfficialFavorite => Record.IsOfficialFavorite ? "森空岛已收藏" : "";
+        public string Cooperation => Record.Mode == SklandHistoryMode.Cooperative && Record.TeamComplete > 0 ? "协作通关" : "";
+        public string SyncCount => Record.SyncCnt > 0 ? $"三连次数 {Record.SyncCnt}" : "";
         public string Version => SklandSeasonStatistics.RecordVersionName(Record);
         public string Star => Record.IsFavorite ? "★" : "☆";
         public string FavoriteLabel => Record.IsFavorite ? "已收藏" : "收藏";

@@ -88,6 +88,9 @@ public static class SklandSeasonStatistics
     public static string FormatDuration(TimeSpan duration) => duration.TotalHours >= 1
         ? $"{(long)duration.TotalHours} 小时 {duration.Minutes} 分" : $"{duration.Minutes} 分";
 
+    public static bool IsHiddenBoss(SklandHistoryBoss boss) =>
+        boss.IsHidden || boss.Id is "boss_8" or "boss_9" or "boss_10" or "boss_14" or "boss_15" or "boss_16";
+
     public static HistoryTotals Totals(IEnumerable<SklandHistoryRecord> rows)
     {
         int games = 0, completed = 0, hidden = 0, ordinary = 0;
@@ -98,7 +101,7 @@ public static class SklandSeasonStatistics
             if (row.Success) completed++;
             duration += Duration(row);
             foreach (var boss in row.Bosses.Where(b => b.IsKilled))
-                if (boss.Id is "boss_8" or "boss_9" or "boss_10" or "boss_14" or "boss_15" or "boss_16") hidden++;
+                if (IsHiddenBoss(boss)) hidden++;
                 else ordinary++;
         }
         return new(games, completed, hidden, ordinary, duration);

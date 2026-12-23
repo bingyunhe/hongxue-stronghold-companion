@@ -581,7 +581,7 @@ public partial class OcrScannerService
         {
             var hwnd = connection.FindGameWindow();
             tick = CaptureTick();
-            if (capture(hwnd) is not { } clean || !IsCurrentCapture(connection, revision)) return false;
+            if (!AutoRecognitionEnabled || run != RunRevision || capture(hwnd) is not { } clean || !IsCurrentCapture(connection, revision)) return false;
             var fresh = BmpPixels.TryRead(clean)!;
             if (RecognizeBoard(fresh) is not { } match || match.Map.Id != board.Map.Id ||
                 match.Camera != board.Camera || LiveFieldReader.IsDragging(fresh)) return false;

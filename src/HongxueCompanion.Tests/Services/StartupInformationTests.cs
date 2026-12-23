@@ -86,10 +86,11 @@ public class StartupInformationTests
     }
 
     [Theory]
-    [InlineData("preparation", 2)]
-    [InlineData("no-preparation-hud", 0)]
-    [InlineData("already-open", 0)]
-    public async Task ManualUrsusRecordingOnlyOpensFromTheFreshPreparationBoard(string scene, int expectedClicks)
+    [InlineData("preparation", 2, true)]
+    [InlineData("preparation", 2, false)]
+    [InlineData("no-preparation-hud", 0, true)]
+    [InlineData("already-open", 0, true)]
+    public async Task ManualUrsusRecordingOnlyOpensFromTheFreshPreparationBoard(string scene, int expectedClicks, bool automatic)
     {
         var samples = Path.Combine(AppContext.BaseDirectory, "TestData");
         using var board = new Bitmap(Path.Combine(samples, "ursus-round9-information-hud.png"));
@@ -119,7 +120,7 @@ public class StartupInformationTests
         using var scanner = new OcrScannerService(() => live, new GarrisonOcrStrategy(), new ShopReader(ocr, []),
             ocr, new(), [], getConnection: () => connection)
         {
-            EconomyReader = new(ocr),
+            AutoRecognitionEnabled = automatic, EconomyReader = new(ocr),
             SendCapturedClick = (_, point, _, _) =>
             {
                 clicks.Add(point);

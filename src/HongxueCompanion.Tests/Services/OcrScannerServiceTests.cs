@@ -15,6 +15,74 @@ namespace HongxueCompanion.Tests.Services;
 
 public class OcrScannerServiceTests
 {
+    internal static bool TimerEnabled(OcrScannerService scanner, string field) =>
+        ((System.Timers.Timer)typeof(OcrScannerService).GetField(field,
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(scanner)!).Enabled;
+
+    [Fact]
+    public async Task RecognitionOffStopsAllProducersAndKeepsManualInformationAvailable()
+    {
+        int captures = 0;
+        byte[]? Capture() { captures++; return null; }
+        using var scanner = new OcrScannerService(Capture, new GarrisonOcrStrategy(), new ShopReader(_ocr.Object, []),
+            _ocr.Object, new(), [], intervalMs: 60000)
+        {
+            CaptureEnemyPanelFrame = Capture, AutomaticRoundEnemies = true, AutomaticPurchaseTracking = true
+        };
+        Assert.True(scanner.AutoRecognitionEnabled);
+        scanner.Start();
+        Assert.True(TimerEnabled(scanner, "_scanTimer"));
+        Assert.True(TimerEnabled(scanner, "_panelProbeTimer"));
+        scanner.AutoRecognitionEnabled = false;
+        scanner.Start();
+        await scanner.ScanAsync(periodic: true);
+        await scanner.ScanNowAsync();
+        scanner.ProbeBusyRound();
+        scanner.SampleOpenShop();
+        Assert.False(TimerEnabled(scanner, "_scanTimer"));
+        Assert.False(TimerEnabled(scanner, "_panelProbeTimer"));
+        Assert.False(TimerEnabled(scanner, "_shopFrameTimer"));
+        Assert.Equal(0, captures);
+        int recorded = 0;
+        Assert.True(await scanner.RecordInformationFromSceneAsync(() => Task.FromResult(Capture()),
+            () => throw new InvalidOperationException(), () => Task.FromResult(++recorded == 1)));
+        Assert.Equal(1, captures);
+        Assert.Equal(1, recorded);
+        Assert.False(TimerEnabled(scanner, "_scanTimer"));
+
+        scanner.AutoRecognitionEnabled = true;
+        Assert.True(TimerEnabled(scanner, "_scanTimer"));
+        Assert.True(TimerEnabled(scanner, "_panelProbeTimer"));
+        Assert.True(scanner.AutomaticPurchaseTracking && scanner.AutomaticRoundEnemies);
+        await scanner.ScanAsync(periodic: true);
+        Assert.Equal(2, captures);
+    }
+
+    [Fact]
+    public async Task DisablingDuringCaptureDiscardsTheFrameAndDoesNotScheduleAnother()
+    {
+        var captured = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        int captures = 0;
+        using var scanner = new OcrScannerService(() =>
+        {
+            Interlocked.Increment(ref captures);
+            captured.SetResult();
+            release.Wait(TimeSpan.FromSeconds(5));
+            return _screenshot;
+        }, new GarrisonOcrStrategy(), new ShopReader(_ocr.Object, []), _ocr.Object, new(), [], intervalMs: 60000);
+        scanner.Start();
+        var scanning = scanner.ScanNowAsync();
+        await captured.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        scanner.AutoRecognitionEnabled = false;
+        release.Set();
+        await scanning;
+        await scanner.ScanAsync(periodic: true);
+        Assert.Equal(1, captures);
+        Assert.Empty(_ocr.Invocations);
+        Assert.False(TimerEnabled(scanner, "_scanTimer"));
+    }
+
     // Instrument the collections at the actual candidate loops, including boss and overlay searches.
     private sealed class MapCandidates(IEnumerable<GarrisonMap> maps) : List<GarrisonMap>(maps), IReadOnlyList<GarrisonMap>
     {

@@ -59,6 +59,8 @@ public sealed record SklandBrowseGuide(string Title, string Author, string Seaso
     public string SeasonVersion => $"{SeasonName} · {SklandSeasonStatistics.VersionName(Item.GetProperty("guide").GetProperty("versionId").GetString()!)}";
     public string CollectLabel => (IsCollected ? "已收藏 " : "收藏 ") + Collected;
     public string LikeLabel => (IsLiked ? "已赞 " : "赞 ") + Liked;
+    public string CompactCollectLabel => (IsCollected ? "★ " : "☆ ") + Collected;
+    public string CompactLikeLabel => (IsLiked ? "♥ " : "♡ ") + Liked;
     public string ReviewStatus => Item.GetProperty("guide").TryGetProperty("auditStatus", out var status)
         ? status.GetInt32() switch { 1 => "审核中", 3 => "未通过审核", _ => "" } : "";
     public SklandBrowseStage? Formation => Stages.FirstOrDefault(s => s.Type == 1);
@@ -119,14 +121,30 @@ public sealed class SklandGuideCatalogue(HttpClient http)
     {
         if (filters != null) return filters;
         var data = await GetDataAsync("resource", ct).ConfigureAwait(false);
+        return filters = ReadFilters(data);
+    }
+
+    public static SklandFilters ReadFilters(JsonElement data)
+    {
         var season = data.GetProperty("versionInfo").GetProperty("seasonId").GetString()
             ?? throw new InvalidDataException("森空岛未提供当前赛季。");
         SklandFilterOption[] Bonds(int type) => data.GetProperty("bonds").EnumerateArray()
             .Where(b => b.GetProperty("bondType").GetInt32() == type && b.GetProperty("bondId").GetString() != "suntShip")
             .Select(b => new SklandFilterOption(b.GetProperty("bondId").GetString()!, b.GetProperty("name").GetString()!)).ToArray();
-        return filters = new(season, Bonds(1), Bonds(2), data.GetProperty("strategies").EnumerateArray()
+        return new(season, Bonds(1), Bonds(2), data.GetProperty("strategies").EnumerateArray()
             .Select(s => new SklandFilterOption(s.GetProperty("strategyId").GetString()!, s.GetProperty("name").GetString()!,
                 s.GetProperty("initiatorName").GetString()!)).ToArray());
+    }
+
+    internal static async Task<string> PagePathAsync(string section, string? cursor, SklandGuideQuery query,
+        string seasonId, CancellationToken ct)
+    {
+        var page = $"seasonId={Uri.EscapeDataString(seasonId)}&pageSize=10&pageToken={Uri.EscapeDataString(cursor ?? "")}";
+        if (section == "collected") return "collected?" + page;
+        if (section == "published") return "my-guides?" + page;
+        using var parameters = new FormUrlEncodedContent(query.Parameters());
+        var search = await parameters.ReadAsStringAsync(ct).ConfigureAwait(false);
+        return $"index?source=COMMUNITY&sortType={query.SortType}&" + page + (search.Length == 0 ? "" : "&" + search);
     }
 
     public async Task<SklandBrowsePage> LoadAsync(string? cursor, SklandGuideQuery query, CancellationToken ct = default)
@@ -134,10 +152,8 @@ public sealed class SklandGuideCatalogue(HttpClient http)
         try
         {
             var options = await LoadFiltersAsync(ct).ConfigureAwait(false);
-            using var parameters = new FormUrlEncodedContent(query.Parameters());
-            var search = await parameters.ReadAsStringAsync(ct).ConfigureAwait(false);
-            var data = await GetDataAsync($"index?source=COMMUNITY&sortType={query.SortType}&seasonId={Uri.EscapeDataString(options.Season)}&pageSize=10&pageToken={Uri.EscapeDataString(cursor ?? "")}" +
-                (search.Length == 0 ? "" : "&" + search), ct).ConfigureAwait(false);
+            var path = await PagePathAsync("square", cursor, query, options.Season, ct).ConfigureAwait(false);
+            var data = await GetDataAsync(path, ct).ConfigureAwait(false);
             return ReadPage(data, cursor);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException or ArgumentOutOfRangeException)

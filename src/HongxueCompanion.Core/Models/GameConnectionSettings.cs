@@ -6,12 +6,16 @@ namespace HongxueCompanion.Core.Models;
 [JsonConverter(typeof(JsonStringEnumConverter<GameCaptureSource>))]
 public enum GameCaptureSource { Pc, Adb, Auto }
 
+[JsonConverter(typeof(JsonStringEnumConverter<PcCaptureMethod>))]
+public enum PcCaptureMethod { Auto, FramePool, PrintWindow, Legacy }
+
 [JsonConverter(typeof(JsonStringEnumConverter<EmulatorKind>))]
 public enum EmulatorKind { Unknown, MuMu, LDPlayer }
 
 public sealed record GameConnectionSettings
 {
     public GameCaptureSource Source { get; init; }
+    public PcCaptureMethod PcCaptureMethod { get; init; } = PcCaptureMethod.Auto;
     public string AdbPath { get; init; } = "";
     public string AdbSerial { get; init; } = "";
     public string WindowTitle { get; init; } = "MuMu安卓设备";
