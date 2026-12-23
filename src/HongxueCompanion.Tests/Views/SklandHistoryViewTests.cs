@@ -466,6 +466,19 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 CheckViewport();
                 Assert.InRange(Math.Abs(dialog.ActualHeight - dialog.MinHeight), 0, 1);
                 if (initial > dialog.MinHeight + 1) Assert.True(scroll.ViewportHeight < initialViewport);
+                void CheckExport()
+                {
+                    var offset = scroll.VerticalOffset;
+                    using var after = new MemoryStream();
+                    SklandReportWindow.WritePng(dialog.RenderShareImage(), after);
+                    Assert.Equal(offset, scroll.VerticalOffset);
+                    Assert.True(stream.ToArray().AsSpan().SequenceEqual(after.ToArray()),
+                        $"Header and scrolling must not affect exported pixels at offset {offset}.");
+                }
+                scroll.ScrollToVerticalOffset(100.375);
+                Pump(dialog);
+                Assert.InRange(scroll.VerticalOffset, 1, scroll.ScrollableHeight - 1);
+                CheckExport();
                 dialog.ReportScroll.ScrollToBottom();
                 Pump(dialog);
                 Assert.True(dialog.ReportScroll.VerticalOffset > 0);
@@ -476,9 +489,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 dialog.Subtitle.Text = "UID 987654321";
                 Pump(dialog);
                 Assert.DoesNotContain(Descendants<TextBlock>(dialog.ReportBody), t => t.Text.Contains("987654321"));
-                using var after = new MemoryStream();
-                SklandReportWindow.WritePng(dialog.RenderShareImage(), after);
-                Assert.True(stream.ToArray().AsSpan().SequenceEqual(after.ToArray()), "Header and scrolling must not affect exported pixels.");
+                CheckExport();
                 dialog.Subtitle.Text = subtitle;
                 dialog.Height = initial;
                 dialog.Width = dialog.MinWidth;
@@ -1116,8 +1127,12 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Pump(panel);
             var seasonImage = Render(root, panel.Background);
             VerifyContrast(contrasts, $"{width}-season-account", seasonImage, view.Nickname, root, view.Nickname.Foreground, new Point(1, 0));
-            VerifyContrast(contrasts, $"{width}-season-total", seasonImage, view.Games, root, view.Games.Foreground, new Point(-1, 2));
             Save(seasonImage, Path.Combine(output, $"{theme}-{night}-{width}-season.png"));
+            view.Games.BringIntoView();
+            Pump(panel);
+            var totalsImage = Render(root, panel.Background);
+            VerifyContrast(contrasts, $"{width}-season-total", totalsImage, view.Games, root, view.Games.Foreground, new Point(-1, 2));
+            Save(totalsImage, Path.Combine(output, $"{theme}-{night}-{width}-totals.png"));
             Click(view.DistributionButton);
             Assert.Equal(9, view.Distribution.Items.Count);
             view.DistributionPanel.BringIntoView();
@@ -2034,6 +2049,8 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         FrameworkElement element, Visual root, Brush foreground, Point sample)
     {
         var point = element.TranslatePoint(sample, (UIElement)root);
+        Assert.True(point.X >= 0 && point.X < image.PixelWidth && point.Y >= 0 && point.Y < image.PixelHeight,
+            $"{key} ({element.Name}) sample {point} outside {image.PixelWidth}×{image.PixelHeight} screenshot.");
         var pixel = new byte[4];
         image.CopyPixels(new Int32Rect((int)point.X, (int)point.Y, 1, 1), pixel, 4, 0);
         Assert.Equal(255, pixel[3]);

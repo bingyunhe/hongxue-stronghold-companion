@@ -159,8 +159,15 @@ public partial class SklandReportWindow : Window
             {
                 // Cover the rounded-up pixel bounds before compositing the translucent cards.
                 context.DrawRectangle((Brush)FindResource("PanelBackgroundBrush"), null, new Rect(0, 0, bitmap.Width, bitmap.Height));
+                // The presenter scrolls ReportBody by fractional DIPs. Its child stays at a
+                // fixed offset in the body's coordinate space, including the report padding.
                 var origin = new Point((width - ReportBody.ActualWidth) / 2, 0);
-                context.DrawRectangle(new VisualBrush(ReportBody), null, new Rect(origin, ReportBody.RenderSize));
+                var content = new VisualBrush(ReportContent)
+                {
+                    ViewboxUnits = BrushMappingMode.Absolute,
+                    Viewbox = new Rect(ReportBody.RenderSize)
+                };
+                context.DrawRectangle(content, null, new Rect(origin, ReportBody.RenderSize));
             }
             bitmap.Render(drawing);
             bitmap.Freeze();

@@ -179,7 +179,7 @@
             <ScrollViewer x:Name="ReportScroll" Grid.Row="1" Style="{StaticResource SidePanelScrollViewer}"
                           Background="{DynamicResource PanelBackgroundBrush}" CanContentScroll="False">
                 <Border x:Name="ReportBody" VerticalAlignment="Top" Background="{DynamicResource PanelBackgroundBrush}" Padding="12">
-                    <StackPanel>
+                    <StackPanel x:Name="ReportContent">
                         <Border x:Name="Banner" CornerRadius="8" Padding="14,13" Margin="0,0,0,10" TextElement.Foreground="#F8F6FC">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,11">
