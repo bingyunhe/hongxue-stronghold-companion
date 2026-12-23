@@ -426,6 +426,9 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 var rendering = dialog.ReportBody.ReadLocalValue(TextOptions.TextRenderingModeProperty);
                 var formatting = dialog.ReportBody.ReadLocalValue(TextOptions.TextFormattingModeProperty);
                 var image = dialog.RenderShareImage();
+                string Layout() => $"ReportBody.ActualWidth={dialog.ReportBody.ActualWidth}, " +
+                    $"ReportBody.ActualHeight={dialog.ReportBody.ActualHeight}, dialog.ActualHeight={dialog.ActualHeight}";
+                var initialLayout = Layout();
                 Assert.Equal(rendering, dialog.ReportBody.ReadLocalValue(TextOptions.TextRenderingModeProperty));
                 Assert.Equal(formatting, dialog.ReportBody.ReadLocalValue(TextOptions.TextFormattingModeProperty));
                 Assert.True(image.PixelWidth >= dialog.ReportBody.ActualWidth * 2);
@@ -470,10 +473,15 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 {
                     var offset = scroll.VerticalOffset;
                     using var after = new MemoryStream();
-                    SklandReportWindow.WritePng(dialog.RenderShareImage(), after);
+                    var current = dialog.RenderShareImage();
+                    SklandReportWindow.WritePng(current, after);
                     Assert.Equal(offset, scroll.VerticalOffset);
-                    Assert.True(stream.ToArray().AsSpan().SequenceEqual(after.ToArray()),
-                        $"Header and scrolling must not affect exported pixels at offset {offset}.");
+                    var identical = stream.ToArray().AsSpan().SequenceEqual(after.ToArray());
+                    Assert.True(identical, identical ? null :
+                        $"Header and scrolling must not affect exported pixels at offset {offset}. " +
+                        $"Before: {image.PixelWidth}x{image.PixelHeight}, {initialLayout}. " +
+                        $"After: {current.PixelWidth}x{current.PixelHeight}, {Layout()}. " +
+                        DescribePixelDifference(image, pixels, current, dialog.ReportBody));
                 }
                 scroll.ScrollToVerticalOffset(100.375);
                 Pump(dialog);
@@ -518,6 +526,52 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             CheckBadgeRows(8, 1);
         }
     }, $"Skland-report-{night}-{badgeCount}");
+
+    private static string DescribePixelDifference(BitmapSource before, byte[] pixels, BitmapSource after, Border body)
+    {
+        // The first export was checked for full opacity. Unpremultiply the second for RGBA diagnostics.
+        var current = new byte[after.PixelWidth * after.PixelHeight * 4];
+        new FormatConvertedBitmap(after, PixelFormats.Bgra32, null, 0).CopyPixels(current, after.PixelWidth * 4, 0);
+        static uint? Pixel(BitmapSource image, byte[] data, int x, int y) =>
+            x < image.PixelWidth && y < image.PixelHeight ? BitConverter.ToUInt32(data, (y * image.PixelWidth + x) * 4) : null;
+        static string Rgba(uint? pixel) => pixel is uint c
+            ? $"({c >> 16 & 255},{c >> 8 & 255},{c & 255},{c >> 24})" : "outside image";
+
+        int count = 0;
+        string first = "none (PNG bytes differ)";
+        for (int y = 0; y < Math.Max(before.PixelHeight, after.PixelHeight); y++)
+        for (int x = 0; x < Math.Max(before.PixelWidth, after.PixelWidth); x++)
+        {
+            var a = Pixel(before, pixels, x, y);
+            var b = Pixel(after, current, x, y);
+            if (a == b) continue;
+            count++;
+            if (count != 1) continue;
+
+            // Map the pixel center back through the 2x export and its horizontal centering.
+            var point = new Point((x + 0.5) / 2 - (after.Width - body.ActualWidth) / 2, (y + 0.5) / 2);
+            var control = Hit(point);
+            first = $"({x},{y}) RGBA {Rgba(a)} -> {Rgba(b)}, hit={control}";
+            // Antialiased edges can color pixels whose centers fall just outside the visual.
+            var neighbors = new[] { new Vector(0, 0.5), new Vector(0.5, 0), new Vector(0, -0.5), new Vector(-0.5, 0) }
+                .Select(delta => Hit(point + delta)).Where(name => name != control).Distinct().ToArray();
+            if (neighbors.Length > 0) first += $", adjacent={string.Join(", ", neighbors)}";
+        }
+        return $"Different pixels={count}, first={first}.";
+
+        string Hit(Point point)
+        {
+            var hit = VisualTreeHelper.HitTest(body, point)?.VisualHit;
+            var path = new List<string>();
+            for (var node = hit; node != null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is not FrameworkElement element) continue;
+                path.Add($"{element.GetType().Name}({(element.Name.Length == 0 ? "unnamed" : element.Name)})");
+                if (element.Name.Length > 0) break;
+            }
+            return path.Count == 0 ? "outside ReportBody" : string.Join(" in ", path);
+        }
+    }
 
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
