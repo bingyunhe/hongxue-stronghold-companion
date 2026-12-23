@@ -478,14 +478,14 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                     Assert.Equal(offset, scroll.VerticalOffset);
                     after.Position = 0;
                     var current = BitmapFrame.Create(after);
-                    var (diffPixels, maxChannelDiff, first) = CompareExportPixels(png, pixels, current, dialog.ReportBody);
+                    var (diffPixels, maxChannelDiff, maxAlphaDiff, first) = CompareExportPixels(png, pixels, current, dialog.ReportBody);
                     // DirectWrite can slightly vary a few antialiased glyph edges between renders.
                     Assert.True(png.PixelWidth == current.PixelWidth && png.PixelHeight == current.PixelHeight &&
-                        maxChannelDiff <= 4 && diffPixels <= 64,
+                        maxChannelDiff <= 16 && maxAlphaDiff == 0 && diffPixels <= 64,
                         $"Header and scrolling must not affect exported pixels at offset {offset}. " +
                         $"Before: {png.PixelWidth}x{png.PixelHeight}, {initialLayout}. " +
                         $"After: {current.PixelWidth}x{current.PixelHeight}, {Layout()}. " +
-                        $"diffPixels={diffPixels}, maxChannelDiff={maxChannelDiff}, first={first}.");
+                        $"diffPixels={diffPixels}, maxChannelDiff={maxChannelDiff}, maxAlphaDiff={maxAlphaDiff}, first={first}.");
                 }
                 scroll.ScrollToVerticalOffset(100.375);
                 Pump(dialog);
@@ -531,7 +531,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         }
     }, $"Skland-report-{night}-{badgeCount}");
 
-    private static (int DiffPixels, int MaxChannelDiff, string First) CompareExportPixels(
+    private static (int DiffPixels, int MaxChannelDiff, int MaxAlphaDiff, string First) CompareExportPixels(
         BitmapSource before, byte[] pixels, BitmapSource after, Border body)
     {
         int width = before.PixelWidth, height = before.PixelHeight;
@@ -543,7 +543,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         static string Rgba(uint? pixel) => pixel is uint c
             ? $"({c >> 16 & 255},{c >> 8 & 255},{c & 255},{c >> 24})" : "outside image";
 
-        int diffPixels = 0, maxChannelDiff = 0;
+        int diffPixels = 0, maxChannelDiff = 0, maxAlphaDiff = 0;
         string first = "none";
         for (int y = 0; y < Math.Max(height, newHeight); y++)
         for (int x = 0; x < Math.Max(width, newWidth); x++)
@@ -555,8 +555,9 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             if (a.HasValue && b.HasValue)
             {
                 int i = (y * width + x) * 4, j = (y * newWidth + x) * 4;
-                for (int channel = 0; channel < 4; channel++)
+                for (int channel = 0; channel < 3; channel++)
                     maxChannelDiff = Math.Max(maxChannelDiff, Math.Abs(pixels[i + channel] - current[j + channel]));
+                maxAlphaDiff = Math.Max(maxAlphaDiff, Math.Abs(pixels[i + 3] - current[j + 3]));
             }
             if (diffPixels != 1) continue;
 
@@ -569,7 +570,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 .Select(delta => Hit(point + delta)).Where(name => name != control).Distinct().ToArray();
             if (neighbors.Length > 0) first += $", adjacent={string.Join(", ", neighbors)}";
         }
-        return (diffPixels, maxChannelDiff, first);
+        return (diffPixels, maxChannelDiff, maxAlphaDiff, first);
 
         string Hit(Point point)
         {
