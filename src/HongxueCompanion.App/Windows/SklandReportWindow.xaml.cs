@@ -143,8 +143,15 @@ public partial class SklandReportWindow : Window
         // VisualBrush samples the live subtree, so apply the export options there as well.
         var rendering = ReportBody.ReadLocalValue(TextOptions.TextRenderingModeProperty);
         var formatting = ReportBody.ReadLocalValue(TextOptions.TextFormattingModeProperty);
+        var previousOffset = ReportScroll.VerticalOffset;
         try
         {
+            // Fractional scroll offsets can change the pixel alignment of the live subtree.
+            if (previousOffset != 0)
+            {
+                ReportScroll.ScrollToVerticalOffset(0);
+                ReportScroll.UpdateLayout();
+            }
             TextOptions.SetTextRenderingMode(ReportBody, TextRenderingMode.Grayscale);
             TextOptions.SetTextFormattingMode(ReportBody, TextFormattingMode.Ideal);
             ReportBody.UpdateLayout();
@@ -159,8 +166,7 @@ public partial class SklandReportWindow : Window
             {
                 // Cover the rounded-up pixel bounds before compositing the translucent cards.
                 context.DrawRectangle((Brush)FindResource("PanelBackgroundBrush"), null, new Rect(0, 0, bitmap.Width, bitmap.Height));
-                // The presenter scrolls ReportBody by fractional DIPs. Its child stays at a
-                // fixed offset in the body's coordinate space, including the report padding.
+                // Keep the report padding in the body's coordinate space.
                 var origin = new Point((width - ReportBody.ActualWidth) / 2, 0);
                 var content = new VisualBrush(ReportContent)
                 {
@@ -177,6 +183,11 @@ public partial class SklandReportWindow : Window
         {
             Restore(TextOptions.TextRenderingModeProperty, rendering);
             Restore(TextOptions.TextFormattingModeProperty, formatting);
+            if (previousOffset != 0)
+            {
+                ReportScroll.ScrollToVerticalOffset(previousOffset);
+                ReportScroll.UpdateLayout();
+            }
         }
 
         void Restore(DependencyProperty property, object value)
