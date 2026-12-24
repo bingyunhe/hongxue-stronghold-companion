@@ -401,7 +401,7 @@ public sealed class BanScreenAnalyzer
 
     // ── Auto-ban computation ──────────────────────────────────────────────────
 
-    private IReadOnlyList<string> ComputeAutoBans(BanScreenResult result)
+    public IReadOnlyList<string> ComputeAutoBans(BanScreenResult result)
     {
         var bannedCoreCovenants = result.CoreCovenants
             .Where(c => c.IsBanned)

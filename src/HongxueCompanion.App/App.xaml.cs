@@ -7,6 +7,7 @@ using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.GameModes.GarrisonProtocol;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.ViewModels;
 
 namespace HongxueCompanion.App;
@@ -34,6 +35,7 @@ public partial class App : Application
 
     private WindowTrackerService? _windowTracker;
     private OcrScannerService? _ocrScanner;
+    private PassiveCaptureCoordinator? _passiveCapture;
     private BanScreenAnalyzer? _banScreenAnalyzer;
     private SidePanelWindow? _sidePanel;
     private AssistantTray? _assistantTray;
@@ -68,9 +70,11 @@ public partial class App : Application
         Views.BoardRoutes? routes = null)
     {
         scanner.ShowPlacementOverlay = scanner.AutoRecognitionEnabled && (showPlan || showRoutes || showBoard);
-        var match = scanner.ShowPlacementOverlay && !scanner.BoardMarkersHidden ? scanner.CurrentBoard : null;
+        bool preparation = scanner.CurrentEconomy?.IsPreparation != false;
+        var match = scanner.ShowPlacementOverlay && !scanner.BoardMarkersHidden && (preparation || showBoard)
+            ? scanner.CurrentBoard : null;
         overlay.UpdateBoard(match?.Map, match == null ? null : match.OverlayProjection ?? boardData?.Cameras[match.Camera],
-            showBoard, showRoutes, match != null && showRoutes ? routes : null);
+            showBoard, preparation && showRoutes, match != null && preparation && showRoutes ? routes : null, preparation);
     }
 
     internal static (System.Drawing.Point Point, int Delta) InformationScrollTarget(int width, int height, int direction) =>
@@ -420,6 +424,16 @@ public partial class App : Application
         sidePanel.InitAutomaticGameTheme(automaticGameTheme);
         sidePanel.AutomaticGameThemeChanged += automatic => _ocrScanner.AutomaticGameTheme = automatic;
         sidePanel.InitAutomaticPurchaseTracking(_ocrScanner.AutomaticPurchaseTracking);
+        var passive = _passiveCapture = new PassiveCaptureCoordinator(
+            () => (_ocrScanner.RunRevision, captureService.Connection.CaptureRevision), roundRoutes);
+        passive.StatusChanged += status => Dispatcher.InvokeAsync(() => sidePanel.ShowPassiveCaptureStatus(status.Summary));
+        sidePanel.PassiveCaptureChanged += enabled =>
+        {
+            if (enabled) passive.Start();
+            else passive.Stop();
+        };
+        bool passiveEnabled = await _settingsManager.LoadPassiveCaptureEnabledAsync();
+        sidePanel.InitPassiveCapture(passiveEnabled);
         sidePanel.InitAutomaticCurrentRunFilters(await _settingsManager.LoadAutomaticCurrentRunFiltersAsync());
         sidePanel.AutomaticPurchaseTrackingChanged += enabled => _ocrScanner.AutomaticPurchaseTracking = enabled;
         sidePanel.InitStartupInformation(_ocrScanner.StartupInformationEnabled);
@@ -551,6 +565,7 @@ public partial class App : Application
                 var dialog = new GameConnectionWindow(captureService, _settingsManager) { Owner = sidePanel };
                 if (dialog.ShowDialog() == true)
                 {
+                    _ocrScanner.RefreshPassiveContext();
                     _lastShopItems = [];
                     overlay.UpdateShopItems([]);
                     RefreshConnectionStatus();
@@ -562,7 +577,11 @@ public partial class App : Application
         {
             Interval = TimeSpan.FromSeconds(1),
         };
-        _connectionStatusTimer.Tick += (_, _) => RefreshConnectionStatus();
+        _connectionStatusTimer.Tick += (_, _) =>
+        {
+            RefreshConnectionStatus();
+            _ocrScanner.RefreshPassiveContext();
+        };
         _connectionStatusTimer.Start();
 
         void RefreshConnectionStatus()
@@ -759,7 +778,8 @@ public partial class App : Application
         _ocrScanner.BoardChanged += match => Dispatcher.Invoke(() =>
         {
             if (!ReferenceEquals(_ocrScanner.CurrentBoard, match)) return;
-            sidePanel.SetBoardStatus(match?.Map.Name, match?.Camera == Core.Models.BoardCamera.Expanded, _ocrScanner.RunEnded);
+            var map = match?.Map ?? _ocrScanner.ManualMap ?? _ocrScanner.ConfirmedMap;
+            sidePanel.SetBoardStatus(map?.Name, match == null ? null : match.Camera == Core.Models.BoardCamera.Expanded, _ocrScanner.RunEnded);
             deploy.SetRecognizedBoard(match);
             RefreshGameOverlay();
         });
@@ -780,14 +800,37 @@ public partial class App : Application
         };
 
         // Enemy recognition result → update enemy tab (include boss + enemy-type data).
+        (int Run, long Capture, EnemyResult Result)? visualOpening = null;
         void UpdateEnemyPage(Core.Models.EnemyResult result)
         {
-            var bossInfo   = bossDataService.Lookup(result.BossName);
-            var typeEntries = result.EnemyTypes
-                .Select(t => enemyTypeDataService.LookupByTypeName(t.Split('·').Last()))
-                .ToList();
-            Dispatcher.Invoke(() => enemyVm.Update(result, bossInfo, typeEntries));
+            Dispatcher.Invoke(() =>
+            {
+                if (_ocrScanner.PassiveOpeningEnemies is { } current)
+                {
+                    if (ReferenceEquals(current, result))
+                    {
+                        if (visualOpening is { } visual && visual.Run == _ocrScanner.RunRevision &&
+                            visual.Capture == captureService.Connection.CaptureRevision)
+                            result = current.FillMissing(visual.Result);
+                        visualOpening = null;
+                        enemyVm.Clear();
+                    }
+                    else
+                    {
+                        if (current.BossName.Length > 0 && current.EnemyTypes.Count == 3) return;
+                        result = current.FillMissing(result);
+                    }
+                }
+                else visualOpening = (_ocrScanner.RunRevision, captureService.Connection.CaptureRevision, result);
+                var bossInfo = bossDataService.Lookup(result.BossName);
+                var typeEntries = result.EnemyTypes
+                    .Select(t => enemyTypeDataService.LookupByTypeName(t.Split('·').Last()))
+                    .ToList();
+                enemyVm.Update(result, bossInfo, typeEntries);
+                if (_ocrScanner.CurrentEconomy?.Mode is { } mode) enemyVm.CurrentMode = mode;
+            });
         }
+        _ocrScanner.OpeningEnemiesDetected += UpdateEnemyPage;
         _banScreenAnalyzer.EnemyDetected += UpdateEnemyPage;
 
         _banScreenAnalyzer.AnalysisBusyChanged += busy =>
@@ -795,7 +838,7 @@ public partial class App : Application
             Dispatcher.Invoke(() =>
             {
                 sidePanel.UpdateManualScanStatus(busy ? 1 : 0);
-                if (busy) enemyVm.BeginRecognition();
+                if (busy && _ocrScanner?.PassiveOpeningEnemies == null) enemyVm.BeginRecognition();
                 else if (enemyVm.IsRecognizing)
                     enemyVm.RecognitionFailed("本次未识别到敌人信息，请打开本局信息页后点击“截屏录入”重试。");
                 _ocrScanner?.SetBanScreenDetectionPaused(busy);
@@ -810,28 +853,54 @@ public partial class App : Application
         _banScreenAnalyzer.AnalysisFailed += message =>
             Dispatcher.Invoke(() =>
             {
-                enemyVm.RecognitionFailed(message);
+                if (_ocrScanner.PassiveOpeningEnemies == null) enemyVm.RecognitionFailed(message);
                 sidePanel.ShowToast(message);
             });
 
-        _banScreenAnalyzer.AutoBanListComputed += names =>
+        var passiveBans = new PassiveBanSync(coreCovenantNames, additionalCovenantNames);
+        void ApplyCovenants(BanScreenResult result)
         {
-            Dispatcher.Invoke(() => banVm.SetBans(names));
+            var states = result.CoreCovenants.Concat(result.AdditionalCovenants);
+            banVm.SetCovenantBans(states.Where(c => c.IsBanned).Select(c => c.Name), result.MissingCovenants);
+            operatorVm.SetAvailableCovenants(states.Where(c => !c.IsBanned).Select(c => c.Name), result.MissingCovenants);
+            deploy.SetRunCovenants(result, banVm.BannedNames);
+            sidePanel.ApplyAutomaticCurrentRunFilters();
+        }
+
+        passive.SnapshotChanged += snapshot =>
+        {
+            void Apply()
+            {
+                if (!ReferenceEquals(passive.Current, snapshot) || Dispatcher.HasShutdownStarted) return;
+                _ocrScanner.ApplyPassiveSnapshot(snapshot);
+                if (passiveBans.Take(snapshot, _ocrScanner.RunRevision, captureService.Connection.CaptureRevision) is not { } bans) return;
+                passiveBans.ApplyAutomatic(banVm, _banScreenAnalyzer.ComputeAutoBans(bans));
+                ApplyCovenants(bans);
+            }
+            // Stop joins the capture worker on the UI thread. Never block that worker on WPF.
+            if (Dispatcher.CheckAccess()) Apply();
+            else Dispatcher.InvokeAsync(Apply);
         };
+
+        // The analyzer publishes its computed list immediately before the matching
+        // completed result. Commit both together after merging the visual pool.
+        IReadOnlyList<string> visualAutoBans = [];
+        _banScreenAnalyzer.AutoBanListComputed += names => visualAutoBans = names;
 
         _banScreenAnalyzer.AnalysisCompleted += result =>
         {
             _ocrScanner.MarkInformationRecorded();
             Dispatcher.Invoke(() =>
             {
-                banVm.SetCovenantBans(result.CoreCovenants.Concat(result.AdditionalCovenants).Where(c => c.IsBanned).Select(c => c.Name), result.MissingCovenants);
-                operatorVm.SetAvailableCovenants(result.CoreCovenants.Concat(result.AdditionalCovenants)
-                    .Where(c => !c.IsBanned).Select(c => c.Name), result.MissingCovenants);
-                deploy.SetRunCovenants(result, banVm.BannedNames);
-                sidePanel.ApplyAutomaticCurrentRunFilters();
-                if (result.EnemyFaction is null)
+                var merged = passiveBans.MergeVisual(result, passive.Current, _ocrScanner.RunRevision,
+                    captureService.Connection.CaptureRevision);
+                passiveBans.ApplyAutomatic(banVm, ReferenceEquals(merged, result)
+                    ? visualAutoBans : _banScreenAnalyzer.ComputeAutoBans(merged));
+                ApplyCovenants(merged);
+                bool missingEnemies = result.EnemyFaction is null && _ocrScanner.PassiveOpeningEnemies == null;
+                if (missingEnemies)
                     enemyVm.RecognitionFailed("盟约已录入，本次敌人信息未完整读出，可点击“截屏录入”重试。");
-                sidePanel.ShowToast(result.EnemyFaction is null ? "盟约已录入，敌人信息可重新截屏录入" : "本局信息已录入");
+                sidePanel.ShowToast(missingEnemies ? "盟约已录入，敌人信息可重新截屏录入" : "本局信息已录入");
                 sidePanel.NavigateAfterGameStart();
             });
         };
@@ -856,12 +925,14 @@ public partial class App : Application
             _ocrScanner.ResetEconomy();
             await Dispatcher.InvokeAsync(async () =>
             {
+                passiveBans.BeginOpening(_ocrScanner.RunRevision, captureService.Connection.CaptureRevision);
                 sidePanel.StartCustomRun();
                 await deploy.StartNewRunAsync();
             }).Task.Unwrap();
             await Dispatcher.InvokeAsync(() =>
             {
-                enemyVm.Clear();
+                visualOpening = null;
+                if (_ocrScanner.PassiveOpeningEnemies == null) enemyVm.Clear();
                 sidePanel.PlannerVm.Strategy = PlannerStrategy.Other;
             });
             await _settingsManager.SaveTerminalLevelAsync(0);
@@ -911,7 +982,11 @@ public partial class App : Application
             await RecordInformationAsync();
         };
         _ocrScanner.RegulationLevelChanged += () =>
-            Dispatcher.Invoke(() => enemyVm.RegulationLevel = _ocrScanner.RegulationLevel);
+            Dispatcher.Invoke(() =>
+            {
+                if (_ocrScanner.CurrentEconomy?.Mode is { } mode) enemyVm.CurrentMode = mode;
+                else enemyVm.RegulationLevel = _ocrScanner.RegulationLevel;
+            });
         _ocrScanner.RoundEnemiesChanged += () => Dispatcher.Invoke(() =>
         {
             enemyVm.RoundEnemies = _ocrScanner.CurrentRoundEnemies;
@@ -923,23 +998,30 @@ public partial class App : Application
             if (await _ocrScanner.RequestRoundEnemyReadAsync() is { } hint)
                 sidePanel.ShowToast(hint);
         };
+        _ocrScanner.VisualEconomyChanged += () => Dispatcher.Invoke(() =>
+        {
+            var economy = _ocrScanner.VisualEconomy;
+            if (economy?.Round > 0) sidePanel.ObserveCustomRunStarted();
+        });
         _ocrScanner.EconomyChanged += _ => Dispatcher.Invoke(() =>
         {
             var economy = _ocrScanner.CurrentEconomy;
-            if (economy?.Round > 0) sidePanel.ObserveCustomRunStarted();
             trackingVm.Economy = economy;
-            deploy.SetRoundRouteContext(economy, _ocrScanner.CurrentRoundEnemies);
+            enemyVm.RoundEnemies = _ocrScanner.CurrentRoundEnemies;
+            deploy.SetRoundRouteContext(economy, enemyVm.RoundEnemies);
             if (economy is null) enemyVm.CurrentMode = null;
             if (economy?.Mode is { } mode) enemyVm.CurrentMode = mode;
+            RefreshGameOverlay();
         });
         _ocrScanner.TerminalLevelChanged += level =>
         {
             Dispatcher.Invoke(() =>
             {
-                trackingVm.DetectedTerminalLevel = level;
-                trackingVm.IsTerminalLevelRestored = false;
+                if (level != gameState.TerminalLevel) return;
+                trackingVm.DetectedTerminalLevel = level > 0 ? level : null;
+                trackingVm.IsTerminalLevelRestored = _ocrScanner.TerminalLevelRestored;
+                _ = _settingsManager!.SaveTerminalLevelAsync(level);
             });
-            _ = _settingsManager!.SaveTerminalLevelAsync(level);
         };
         // Restarted mid-run: start from the saved level until the shop's upgrade card confirms or replaces it.
         if (await _settingsManager!.LoadTerminalLevelAsync() is { } savedLevel)
@@ -1000,6 +1082,7 @@ public partial class App : Application
         trackingVm.UpgradeReminderRequested += reminder => sidePanel.ShowToast($"{reminder.Title} · {reminder.RangeText}");
 
         // Show windows and start services
+        if (passiveEnabled) passive.Start();
         _shopTrackingEntries = trackingVm.ShopTrackingEntries;
         MainWindow = _sidePanel;
         _sidePanel.Show();
@@ -1042,6 +1125,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         AppLogger.Info("App", "Shutting down");
+        _passiveCapture?.Dispose();
         _assistantTray?.Dispose();
         _sidePanel?.ReleaseAssistantHotkey();
         _sidePanel?.ReleaseRecognitionHotkey();

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <UseAppHost>true</UseAppHost>
+    <PublishSingleFile>false</PublishSingleFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- Share only the data contract, not the OCR and ML runtime dependencies. -->
+  <ItemGroup>
+    <Compile Include="..\HongxueCompanion.Core\Services\PassiveCapture\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Target Name="CaptureArtifacts" Returns="@(CaptureFile)">
+    <ItemGroup>
+      <CaptureFile Include="$(TargetDir)$(AssemblyName).exe;$(TargetPath);$(TargetDir)$(AssemblyName).deps.json;$(TargetDir)$(AssemblyName).runtimeconfig.json" />
+    </ItemGroup>
+  </Target>
+</Project>

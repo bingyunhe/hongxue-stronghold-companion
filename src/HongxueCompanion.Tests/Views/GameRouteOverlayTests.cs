@@ -10,6 +10,7 @@ using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.GameModes.GarrisonProtocol;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.ViewModels;
 using HongxueCompanion.Tests.Services;
 using Moq;
@@ -92,6 +93,43 @@ public sealed class GameRouteOverlayTests(WpfTestHost ui)
         Assert.True(model.Clock.Running);
         deploy.SetRoundRouteContext(hud with { Money = 2 }, enemies);
         Assert.Same(model, deploy.CurrentBoardRoutes);
+        Assert.Null(scanner.CurrentEconomy);
+        var plan = new PlacementPlan
+        {
+            Map = map, Placed = [new("风絮", new(1, 2), Facing.Right, PlacementRole.Damage, false, [], "风絮")],
+            Bench = [], Checks = [], ActiveCovenants = []
+        };
+        overlay.UpdatePlacements(plan);
+        void AssertPlan()
+        {
+            Assert.Equal(new[] { 4, 3 }, Board(overlay).Children.OfType<Polygon>().Select(p => p.Points.Count));
+            Assert.Equal("风絮", Assert.IsType<TextBlock>(Assert.Single(Board(overlay).Children.OfType<Border>()).Child).Text);
+        }
+        AssertPlan();
+        scanner.EconomyChanged += _ => Draw();
+        void Phase(byte phase) => scanner.ApplyPassiveSnapshot(new()
+        {
+            RunRevision = scanner.RunRevision, ViewOwnership = ViewOwnership.Own,
+            Round = FieldGroup<RoundState>.Complete(new(1, phase), 1)
+        });
+        foreach (byte phase in new byte[] { 3, 102 })
+        {
+            Phase(4);
+            Assert.False(model.Clock.Running);
+            Assert.Empty(Board(overlay).Children);
+            overlay.UpdatePlacements(plan);
+            Draw();
+            Assert.Empty(Board(overlay).Children);
+            Phase(phase);
+            Assert.True(model.Clock.Running);
+            AssertPlan();
+            Assert.Single(Routes(overlay).Children.OfType<Polyline>());
+        }
+        Phase(4);
+        scanner.ApplyPassiveSnapshot(null);
+        Assert.True(model.Clock.Running);
+        AssertPlan();
+        overlay.UpdatePlacements(null);
         using (scanner.HideBoardMarkers())
         {
             Assert.Empty(Board(overlay).Children);

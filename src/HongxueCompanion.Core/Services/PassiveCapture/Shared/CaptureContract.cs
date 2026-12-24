@@ -1,0 +1,273 @@
+using System.Collections.Immutable;
+using static System.Buffers.Binary.BinaryPrimitives;
+
+namespace HongxueCompanion.Core.Services.PassiveCapture;
+
+public enum ViewOwnership : byte { Unknown, Own, Spectating }
+public enum CaptureState : byte
+{
+    Off, Starting, Waiting, Pc, Emulator, Proxy, Conflict, Permission, Unavailable,
+    IdentityFailed, JobFailed, Interrupted, Busy, CleanupFailed
+}
+
+public enum FieldSide : byte { Left, Right }
+public sealed record RoundState(byte Round, byte? Phase, FieldSide? Side = null);
+public readonly record struct ShopSlot(byte Slot, byte Price, ushort ChessId, bool Frozen);
+public sealed record EconomyState(byte Money, byte Level, byte FreeRefresh, ImmutableArray<ShopSlot> Slots);
+public readonly record struct Piece(ushort ChessId, int Position)
+{
+    public bool Bench => Position <= 0;
+    public int? BenchIndex => Bench ? -Position : null;
+    public int? Row => Bench ? null : Position >> 16;
+    public int? Column => Bench ? null : Position & 65535;
+}
+public sealed record Pools(ushort Enemies, ushort Decisions, ushort Options);
+
+internal enum EventKind : ushort
+{
+    Status = 1, RoomLost, BattleLost, View, Opening = 300, Scene = 302, Preparation = 306,
+    Movement = 328, Purchase = 354, Bans = 802
+}
+
+internal readonly record struct SpawnPreview(byte Type, ushort Enemy, byte ActionIndex, byte Count, byte Number);
+
+internal sealed record CaptureEvent(EventKind Kind, CaptureState Status = CaptureState.Off,
+    ViewOwnership View = ViewOwnership.Unknown, byte Seat = 0, RoundState? Round = null,
+    EconomyState? Economy = null, ImmutableArray<Piece> Pieces = default,
+    ImmutableArray<byte> Bans = default, Pools? Pools = null, ImmutableArray<DiySlot> Diy = default,
+    byte Mode = byte.MaxValue, byte Boss = byte.MaxValue, ImmutableArray<byte> Training = default,
+    ImmutableArray<SpawnPreview> Preview = default, bool UnknownEnemy = false, byte Stage = byte.MaxValue)
+{
+    internal bool Room => Kind is EventKind.Bans or EventKind.RoomLost;
+}
+
+internal readonly record struct Envelope(long Generation, long Sequence, long Timestamp, CaptureEvent Event);
+
+// Only numeric game fields cross the boundary. There is deliberately no string,
+// blob, extension dictionary or arbitrary command in either direction.
+internal static partial class CaptureContract
+{
+    internal const byte Start = 1, Stop = 2;
+    internal const int HeaderSize = 32, MaxPayload = 4096;
+    internal const string Prefix = "HongxueCompanion.Capture.";
+    internal const string Helper = "HongxueCompanion.CaptureHelper.exe";
+    internal static readonly (string Key, string MapId)[] Stages =
+    [
+        ("act3autochess_m01", "desert_crates"), ("act3autochess_m02", "desert_cactus"),
+        ("act3autochess_m03", "desert_steel"), ("act3autochess_m04", "desert_laser"),
+        ("act3autochess_m05", "city"), ("act3autochess_m06", "desert_camo"),
+        ("act3autochess_m09", "snow"), ("act3autochess_m10", "palace"),
+        ("act3autochess_m11", "snow_ice"), ("act3autochess_m12", "palace_arrows")
+    ];
+    internal static readonly string[] Bonds =
+    [
+        "yanShip", "sargonShip", "victoriaShip", "kjeragShip", "egirShip", "siracusaShip",
+        "kazimierzShip", "ursusShip", "iberiaShip", "lethaniaShip", "preciShip", "swiftShip",
+        "skillfulShip", "steadShip", "deputShip", "visiShip", "miraShip", "investShip", "raidShip",
+        "indomShip", "maniShip", "emptyShip", "soloShip", "suntShip", "docShip", "arcaneShip"
+    ];
+
+    internal static string? PhaseName(int code) => code switch
+    {
+        1 => "加载", 2 or 103 => "决策", 3 or 102 => "休整", 4 => "战斗", 5 => "协防",
+        6 or 104 => "首领战斗", 7 => "结算", 8 => "结束", 9 => "暂停",
+        100 => "等待战斗", 101 => "等待首领战斗", _ => null
+    };
+
+    internal static byte[] Encode(Envelope frame)
+    {
+        using var buffer = new MemoryStream();
+        using var w = new BinaryWriter(buffer);
+        var e = frame.Event;
+        w.Write((ushort)1);
+        w.Write((ushort)e.Kind);
+        w.Write(0);
+        w.Write(frame.Generation);
+        w.Write(frame.Sequence);
+        w.Write(frame.Timestamp);
+        w.Write((byte)e.Status);
+        w.Write((byte)e.View);
+        w.Write(e.Seat);
+        w.Write(e.Round?.Round ?? byte.MaxValue);
+        w.Write(e.Round?.Phase ?? byte.MaxValue);
+        if (e.Economy is { } economy)
+        {
+            w.Write(checked((byte)economy.Slots.Length));
+            w.Write(economy.Money);
+            w.Write(economy.Level);
+            w.Write(economy.FreeRefresh);
+            foreach (var slot in economy.Slots)
+            {
+                w.Write(slot.Slot);
+                w.Write(slot.Price);
+                w.Write(slot.ChessId);
+                w.Write(slot.Frozen);
+            }
+        }
+        else w.Write(byte.MaxValue);
+        if (e.Pieces.IsDefault) w.Write(byte.MaxValue);
+        else
+        {
+            w.Write(checked((byte)e.Pieces.Length));
+            foreach (var piece in e.Pieces) { w.Write(piece.ChessId); w.Write(piece.Position); }
+        }
+        if (e.Bans.IsDefault) w.Write(byte.MaxValue);
+        else { w.Write(checked((byte)e.Bans.Length)); w.Write(e.Bans.AsSpan()); }
+        w.Write(e.Pools != null);
+        if (e.Pools is { } pools) { w.Write(pools.Enemies); w.Write(pools.Decisions); w.Write(pools.Options); }
+        if (e.Kind is EventKind.Bans or EventKind.Opening) w.Write(e.Mode);
+        if (e.Kind == EventKind.Opening)
+        {
+            w.Write(e.Stage);
+            w.Write(e.Boss);
+            w.Write(checked((byte)e.Training.AsSpan().Length));
+            w.Write(e.Training.AsSpan());
+        }
+        if (e.Kind is EventKind.Opening or EventKind.Scene)
+        {
+            w.Write(e.UnknownEnemy);
+            w.Write(checked((byte)e.Preview.AsSpan().Length));
+            foreach (var row in e.Preview.AsSpan())
+            {
+                w.Write(row.Type);
+                w.Write(row.Enemy);
+                w.Write(row.ActionIndex);
+                w.Write(row.Count);
+                w.Write(row.Number);
+            }
+        }
+        if (!e.Diy.IsDefaultOrEmpty)
+        {
+            w.Write(checked((byte)e.Diy.Length));
+            foreach (var entry in e.Diy) { w.Write(entry.Slot); w.Write(entry.Operator); }
+        }
+        if (buffer.Length > MaxPayload + HeaderSize) throw new InvalidDataException();
+        var bytes = buffer.ToArray();
+        WriteInt32LittleEndian(bytes.AsSpan(4), bytes.Length - HeaderSize);
+        return bytes;
+    }
+
+    internal static async ValueTask<Envelope> ReadAsync(Stream stream, CancellationToken cancellation)
+    {
+        var header = new byte[HeaderSize];
+        await stream.ReadExactlyAsync(header, cancellation).ConfigureAwait(false);
+        var kind = (EventKind)ReadUInt16LittleEndian(header.AsSpan(2));
+        var length = ReadInt32LittleEndian(header.AsSpan(4));
+        long gen = ReadInt64LittleEndian(header.AsSpan(8)), sequence = ReadInt64LittleEndian(header.AsSpan(16));
+        long time = ReadInt64LittleEndian(header.AsSpan(24));
+        if (ReadUInt16LittleEndian(header) != 1 || !Enum.IsDefined(kind) ||
+            length is < 9 or > MaxPayload || gen < 1 || sequence < 1 || time < 0)
+            throw new InvalidDataException();
+        var bytes = new byte[length];
+        await stream.ReadExactlyAsync(bytes, cancellation).ConfigureAwait(false);
+        using var r = new BinaryReader(new MemoryStream(bytes));
+        var status = (CaptureState)r.ReadByte();
+        var view = (ViewOwnership)r.ReadByte();
+        byte seat = r.ReadByte(), number = r.ReadByte(), code = r.ReadByte();
+        if (!Enum.IsDefined(status) || !Enum.IsDefined(view) || seat > 4 ||
+            number is > 15 and not 255 || code != 255 && (number == 255 || PhaseName(code) == null))
+            throw new InvalidDataException();
+        RoundState? round = number == 255 ? null : new(number, code == 255 ? null : code);
+        EconomyState? economy = null;
+        int goods = r.ReadByte();
+        if (goods != 255)
+        {
+            if (goods > 32) throw new InvalidDataException();
+            byte money = r.ReadByte(), level = r.ReadByte(), free = r.ReadByte();
+            var slots = ImmutableArray.CreateBuilder<ShopSlot>(goods);
+            for (int i = 0; i < goods; i++)
+                slots.Add(new(r.ReadByte(), r.ReadByte(), r.ReadUInt16(), Flag()));
+            economy = new(money, level, free, slots.MoveToImmutable());
+        }
+        ImmutableArray<Piece> pieces = default;
+        int count = r.ReadByte();
+        if (count != 255)
+        {
+            if (count > 128) throw new InvalidDataException();
+            var list = ImmutableArray.CreateBuilder<Piece>(count);
+            for (int i = 0; i < count; i++) list.Add(new(r.ReadUInt16(), r.ReadInt32()));
+            pieces = list.MoveToImmutable();
+        }
+        int bansCount = r.ReadByte();
+        ImmutableArray<byte> bans = default;
+        if (bansCount != 255)
+        {
+            if (bansCount > Bonds.Length) throw new InvalidDataException();
+            bans = [.. r.ReadBytes(bansCount)];
+            if (bans.Any(b => b >= Bonds.Length)) throw new InvalidDataException();
+        }
+        Pools? pools = Flag() ? new(r.ReadUInt16(), r.ReadUInt16(), r.ReadUInt16()) : null;
+        byte mode = kind is EventKind.Bans or EventKind.Opening ? r.ReadByte() : byte.MaxValue;
+        if (mode != byte.MaxValue && mode >= Modes.Length) throw new InvalidDataException();
+        byte stage = byte.MaxValue, boss = byte.MaxValue;
+        ImmutableArray<byte> training = default;
+        if (kind == EventKind.Opening)
+        {
+            stage = r.ReadByte();
+            boss = r.ReadByte();
+            int size = r.ReadByte();
+            if (stage != byte.MaxValue && stage >= Stages.Length || boss != byte.MaxValue && boss >= Bosses.Length ||
+                size > 3) throw new InvalidDataException();
+            if (size > 0)
+            {
+                training = [.. r.ReadBytes(size)];
+                if (training.Any(i => i >= Training.Length) || training.Distinct().Count() != size)
+                    throw new InvalidDataException();
+            }
+        }
+        ImmutableArray<SpawnPreview> preview = default;
+        bool unknown = false;
+        if (kind is EventKind.Opening or EventKind.Scene)
+        {
+            unknown = Flag();
+            int size = r.ReadByte();
+            var rows = ImmutableArray.CreateBuilder<SpawnPreview>(size);
+            for (int i = 0; i < size; i++)
+            {
+                byte type = r.ReadByte();
+                ushort enemy = r.ReadUInt16();
+                if (enemy >= Enemies.Length) throw new InvalidDataException();
+                rows.Add(new(type, enemy, r.ReadByte(), r.ReadByte(), r.ReadByte()));
+            }
+            preview = rows.MoveToImmutable();
+        }
+        ImmutableArray<DiySlot> diy = default;
+        if (kind == EventKind.Opening && r.BaseStream.Position < length)
+        {
+            int size = r.ReadByte();
+            if (size is 0 or > DiyOperators.Slots || length - r.BaseStream.Position != size * 2)
+                throw new InvalidDataException();
+            var slots = ImmutableArray.CreateBuilder<DiySlot>(size);
+            int seen = 0;
+            for (int i = 0; i < size; i++)
+            {
+                byte slot = r.ReadByte(), op = r.ReadByte();
+                if (slot >= DiyOperators.Slots || op >= DiyOperators.Entries.Length || (seen & (1 << slot)) != 0)
+                    throw new InvalidDataException();
+                seen |= 1 << slot;
+                slots.Add(new(slot, op));
+            }
+            diy = slots.MoveToImmutable();
+        }
+        bool personal = economy != null || !pieces.IsDefault || !diy.IsDefault;
+        bool valid = kind switch
+        {
+            EventKind.Status => status != CaptureState.Off,
+            EventKind.Bans => !bans.IsDefault,
+            EventKind.Opening or EventKind.Scene => round?.Phase != null,
+            EventKind.Preparation or EventKind.Purchase => economy != null && round != null,
+            EventKind.Movement => seat > 0,
+            _ => true
+        };
+        if (!valid || r.BaseStream.Position != length || personal && (seat == 0 || view != ViewOwnership.Own) ||
+            kind != EventKind.Status && status != CaptureState.Off ||
+            kind is not (EventKind.Opening or EventKind.Bans) && !bans.IsDefault ||
+            kind is EventKind.Status or EventKind.Bans or EventKind.RoomLost or EventKind.BattleLost or EventKind.View &&
+            (personal || round != null || pools != null))
+            throw new InvalidDataException();
+        return new(gen, sequence, time, new(kind, status, view, seat, round, economy, pieces, bans, pools, diy,
+            mode, boss, training, preview, unknown, stage));
+
+        bool Flag() => r.ReadByte() switch { 0 => false, 1 => true, _ => throw new InvalidDataException() };
+    }
+}

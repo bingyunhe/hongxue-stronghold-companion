@@ -11,6 +11,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HongxueCompanion.Core", "sr
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HongxueCompanion.Tests", "src\HongxueCompanion.Tests\HongxueCompanion.Tests.csproj", "{1A7812A4-5BE7-4BF9-BE92-92FBC4B9C9FD}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HongxueCompanion.CaptureHelper", "src\HongxueCompanion.CaptureHelper\HongxueCompanion.CaptureHelper.csproj", "{B35A668B-F6A0-4120-A06B-BBF750FF037A}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -32,10 +34,15 @@ Global
 		{1A7812A4-5BE7-4BF9-BE92-92FBC4B9C9FD}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{1A7812A4-5BE7-4BF9-BE92-92FBC4B9C9FD}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{1A7812A4-5BE7-4BF9-BE92-92FBC4B9C9FD}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B35A668B-F6A0-4120-A06B-BBF750FF037A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B35A668B-F6A0-4120-A06B-BBF750FF037A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B35A668B-F6A0-4120-A06B-BBF750FF037A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B35A668B-F6A0-4120-A06B-BBF750FF037A}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{BDC262A8-8EB7-4CCA-AB00-9DDD4C5803C5} = {70F067B9-E535-4916-8851-AEF973D75CF2}
 		{67E7FD1C-1F06-4DD2-833F-D8BB3899F2E0} = {70F067B9-E535-4916-8851-AEF973D75CF2}
 		{1A7812A4-5BE7-4BF9-BE92-92FBC4B9C9FD} = {70F067B9-E535-4916-8851-AEF973D75CF2}
+		{B35A668B-F6A0-4120-A06B-BBF750FF037A} = {70F067B9-E535-4916-8851-AEF973D75CF2}
 	EndGlobalSection
 EndGlobal

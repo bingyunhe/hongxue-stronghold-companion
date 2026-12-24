@@ -17,7 +17,8 @@ public sealed record RoundEnemyInfo(int Round, IReadOnlyList<string> Names)
     public bool IsPartial { get; init; }
     public bool IsReading { get; init; }
     public string? Hint { get; init; }
-    internal bool HasCompleteList => !IsPartial && (Names.Count > 0 || Leaders.Count > 0);
+    internal bool FromPreview { get; init; }
+    internal bool HasCompleteList => !IsPartial && (FromPreview || Names.Count > 0 || Leaders.Count > 0);
 }
 
 public partial class OcrScannerService
@@ -46,7 +47,7 @@ public partial class OcrScannerService
             capture = pc.CaptureRevision;
             if (_bufferedPanel is { } saved && saved.Run == run && saved.Round == round &&
                 saved.Connection == connection && saved.Capture == capture) return;
-            if (!_roundEnemyState.NeedsPanelFrame(round)) return;
+            if (Fusion.Preview != null || !_roundEnemyState.NeedsPanelFrame(round)) return;
             _probeBusy = true;
         }
         try
@@ -120,7 +121,19 @@ public partial class OcrScannerService
     internal static int NextWheelPulses(int pulses, int thumbHeight, int travel) =>
         travel <= 0 || thumbHeight <= 0 ? 1 : Math.Clamp((int)Math.Round(pulses * .45 * thumbHeight / travel), 1, 8);
     public event Action? RoundEnemiesChanged;
-    public RoundEnemyInfo? CurrentRoundEnemies { get { lock (_runLock) return _roundEnemyState.Info; } }
+    private RoundEnemyInfo? _dismissedPreview;
+    public RoundEnemyInfo? CurrentRoundEnemies
+    {
+        get
+        {
+            lock (_runLock)
+            {
+                var fusion = Fusion;
+                if (fusion.Preview != null && fusion.Preview != _dismissedPreview) return fusion.Preview;
+                return fusion.Round != null && _roundEnemyState.Info?.Round != fusion.Round.Round ? null : _roundEnemyState.Info;
+            }
+        }
+    }
 
     private volatile bool _placementOverlayPaused;
     public bool PlacementOverlayPaused => ShowPlacementOverlay && _placementOverlayPaused;
@@ -143,7 +156,9 @@ public partial class OcrScannerService
         bool resume;
         lock (_runLock)
         {
-            if (_roundEnemyState.Info is not { IsReading: false } info || info.Round != round) return;
+            if (Fusion.Preview?.Round != round &&
+                (_roundEnemyState.Info is not { IsReading: false } info || info.Round != round)) return;
+            _dismissedPreview = Fusion.Preview;
             _roundEnemyState.ClearCurrent(round);
             if (!AutoRecognitionEnabled) UpdateScanInterval();
             _bufferedPanel = null;
@@ -220,6 +235,7 @@ public partial class OcrScannerService
                 return RoundPreparationHint;
             _roundEnemyState.Observe(round);
             if (_roundEnemyState.Info?.Round != round) return "正在确认当前回合，请稍后重试。";
+            if (Fusion.Preview?.Round == round && Fusion.Preview != _dismissedPreview) return $"第 {round} 回合的名单已识别。";
             if (_roundEnemyState.ReturnWatch is { } watch && CaptureTick() <= watch.Until) return null;
             if (_roundEnemyState.Info.HasCompleteList && (_roundEnemyState.PendingReturn is not { } pending ||
                 pending.Context.Run != _runRevision || !IsCurrentCapture(pending.Context.Connection, pending.Context.Capture)))
@@ -436,6 +452,7 @@ public partial class OcrScannerService
             }
             game = _fieldGame;
             round = confirmedRound;
+            if (Fusion.Preview != null && !_roundEnemyState.ManualPending && resumed?.Manual != true) return;
             newRound = _roundEnemyState.Observe(round);
             if (_roundEnemyState.Info?.Round != round || _roundEnemyState.Cleared) return;
             if (resumed != null && (resumed.Version != _roundEnemyState.ManualVersion ||
@@ -466,7 +483,8 @@ public partial class OcrScannerService
             mayOpen = !retryReturn && connection is not null && (manual || !_roundEnemyState.Info.IsPartial) &&
                 _roundEnemyState.CanOpen(AutoRecognitionEnabled && AutomaticRoundEnemies, sceneRecognized || round == 15 || !manual && verifiedHud, DateTime.UtcNow);
         }
-        bool RequestCurrent() => (connection is not { IsAdb: false } || DesktopDialogEpoch == dialogEpoch) && !_disposed && version == _roundEnemyState.ManualVersion;
+        bool RequestCurrent() => (manualRequest || Fusion.Preview == null) &&
+            (connection is not { IsAdb: false } || DesktopDialogEpoch == dialogEpoch) && !_disposed && version == _roundEnemyState.ManualVersion;
         string? At(Point point, Size size) => connection is { IsAdb: false } ?
             CoverAt(connection, point, size, captureRevision) : null;
         void Notify(string stage, Point point, Size size, string message) => ReportEnemyCover(connection!, captureRevision, revision,

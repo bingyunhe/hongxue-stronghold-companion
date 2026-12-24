@@ -40,6 +40,8 @@ public sealed class BoardRecognizer
     // A small exposed lane can be shared even when the full fingerprints are very different.
     private IReadOnlyList<GarrisonMap>? _variants;
 
+    internal BoardRecognizer? ForMapId(string id) => _data.Find(id) is { } map ? ForMap(map) : null;
+
     internal BoardRecognizer ForMap(GarrisonMap map)
     {
         var reader = new BoardRecognizer(_data) { KnownMap = map, MaxScore = ViewMaxScore, MinMargin = MinMargin };

@@ -5,6 +5,7 @@ namespace HongxueCompanion.Core.Services;
 public sealed record FieldOwnership(FieldObservation Frame, IReadOnlyList<LiveUnit> Units,
     long? ConfirmedTrack = null, string? PreviousName = null, string? Sold = null)
 {
+    internal bool FirstPassive { get; init; }
     public long Sequence { get; init; }
     public IReadOnlySet<string>? Excluded { get; init; }
     public bool ClearedSlot { get; init; }
@@ -17,6 +18,7 @@ public sealed class DeployOwnership(DeployPoolState pool)
 {
     private Guid _game;
     private int _boardRevision;
+    private Dictionary<string, (int Count, bool Elite)> _passiveCounts = [];
     private readonly Dictionary<(bool Personal, long Track), (string Name, bool Reviewed)> _fieldTracks = [];
     private readonly HashSet<(Guid Batch, double Slot)> _receipts = [];
     private readonly Dictionary<string, DateTimeOffset> _lastPurchase = [];
@@ -34,6 +36,7 @@ public sealed class DeployOwnership(DeployPoolState pool)
     {
         _fieldTracks.Clear();
         _receipts.Clear();
+        _passiveCounts.Clear();
         _lastPurchase.Clear();
         _edited.Clear();
         _fieldAdds.Clear();
@@ -144,11 +147,39 @@ public sealed class DeployOwnership(DeployPoolState pool)
         return (added, removed, pending);
     }
 
+    private bool ObservePassive(FieldOwnership evidence)
+    {
+        var counts = evidence.Units.GroupBy(u => u.Name!).ToDictionary(g => g.Key,
+            g => (Count: Math.Min(9, g.Count()), Elite: g.Any(u => u.IsElite)));
+        bool changed = false;
+        // Position-only updates must not undo manual count or elite corrections.
+        foreach (var name in counts.Keys.Union(pool.Owned).Union(_passiveCounts.Keys).ToArray())
+        {
+            var current = counts.GetValueOrDefault(name);
+            if (!evidence.FirstPassive && _passiveCounts.GetValueOrDefault(name) == current) continue;
+            if (current.Count == 0 && evidence.Frame.UncertainSlots.Length > 0 && !_passiveCounts.ContainsKey(name))
+                continue;
+            if (pool.CountOf(name) != current.Count || pool.IsElite(name) != current.Elite)
+            {
+                pool.SetCount(name, current.Count);
+                pool.SetElite(name, current.Elite);
+                changed = true;
+            }
+            changed |= pool.FieldCopies.Remove(name);
+            changed |= pool.ManualLimits.Remove(name);
+            Protect(name, evidence.Frame.Frame.Time);
+        }
+        _fieldTracks.Clear();
+        _passiveCounts = counts;
+        return changed;
+    }
+
     public bool Observe(FieldOwnership evidence)
     {
         var frame = evidence.Frame;
         if (!frame.PersonalBoard || frame.Frame.Time <= pool.OwnershipClearedAt) return false;
         EnterGame(frame.Game);
+        if (frame.Passive) return ObservePassive(evidence);
         if (_boardRevision != frame.BoardRevision)
         {
             _fieldTracks.Clear();

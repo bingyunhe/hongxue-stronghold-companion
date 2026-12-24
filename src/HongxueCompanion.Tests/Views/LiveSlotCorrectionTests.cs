@@ -12,6 +12,7 @@ using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.GameModes.GarrisonProtocol;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.ViewModels;
 using Moq;
 using Rectangle = System.Windows.Shapes.Rectangle;
@@ -118,6 +119,138 @@ public sealed class LiveSlotCorrectionTests(WpfTestHost ui)
         Assert.Contains("重新识别", message.Text);
         field.Save($"stale-{nextRound}");
     }, $"live-slot-expired-{nextRound}");
+
+    [Fact]
+    public Task PassiveChangesReachBenchBoardAndPoolWithoutManualRead() => ui.RunAsync(() =>
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult()!;
+        var operators = new JsonDataStore(data).LoadOperatorsAsync().GetAwaiter().GetResult().ToDictionary(op => op.Name);
+        var ocr = Mock.Of<IOcrEngine>();
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(ocr, []), ocr, new(), [])
+        {
+            FieldTiers = operators.ToDictionary(p => p.Key, p => p.Value.Tier), BoardRecognizer = new(maps)
+        };
+        var view = new DeployView();
+        var pool = new DeployPoolState { ManualMap = "desert_crates" };
+        view.Initialize(operators, [], maps, new TrackingViewModel(),
+            new SettingsManager(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N"))), pool, false);
+        view.ConnectLiveField(scanner);
+        ((ListBox)view.FindName("ModeList")).SelectedIndex = 0;
+        var host = new Window { Content = view, Width = 400, Height = 580, Left = -20000, Top = -20000,
+            ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            host.Show();
+            void Update(params Piece[] pieces)
+            {
+                scanner.ApplyPassiveSnapshot(new()
+                {
+                    ViewOwnership = ViewOwnership.Own, RunRevision = scanner.RunRevision,
+                    Round = FieldGroup<RoundState>.Complete(new(6, 3), 1),
+                    Roster = FieldGroup<System.Collections.Immutable.ImmutableArray<Piece>>.Complete([.. pieces], 1)
+                });
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            }
+            var bench = (UniformGrid)view.FindName("BenchRow");
+            Update(new(38, 0), new(38, -1), new(38, -9));
+            Assert.Equal(3, pool.CountOf("风絮"));
+            foreach (var index in new[] { 0, 1, 9 })
+                Assert.Contains("风絮", Assert.IsType<Border>(bench.Children[index]).ToolTip.ToString());
+            view.ApplyRecognizedPurchases(["风絮"]);
+            Assert.Equal(3, pool.CountOf("风絮"));
+            Update(new Piece(39, 0x50003));
+            Assert.Equal(1, pool.CountOf("风絮"));
+            Assert.True(pool.IsElite("风絮"));
+            Assert.All(bench.Children.OfType<Border>(), b => Assert.Null(b.Child));
+            var board = (Canvas)view.FindName("BoardCanvas");
+            Assert.Contains(board.Children.OfType<Border>(), b => b.ToolTip?.ToString()?.Contains("A3 · 风絮 · 精锐") == true);
+            Update();
+            Assert.False(pool.IsOwned("风絮"));
+            scanner.ApplyPassiveSnapshot(null);
+            view.ApplyRecognizedPurchases(["风絮"]);
+            Assert.Equal(1, pool.CountOf("风絮"));
+        }
+        finally { host.Close(); }
+    }, nameof(PassiveChangesReachBenchBoardAndPoolWithoutManualRead));
+
+    [Fact]
+    public Task PassiveRecommendationTracksOnlyCandidateAndMapChangesWhileVisible() => ui.RunAsync(() =>
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult()!;
+        var operators = new JsonDataStore(data).LoadOperatorsAsync().GetAwaiter().GetResult().ToDictionary(op => op.Name);
+        var ocr = Mock.Of<IOcrEngine>();
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(ocr, []), ocr, new(), [])
+        {
+            FieldTiers = operators.ToDictionary(p => p.Key, p => p.Value.Tier), BoardRecognizer = new(maps)
+        };
+        var view = new DeployView();
+        var pool = new DeployPoolState();
+        view.Initialize(operators, [], maps, new TrackingViewModel(),
+            new SettingsManager(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N"))), pool, true);
+        view.ConnectLiveField(scanner);
+        scanner.BoardChanged += view.SetRecognizedBoard;
+        var mode = (ListBox)view.FindName("ModeList");
+        int selected = mode.SelectedIndex;
+        Assert.NotEqual(0, selected);
+        var host = new Window { Content = view, Width = 400, Height = 580, Left = -20000, Top = -20000,
+            ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            host.Show();
+            var timer = (DispatcherTimer)typeof(DeployView).GetField("_replanTimer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(view)!;
+            void Update(string map, params Piece[] pieces)
+            {
+                scanner.ApplyPassiveSnapshot(new()
+                {
+                    MapId = map, ViewOwnership = ViewOwnership.Own, RunRevision = scanner.RunRevision,
+                    Round = FieldGroup<RoundState>.Complete(new(6, 3), 1),
+                    Roster = FieldGroup<System.Collections.Immutable.ImmutableArray<Piece>>.Complete([.. pieces], 1)
+                });
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                Assert.Equal(selected, mode.SelectedIndex);
+            }
+            void WaitForPlan(PlacementPlan? old, int count)
+            {
+                var limit = System.Diagnostics.Stopwatch.StartNew();
+                while (limit.ElapsedMilliseconds < 10000 && (ReferenceEquals(old, view.CurrentPlan) ||
+                    count > 0 && view.CurrentPlan == null || timer.IsEnabled))
+                    WpfTestHost.WaitPastDetailsCloseDelay();
+                Assert.NotSame(old, view.CurrentPlan);
+                Assert.Equal(count, view.CurrentPlan?.Placed.Count ?? 0);
+            }
+            Update("desert_crates", new Piece(38, 0));
+            WaitForPlan(null, 1);
+            var first = view.CurrentPlan;
+            Assert.Equal("desert_crates", first!.Map.Id);
+            Update("desert_crates", new Piece(38, -2));
+            Assert.False(timer.IsEnabled);
+            Assert.Same(first, view.CurrentPlan);
+            Update("desert_crates", new(38, 0), new(38, -1), new(38, -2));
+            WaitForPlan(first, 3);
+            var bought = view.CurrentPlan;
+            Update("desert_crates", new Piece(39, 0));
+            WaitForPlan(bought, 1);
+            Assert.True(pool.IsElite("风絮"));
+            var elite = view.CurrentPlan;
+            Update("desert_crates", new Piece(38, 0));
+            WaitForPlan(elite, 1);
+            Assert.False(pool.IsElite("风絮"));
+            var normal = view.CurrentPlan;
+            Update("snow", new Piece(38, 0));
+            WaitForPlan(normal, 1);
+            var snow = view.CurrentPlan;
+            Assert.Equal("snow", snow!.Map.Id);
+            view.ShowLiveRoster(new LiveRoster("city", 6, []));
+            Assert.False(timer.IsEnabled);
+            Assert.Same(snow, view.CurrentPlan);
+            Update("snow");
+            WaitForPlan(snow, 0);
+            Assert.Null(view.CurrentPlan);
+        }
+        finally { host.Close(); }
+    }, nameof(PassiveRecommendationTracksOnlyCandidateAndMapChangesWhileVisible));
 
     private sealed class Field : IDisposable
     {

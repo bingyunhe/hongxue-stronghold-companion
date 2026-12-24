@@ -1,0 +1,204 @@
+using System.Text;
+using System.Text.Json;
+using HongxueCompanion.CaptureHelper;
+using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
+
+namespace HongxueCompanion.Tests.Services.PassiveCapture;
+
+public class PassiveEnemyTests
+{
+    private static JsonDocument Data(string file) => JsonDocument.Parse(File.ReadAllBytes(
+        Path.Combine(AppContext.BaseDirectory, "TestData", "Regulation", file + ".json")));
+
+    [Fact]
+    public void TablesCoverTheLocalSeasonAndUseTheCorrectNamesForEachRole()
+    {
+        using var routes = Data("garrison_round_routes");
+        using var bosses = Data("bosses");
+        using var types = Data("enemy_types");
+        using var bounty = Data("bounties");
+        var root = routes.RootElement;
+        Assert.Equal(26, CaptureContract.Modes.Select(x => x.Key).Distinct().Count());
+        Assert.Equal(16, CaptureContract.Bosses.Select(x => x.Key).Distinct().Count());
+        Assert.Equal(9, CaptureContract.Training.Length);
+        Assert.Equal(299, CaptureContract.Enemies.Select(x => x.Key).Distinct().Count());
+        Assert.Equal(root.GetProperty("modes").EnumerateObject().Select(x => x.Name).Order(),
+            CaptureContract.Modes.Select(x => x.Name).Order());
+        Assert.Equal(bosses.RootElement.GetProperty("bosses").EnumerateArray().Select(x => x.GetProperty("name").GetString()).Order(),
+            CaptureContract.Bosses.Select(x => x.Name).Distinct().Order());
+        foreach (var (key, name) in CaptureContract.Training)
+            Assert.Equal(types.RootElement.GetProperty("types").GetProperty(key).GetProperty("typeName").GetString(), name);
+        var names = root.GetProperty("levels").EnumerateObject().SelectMany(l => l.Value.GetProperty("groups").EnumerateArray())
+            .SelectMany(g => g.GetProperty("units").EnumerateObject()).Select(u => u.Name).Distinct().Order();
+        Assert.Equal(names, CaptureContract.Enemies.Select(e => e.Normal).OfType<string>().Distinct().Order());
+        var rewards = CaptureContract.Enemies.Where(e => e.Bounty != null).ToDictionary(e => e.Key, e => e.Bounty);
+        Assert.Equal(root.GetProperty("bountyMotion").EnumerateObject().Select(x => x.Name).Order(), rewards.Values.Distinct().Order());
+        foreach (var entry in bounty.RootElement.GetProperty("entries").EnumerateArray())
+            Assert.Equal(entry.GetProperty("title").GetString(), rewards[Path.GetFileNameWithoutExtension(entry.GetProperty("icon").GetString()!)]);
+    }
+
+    private static async Task<Envelope> Decode(GameDecoder decoder, int sequence, params (byte Type, string Id)[] preview)
+    {
+        var fixture = new GameFixture();
+        fixture.Scene(3, initial: sequence == 1, mode: "mode_single_funny", boss: "boss_2",
+            training: ["FLY", "DOT", "TIMES"], preview: preview);
+        var e = decoder.Decode(sequence == 1 ? 300 : 302, fixture.Bytes, sequence)!;
+        var bytes = CaptureContract.Encode(new(1, sequence, sequence, e));
+        foreach (var key in new[] { "mode_", "boss_", "enemy_", "FLY", "discard-example" })
+            Assert.DoesNotContain(key, Encoding.ASCII.GetString(bytes));
+        return await CaptureContract.ReadAsync(new MemoryStream(bytes), default);
+    }
+
+    [Fact]
+    public async Task BattleKeepsOnlyTheSameRoundsVerifiedPreview()
+    {
+        var decoder = new GameDecoder();
+        var opening = await Decode(decoder, 1, (0, "enemy_1116_liprr"), (1, "enemy_2001_duckmi"));
+        var prepared = new PassiveMatchSnapshot().Apply(opening);
+        var preview = prepared.Preview!;
+        Assert.Equal(["普通囚犯"], preview.Names);
+        Assert.Equal(["鸭爵"], preview.Bounties);
+        var empty = new CaptureEvent(EventKind.Scene, View: ViewOwnership.Own, Seat: 2, Round: new(3, 4), Preview: []);
+        var battle = prepared.Apply(new(1, 2, 2, empty));
+        Assert.Same(preview, battle.Preview);
+        Assert.Same(preview, DualSourceFusion.Read(battle, 0, 0).Preview);
+        Assert.False(DualSourceFusion.Read(battle, 0, 0).Merge(null)!.IsPreparation);
+        Assert.Same(preview, battle.Apply(new(1, 3, 3, empty with { Round = new(3, 104), Preview = default })).Preview);
+        var next = await Decode(decoder, 3, (0, "enemy_1007_slime"));
+        var refreshed = battle.Apply(next with { Event = next.Event with { Round = new(4, 3) } });
+        Assert.Equal(4, refreshed.Preview!.Round);
+        Assert.Equal(["源石虫"], refreshed.Preview.Names);
+        Assert.Empty(refreshed.Preview.Bounties);
+        Assert.Null(refreshed.Apply(new(1, 4, 4, empty with { Round = new(4, 7) })).Preview);
+        foreach (var change in new[]
+        {
+            empty with { Round = new(3, 8) }, empty with { Round = new(4, 4) },
+            empty with { Round = new(3, 3) }, empty with { Round = new(3, 102) },
+            empty with { View = ViewOwnership.Spectating }, empty with { UnknownEnemy = true },
+            empty with { Kind = EventKind.Opening }, new CaptureEvent(EventKind.BattleLost)
+        })
+            Assert.Null(battle.Apply(new(1, 3, 3, change)).Preview);
+        Assert.Null(battle.Apply(new(2, 1, 3, empty)).Preview);
+    }
+
+    [Fact]
+    public async Task OpeningAndScenesOnlyCarryIndicesAndNeverPublishPartialWaves()
+    {
+        var decoder = new GameDecoder();
+        var initial = await Decode(decoder, 1, (0, "enemy_1116_liprr"), (1, "enemy_2001_duckmi"));
+        var snapshot = new PassiveMatchSnapshot().Apply(initial);
+        Assert.Equal("极速模拟", snapshot.Mode);
+        Assert.Equal("假想敌：铳", snapshot.OpeningEnemies!.BossName);
+        Assert.Equal(["特训敌人·飞行", "特训敌人·持续", "特训敌人·频次"], snapshot.OpeningEnemies.EnemyTypes);
+        var scene = await Decode(decoder, 2, (0, "enemy_1116_liprr"), (1, "enemy_2001_duckmi_2"));
+        Assert.Equal((1, 3, 4, 5), ((int)scene.Event.Preview[1].Type, (int)scene.Event.Preview[1].ActionIndex,
+            (int)scene.Event.Preview[1].Count, (int)scene.Event.Preview[1].Number));
+        var next = snapshot.Apply(scene);
+        Assert.Same(snapshot.Preview, next.Preview);
+        Assert.Equal(["普通囚犯"], next.Preview!.Names);
+        Assert.Equal(["鸭爵"], next.Preview.Bounties);
+        Assert.True(next.Preview.HasCompleteList);
+        var mixed = await Decode(decoder, 3, (0, "enemy_1355_mrfly_2"), (1, "enemy_1355_mrfly_2"), (0, "enemy_9017_achunt"));
+        next = next.Apply(mixed);
+        Assert.Equal(["护障·P"], next.Preview!.Names);
+        Assert.Equal(["无人机护障·P"], next.Preview.Bounties);
+        Assert.Equal(["假想敌：铳"], next.Preview.Leaders);
+        var unknown = await Decode(decoder, 4, (0, "enemy_1116_liprr"), (1, "enemy_not_listed"));
+        Assert.True(unknown.Event.UnknownEnemy);
+        Assert.Single(unknown.Event.Preview);
+        next = next.Apply(unknown);
+        Assert.Null(next.Preview);
+        Assert.Equal(12, next.Economy.Value!.Money);
+        Assert.Equal("极速模拟", next.Mode);
+        Assert.Null(snapshot.Apply(new(1, 2, 2, new(EventKind.Preparation, View: ViewOwnership.Own, Round: new(4, null)))).Preview);
+        Assert.Null(snapshot.Invalidate(false).OpeningEnemies);
+        Assert.Null(snapshot.Invalidate(false).Mode);
+    }
+
+    [Fact]
+    public async Task OpeningReadsOnlyThePrimaryBossAndForwardsAllTenStageIndices()
+    {
+        string[] maps = ["desert_crates", "desert_cactus", "desert_steel", "desert_laser", "city",
+            "desert_camo", "snow", "palace", "snow_ice", "palace_arrows"];
+        using var catalog = Data("garrison_maps");
+        Assert.Equal(catalog.RootElement.GetProperty("maps").EnumerateArray().Select(m => m.GetProperty("id").GetString()).Order(), maps.Order());
+        Assert.Equal(10, CaptureContract.Stages.Length);
+        for (int i = 0; i < maps.Length; i++)
+        {
+            var fixture = new GameFixture();
+            fixture.Scene(3, initial: true, mode: "mode_single_funny", stage: $"act3autochess_m{(i < 6 ? i + 1 : i + 3):00}",
+                boss: "boss_2", hiddenBoss: "boss_17", training: ["DOT", "FLY", "TIMES"], preview: [(0, "enemy_1116_liprr")]);
+            var e = new GameDecoder().Decode(300, fixture.Bytes, 0)!;
+            var bytes = CaptureContract.Encode(new(1, 1, 10, e));
+            Assert.DoesNotContain("act3autochess", Encoding.ASCII.GetString(bytes));
+            var frame = await CaptureContract.ReadAsync(new MemoryStream(bytes), default);
+            var snapshot = new PassiveMatchSnapshot().Apply(frame);
+            Assert.Equal(maps[i], snapshot.MapId);
+            Assert.Equal("假想敌：铳", snapshot.OpeningEnemies!.BossName);
+            Assert.Equal("极速模拟", snapshot.Mode);
+            Assert.Equal($"Opening mode=极速模拟 map={maps[i]} boss=假想敌：铳 trainingCount=3 bansCount=1 previewCount=1",
+                PassiveCaptureCoordinator.OpeningSummary(frame.Event));
+            Assert.Null(snapshot.Invalidate(false).MapId);
+        }
+    }
+
+    [Fact]
+    public async Task OpeningRetainsKnownPartsWithoutExposingUnknownKeys()
+    {
+        var fixture = new GameFixture();
+        fixture.Scene(3, initial: true, stage: "not-listed", boss: "unknown", hiddenBoss: "boss_1", training: ["DOT", "unknown", "FLY"]);
+        var e = new GameDecoder().Decode(300, fixture.Bytes, 0)!;
+        var frame = await CaptureContract.ReadAsync(new MemoryStream(CaptureContract.Encode(new(1, 1, 1, e))), default);
+        Assert.Equal("Opening mode=- map=- boss=- trainingCount=2 bansCount=1 previewCount=0",
+            PassiveCaptureCoordinator.OpeningSummary(frame.Event));
+        var training = PassiveEnemyCatalog.Opening(frame.Event)!;
+        Assert.Empty(training.BossName);
+        Assert.Equal(["特训敌人·持续", "特训敌人·飞行"], training.EnemyTypes);
+        var boss = PassiveEnemyCatalog.Opening(e with { Boss = 1, Training = default })!;
+        Assert.Empty(boss.EnemyTypes);
+        Assert.Equal("假想敌：铳", training.FillMissing(boss).BossName);
+        Assert.Equal(training.EnemyTypes, boss.FillMissing(training).EnemyTypes);
+    }
+
+    [Fact]
+    public async Task SharedIdsUseTheSeasonalRosterWhenOnlyOneTypeIsPresent()
+    {
+        var routes = await HongxueCompanion.Core.Data.GarrisonRoundRouteStore.LoadAsync(
+            Path.Combine(AppContext.BaseDirectory, "TestData", "Regulation"));
+        Assert.NotNull(routes);
+        var frame = await Decode(new GameDecoder(), 1, (1, "enemy_1007_slime"));
+        var e = frame.Event with { Round = new(1, 3), Pieces = default, Economy = null,
+            Mode = (byte)Array.FindIndex(CaptureContract.Modes, m => m.Key == "mode_training_2") };
+        var snapshot = new PassiveMatchSnapshot().Apply(frame with { Event = e }, routes);
+        Assert.Equal(["源石虫"], snapshot.Preview!.Names);
+        Assert.Empty(snapshot.Preview.Bounties);
+        e = e with { Preview = [new(0, (ushort)Array.FindIndex(CaptureContract.Enemies,
+            x => x.Key == "enemy_1355_mrfly_2"), 0, 1, 1)] };
+        snapshot = new PassiveMatchSnapshot().Apply(frame with { Event = e }, routes);
+        Assert.Equal(["无人机护障·P"], snapshot.Preview!.Bounties);
+        Assert.True(snapshot.Preview.HasCompleteList);
+    }
+
+    [Fact]
+    public async Task UnknownOpeningDoesNotReplaceVisualDataAndInvalidPipeIndicesAreRejected()
+    {
+        var fixture = new GameFixture();
+        fixture.Scene(3, initial: true, mode: "not-listed", boss: "boss_2", training: ["DOT", "FLY", "unknown"]);
+        var e = new GameDecoder().Decode(300, fixture.Bytes, 1)!;
+        Assert.Null(PassiveEnemyCatalog.Mode(e));
+        var partial = PassiveEnemyCatalog.Opening(e)!;
+        Assert.Equal("假想敌：铳", partial.BossName);
+        Assert.Equal(["特训敌人·持续", "特训敌人·飞行"], partial.EnemyTypes);
+        Assert.Null(PassiveEnemyCatalog.Opening(e with { Boss = byte.MaxValue, Training = default }));
+        foreach (var invalid in new[] { e with { Stage = 240 }, e with { Boss = 250 }, e with { Mode = 240 }, e with { Training = [1, 2, 99] },
+            e with { Training = [1, 1, 2] }, e with { Preview = [new(1, ushort.MaxValue, 0, 0, 0)] } })
+        {
+            var bytes = CaptureContract.Encode(new(1, 1, 1, invalid));
+            await Assert.ThrowsAsync<InvalidDataException>(() => CaptureContract.ReadAsync(new MemoryStream(bytes), default).AsTask());
+        }
+        var many = await Decode(new GameDecoder(), 1, Enumerable.Repeat(((byte)0, "enemy_1116_liprr"), 256).ToArray());
+        Assert.True(many.Event.UnknownEnemy);
+        Assert.Null(new PassiveMatchSnapshot().Apply(many).Preview);
+    }
+}

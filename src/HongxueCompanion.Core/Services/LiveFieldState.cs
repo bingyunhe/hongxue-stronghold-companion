@@ -4,6 +4,8 @@ namespace HongxueCompanion.Core.Services;
 
 public sealed record LiveUnit(FieldMark Mark, long Id, string? Name, string? Purchase, bool Final, bool Manual)
 {
+    public bool IsElite { get; internal init; }
+    public bool Passive { get; internal init; }
     public bool NeedsReview { get; internal init; }
     internal bool FromPair { get; init; }
     internal string? RepeatedSprite { get; init; }
@@ -11,7 +13,7 @@ public sealed record LiveUnit(FieldMark Mark, long Id, string? Name, string? Pur
     public long? MemberId { get; internal init; }
     internal FieldMark? NameOnlySample { get; init; }
     public FieldMemoryLocation? Suggestion { get; init; }
-    public string IdentitySource => Name == null ? "身份待确认" : Manual ? "手动指定" : Final ? "游戏详情已核实"
+    public string IdentitySource => Name == null ? "身份待确认" : Manual ? "手动指定" : Passive ? "旁路确认" : Final ? "游戏详情已核实"
         : NameOnlySample != null ? "本局复核外观匹配" : MemberId.HasValue ? "本局外观与站位匹配" : FromPair ? "购买名单与棋子外观匹配" : FromPurchaseList ? "购买名单唯一匹配" : Purchase != null ? "购买与棋子外观匹配" : "棋子外观匹配";
 }
 public sealed record LiveRoster(string? Map, int? Round, IReadOnlyList<LiveUnit> Units)

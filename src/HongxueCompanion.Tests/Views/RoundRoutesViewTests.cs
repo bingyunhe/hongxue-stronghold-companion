@@ -773,6 +773,25 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         Assert.All(Lines(), line => Assert.True(line.Candidate));
         Save("next-round");
 
+        var express = hud with { Round = 9, Mode = "极速模拟" };
+        var wave = new RoundEnemyInfo(9, ["深池侦察队长", "山海众秘使"]);
+        var details = (StackPanel)deploy.FindName("RouteDetails");
+        deploy.SetRoundRouteContext(express, wave);
+        Assert.Equal("战区 · 25 只", Assert.Single(details.Children.OfType<TextBlock>()).Text);
+        var bossLine = Assert.Single(canvas.Children.OfType<Polyline>(), line =>
+            line.Tag is GarrisonRoundRoute r && r.Sources.Any(s => s.Route == "routes/9"));
+        Assert.True(bossLine.StrokeDashArray is null or { Count: 0 });
+        Assert.Equal(27, bossLine.Points.Count);
+        Assert.Equal(bossLine.Points[13], bossLine.Points[15]);
+        deploy.SetRoundRouteContext(express with { IsPreparation = false }, wave);
+        Assert.Contains(bossLine, canvas.Children.OfType<Polyline>());
+        Save("express-boss");
+        deploy.SetRoundRouteContext(express, wave with { Leaders = ["矩兽"] });
+        Assert.All(Lines(), line => Assert.False(line.Candidate));
+        deploy.SetRoundRouteContext(express, new RoundEnemyInfo(9, ["山海众秘使"]) { Leaders = ["矩兽"] });
+        Assert.Contains("候选", Assert.Single(details.Children.OfType<TextBlock>()).Text);
+        Assert.All(canvas.Children.OfType<Polyline>(), line => Assert.NotEmpty(line.StrokeDashArray));
+
         deploy.SetRoundRouteContext(hud with { Round = 14 }, null);
         var stage = (Canvas)deploy.FindName("StageRoutesCanvas");
         var side = (Button)deploy.FindName("BossSideButton");

@@ -29,6 +29,7 @@ public partial class OcrScannerService
             _gameState.ShopItems = [];
             UpdateScanInterval();
         }
+        RefreshPassiveContext();
         BoardChanged?.Invoke(null);
         GameStateUpdated?.Invoke(_gameState);
         RoundEnemiesChanged?.Invoke();

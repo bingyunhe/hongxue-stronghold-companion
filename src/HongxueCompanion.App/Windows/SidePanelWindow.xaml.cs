@@ -1461,10 +1461,11 @@ public partial class SidePanelWindow : Window
     }
 
     /// <summary>Shows what the board recognizer currently sees under the overlay toggle.</summary>
-    public void SetBoardStatus(string? mapName, bool shopOpen, bool runEnded) =>
+    public void SetBoardStatus(string? mapName, bool? shopOpen, bool runEnded) =>
         BoardStatusText.Text = runEnded ? "本局已结束，等待新对局。" : mapName is null
             ? "在游戏内标出地面、特殊地面和高台。"
-            : $"当前地图：{mapName} · 商店{(shopOpen ? "展开" : "收起")}";
+            : shopOpen == null ? $"当前地图：{mapName} · 等待确认镜头"
+            : $"当前地图：{mapName} · 商店{(shopOpen.Value ? "展开" : "收起")}";
 
     private async void OnEnemyRoutesChanged(object sender, RoutedEventArgs e)
     {
@@ -1541,6 +1542,21 @@ public partial class SidePanelWindow : Window
         StartupInformationChanged?.Invoke(enabled);
         await SavePreferenceAsync(() => _settingsManager.SaveStartupInformationAsync(enabled), StartupInformationToggle);
     }
+
+    public event Action<bool>? PassiveCaptureChanged;
+
+    public void InitPassiveCapture(bool enabled)
+    {
+        PassiveCaptureToggle.IsChecked = enabled;
+        PassiveCaptureToggle.Click += async (_, _) =>
+        {
+            bool active = PassiveCaptureToggle.IsChecked == true;
+            PassiveCaptureChanged?.Invoke(active);
+            await SavePreferenceAsync(() => _settingsManager.SavePassiveCaptureEnabledAsync(active), PassiveCaptureToggle);
+        };
+    }
+
+    public void ShowPassiveCaptureStatus(string status) => PassiveCaptureStatus.Text = status;
 
     public void InitAutomaticPurchaseTracking(bool enabled)
     {

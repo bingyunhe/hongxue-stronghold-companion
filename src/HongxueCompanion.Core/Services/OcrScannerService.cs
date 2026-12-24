@@ -84,6 +84,7 @@ public partial class OcrScannerService : IDisposable
                 _purchaseEconomy = null;
                 UpdateScanInterval();
             }
+            RefreshPassiveContext();
         }
     }
     private int _scanning; // re-entry guard (0=idle, 1=busy)
@@ -122,6 +123,7 @@ public partial class OcrScannerService : IDisposable
             _regulationLevel = null;
             _nextRegulationRead = DateTime.MinValue;
         }
+        RefreshPassiveContext();
         RegulationLevelChanged?.Invoke();
     }
 
@@ -136,7 +138,7 @@ public partial class OcrScannerService : IDisposable
 
     /// <summary>Raised on the scan thread when the confirmed shop HUD values change (null after a reset).</summary>
     public event Action<ShopEconomy?>? EconomyChanged;
-    public ShopEconomy? CurrentEconomy { get { lock (_runLock) return _economy.Current; } }
+    public ShopEconomy? CurrentEconomy { get { lock (_runLock) return Fusion.Merge(_economy.Current); } }
 
     private readonly ShopEconomyTracker _economy = new();
     private DateTime _nextEconomyRead;
@@ -147,9 +149,10 @@ public partial class OcrScannerService : IDisposable
     private readonly BoardRecognizer? _mapSearch;
     private volatile BoardRecognizer? _boardView;
     private volatile BoardRecognizer? _manualBoardView;
+    private volatile BoardRecognizer? _passiveBoardView;
     private (int Run, int Width, int Height, int Misses, long Next, byte[] Scene)? _mapRetry;
-    public BoardRecognizer? BoardRecognizer { get => _manualBoardView ?? _boardView ?? _mapSearch; init => _mapSearch = value; }
-    public GarrisonMap? ConfirmedMap => _boardView?.KnownMap;
+    public BoardRecognizer? BoardRecognizer { get => _manualBoardView ?? _passiveBoardView ?? _boardView ?? _mapSearch; init => _mapSearch = value; }
+    public GarrisonMap? ConfirmedMap => (_passiveBoardView ?? _boardView)?.KnownMap;
     public GarrisonMap? ManualMap => _manualBoardView?.KnownMap;
 
     public void SetManualMap(GarrisonMap? map)
@@ -165,6 +168,7 @@ public partial class OcrScannerService : IDisposable
             _board.Reset();
         }
         BoardChanged?.Invoke(null);
+        RefreshPassiveMap();
     }
 
     private readonly BoardMatchStabilizer _board = new() { MissesBeforeClear = 1 };
@@ -349,6 +353,7 @@ public partial class OcrScannerService : IDisposable
                 _gameState.ShopItems = [];
                 UpdateScanInterval();
             }
+            RefreshPassiveContext();
             BoardChanged?.Invoke(null);
             RoundEnemiesChanged?.Invoke();
             GameStateUpdated?.Invoke(_gameState);
@@ -730,7 +735,7 @@ public partial class OcrScannerService : IDisposable
                     if (window.Board != null)
                         RestoreBoardMarkers(markerBoard, window.Image!, connection, captureRevision, runRevision);
                 }
-                if (connection is { IsAdb: false } && CurrentEconomy?.IsPreparation == true &&
+                if (connection is { IsAdb: false } && VisualEconomy?.IsPreparation == true &&
                     Interop.User32.GetClientRectScreen(connection.FindGameWindow()) is { Width: > 0, Height: > 0 } visible)
                     ObservePassiveCover(DesktopWindowAt, connection,captureRevision,new(visible.Width,visible.Height),frameTick,
                         CurrentBoard == null, AutomaticLiveField);
@@ -766,7 +771,7 @@ public partial class OcrScannerService : IDisposable
             byte[]? balance = bufferedShop?.Money;
             var sampledFrame = screenshot;
             var frameKey = (Hash: hash.GetValueOrDefault(), imgWidth, imgHeight, connection, captureRevision, runRevision, dialogEpoch, uncovered, _manualBoardView,
-                CurrentEconomy?.Round is 14 or 15);
+                VisualEconomy?.Round is 14 or 15);
             lock (_runLock)
             {
                 if (periodic && markerBoard == null && pending == null && hash.HasValue && previousFrame == frameKey &&
@@ -843,9 +848,9 @@ public partial class OcrScannerService : IDisposable
             if (_runEnded) { diagnosticFrame = null; return; }
 
             var samples = RecognitionDiagnostics.Samples;
-            bool spectating = Pixels() is { } currentPixels && BoardRecognizer.BoardControls(currentPixels).Spectating;
+            bool spectating = PassiveSpectating || Pixels() is { } currentPixels && BoardRecognizer.BoardControls(currentPixels).Spectating;
             if (spectating) diagnosticFrame = null;
-            else samples.Observe(screenshot, CurrentEconomy?.Round, capturedAt);
+            else samples.Observe(screenshot, VisualEconomy?.Round, capturedAt);
             if (bufferedShop == null && LiveReader != null && !_pauseBanScreenDetection && _fieldOpeningRevision != runRevision && LiveRoster.Map == null &&
                 Pixels() is { } opening && OpeningWithoutCards(opening))
             {
@@ -858,7 +863,7 @@ public partial class OcrScannerService : IDisposable
                 if (fresh == null || ImageBytes.GetDimensions(fresh) != (imgWidth,imgHeight) || !IsCurrentCapture(connection,captureRevision)) return;
                 screenshot = fresh;
                 scenePixels = null;
-                spectating = Pixels() is { } nextPixels && BoardRecognizer.BoardControls(nextPixels).Spectating;
+                spectating = PassiveSpectating || Pixels() is { } nextPixels && BoardRecognizer.BoardControls(nextPixels).Spectating;
                 diagnosticFrame = spectating ? null : fresh;
             }
 
@@ -870,14 +875,14 @@ public partial class OcrScannerService : IDisposable
                 lock (_runLock) selectedCard = _liveState?.ObservePurchaseButton(buying);
             if (selectedCard != null && bufferedShop == null)
             {
-                var purchaseSample = samples.Begin("购买 · " + selectedCard.Name, CurrentEconomy?.Round, includeRecent: true);
+                var purchaseSample = samples.Begin("购买 · " + selectedCard.Name, VisualEconomy?.Round, includeRecent: true);
                 samples.Step(purchaseSample, $"点选 {selectedCard.Name}", screenshot);
                 await Task.Delay(180);
                 if (!IsCurrentCapture(connection,captureRevision) || RunRevision != runRevision) return;
                 var (newer, newerUncovered) = CaptureForScan();
                 var sampledAt = CaptureTick();
                 var after = newer == null ? null : BmpPixels.TryRead(ImageBytes.ToBmp(newer));
-                if (after != null && BoardRecognizer.BoardControls(after).Spectating) return;
+                if (PassiveSpectating || after != null && BoardRecognizer.BoardControls(after).Spectating) return;
                 samples.Step(purchaseSample, newer is null ? "未取得购买后画面" : "购买动画后", newer);
                 if (newer != null && after != null && (after.Width, after.Height) == (imgWidth,imgHeight) &&
                     ShopPurchaseDetector.IsEmpty(after,selectedCard) &&
@@ -902,7 +907,7 @@ public partial class OcrScannerService : IDisposable
             if (!AutoRecognitionEnabled || !IsCurrentCapture(connection, captureRevision)) return;
 
             if (!catchingUp && !_pauseBanScreenDetection && !_banScreenActive && CustomRosterReader is { } customReader
-                && CurrentEconomy?.Round is null or <= 1 && Pixels() is { } customPixels && CustomRosterReader.MayBeOpening(customPixels))
+                && VisualEconomy?.Round is null or <= 1 && Pixels() is { } customPixels && CustomRosterReader.MayBeOpening(customPixels))
             {
                 var key = (captureRevision, runRevision, CustomRosterReader.OpeningKey(customPixels));
                 if (_lastCustomFrame != key)
@@ -1162,7 +1167,7 @@ public partial class OcrScannerService : IDisposable
                     }
                     var confirmation = bufferedCheck?.Bytes ?? _captureScreen();
                     long checkTick = bufferedCheck?.Tick ?? CaptureTick();
-                    if (confirmation != null && BmpPixels.TryRead(ImageBytes.ToBmp(confirmation)) is { } check &&
+                    if (PassiveSpectating || confirmation != null && BmpPixels.TryRead(ImageBytes.ToBmp(confirmation)) is { } check &&
                         BoardRecognizer.BoardControls(check).Spectating) return;
                     var recheckCaptureMs = confirmationTime.ElapsedMilliseconds;
                     long? recheckHudMs = null;
@@ -1227,11 +1232,13 @@ public partial class OcrScannerService : IDisposable
                     lock (_runLock)
                     {
                         if (runRevision!=_runRevision || !IsCurrentCapture(connection,captureRevision)) return;
-                        LastPurchase = (_purchases.Confirmed[0].OfferedAt, purchaseEconomy?.Round, _purchases.Confirmed);
-                        (_liveState??=new(FieldTiers)).RecordConfirmedPurchases(purchased);
+                        purchased = RecordVisualPurchases(purchased, _purchases.Confirmed, purchaseEconomy?.Round);
                     }
-                    samples.Step(purchaseCheck!.Value, "已确认购买 " + string.Join("、", purchased));
-                    PurchasesDetected?.Invoke(purchased, captureRevision, runRevision);
+                    if (purchased.Count > 0)
+                    {
+                        samples.Step(purchaseCheck!.Value, "已确认购买 " + string.Join("、", purchased));
+                        PurchasesDetected?.Invoke(purchased, captureRevision, runRevision);
+                    }
                 }
             }
             if (!AutoRecognitionEnabled || !IsCurrentCapture(connection, captureRevision)) return;
@@ -1245,7 +1252,7 @@ public partial class OcrScannerService : IDisposable
                     (recovered, windowFrame) = await ReadWindowBoardAsync(connection, captureRevision, runRevision);
                 if (!IsCurrentCapture(connection, captureRevision) || RunRevision != runRevision) return;
                 bool allowMiss = recovered == null && CurrentBoard is { Side: null, OverlayProjection: null } && !shopOccluded &&
-                    (economy ?? CurrentEconomy)?.Round is not (14 or 15) && !IsBoardPanel(screenshot, preview);
+                    (economy ?? VisualEconomy)?.Round is not (14 or 15) && !IsBoardPanel(screenshot, preview);
                 ObserveBoard(recovered, connection, captureRevision, runRevision, allowMiss);
                 if (windowFrame != null && recovered != null)
                     RestoreBoardMarkers(markerBoard, windowFrame, connection, captureRevision, runRevision);
@@ -1260,7 +1267,7 @@ public partial class OcrScannerService : IDisposable
                 (economy, observedMode, observedPhase) = await ReadEconomyAsync(screenshot, imgWidth, imgHeight, connection, runRevision, captureRevision, false, rawItems, hudOnly: true);
             if (checkRearm)
                 await CheckRearmAsync(screenshot, imgWidth, imgHeight, connection, captureRevision, runRevision,
-                    CurrentBoard != null || shopOpenThisScan || CurrentEconomy?.IsPreparation == true);
+                    CurrentBoard != null || shopOpenThisScan || VisualEconomy?.IsPreparation == true);
             bool fieldSettled;
             bool fieldReadForStatus = false;
             lock (_runLock)
@@ -1274,7 +1281,7 @@ public partial class OcrScannerService : IDisposable
             }
             if (!AutoRecognitionEnabled) return;
             if (AutomaticLiveField && fieldSettled && !shopOccluded && LiveReader is not null && boardMatch is not null && IsCurrentCapture(connection, captureRevision) &&
-                (economy ?? CurrentEconomy) is { Round: int fieldRound, IsPreparation: true } fieldHud)
+                (economy ?? VisualEconomy) is { Round: int fieldRound, IsPreparation: true } fieldHud)
             {
                 var fieldWallet = economy;
                 bool needsBalance;
@@ -1305,7 +1312,7 @@ public partial class OcrScannerService : IDisposable
             }
             else if (!spectating && !shopOccluded && !shopOpenThisScan)
                 lock (_runLock) _liveState?.HideShop(frameTick);
-            var prepForStatus = !observedEnemyFrame && !shopOccluded && (economy ?? CurrentEconomy)?.IsPreparation == true;
+            var prepForStatus = !observedEnemyFrame && !shopOccluded && (economy ?? VisualEconomy)?.IsPreparation == true;
             ObservePassiveCover(DesktopWindowAt, connection,captureRevision,new(imgWidth,imgHeight),frameTick,
                 prepForStatus && boardMatch == null && !boardRecoveredForStatus,
                 prepForStatus && AutomaticLiveField && !fieldReadForStatus);
@@ -1314,7 +1321,7 @@ public partial class OcrScannerService : IDisposable
                 await ReadTerminalLevelAsync(screenshot, imgWidth, imgHeight, connection, captureRevision);
             if (connection is { IsAdb: false } && DesktopDialogEpoch != dialogEpoch) return;
             if (!AutoRecognitionEnabled) return;
-            if (!observedEnemyFrame && RoundEnemyReader is not null && (boardMatch is not null || CurrentEconomy?.IsPreparation == true
+            if (!observedEnemyFrame && RoundEnemyReader is not null && (boardMatch is not null || VisualEconomy?.IsPreparation == true
                 || shopOpenThisScan || ProbeRoundEnemyPanel(screenshot)))
             {
                 // Funds-only reads can still carry a previous frame's round and phase.
@@ -1375,11 +1382,11 @@ public partial class OcrScannerService : IDisposable
                 GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
                 GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
             }
-            if (diagnosticFrame is not null && IsCurrentCapture(connection, captureRevision))
+            if (diagnosticFrame is not null && !PassiveSpectating && IsCurrentCapture(connection, captureRevision))
                 RecognitionDiagnostics.Record(capturedAt, connection?.IsAdb == true ? "ADB 商店识别" : "桌面商店识别", diagnosticFrame,
                     new { Status = diagnosticStatus, CaptureRevision = captureRevision, ElapsedMs = elapsed.Elapsed.TotalMilliseconds,
                         Theme = _shopReader.Theme.ToString(), Items = diagnosticItems, RawText = rawText,
-                        Economy = CurrentEconomy, TerminalLevel = _terminalTracker.Level, Error = diagnosticError });
+                        Economy = VisualEconomy, TerminalLevel = _terminalTracker.Level, Error = diagnosticError });
             lock (_runLock)
             {
                 Interlocked.Exchange(ref _scanning, 0);
@@ -1389,6 +1396,21 @@ public partial class OcrScannerService : IDisposable
                     _ = Task.Run(() => ScanAsync(periodic: true));
             }
         }
+    }
+
+    // Called under _runLock. Equipment has no representation in the passive roster.
+    internal IReadOnlyList<string> RecordVisualPurchases(IReadOnlyList<string> names, IReadOnlyList<ShopPurchase> cards, int? round)
+    {
+        if (PassiveRoster != null)
+        {
+            var equipment = names.Zip(cards).Where(pair => !FieldTiers.ContainsKey(pair.First)).ToArray();
+            if (equipment.Length == 0) return [];
+            names = equipment.Select(pair => pair.First).ToArray();
+            cards = equipment.Select(pair => pair.Second).ToArray();
+        }
+        LastPurchase = (cards[0].OfferedAt, round, cards);
+        (_liveState ??= new(FieldTiers)).RecordConfirmedPurchases(names);
+        return names;
     }
 
     private static void RecordFieldPurchases(LiveRoster before, LiveRoster after, byte[] screenshot, int? money)
@@ -1463,12 +1485,7 @@ public partial class OcrScannerService : IDisposable
         _nextTerminalRead = DateTime.UtcNow + (level is null ? TerminalReadInterval * 2 : TerminalReadInterval);
         if (level is not null && (level != _terminalTracker.Level || _terminalTracker.IsRestored))
             _nextTerminalRead = DateTime.UtcNow + TimeSpan.FromSeconds(1);
-        if (_terminalTracker.Observe(level))
-        {
-            AppLogger.Info("Terminal", $"Terminal level {_terminalTracker.Level}");
-            _gameState.TerminalLevel = _terminalTracker.Level ?? 0;
-            TerminalLevelChanged?.Invoke(_terminalTracker.Level!.Value);
-        }
+        ObserveTerminalLevel(level);
     }
 
     private async Task<(ShopEconomy? Value, string? ObservedMode, bool ObservedPhase)> ReadEconomyAsync(byte[] screenshot, int width, int height, GameConnectionService? connection, int revision, long captureRevision, bool forceFundsRead, IReadOnlyList<ShopItem> cards, bool hudOnly = false, bool purchaseOnly = false, bool idleShelf = false)
@@ -1515,10 +1532,11 @@ public partial class OcrScannerService : IDisposable
         return (result, fullHud ? result?.Mode : null, result != null && (fullHud || verifyScene));
     }
 
-    private ShopEconomy? PublishEconomyReading(ShopEconomy read, GameConnectionService? connection,
+    internal ShopEconomy? PublishEconomyReading(ShopEconomy read, GameConnectionService? connection,
         int revision, long captureRevision, bool fullHud, bool confirmRound = false, bool idleShelf = false)
     {
         ShopEconomy? current;
+        bool changed;
         lock (_runLock)
         {
             if (revision != _runRevision || _pauseBanScreenDetection
@@ -1532,11 +1550,18 @@ public partial class OcrScannerService : IDisposable
                     interval = TimeSpan.FromMilliseconds(Math.Min(6000, remaining));
                 _nextEconomyRead = DateTime.UtcNow + interval;
             }
+            var fusion = Fusion;
+            var previous = _economy.Current;
             if (!_economy.Observe(read, confirmRound)) return read;
-            current = _economy.Current;
+            current = fusion.Merge(_economy.Current);
+            changed = fusion.Round == null || current != fusion.Merge(previous);
         }
-        AppLogger.Info("Economy", $"{current}");
-        EconomyChanged?.Invoke(current);
+        VisualEconomyChanged?.Invoke();
+        if (changed)
+        {
+            AppLogger.Info("Economy", $"{current}");
+            EconomyChanged?.Invoke(current);
+        }
         return read;
     }
 
@@ -1582,9 +1607,11 @@ public partial class OcrScannerService : IDisposable
             EconomyReader?.ResetPurchaseCache();
             _nextEconomyRead = DateTime.MinValue;
         }
+        RefreshPassiveContext();
         if (hadLevel) RegulationLevelChanged?.Invoke();
         if (hadBoard) BoardChanged?.Invoke(null);
         LiveFieldChanged?.Invoke();
+        VisualEconomyChanged?.Invoke();
         EconomyChanged?.Invoke(null);
         RoundEnemiesChanged?.Invoke();
     }
@@ -1639,7 +1666,7 @@ public partial class OcrScannerService : IDisposable
     private BoardMatch? RecognizeBoard(BmpPixels pixels)
     {
         var reader = BoardRecognizer;
-        return reader?.Recognize(pixels, out _, review: reader.KnownMap != null && CurrentEconomy?.Round is 14 or 15);
+        return reader?.Recognize(pixels, out _, review: reader.KnownMap != null && VisualEconomy?.Round is 14 or 15);
     }
 
     private static bool IsBoardPanel(byte[] image, (Bitmap Frame, RoundEnemyReader.Layout Layout)? preview,
@@ -1662,7 +1689,7 @@ public partial class OcrScannerService : IDisposable
             if (_runEnded || _disposed || run != _runRevision || !IsCurrentCapture(connection, capture)) return;
             if (match != null && (_pauseBanScreenDetection || _banScreenActive)) return;
             if (match != null) _mapRetry = null;
-            var view = _manualBoardView ?? _boardView;
+            var view = _manualBoardView ?? _passiveBoardView ?? _boardView;
             if (view == null)
             {
                 // A manual view finishing after Follow has no discovery margin.
@@ -1686,6 +1713,7 @@ public partial class OcrScannerService : IDisposable
         AppLogger.Info("Board", current is null ? "Board lost"
             : $"Board {current.Map.Id} ({current.Camera}) score={current.Score:F1} margin={current.Margin:F1}");
         BoardChanged?.Invoke(current);
+        RefreshPassiveMap();
     }
 
     private void PublishShopItems(IReadOnlyList<ShopItem> items)
