@@ -16,7 +16,8 @@ foreach ($name in Get-Content -LiteralPath (Join-Path $ResultsDirectory 'expecte
 if ($expectedCount -eq 0) { throw 'No public tests were discovered.' }
 $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $tests = @()
-$groups = foreach ($group in (& "$PSScriptRoot/Get-TestGroups.ps1").Keys) {
+. "$PSScriptRoot/Get-TestGroups.ps1"
+$groups = foreach ($group in $testGroupNames) {
     [xml]$trx = Get-Content -LiteralPath (Join-Path $ResultsDirectory "$group/tests.trx") -Raw
     $results = @($trx.TestRun.Results.UnitTestResult)
     $passed = 0
