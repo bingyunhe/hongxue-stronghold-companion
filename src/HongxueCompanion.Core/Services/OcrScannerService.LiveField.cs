@@ -76,7 +76,6 @@ public partial class OcrScannerService
     private LiveFieldState? _liveState;
     private (BmpPixels Frame, BoardMatch Board, LiveRoster Roster, IReadOnlyList<FieldMark> Marks)? _reviewBoard, _observedBoard;
     private int _manualField;
-    private ShopEconomy? _manualPreparation;
     private bool _automaticLiveField;
     public bool AutomaticLiveField
     {
@@ -139,6 +138,7 @@ public partial class OcrScannerService
     internal Action<Guid, RecognitionSample> SaveFieldReview { get; init; } = FieldFeedback.Save;
     public async Task SavePlayerCorrectionAsync(FieldObservation observation, FieldSlot slot, string entry, string[] candidates, string chosen)
     {
+        if (observation.Spectating) return;
         var frame = observation.Frame;
         var correction = new RecognitionSample.PlayerCorrection(observation.Map, slot.ToString(), entry, candidates, chosen);
         var sample = new RecognitionSample(observation.Round, $"棋盘纠错 · {slot}", $"{slot} · 玩家选择{chosen}",
@@ -284,7 +284,7 @@ public partial class OcrScannerService
         FieldOwnership? ownership;
         lock (_runLock)
         {
-            if (_reviewNames is not {} candidates || candidates.Track!=target.Id ||
+            if (_reviewNames is not {} candidates || candidates.Scan.Spectating || candidates.Track!=target.Id ||
                 !ReferenceEquals(_fieldObservations.LastOrDefault(),candidates.Scan) || !ReferenceEquals(_liveState?.Roster,candidates.Roster) ||
                 !candidates.Roster.Units.Any(u=>u.Id==target.Id && ReferenceEquals(u.Mark,target.Mark)) ||
                 !candidates.Names.Contains(name) || !_liveState!.ConfirmReviewName(target.Id,target.Mark.Slot,name)) return false;
@@ -301,7 +301,7 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             if (displayed == null || _liveState == null || !ReferenceEquals(displayed, _fieldObservations.LastOrDefault()) ||
-                !IsCurrentOwnership(displayed) || displayed.PersonalBoard ||
+                !IsCurrentOwnership(displayed) || displayed.PersonalBoard || displayed.Spectating ||
                 _economy.Current is { Round: var round } && round != displayed.Round) return false;
             _liveState.SetExclusions(_reviewExcluded);
             _fieldObservations = [.. _fieldObservations[..^1], displayed with { PersonalBoard = true, Units = _liveState.Roster.Units }];
@@ -316,7 +316,7 @@ public partial class OcrScannerService
         FieldOwnership? ownership;
         lock (_runLock)
         {
-            if (displayed == null || !ReferenceEquals(displayed, _fieldObservations.LastOrDefault()) ||
+            if (displayed == null || displayed.Spectating || !ReferenceEquals(displayed, _fieldObservations.LastOrDefault()) ||
                 !IsCurrentOwnership(displayed) || _economy.Current is { Round: var round } && round != displayed.Round ||
                 _observedBoard is not { } board || _liveState?.MarkEmpty(unit,
                     LiveReader!.SampleManualSlot(board.Frame, board.Board, unit.Mark.Slot, 0)) != true) return false;
@@ -399,7 +399,8 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             var current = _liveState?.Roster.Units.FirstOrDefault(u => u.Id == target.Id && ReferenceEquals(u.Mark, target.Mark));
-            if (current == null || !_liveState!.Confirm(current.Id, current.Mark.Slot, name, true)) return false;
+            if (current == null || _fieldObservations.LastOrDefault()?.Spectating == true ||
+                !_liveState!.Confirm(current.Id, current.Mark.Slot, name, true)) return false;
             ResolveLiveSlot(current.Mark.Slot);
             ownership = Ownership(current.Id, current.Name);
         }
@@ -412,7 +413,8 @@ public partial class OcrScannerService
         FieldOwnership? ownership;
         lock (_runLock)
         {
-            if (target.Suggestion is not {} hint || _liveState?.Roster.Units.Any(u => u.Id == target.Id &&
+            if (_fieldObservations.LastOrDefault()?.Spectating == true || target.Suggestion is not {} hint ||
+                _liveState?.Roster.Units.Any(u => u.Id == target.Id &&
                 ReferenceEquals(u.Mark, target.Mark)) != true || !_liveState.AcceptSuggestion(target.Id,target.Mark.Slot,hint.Id)) return false;
             ResolveLiveSlot(target.Mark.Slot);
             ownership = Ownership(target.Id, target.Name);
@@ -474,7 +476,9 @@ public partial class OcrScannerService
         if (FieldDetailFocus.Visible(pixels)) return false;
         var readings = new Dictionary<FieldSlot, SlotReading>();
         bool solo = mode == "入门协议" || mode?.StartsWith("规程等级", StringComparison.Ordinal) == true;
-        bool personal = solo && freshMode || declaredOwn;
+        var (shop, spectating) = BoardRecognizer.BoardControls(pixels);
+        bool personal = !spectating && (declaredOwn || solo && freshMode ||
+            shop && mode?.EndsWith("模拟", StringComparison.Ordinal) == true);
         IReadOnlySet<string>? excluded;
         IReadOnlySet<string>? known;
         FieldObservation? started;
@@ -486,9 +490,10 @@ public partial class OcrScannerService
             startingRoster = _liveState?.Roster;
             bool sameConnection = started != null && started.RunRevision == run && started.CaptureRevision == revision &&
                 ReferenceEquals(started.Connection, connection);
-            sameView = sameConnection && _personalRoster == personal;
+            sameView = sameConnection && _personalRoster == personal && started!.Spectating == spectating;
             excluded = ReviewExclusions(personal);
-            known = sameConnection ? (sameView ? _liveState : _otherViewState)?.KnownReviewNames() : null;
+            known = !sameConnection || spectating || !personal && started!.Spectating
+                ? null : (sameView ? _liveState : _otherViewState)?.KnownReviewNames();
         }
         var marks = LiveReader!.ReadWithTrace(pixels, match, true, manual || !sameView, cancellation, readings, excluded, known,
             android: connection?.IsAdb == true);
@@ -513,6 +518,8 @@ public partial class OcrScannerService
                 }
                 else if (_personalRoster != personal)
                     (_liveState, _otherViewState) = (_otherViewState, _liveState);
+                if (prior.Spectating && personal) _otherViewState = null;
+                if (!personal && prior.Spectating != spectating) _liveState = null;
             }
             _personalRoster = personal;
             _liveState ??= new(FieldTiers);
@@ -533,28 +540,29 @@ public partial class OcrScannerService
                     if (reviewed) marks.RemoveAll(hit => hit.Slot == m.Slot);
                     marks.Add(m);
                 }
-            if (!manual) _liveState.Shop(pixels, cards, economy, open, tick);
+            if (!manual && !spectating) _liveState.Shop(pixels, cards, economy, open, tick);
             _liveState.Observe(match.Map.Id, round, marks, tick, (mark, name) => LiveReader.SamplePurchasePose(pixels, mark, name),
                 slot => LiveReader.SampleManualSlot(pixels, match, slot, 0));
             var after = _liveState.Roster;
             _reviewBoard = _observedBoard = (pixels, match, after, marks);
-            _manualPreparation = manual ? economy : null;
             changed = !before.Bought.SequenceEqual(after.Bought) || before.Map != after.Map || before.Round != round || before.Units.Count != after.Units.Count ||
                 !before.Unlocated.SequenceEqual(after.Unlocated) || after.Units.Any(u => !before.Units.Any(p =>
                     p.Id == u.Id && p.Mark.Slot == u.Mark.Slot && p.Name == u.Name && p.IdentitySource == u.IdentitySource && p.Suggestion == u.Suggestion));
             var frame = new SampleFrame(CapturedAt(tick), $"识别原帧 {pixels.Width}×{pixels.Height} · {match.Camera}",
-                image.Length <= RecognitionDiagnostics.MaximumFrameBytes ? image : []);
+                !spectating && image.Length <= RecognitionDiagnostics.MaximumFrameBytes ? image : []);
             bool minuteChanged = _fieldObservations.Length == 0 ||
                 _fieldObservations[^1].Frame.Time.ToUnixTimeSeconds() / 60 != frame.Time.ToUnixTimeSeconds() / 60;
             var observed = new FieldObservation(_fieldGame, frame, match.Map.Id, round, after.Units, after.Bought) {
-                PersonalBoard = declaredOwn || solo && freshMode, PersonalRoster = personal, RunRevision = run, CaptureRevision = revision, Connection = connection, BoardRevision = _boardRevision,
+                Side = match.Side, ManualPreparation = manual ? economy : null,
+                PersonalBoard = personal, Spectating = spectating, PersonalRoster = personal, RunRevision = run, CaptureRevision = revision, Connection = connection, BoardRevision = _boardRevision,
                 Readings = readings, UncertainSlots = readings.Where(p => p.Value.Decision == SlotReading.Uncertain && !_liveState.IsMarkedEmpty(p.Key)).Select(p => p.Key).ToArray()
             };
             changed |= _fieldObservations.Length > 0 && (!_fieldObservations[^1].UncertainSlots.SequenceEqual(observed.UncertainSlots) ||
-                observed.PersonalBoard && !_fieldObservations[^1].PersonalBoard);
+                observed.PersonalBoard != _fieldObservations[^1].PersonalBoard || observed.Spectating != _fieldObservations[^1].Spectating);
             // An unrecognised arrival may leave the roster unchanged. Keep that scan as the
             // latest evidence without displacing previous purchase/movement transitions.
-            _fieldObservations = changed || _fieldObservations.Length == 0
+            if (started?.Spectating != spectating) _fieldObservations = [observed];
+            else _fieldObservations = changed
                 ? [.._fieldObservations.TakeLast(2), observed] : [.._fieldObservations[..^1], observed];
             changed |= minuteChanged;
             ownership = changed || manual ? Ownership() : null;
@@ -591,7 +599,7 @@ public partial class OcrScannerService
         }
         var previous = LiveRoster;
         if (ObserveField(image, pixels, board, round, cards, wallet, shopOpen, tick, run, connection,
-            revision, false, mode, freshMode, false))
+            revision, false, mode, freshMode, false) && LiveRoster.Observations.LastOrDefault()?.Spectating != true)
             RecordFieldPurchases(previous, LiveRoster, image, wallet?.Money);
         return true;
     }
@@ -718,11 +726,15 @@ public partial class OcrScannerService
             long captureTick = CaptureTick();
             var queueMs = timer.Elapsed.TotalMilliseconds;
             if (CaptureField() is not { } image || !Current()) return "未取得当前游戏画面，本次未更新阵容";
-            if (manual != null) manual.Frame = new(DateTimeOffset.Now, "手动阵容识别输入", image);
             var capturedMs = timer.Elapsed.TotalMilliseconds;
             token.ThrowIfCancellationRequested();
             var size = ImageBytes.GetDimensions(image);
             var pixels = BmpPixels.TryRead(ImageBytes.ToBmp(image))!;
+            if (BoardRecognizer.BoardControls(pixels).Spectating)
+            {
+                if (target != null) return "正在观战，请返回自己的棋盘后复核";
+            }
+            else if (manual != null) manual.Frame = new(DateTimeOffset.Now, "手动阵容识别输入", image);
             bool detailOpen = FieldDetailFocus.Visible(pixels);
             ShopEconomy? hud = null;
             if (target == null && !detailOpen)
@@ -731,8 +743,8 @@ public partial class OcrScannerService
                 {
                     // Include the right/bottom overhang of the separate round-number OCR crop.
                     double scale = Math.Min(size.Width/1920d, size.Height/1080d);
-                    if (_manualPreparation is { IsPreparation: true, Round: not null } previous &&
-                        _reviewBoard is {} previousBoard && _fieldObservations.LastOrDefault() is {} prior &&
+                    if (_fieldObservations.LastOrDefault() is { ManualPreparation: { IsPreparation: true, Round: not null } previous } prior &&
+                        _reviewBoard is {} previousBoard &&
                         prior.RunRevision == run && prior.CaptureRevision == revision && ReferenceEquals(prior.Connection, connection) &&
                         pixels.SameRegion(previousBoard.Frame, 0, 0, (int)Math.Ceiling(size.Width*.6+66*scale),
                             (int)Math.Ceiling(size.Height*.09+6*scale)))
@@ -784,11 +796,13 @@ public partial class OcrScannerService
             // Pick a click point only from a fresh frame in the camera that is actually visible.
             if (CaptureField() is not { } before || ImageBytes.GetDimensions(before) != size || !Current())
                 return "游戏画面已切换，请重新选择";
+            var freshPixels=BmpPixels.TryRead(ImageBytes.ToBmp(before))!;
+            if (BoardRecognizer.BoardControls(freshPixels).Spectating || LiveRoster.Observations.LastOrDefault()?.Spectating == true)
+                return "正在观战，请返回自己的棋盘后复核";
             var samples = RecognitionDiagnostics.Samples;
             var review = samples.Begin($"干员复核 · {unit.Mark.Slot}", round);
             var reviewGame = LiveRoster.Observations.LastOrDefault()?.Game;
             samples.Step(review, "点击前", before);
-            var freshPixels=BmpPixels.TryRead(ImageBytes.ToBmp(before))!;
             Point? click=null;
             BoardMatch? clickedBoard = null;
             if (FieldDetailFocus.Visible(freshPixels))
@@ -848,6 +862,7 @@ public partial class OcrScannerService
                 await Task.Delay(120);
                 if (CaptureField() is not { } fresh || ImageBytes.GetDimensions(fresh) != size) break;
                 var freshFrame=BmpPixels.TryRead(ImageBytes.ToBmp(fresh))!;
+                if (BoardRecognizer.BoardControls(freshFrame).Spectating) return "已切换到观战，停止复核";
                 bool visible = FieldDetailFocus.Visible(freshFrame);
                 if (visible) mayRetry = false;
                 var selectedSlot = visible ? focus.Locate(freshFrame)?.Mark.Slot : null;
@@ -863,6 +878,7 @@ public partial class OcrScannerService
                         if (!Current() || !retryHud.IsPreparation || retryHud.Round != round ||
                             CaptureField() is not { } retryFrame || ImageBytes.GetDimensions(retryFrame) != size) break;
                         freshFrame = BmpPixels.TryRead(ImageBytes.ToBmp(retryFrame))!;
+                        if (BoardRecognizer.BoardControls(freshFrame).Spectating) return "已切换到观战，停止复核";
                         if (FieldDetailFocus.Visible(freshFrame))
                         {
                             attempt = -1;
@@ -937,6 +953,7 @@ public partial class OcrScannerService
                     await Task.Delay(150);
                     if (!Current() || CaptureField() is not { } after || ImageBytes.GetDimensions(after) != size) return "";
                     var screen = BmpPixels.TryRead(ImageBytes.ToBmp(after))!;
+                    if (BoardRecognizer.BoardControls(screen).Spectating) return "";
                     samples.Step(review, "收起详情后", after);
                     if (!FieldDetailFocus.Visible(screen))
                         return _mapSearch.Recognize(screen, out _, review: true)?.Map.Id == normal.Board.Map.Id ? " · 已返回棋盘" : "";

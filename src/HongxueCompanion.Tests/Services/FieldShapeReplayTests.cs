@@ -8,6 +8,92 @@ namespace HongxueCompanion.Tests.Services;
 public class FieldShapeReplayTests
 {
     [Theory, Trait("Category", "LocalScreenshot")]
+    [InlineData("14回合自己右战区商店展开", BoardCamera.Expanded, BoardSide.Right, false, 14, 13)]
+    [InlineData("14回合右战区商店收起", BoardCamera.Collapsed, BoardSide.Right, false, 14, 16)]
+    [InlineData("15回合自己左战区商店展开", BoardCamera.Expanded, BoardSide.Left, false, 15, 13)]
+    [InlineData("双仙人掌boss回合商店展开", BoardCamera.Expanded, BoardSide.Left, false, 14, 4)]
+    [InlineData("14回合队友1", BoardCamera.Collapsed, BoardSide.Left, true, 14, 0)]
+    [InlineData("14回合队友2", BoardCamera.Collapsed, BoardSide.Right, true, 14, 0)]
+    [InlineData("14回合队友3", BoardCamera.Collapsed, BoardSide.Left, true, 14, 0)]
+    public async Task MovingBossManualRoster(string file, BoardCamera camera, BoardSide side,
+        bool spectating, int round, int minimumNamed)
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_MOVING_BOSS") is not { } dir) return;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var image = ImageBytes.ToBmp(File.ReadAllBytes(Path.Combine(dir, file + ".png")));
+        var pixels = BmpPixels.TryRead(image)!;
+        var reader = new BoardRecognizer(maps);
+        var match = reader.Recognize(pixels, out var bar);
+        bool desert = file.StartsWith("双仙人掌", StringComparison.Ordinal);
+        Assert.Null(bar);
+        Assert.NotNull(match);
+        Assert.Equal(desert ? "desert_crates" : "palace", match.Map.Id);
+        Assert.Equal(camera, match.Camera);
+        Assert.Equal(side, match.Side);
+        Assert.Equal(side, reader.ForMap(match.Map).Recognize(pixels, out _, review: true)?.Side);
+        Assert.Equal((!spectating, spectating), BoardRecognizer.BoardControls(pixels));
+        if (side == BoardSide.Right)
+        {
+            Assert.NotNull(match.FieldProjection);
+            Assert.Same(match.FieldProjection, match.OverlayProjection);
+            var gate = match.FieldProjection.Project(-.5, 3.5);
+            Assert.InRange(Math.Abs(gate.X * pixels.Width - (camera == BoardCamera.Expanded ? 764 : 826)), 0, 9);
+            Assert.True(match.Margin >= reader.MinMargin);
+        }
+        using var ocr = new MaaOcrEngine(data);
+        using var connection = new GameConnectionService(new() { Source = GameCaptureSource.Adb });
+        int captures = 0, ownership = 0, corrections = 0;
+        using var scanner = new OcrScannerService(() => { captures++; return image; },
+            new HongxueCompanion.Core.GameModes.GarrisonProtocol.GarrisonOcrStrategy(),
+            new ShopReader(ocr, []), ocr, new(), [], getConnection: () => connection)
+        {
+            EconomyReader = new(ocr), BoardRecognizer = reader, LiveReader = new(data, maps),
+            SaveFieldReview = (_, _) => corrections++
+        };
+        scanner.FieldOwnershipChanged += _ => ownership++;
+        Assert.StartsWith("上场", await scanner.ReadLiveFieldAsync());
+        Assert.Equal(1, captures);
+        var roster = scanner.LiveRoster;
+        var observation = Assert.Single(roster.Observations);
+        Assert.Equal(round, observation.Round);
+        Assert.Equal(side, observation.Side);
+        Assert.Equal(round, observation.ManualPreparation?.Round);
+        Assert.Equal(spectating, observation.Spectating);
+        Assert.Equal(!spectating, observation.PersonalBoard);
+        if (spectating)
+        {
+            Assert.Empty(observation.Frame.Image);
+            Assert.False(scanner.SyncDisplayedField(observation));
+            Assert.False(scanner.SetLiveIdentity(roster.Units.First(), "夕"));
+            await scanner.SavePlayerCorrectionAsync(observation, new(0, 0), "复核", [], "空格");
+            Assert.Equal(0, corrections);
+            Assert.Equal(0, ownership);
+            if (side == BoardSide.Right)
+            {
+                image = ImageBytes.ToBmp(File.ReadAllBytes(Path.Combine(dir, "14回合右战区商店收起.png")));
+                Assert.StartsWith("上场", await scanner.ReadLiveFieldAsync());
+                Assert.True(Assert.Single(scanner.LiveRoster.Observations).PersonalBoard);
+                Assert.Equal(1, ownership);
+                Assert.False(scanner.SyncDisplayedField(observation));
+            }
+            return;
+        }
+        Assert.Equal(1, ownership);
+        Assert.True(roster.Units.Count(unit => unit.Name != null) >= minimumNamed);
+        var slots = roster.Units.Select(unit => unit.Mark.Slot).ToArray();
+        string deployed = desert ? "A3 B3 B4 B6 C3 C4 D3 D4" : side == BoardSide.Right
+            ? "B4 C3 C4 C5 D3 D4 D5 D6" : "A7 B5 B6 B7 B8 C6 C7 C8";
+        Assert.Equal(deployed.Split(' '), slots.Where(s => !s.Bench).Select(s => s.ToString()).Order());
+        Assert.Equal(desert ? [8, 9] : Enumerable.Range(2, 8), slots.Where(s => s.Bench).Select(s => s.Col).Order());
+        if (side == BoardSide.Right)
+        {
+            Assert.Equal("斩业星熊", roster.Units.Single(u => u.Mark.Slot.ToString() == "B4").Name);
+            Assert.Equal("夕", roster.Units.Single(u => u.Mark.Slot == new FieldSlot(2, -1)).Name);
+        }
+    }
+
+    [Theory, Trait("Category", "LocalScreenshot")]
     [InlineData(1280, 720)]
     [InlineData(1600, 900)]
     [InlineData(1920, 1080)]

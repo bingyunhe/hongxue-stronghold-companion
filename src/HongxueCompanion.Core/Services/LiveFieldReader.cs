@@ -122,7 +122,7 @@ public sealed partial class LiveFieldReader : IDisposable
 
     private double BenchPan(BoardMatch board, int width)
     {
-        if (board.FieldProjection == null || board.Side == null) return 0;
+        if (board.FixedBench || board.FieldProjection == null || board.Side == null) return 0;
         double x = _maps.Cameras[board.Camera].Project(0, 4).X;
         return (board.FieldProjection.Project(0, 4).X - (board.Side == BoardSide.Right ? 1 - x : x)) * width;
     }

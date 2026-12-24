@@ -8,6 +8,7 @@ public sealed record BoardMatch(GarrisonMap Map, BoardCamera Camera, double Scor
     internal BoardProjection? FieldProjection { get; init; }
     public BoardSide? Side { get; init; }
     internal bool HasBossBar { get; init; }
+    internal bool FixedBench { get; init; }
 }
 
 /// <summary>
@@ -88,6 +89,20 @@ public sealed class BoardRecognizer
     private BoardMatch? RecognizeStandard(BmpPixels pixels, bool strict, bool allowTerrain)
     {
         if (_data.Fingerprints.Count == 0) return null;
+        // Check the displaced gate before sampling two standard views that cannot
+        // describe this camera. Never accept a second gate as evidence for a mirror.
+        if (allowTerrain)
+        {
+            bool open = _data.Cameras.ContainsKey(BoardCamera.Expanded) && HasBlueGate(pixels, RightView(BoardCamera.Expanded));
+            bool folded = _data.Cameras.ContainsKey(BoardCamera.Collapsed) && HasBlueGate(pixels, RightView(BoardCamera.Collapsed));
+            if (open || folded)
+            {
+                var camera = open ? BoardCamera.Expanded : BoardCamera.Collapsed;
+                if (open != folded && RecognizeBossTerrain(pixels, null, shifted: camera) is { } shifted)
+                    return shifted;
+                allowTerrain = false;
+            }
+        }
         var samples = new Dictionary<BoardCamera, byte[][]>();
         foreach (var (camera, projection) in _data.Cameras)
             samples[camera] = Sample(pixels, projection);
@@ -101,7 +116,16 @@ public sealed class BoardRecognizer
             direct = MatchStandard(samples, true, limit, out var correctedAmbiguous, calibrate: !strict);
             ambiguous |= correctedAmbiguous;
         }
-        if (direct != null || ambiguous || !allowTerrain) return direct;
+        if (direct != null || ambiguous || !allowTerrain)
+        {
+            // The ordinary folded shop shares this gate. Only attach a side in
+            // boss review or when the shop is replaced by spectator controls.
+            if (allowTerrain && direct is { Camera: BoardCamera.Collapsed } && (strict || BoardControls(pixels).Spectating) &&
+                HasBlueGate(pixels, _data.Cameras[direct.Camera]) &&
+                !HasBlueGate(pixels, MirroredCollapsed))
+                return direct with { Side = BoardSide.Left };
+            return direct;
+        }
 
         return RecognizeBossTerrain(pixels, null, samples.GetValueOrDefault(BoardCamera.Collapsed));
     }
@@ -251,6 +275,15 @@ public sealed class BoardRecognizer
     private readonly System.Collections.Concurrent.ConcurrentDictionary<BoardSide,
         (BoardProjection First, BoardProjection Second, BoardProjection Badges)> _bossProjections = new();
     private BoardProjection? _mirroredCollapsed;
+    private BoardProjection? _rightExpanded, _rightCollapsed;
+    private BoardProjection MirroredCollapsed => LazyInitializer.EnsureInitialized(ref _mirroredCollapsed,
+        () => Pan(_data.Cameras[BoardCamera.Collapsed], 0, 0, BoardSide.Right));
+
+    // The right battlefield with a mobile boss is offset from the mirrored camera.
+    // The bench stays in screen coordinates when the battlefield moves.
+    private BoardProjection RightView(BoardCamera camera) => camera == BoardCamera.Expanded
+        ? LazyInitializer.EnsureInitialized(ref _rightExpanded, () => Pan(_data.Cameras[camera], .105, 0, BoardSide.Right))
+        : LazyInitializer.EnsureInitialized(ref _rightCollapsed, () => Pan(_data.Cameras[camera], .062, 0, BoardSide.Right));
 
     private static BoardProjection Pan(BoardProjection projection, double offset, double skew, BoardSide side) =>
         new(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
@@ -348,6 +381,22 @@ public sealed class BoardRecognizer
         return cell / (LastColumn - FirstColumn + 1) < 4 && (col == -1 || col >= firstColumn && col <= lastColumn);
     }).ToArray();
 
+    // Sample the eye and return arrow, never the text to the right of the eye.
+    // Both shop states retain the white folded ribbon beside the shopkeeper.
+    internal static (bool Shop, bool Spectating) BoardControls(BmpPixels pixels)
+    {
+        int Luma(int x, int y) => pixels.Gray(x * pixels.Width / 1280, y * pixels.Height / 720);
+        int bar = (Luma(495, 616) + Luma(533, 616)) / 2;
+        bool eye = Luma(505, 616) > bar + 32 && Luma(525, 616) > bar + 32 &&
+            Luma(515, 616) > bar + 32 && Math.Abs(Luma(515, 604) - bar) < 18 &&
+            Math.Abs(Luma(515, 629) - bar) < 18;
+        bool arrow = Luma(30, 150) > 160 && Luma(68, 150) > 160 && Luma(28, 179) > 160 &&
+            Luma(44, 158) < 115 && Luma(56, 160) < 115 && Luma(51, 174) < 115;
+        bool shop = Luma(1142, 639) > 170 && Luma(1138, 651) > 190 && Luma(1142, 670) > 140 &&
+            Luma(1162, 660) < 90 && Luma(1136, 627) < 100 && Luma(1139, 688) < 100;
+        return (shop && !eye && !arrow, !shop && eye && arrow);
+    }
+
     private static bool HasBlueGate(BmpPixels pixels, BoardProjection projection)
     {
         var center = projection.Project(-.5, 3.5);
@@ -412,7 +461,8 @@ public sealed class BoardRecognizer
 
     // A full formation and the boss can hide most of the floor, even before the health bar appears.
     // Require one unambiguous gate and compare all variants on the same exposed terrain.
-    private BoardMatch? RecognizeBossTerrain(BmpPixels pixels, BoardSide? barSide, byte[][]? collapsedSamples = null)
+    private BoardMatch? RecognizeBossTerrain(BmpPixels pixels, BoardSide? barSide, byte[][]? collapsedSamples = null,
+        BoardCamera? shifted = null)
     {
         BoardMatch? best = null;
         double bestRank = double.MaxValue;
@@ -422,6 +472,8 @@ public sealed class BoardRecognizer
             var right = BossProjections(BoardSide.Right);
             bool openLeft = HasBlueGate(pixels, left.First) || HasBlueGate(pixels, left.Second);
             bool openRight = HasBlueGate(pixels, right.First) || HasBlueGate(pixels, right.Second);
+            if (shifted != null && (openLeft || openRight || HasBlueGate(pixels, _data.Cameras[BoardCamera.Expanded])))
+                return null;
             if (openLeft != openRight)
             {
                 var side = openLeft ? BoardSide.Left : BoardSide.Right;
@@ -432,13 +484,19 @@ public sealed class BoardRecognizer
         }
         if (_data.Cameras.TryGetValue(BoardCamera.Collapsed, out var collapsed))
         {
-            var mirrored = LazyInitializer.EnsureInitialized(ref _mirroredCollapsed, () => Pan(collapsed, 0, 0, BoardSide.Right));
+            var mirrored = MirroredCollapsed;
             bool left = HasBlueGate(pixels, collapsed), right = HasBlueGate(pixels, mirrored);
+            if (shifted != null && (left || right)) return null;
             if (left != right)
             {
                 var view = left ? collapsed : mirrored;
                 Check(BoardCamera.Collapsed, left ? BoardSide.Left : BoardSide.Right, view, view);
             }
+        }
+        if (shifted is { } camera)
+        {
+            var floor = RightView(camera);
+            Check(camera, BoardSide.Right, floor, floor);
         }
         // A different variant must win a complete discovery check to contradict the lock.
         return KnownMap == null || best?.Map.Id == KnownMap.Id ? best : null;
@@ -474,7 +532,7 @@ public sealed class BoardRecognizer
                     laneRank = full + trimmed;
                     laneMatch = null;
                     double margin = Margin(map, corrected, expected, first, last);
-                    if (margin < (map.Id == KnownMap?.Id ? 0 : MinMargin)) continue;
+                    if (margin < (shifted == null && map.Id == KnownMap?.Id ? 0 : MinMargin)) continue;
                     if (partial)
                     {
                         // Keep the exposed lane's calibration when the rest of the floor is covered.
@@ -483,7 +541,7 @@ public sealed class BoardRecognizer
                     }
                     // Projection overrides signal a pan or mirror to both the overlay and badge reader.
                     laneMatch = new(map, camera, trimmed, KnownMap == null ? margin : 0)
-                        { Side = side, OverlayProjection = standard ? null : floor, FieldProjection = standard ? null : field };
+                        { Side = side, OverlayProjection = standard ? null : floor, FieldProjection = standard ? null : field, FixedBench = shifted != null };
                 }
                 if (laneMatch == null) continue;
                 bestRank = laneRank;

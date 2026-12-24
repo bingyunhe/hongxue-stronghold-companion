@@ -80,7 +80,6 @@ public partial class DeployView : UserControl
         _poolCovenants = new(_ => RefreshPool());
         InitializeComponent();
         PoolCovenantFilters.ItemsSource = _poolCovenants.Chips;
-        _routeTimer.Tick += (_, _) => AdvanceRoute();
         BoardCard.IsVisibleChanged += (_, _) => UpdateRoutePlayback();
         _replanTimer.Tick += (_, _) => { _replanTimer.Stop(); _ = ReplanAsync(); };
         ModeList.SelectedIndex = 2;
@@ -110,6 +109,9 @@ public partial class DeployView : UserControl
         _planCts?.Cancel();
         _pins.Clear();
         _recognized = null;
+        _routeEnemies = null;
+        _routeRound = null;
+        _routeMode = null;
         _automaticMap = null;
         _recognizedBossSide = null;
         _state.MapLineupId = null;
@@ -239,6 +241,7 @@ public partial class DeployView : UserControl
             return;
         }
         if (_shownPage == Page.Main) DrawBoard();
+        else RefreshBoardRoutes();
         if (_state.Mode == PlacementMode.Balanced || ShowingLive) return;
         if (_dirty)
         {
@@ -464,6 +467,7 @@ public partial class DeployView : UserControl
         MainPanel.Visibility = page == Page.Main ? Visibility.Visible : Visibility.Collapsed;
         PoolPanel.Visibility = page == Page.Pool ? Visibility.Visible : Visibility.Collapsed;
         NoMapPanel.Visibility = page == Page.NoMap ? Visibility.Visible : Visibility.Collapsed;
+        if (page != Page.Main) RefreshBoardRoutes();
         if (page == Page.Pool) { RefreshPool(); return; }
         if (page == Page.NoMap) { RefreshNoMap(); return; }
         RefreshHeader();
@@ -529,16 +533,42 @@ public partial class DeployView : UserControl
 
     private void DrawLegend() { }
 
-    private GarrisonRoundRouteMatch? RoundRoutesFor(GarrisonMap map)
-    {
-        if (_routeMap == map.Id) return _routeMatch;
-        _routeIndex = 0;
-        _routeTimer.Stop();
-        _routeMap = map.Id;
-        return _routeMatch = _routeRound is int round
+    private GarrisonRoundRouteMatch? RoundRoutesFor(GarrisonMap map) =>
+        _routeMap == map.Id ? _routeMatch : FindRoutes(map);
+
+    private GarrisonRoundRouteMatch? FindRoutes(GarrisonMap map) =>
+        _routeRound is int round
             ? _roundRouteStore?.Find(map.Id, _routeMode, round, _routeEnemies?.RouteNames ?? [], _routeEnemies?.IsPartial != true,
                 IsBossRound(_routeMode, round) ? BossSideFor(map, BossViewFor(map)) : null)
             : null;
+
+    private void RefreshBoardRoutes()
+    {
+        var map = DisplayMap;
+        if (map != null && _routeMap == map.Id) return;
+        _routeClock.Stop(ShowRoutePhase);
+        _routeClock = new();
+        _routeMap = map?.Id;
+        _routeMatch = map == null ? null : FindRoutes(map);
+        _bountyRoutes = _routeMatch != null && map != null && _routeRound is int round
+            ? (_routeEnemies?.Bounties ?? []).ToDictionary(name => name,
+                name => _roundRouteStore!.FindBountyPaths(map.Id, _routeMode, round, name,
+                    _routeEnemies!.BountyLanes.GetValueOrDefault(name)))
+            : [];
+
+        // Stage grids have their own origins, exits and side clipping. A matching map ID
+        // alone does not make those coordinates valid for the recognised camera.
+        BoardRoutes? next = null;
+        if (map != null && _routeMatch is { Grid: null, Status: GarrisonRouteStatus.Confirmed or GarrisonRouteStatus.Candidates })
+        {
+            var routes = _routeMatch.Routes.Select(r => new BoardRoute(r.Path, r.Candidate, false))
+                .Concat(_bountyRoutes.Values.SelectMany(paths => paths).Select(r => new BoardRoute(r.Path, true, true)))
+                .ToArray();
+            if (routes.Length > 0) next = new(map.Id, routes, _routeClock);
+        }
+        if (CurrentBoardRoutes == null && next == null) return;
+        CurrentBoardRoutes = next;
+        BoardRoutesChanged?.Invoke();
     }
 
     private void DrawBoard()
@@ -553,6 +583,7 @@ public partial class DeployView : UserControl
         Grid.SetRow(RouteDetails, 0);
         _bossColumns = _bossColOffset = 0;
         RoundRouteStatus.ToolTip = null;
+        RefreshBoardRoutes();
         if (DisplayMap is not { } map) return;
         BoardTitleText.Text = ShowingLive ? "实况棋盘" : "推荐站位";
         BoardHelpText.Text = ShowingLive
@@ -580,7 +611,6 @@ public partial class DeployView : UserControl
         var text3 = (Brush)FindResource("TextSecondaryBrush");
         var raised = (Brush)FindResource("SectionBackgroundBrush");
         var line = (Brush)FindResource("LineBrush");
-        RoundRoutesFor(map);
         var bossView = BossViewFor(map);
         var bossGrid = IsBossRound(_routeMode, _routeRound) ? _routeMatch?.Grid : null;
         BoardCanvas.ClipToBounds = bossGrid is not null;
@@ -685,13 +715,10 @@ public partial class DeployView : UserControl
                     foreach (var segment in route.Path.Segments)
                         DrawRoute(segment, (Brush)FindResource(route.Path.Flying ? "AccentBrush" : "DangerBrush"), 2.6,
                             route.Candidate ? [3, 2] : null, route);
-                var bountyRoutes = (_routeEnemies?.Bounties ?? []).ToDictionary(name => name,
-                    name => _roundRouteStore!.FindBountyPaths(map.Id, _routeMode, roundNumber, name,
-                        _routeEnemies!.BountyLanes.GetValueOrDefault(name)));
-                foreach (var route in bountyRoutes.Values.SelectMany(routes => routes))
+                foreach (var route in _bountyRoutes.Values.SelectMany(routes => routes))
                     foreach (var segment in route.Path.Segments)
                         DrawRoute(segment, (Brush)FindResource("AccentBrush"), 2.6, [3, 2], route);
-                BuildRouteDetails(_routeMatch, bountyRoutes);
+                BuildRouteDetails(_routeMatch, _bountyRoutes);
                 if (_routeMatch.Routes.Any(r => r.Sources.Count > 0))
                     RoundRouteStatus.ToolTip = string.Join("\n", _routeMatch.Routes.SelectMany(r => r.Sources).Distinct()
                         .GroupBy(s => (s.Enemy, s.Level, s.Candidate)).Select(g =>

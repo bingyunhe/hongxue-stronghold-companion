@@ -10,11 +10,68 @@ using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.App.Views;
 
+internal sealed record BoardRoute(GarrisonRoundPath Path, bool Candidate, bool Bounty);
+internal sealed record BoardRoutes(string MapId, IReadOnlyList<BoardRoute> Routes, RouteClock Clock);
+
+// Both surfaces follow the same phase even when one of them is temporarily hidden.
+internal sealed class RouteClock
+{
+    private static readonly TimeSpan Duration = TimeSpan.FromSeconds(2);
+    private readonly DispatcherTimer _timer = new() { Interval = Duration };
+    private readonly Stopwatch _phase = new();
+    private event Action? Changed;
+    internal int Step { get; private set; }
+    internal bool Running => _timer.IsEnabled;
+
+    internal RouteClock()
+    {
+        _timer.Tick += (_, _) =>
+        {
+            Step++;
+            _phase.Restart();
+            Changed?.Invoke();
+        };
+    }
+
+    internal void Listen(Action draw)
+    {
+        Changed -= draw;
+        Changed += draw;
+        if (!Running)
+        {
+            _phase.Restart();
+            _timer.Start();
+        }
+        draw();
+    }
+
+    internal void Stop(Action draw)
+    {
+        Changed -= draw;
+        if (Changed != null) return;
+        _timer.Stop();
+        _phase.Reset();
+        Step = 0;
+    }
+
+    internal void Animate(MatrixTransform transform, PathGeometry geometry)
+    {
+        var animation = new MatrixAnimationUsingPath
+        {
+            PathGeometry = geometry, Duration = Duration, DoesRotateWithTangent = true,
+            BeginTime = -_phase.Elapsed
+        };
+        Timeline.SetDesiredFrameRate(animation, 24);
+        transform.BeginAnimation(MatrixTransform.MatrixProperty, animation);
+    }
+}
+
 public partial class DeployView
 {
-    private static readonly TimeSpan RouteDuration = TimeSpan.FromSeconds(2);
-    private readonly DispatcherTimer _routeTimer = new() { Interval = RouteDuration };
-    private readonly Stopwatch _routePhase = new();
+    private RouteClock _routeClock = new();
+    private Dictionary<string, GarrisonRoundRoute[]> _bountyRoutes = [];
+    internal BoardRoutes? CurrentBoardRoutes { get; private set; }
+    internal event Action? BoardRoutesChanged;
     private readonly MatrixTransform _routeArrowTransform = new();
     private readonly List<(List<Border> Rows, List<Polyline> Lines, PathGeometry Geometry)> _routeRows = [];
     private readonly Polygon _routeArrow = new()
@@ -24,7 +81,6 @@ public partial class DeployView
     };
     private readonly Rectangle _routeGate = new() { Width = S - 2, Height = S - 2, RadiusX = 2, RadiusY = 2,
         StrokeThickness = 2.4, IsHitTestVisible = false, Visibility = Visibility.Hidden };
-    private int _routeIndex;
     private enum BossView { Left, Right, Full }
     private BossView? _bossViewOverride;
     private BoardSide? _recognizedBossSide;
@@ -204,37 +260,24 @@ public partial class DeployView
     {
         if (!BoardCard.IsVisible || _routeRows.Count == 0)
         {
-            _routeTimer.Stop();
-            _routePhase.Reset();
-            _routeIndex = 0;
+            _routeClock.Stop(ShowRoutePhase);
             _routeArrowTransform.BeginAnimation(MatrixTransform.MatrixProperty, null);
             _routeArrow.Visibility = _routeGate.Visibility = Visibility.Hidden;
             RoutePhaseNumber.Visibility = Visibility.Collapsed;
             return;
         }
-        if (!_routeTimer.IsEnabled)
-        {
-            _routePhase.Restart();
-            _routeTimer.Start();
-        }
-        ShowRoutePhase();
-    }
-
-    private void AdvanceRoute()
-    {
-        _routeIndex = (_routeIndex + 1) % _routeRows.Count;
-        _routePhase.Restart();
-        ShowRoutePhase();
+        _routeClock.Listen(ShowRoutePhase);
     }
 
     private void ShowRoutePhase()
     {
-        RoutePhaseNumber.Text = $"{_routeIndex + 1} / {_routeRows.Count}";
+        int index = _routeClock.Step % _routeRows.Count;
+        RoutePhaseNumber.Text = $"{index + 1} / {_routeRows.Count}";
         RoutePhaseNumber.Visibility = Visibility.Visible;
         for (int i = 0; i < _routeRows.Count; i++)
         {
             var (rows, lines, geometry) = _routeRows[i];
-            bool active = i == _routeIndex;
+            bool active = i == index;
             foreach (var row in rows)
             {
                 if (active) row.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
@@ -248,13 +291,7 @@ public partial class DeployView
             Canvas.SetLeft(_routeGate, start.X - _routeGate.Width / 2);
             Canvas.SetTop(_routeGate, start.Y - _routeGate.Height / 2);
             _routeArrow.Visibility = _routeGate.Visibility = Visibility.Visible;
-            var animation = new MatrixAnimationUsingPath
-            {
-                PathGeometry = geometry, Duration = RouteDuration, DoesRotateWithTangent = true,
-                BeginTime = -_routePhase.Elapsed
-            };
-            Timeline.SetDesiredFrameRate(animation, 24);
-            _routeArrowTransform.BeginAnimation(MatrixTransform.MatrixProperty, animation);
+            _routeClock.Animate(_routeArrowTransform, geometry);
         }
     }
 }

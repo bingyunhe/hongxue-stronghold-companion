@@ -843,7 +843,9 @@ public partial class OcrScannerService : IDisposable
             if (_runEnded) { diagnosticFrame = null; return; }
 
             var samples = RecognitionDiagnostics.Samples;
-            samples.Observe(screenshot, CurrentEconomy?.Round, capturedAt);
+            bool spectating = Pixels() is { } currentPixels && BoardRecognizer.BoardControls(currentPixels).Spectating;
+            if (spectating) diagnosticFrame = null;
+            else samples.Observe(screenshot, CurrentEconomy?.Round, capturedAt);
             if (bufferedShop == null && LiveReader != null && !_pauseBanScreenDetection && _fieldOpeningRevision != runRevision && LiveRoster.Map == null &&
                 Pixels() is { } opening && OpeningWithoutCards(opening))
             {
@@ -854,14 +856,16 @@ public partial class OcrScannerService : IDisposable
                 uncovered = freshUncovered;
                 frameTick = CaptureTick();
                 if (fresh == null || ImageBytes.GetDimensions(fresh) != (imgWidth,imgHeight) || !IsCurrentCapture(connection,captureRevision)) return;
-                screenshot = diagnosticFrame = fresh;
+                screenshot = fresh;
                 scenePixels = null;
+                spectating = Pixels() is { } nextPixels && BoardRecognizer.BoardControls(nextPixels).Spectating;
+                diagnosticFrame = spectating ? null : fresh;
             }
 
             // Capture the end of a selected, previously named card's purchase animation.
             // Keep the original observation unless the card actually clears in the same viewport.
             ShopItem? selectedCard = null;
-            if (!catchingUp && LiveReader != null && !_pauseBanScreenDetection && _liveState != null &&
+            if (!spectating && !catchingUp && LiveReader != null && !_pauseBanScreenDetection && _liveState != null &&
                 Pixels() is { } buying)
                 lock (_runLock) selectedCard = _liveState?.ObservePurchaseButton(buying);
             if (selectedCard != null && bufferedShop == null)
@@ -872,9 +876,10 @@ public partial class OcrScannerService : IDisposable
                 if (!IsCurrentCapture(connection,captureRevision) || RunRevision != runRevision) return;
                 var (newer, newerUncovered) = CaptureForScan();
                 var sampledAt = CaptureTick();
+                var after = newer == null ? null : BmpPixels.TryRead(ImageBytes.ToBmp(newer));
+                if (after != null && BoardRecognizer.BoardControls(after).Spectating) return;
                 samples.Step(purchaseSample, newer is null ? "未取得购买后画面" : "购买动画后", newer);
-                if (newer != null && ImageBytes.GetDimensions(newer) == (imgWidth,imgHeight) &&
-                    BmpPixels.TryRead(ImageBytes.ToBmp(newer)) is { } after &&
+                if (newer != null && after != null && (after.Width, after.Height) == (imgWidth,imgHeight) &&
                     ShopPurchaseDetector.IsEmpty(after,selectedCard) &&
                     BoardRecognizer?.Recognize(after)?.Camera == BoardCamera.Expanded)
                 {
@@ -990,7 +995,7 @@ public partial class OcrScannerService : IDisposable
             if (checkStartup && boardMatch != null &&
                 await TryStartupInformationAsync(screenshot, connection, runRevision, captureRevision)) return;
             if (!AutoRecognitionEnabled) return;
-            if (!catchingUp) ReadGameTheme(screenshot);
+            if (!catchingUp && !spectating) ReadGameTheme(screenshot);
             stageStart = elapsed.ElapsedMilliseconds;
             if (!ReferenceEquals(screenshot, sampledFrame)) balance = null;
             var shopPixels = Pixels()!;
@@ -1095,7 +1100,7 @@ public partial class OcrScannerService : IDisposable
             // Opening and closing the enemy panel hides the shop for several capture ticks.
             // Keep the last comparable offers and balance until the next gameplay frame.
             bool shopOccluded = observedEnemyFrame || awaitingEnemyPanel && !shopOpenThisScan;
-            if (shopOccluded)
+            if (shopOccluded || spectating)
             {
                 lock (_runLock)
                 {
@@ -1157,6 +1162,8 @@ public partial class OcrScannerService : IDisposable
                     }
                     var confirmation = bufferedCheck?.Bytes ?? _captureScreen();
                     long checkTick = bufferedCheck?.Tick ?? CaptureTick();
+                    if (confirmation != null && BmpPixels.TryRead(ImageBytes.ToBmp(confirmation)) is { } check &&
+                        BoardRecognizer.BoardControls(check).Spectating) return;
                     var recheckCaptureMs = confirmationTime.ElapsedMilliseconds;
                     long? recheckHudMs = null;
                     bool sameShop = false;
@@ -1277,7 +1284,7 @@ public partial class OcrScannerService : IDisposable
                 fieldReadForStatus = await ObserveAutomaticFieldAsync(screenshot, pixels!, boardMatch, fieldRound, rawItems, fieldWallet,
                     shopOpenThisScan, frameTick, runRevision, connection, captureRevision, fieldHud.Mode, observedMode != null, uncovered, observedPhase);
             }
-            else if (fieldSettled && !shopOccluded && LiveReader != null && pixels != null && shopOpenThisScan && economy is { IsPreparation:true, Round:int shopRound })
+            else if (!spectating && fieldSettled && !shopOccluded && LiveReader != null && pixels != null && shopOpenThisScan && economy is { IsPreparation:true, Round:int shopRound })
             {
                 bool updated = false;
                 var previousRoster = LiveRoster;
@@ -1296,7 +1303,7 @@ public partial class OcrScannerService : IDisposable
                     LiveFieldChanged?.Invoke();
                 }
             }
-            else if (!shopOccluded && !shopOpenThisScan)
+            else if (!spectating && !shopOccluded && !shopOpenThisScan)
                 lock (_runLock) _liveState?.HideShop(frameTick);
             var prepForStatus = !observedEnemyFrame && !shopOccluded && (economy ?? CurrentEconomy)?.IsPreparation == true;
             ObservePassiveCover(DesktopWindowAt, connection,captureRevision,new(imgWidth,imgHeight),frameTick,

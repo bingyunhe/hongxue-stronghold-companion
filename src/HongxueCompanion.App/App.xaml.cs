@@ -64,12 +64,13 @@ public partial class App : Application
     }
 
     internal static void DrawGameOverlay(OverlayWindow overlay, OcrScannerService scanner,
-        Core.Models.GarrisonBoardData? boardData, bool showPlan, bool showBoard, bool showRoutes)
+        Core.Models.GarrisonBoardData? boardData, bool showPlan, bool showBoard, bool showRoutes,
+        Views.BoardRoutes? routes = null)
     {
         scanner.ShowPlacementOverlay = scanner.AutoRecognitionEnabled && (showPlan || showRoutes || showBoard);
         var match = scanner.ShowPlacementOverlay && !scanner.BoardMarkersHidden ? scanner.CurrentBoard : null;
         overlay.UpdateBoard(match?.Map, match == null ? null : match.OverlayProjection ?? boardData?.Cameras[match.Camera],
-            showBoard, showRoutes);
+            showBoard, showRoutes, match != null && showRoutes ? routes : null);
     }
 
     internal static (System.Drawing.Point Point, int Delta) InformationScrollTarget(int width, int height, int direction) =>
@@ -727,14 +728,16 @@ public partial class App : Application
             var purchase = _ocrScanner.LastPurchase;
             deploy.ApplyRecognizedPurchases(names, purchase.OfferedAt, purchase.Round, purchase.Cards);
         });
-        void RefreshGameOverlay() => DrawGameOverlay(overlay, _ocrScanner, boardData, deploy.ShowInGame, showBoard, showRoutes);
+        void RefreshGameOverlay() => DrawGameOverlay(overlay, _ocrScanner, boardData, deploy.ShowInGame, showBoard, showRoutes,
+            deploy.CurrentBoardRoutes);
+        deploy.BoardRoutesChanged += RefreshGameOverlay;
         deploy.PlanChanged += plan => overlay.UpdatePlacements(_ocrScanner.AutoRecognitionEnabled ? plan : null);
         void ClearOverlay()
         {
             _lastShopItems = [];
             overlay.HideForGame("已关闭自动识别");
             overlay.UpdateShopItems([]);
-            overlay.UpdateBoard(null, null, false, false);
+            overlay.UpdateBoard(null, null, false, false, null);
             overlay.UpdatePlacements(null);
             overlay.HideBanInputBlockOverlay();
             overlay.HideBanTimedMessageOverlay();

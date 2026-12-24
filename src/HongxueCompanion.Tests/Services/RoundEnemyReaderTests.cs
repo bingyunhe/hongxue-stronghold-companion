@@ -9,6 +9,100 @@ namespace HongxueCompanion.Tests.Services;
 
 public sealed class RoundEnemyReaderTests
 {
+    [Theory, Trait("Category", "LocalScreenshot")]
+    [InlineData("第4回合小怪识别失败", 2)]
+    [InlineData("第14回合小怪识别失败", 14)]
+    public async Task MovingBossEnemyPanels(string file, int round)
+    {
+        if (Environment.GetEnvironmentVariable("ASPASSISTANT_MOVING_BOSS") is not { } dir) return;
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var image = ImageBytes.ToBmp(File.ReadAllBytes(Path.Combine(dir, file + ".png")));
+        using var stream = new MemoryStream(image);
+        using var frame = new Bitmap(stream);
+        using var ocr = new MaaOcrEngine(data);
+        var hud = await new ShopEconomyReader(ocr).ReadPreparationAsync(image, frame.Width, frame.Height);
+        Assert.Equal(round, hud.Round);
+        var routes = await GarrisonRoundRouteStore.LoadAsync(data);
+        var reader = new RoundEnemyReader(ocr, routes, CodexBounty.Load().Select(b => b.Title).ToHashSet());
+        var layout = RoundEnemyReader.Inspect(frame, false);
+        Assert.True(layout.WideScrollablePanel);
+        Assert.True(layout.EndsAtBottom);
+        var state = new RoundEnemyState();
+        state.Observe(round);
+        if (round == 2)
+        {
+            Assert.Equal(230, layout.Names.Bottom);
+            var page = await reader.ReadAsync(image, frame, layout, mode: hud.Mode, round: round);
+            Assert.NotNull(page);
+            Assert.False(Assert.Single(page.Rows).Clipped);
+            state.ApplyRead(page, reader, hud.Mode);
+            Assert.True(state.Info!.HasCompleteList);
+            Assert.Equal(["萨卡兹枯朽战士"], state.Info.Names);
+            Assert.Empty(state.Info.Bounties);
+            return;
+        }
+        Assert.Equal((297, 466, 475), (layout.ThumbTop, layout.ThumbBottom, layout.Names.Bottom));
+        var isolated = await reader.ReadAsync(image, frame, layout, mode: hud.Mode, round: round);
+        Assert.NotNull(isolated);
+        Assert.False(isolated.StartsAtTop);
+        Assert.True(isolated.HasUnreadRows);
+        // Only the bottom frame was captured. Simulate connected pages up to the
+        // last position in the log (thumb y=279), then read the actual bottom.
+        var top = new RoundEnemyReadResult(["新生血裔"], [], true, false, false, "敌人", 0)
+        {
+            Leaders = ["假想敌：管"], HasPortraits = true, ViewHeight = 413d/720,
+            ScrollTop = 74d/720, ScrollBottom = 243d/720,
+            Rows = [new("领袖", "假想敌：管", .17, false), new("敌人", "新生血裔", 421d/720, false)]
+        };
+        var middle = new RoundEnemyReadResult(["新生血裔","堂皇"], [], false, false, false, "敌人", 0)
+        {
+            HasPortraits = true, ViewHeight = 413d/720, ScrollTop = 181d/720, ScrollBottom = 350d/720,
+            Rows = [new("敌人", "新生血裔", 160d/720, false), new("敌人", "堂皇", 344d/720, false)]
+        };
+        var previous = new RoundEnemyReadResult(["堂皇","“余音”"], [], false, false, false, "敌人", 0)
+        {
+            HasPortraits = true, ViewHeight = 413d/720, ScrollTop = 279d/720, ScrollBottom = 448d/720,
+            Rows = [new("敌人", "堂皇", 104d/720, false), new("敌人", "“余音”", 221d/720, false)]
+        };
+        state.ApplyRead(top);
+        state.ApplyRead(middle);
+        state.ApplyRead(previous);
+        Assert.False(state.Info!.HasCompleteList);
+        var bottom = await reader.ReadAsync(image, frame, layout, previous, hud.Mode, round);
+        Assert.NotNull(bottom);
+        Assert.True(bottom.Rows[0].Clipped);
+        Assert.False(bottom.HasUnreadRows);
+        Assert.Equal(["堂皇", "“余音”"], bottom.Names);
+        var stamp = RoundEnemyReader.PageStamp(frame, layout);
+        var wheel = new PendingEnemyWheel(default, image, layout, bottom, false, 0)
+            { Settlement = new(stamp, layout.ThumbTop, layout.ThumbBottom) };
+        Assert.False(wheel.ObservePosition(image, frame, layout, stamp, 100));
+        Assert.True(wheel.ObservePosition(image, frame, layout, stamp, 600));
+        Assert.True(wheel.AtBottom);
+        Assert.False(wheel.ObservePosition(image, frame, layout with { MoreBelow = true }, stamp, 1200));
+        Assert.False(wheel.AtBottom);
+        state.ApplyRead(bottom, reader, hud.Mode);
+        Assert.True(state.Info!.HasCompleteList);
+        Assert.Equal(["新生血裔", "堂皇", "“余音”", "假想敌：管"], state.Info.RouteNames);
+    }
+
+    [Fact]
+    public void MovingBossCarryoverRequiresUnambiguousPortraitTravel()
+    {
+        var prior = new RoundEnemyReadResult(["堂皇"], [], false, false, false, "敌人", 0)
+        {
+            HasPortraits = true, ScrollTop = .3, ScrollBottom = .5, ViewHeight = .6,
+            Rows = [new("敌人", "堂皇", .25, false)]
+        };
+        Assert.Equal("堂皇", prior.PreviousPortrait(.1, .35, .55)?.Name);
+        Assert.Null(prior.PreviousPortrait(.1, .31, .51));
+        Assert.Null(prior.PreviousPortrait(.1, .5, .7));
+        Assert.Null(prior.PreviousPortrait(.1, .35, .65));
+        Assert.Null((prior with { Rows = [.. prior.Rows, new("敌人", "其他", .26, false)] }).PreviousPortrait(.1, .35, .55));
+        var info = new RoundEnemyInfo(14, ["新生血裔", "堂皇", "堂皇"]) { Leaders = ["新生血裔", "堂皇", "“余音”", "假想敌：管"] };
+        Assert.Equal(["新生血裔", "堂皇", "堂皇", "“余音”", "假想敌：管"], info.RouteNames);
+    }
+
     [Theory]
     [InlineData("敌人", 5, "冰爆源石虫•α", "", "冰爆源石虫·α", false, 0)]
     [InlineData("敌人", 5, "冰爆源石虫·a", "冰爆源石虫•α", "冰爆源石虫·α", false, 1)]

@@ -14,6 +14,9 @@ public sealed record FieldObservation(Guid Game, SampleFrame Frame, string Map, 
     internal IReadOnlyDictionary<FieldSlot,SlotReading> Readings { get; init; } = new Dictionary<FieldSlot,SlotReading>();
     public FieldSlot[] UncertainSlots { get; init; } = [];
     public bool PersonalBoard { get; init; }
+    public bool Spectating { get; init; }
+    public Models.BoardSide? Side { get; init; }
+    public ShopEconomy? ManualPreparation { get; init; }
     internal bool PersonalRoster { get; init; }
     internal int BoardRevision { get; init; }
     internal GameConnectionService? Connection { get; init; }

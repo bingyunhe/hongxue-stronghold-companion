@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
+using HongxueCompanion.App.Views;
 using HongxueCompanion.Core;
 using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
@@ -81,6 +82,12 @@ public partial class OverlayWindow : Window
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        IsVisibleChanged += (_, _) => UpdateRoutePlayback();
+        Closed += (_, _) =>
+        {
+            _routes = null;
+            UpdateRoutePlayback();
+        };
         LayoutUpdated += (_, _) => UpdateCaptureVisibility();
         SizeChanged += (_, _) =>
         {
@@ -109,7 +116,10 @@ public partial class OverlayWindow : Window
         if (empty == _cloaked || PresentationSource.FromVisual(this) is not HwndSource source) return;
         int value = empty ? 1 : 0;
         if (DwmSetWindowAttribute(source.Handle, 13 /* DWMWA_CLOAK */, ref value, sizeof(int)) == 0)
+        {
             _cloaked = empty;
+            UpdateRoutePlayback();
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -129,7 +139,16 @@ public partial class OverlayWindow : Window
     private static readonly SolidColorBrush GroundBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xD0, 0x2E, 0xCC, 0x71)));
     private static readonly SolidColorBrush SpecialBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xD0, 0x2E, 0xD1, 0xB4)));
     private static readonly SolidColorBrush HighBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xE0, 0x4C, 0x8D, 0xFF)));
-    private static readonly SolidColorBrush RouteBrush = Freeze(new SolidColorBrush(Color.FromArgb(0xC8, 0xFF, 0x5A, 0x3C)));
+    private BoardRoutes? _routes;
+    private RouteClock? _playing;
+    private readonly List<(List<Shape> Lines, PathGeometry Geometry, PointCollection Gate)> _phases = [];
+    private readonly Polygon _gate = new() { StrokeThickness = 1.8, IsHitTestVisible = false };
+    private readonly MatrixTransform _arrowTransform = new();
+    private readonly Polygon _arrow = new()
+    {
+        Points = [new(-5, -4), new(5, 0), new(-5, 4), new(-2.5, 0)],
+        StrokeThickness = .8, IsHitTestVisible = false
+    };
 
     /// <summary>
     /// Shows the recognised board's deployable cells (outline colour = ground / special / high ground) and the
@@ -137,10 +156,15 @@ public partial class OverlayWindow : Window
     /// so the colour samples BoardRecognizer reads from the captured screen stay untouched.
     /// </summary>
     public void UpdateBoard(GarrisonMap? map, BoardProjection? projection, bool showCells, bool showRoutes)
+        => UpdateBoard(map, projection, showCells, showRoutes, null);
+
+    internal void UpdateBoard(GarrisonMap? map, BoardProjection? projection, bool showCells, bool showRoutes,
+        BoardRoutes? routes)
     {
         _board = map is null || projection is null ? null : (map, projection);
         _showCells = showCells;
         _showRoutes = showRoutes;
+        _routes = showRoutes && _board != null && routes?.MapId == map?.Id ? routes : null;
         DrawBoard();
     }
 
@@ -246,9 +270,12 @@ public partial class OverlayWindow : Window
         if (!OverlayCanvas.Children.Contains(_boardLayer))
             OverlayCanvas.Children.Insert(0, _boardLayer);
         _boardLayer.Children.Clear();
+        _routeLayer.Children.Clear();
+        _phases.Clear();
         _placementCount = _routeCount = 0;
         if (_board is not { } board || ActualWidth <= 0 || ActualHeight <= 0)
         {
+            UpdateRoutePlayback();
             LogBoardState(null);
             return;
         }
@@ -296,39 +323,151 @@ public partial class OverlayWindow : Window
             _boardLayer.Children.Add(glyph);
         }
 
-        foreach (var route in _showRoutes ? map.Routes : Array.Empty<IReadOnlyList<BoardCell>>())
-        {
-            if (route.Count < 2) continue;
-            var line = new Polyline
-            {
-                Points = [.. route.Select(c => At(c.Col + 0.5, c.Row + 0.5))],
-                Stroke = RouteBrush,
-                StrokeThickness = 2.4,
-                StrokeDashArray = [4, 2],
-                StrokeLineJoin = PenLineJoin.Round,
-                IsHitTestVisible = false,
-            };
-            _boardLayer.Children.Add(line);
-            _routeCount++;
-            // Arrow head at the defense point.
-            var end = At(route[^1].Col + 0.5, route[^1].Row + 0.5);
-            var prev = At(route[^2].Col + 0.5, route[^2].Row + 0.5);
-            var dir = end - prev;
-            if (dir.Length > 0)
-            {
-                dir.Normalize();
-                var normal = new Vector(-dir.Y, dir.X);
-                double size = Math.Clamp(w / 140, 6, 12);
-                _boardLayer.Children.Add(new Polygon
-                {
-                    Points = [end, end - dir * size * 1.6 + normal * size, end - dir * size * 1.6 - normal * size],
-                    Fill = RouteBrush,
-                    IsHitTestVisible = false,
-                });
-            }
-        }
+        if (_showRoutes) DrawRoutes(map, At);
+        UpdateRoutePlayback();
         DrawPlacements(map, At, w);
         LogBoardState(map);
+    }
+
+    private readonly Canvas _routeLayer = new() { IsHitTestVisible = false };
+
+    private void DrawRoutes(GarrisonMap map, Func<double, double, Point> at)
+    {
+        var danger = (Brush)FindResource("DangerBrush");
+        var accent = (Brush)FindResource("AccentBrush");
+        var clip = RouteClip(at);
+        Point Center(BoardCell c) => at(c.Col + .5, c.Row + .5);
+        if (_routes != null)
+        {
+            _routeLayer.Width = ActualWidth;
+            _routeLayer.Height = ActualHeight;
+            _routeLayer.Clip = clip;
+            foreach (var group in _routes.Routes.GroupBy(route => route.Path))
+            {
+                var shapes = new List<Shape>();
+                var geometry = new PathGeometry();
+                BoardCell start = default;
+                foreach (var route in group)
+                {
+                    var brush = route.Bounty || route.Path.Flying ? accent : danger;
+                    foreach (var segment in route.Path.Segments)
+                    {
+                        if (segment.Length == 0) continue;
+                        var points = new PointCollection(segment.Select(Center));
+                        Shape shape;
+                        if (segment.All(c => c == segment[0]))
+                        {
+                            shape = new Ellipse { Width = 8, Height = 8 };
+                            Canvas.SetLeft(shape, points[0].X - 4);
+                            Canvas.SetTop(shape, points[0].Y - 4);
+                        }
+                        else
+                        {
+                            shape = new Polyline { Points = points, StrokeLineJoin = PenLineJoin.Round };
+                            if (ReferenceEquals(route, group.First()))
+                            {
+                                if (geometry.Figures.Count == 0) start = segment[0];
+                                geometry.Figures.Add(new PathFigure(points[0],
+                                    [new PolyLineSegment(points.Skip(1), true)], false));
+                            }
+                        }
+                        shape.Stroke = brush;
+                        shape.StrokeThickness = 2;
+                        shape.IsHitTestVisible = false;
+                        if (route.Candidate || route.Bounty) shape.StrokeDashArray = [3, 2];
+                        shape.Tag = route;
+                        shapes.Add(shape);
+                        _routeLayer.Children.Add(shape);
+                    }
+                }
+                if (shapes.Count == 0) continue;
+                _routeCount++;
+                if (geometry.Figures.Count == 0) continue;
+                geometry.Freeze();
+                int c = start.Col, r = start.Row;
+                _phases.Add((shapes, geometry, [at(c + .06, r + .06), at(c + .94, r + .06),
+                    at(c + .94, r + .94), at(c + .06, r + .94)]));
+            }
+            if (_phases.Count > 0)
+            {
+                _arrow.RenderTransform = _arrowTransform;
+                _arrow.SetResourceReference(Shape.StrokeProperty, "CardBackgroundBrush");
+                _routeLayer.Children.Add(_gate);
+                _routeLayer.Children.Add(_arrow);
+            }
+            if (_routeCount > 0)
+            {
+                _boardLayer.Children.Add(_routeLayer);
+                return;
+            }
+        }
+
+        foreach (var route in map.Routes)
+        {
+            if (route.Count < 2) continue;
+            _boardLayer.Children.Add(new Polyline
+            {
+                Points = new PointCollection(route.Select(Center)), Stroke = danger,
+                StrokeThickness = 1.6, StrokeDashArray = [3, 2], Opacity = .75,
+                StrokeLineJoin = PenLineJoin.Round, Clip = clip, IsHitTestVisible = false
+            });
+            _routeCount++;
+        }
+    }
+
+    // BoardRecognizer.Sample reads two square patches per cell. In particular, diagonal
+    // flight paths and the animated arrow can cross a patch even with a thin stroke.
+    private Geometry RouteClip(Func<double, double, Point> at)
+    {
+        var patches = new GeometryGroup { FillRule = FillRule.Nonzero };
+        double pixel = 1 / VisualTreeHelper.GetDpi(this).DpiScaleX;
+        for (int row = 0; row <= 4; row++)
+        for (int col = -1; col <= 7; col++)
+        {
+            Add(col + .32, row + .72);
+            Add(col + .72, row + .32);
+        }
+        var clip = new CombinedGeometry(GeometryCombineMode.Exclude,
+            new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)), patches);
+        clip.Freeze();
+        return clip;
+
+        void Add(double col, double row)
+        {
+            var p = at(col, row);
+            double radius = Math.Max(2 * pixel, Math.Abs(at(col + .1, row).X - p.X)) + pixel;
+            patches.Children.Add(new RectangleGeometry(new Rect(p.X - radius, p.Y - radius, 2 * radius, 2 * radius)));
+        }
+    }
+
+    private void UpdateRoutePlayback()
+    {
+        var clock = IsVisible && !_cloaked && _phases.Count > 0 ? _routes?.Clock : null;
+        if (_playing != clock)
+        {
+            _playing?.Stop(ShowRoutePhase);
+            _playing = clock;
+        }
+        if (clock == null)
+        {
+            _arrowTransform.BeginAnimation(MatrixTransform.MatrixProperty, null);
+            _arrow.Visibility = _gate.Visibility = Visibility.Hidden;
+            return;
+        }
+        clock.Listen(ShowRoutePhase);
+    }
+
+    private void ShowRoutePhase()
+    {
+        var clock = _playing!;
+        int active = clock.Step % _phases.Count;
+        for (int i = 0; i < _phases.Count; i++)
+            foreach (var line in _phases[i].Lines) line.Opacity = i == active ? 1 : .22;
+        var phase = _phases[active];
+        _gate.Points = phase.Gate;
+        _gate.Stroke = _arrow.Fill = phase.Lines[0].Stroke;
+        _arrow.Visibility = _gate.Visibility = Visibility.Visible;
+        clock.Animate(_arrowTransform, phase.Geometry);
     }
 
     public void UpdatePosition(RECT gameClientRect)
