@@ -50,7 +50,7 @@ try {
         'no-run', 'latest-failed', 'running', 'wrong-head', 'wrong-workflow',
         'wrong-event', 'job-failed', 'no-artifact', 'expired', 'old-attempt-artifact',
         'wrong-sha', 'wrong-repository', 'wrong-run', 'wrong-attempt', 'wrong-suite',
-        'old-dotnet-suite', 'wrong-os', 'invalid-json', 'invalid-zip', 'network-error')
+        'representative', 'old-dotnet-suite', 'wrong-os', 'invalid-json', 'invalid-zip', 'network-error')
     foreach ($case in $cases) {
         $env:GITHUB_SHA = $head
         $arguments = @{}
@@ -86,6 +86,7 @@ try {
             'wrong-run' { $proof.runId = '99' }
             'wrong-attempt' { $proof.runAttempt = 1 }
             'wrong-suite' { $proof.suite = 'other-suite' }
+            'representative' { $proof.suite = 'public-windows-dotnet-python-v2-representative' }
             'old-dotnet-suite' { $proof.suite = 'public-windows-dotnet-v1' }
             'wrong-os' { $proof.runnerOS = 'Linux' }
             'network-error' { $mockResponses.networkFailure = $true }
