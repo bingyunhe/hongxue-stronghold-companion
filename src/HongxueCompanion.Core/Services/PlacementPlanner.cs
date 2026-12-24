@@ -431,8 +431,13 @@ public sealed class PlacementPlanner
             {
                 var unit = Info[key];
                 double visits = 0;
+                bool checkContact = _options.WaveRound < 14 && !unit.Melee && !unit.Healer && result.Contact.Count > 0;
                 foreach (var (dx, dy) in unit.Offsets[(int)pos.Facing])
-                    if (WaveIndex(pos.Cell.Col + dx, pos.Cell.Row + dy) is int j) visits += _wave[j] / 255.0;
+                {
+                    var cell = new BoardCell(pos.Cell.Col + dx, pos.Cell.Row + dy);
+                    if (WaveIndex(cell.Col, cell.Row) is int j)
+                        visits += _wave[j] / 255.0 * (checkContact && !result.Contact.ContainsKey(cell) ? 0.2 : 1);
+                }
                 exposure += unit.WavePower * visits * TileMultiplier(unit, pos.Cell, pos.Facing).Mult;
             }
             // Ordinary waves reward covering the approach as well as the original block points.
@@ -456,6 +461,7 @@ public sealed class PlacementPlanner
         {
             public double Combat, Stack, Activation, Total;
             public double WaveCoverage;
+            public required Dictionary<BoardCell, double> Contact;
             public double[] BlockTotal = [];
             public int?[] BlockAt = [];
             public bool TilePenalty;
@@ -478,7 +484,7 @@ public sealed class PlacementPlanner
             var blockNames = new HashSet<string>();
             int routes = Board.Routes.Length;
             var blockIdx = new int?[routes];
-            var bd = new Breakdown { Cov = cov, BlockTotal = new double[routes], BlockAt = blockIdx };
+            var bd = new Breakdown { Contact = kz, Cov = cov, BlockTotal = new double[routes], BlockAt = blockIdx };
 
             int? LayRoute(BoardCell[] rt, Dictionary<BoardCell, int> index, double rw, string label)
             {
@@ -569,8 +575,16 @@ public sealed class PlacementPlanner
             foreach (var (n, v) in pl)
             {
                 var I = Info[n];
-                double c = 0;
-                foreach (var (dx, dy) in I.Offsets[(int)v.Facing]) c += dwell.GetValueOrDefault(new BoardCell(v.Cell.Col + dx, v.Cell.Row + dy));
+                double c = 0, contact = 0;
+                bool ranged = !I.Melee && !I.Healer && kz.Count > 0;
+                foreach (var (dx, dy) in I.Offsets[(int)v.Facing])
+                {
+                    var cell = new BoardCell(v.Cell.Col + dx, v.Cell.Row + dy);
+                    c += dwell.GetValueOrDefault(cell);
+                    if (ranged) contact += kz.GetValueOrDefault(cell);
+                }
+                // Once the line holds, enemies rarely reach the route behind it.
+                if (ranged) c = contact > 0 ? c + 1.5 * contact : c * 0.2;
                 var (mult, txt) = TileMultiplier(I, v.Cell, v.Facing);
                 if (txt is not null) Note(n, txt);
                 if (txt is not null && Board.Tile is { Drain: true } && blockNames.Contains(n)) comb -= 4;

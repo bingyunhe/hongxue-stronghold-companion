@@ -159,8 +159,9 @@ public partial class OverlayWindow : Window
         => UpdateBoard(map, projection, showCells, showRoutes, null);
 
     internal void UpdateBoard(GarrisonMap? map, BoardProjection? projection, bool showCells, bool showRoutes,
-        BoardRoutes? routes)
+        BoardRoutes? routes, bool showPlacements = true)
     {
+        _showPlacements = showPlacements;
         _board = map is null || projection is null ? null : (map, projection);
         _showCells = showCells;
         _showRoutes = showRoutes;
@@ -168,7 +169,7 @@ public partial class OverlayWindow : Window
         DrawBoard();
     }
 
-    private bool _showCells, _showRoutes;
+    private bool _showCells, _showRoutes, _showPlacements = true;
     private PlacementPlan? _placements;
 
     /// <summary>
@@ -325,7 +326,7 @@ public partial class OverlayWindow : Window
 
         if (_showRoutes) DrawRoutes(map, At);
         UpdateRoutePlayback();
-        DrawPlacements(map, At, w);
+        if (_showPlacements) DrawPlacements(map, At, w);
         LogBoardState(map);
     }
 

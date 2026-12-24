@@ -263,6 +263,7 @@ public partial class DeployView : UserControl
 
     private void OnMapChanged()
     {
+        _planCts?.Cancel();
         _bossViewOverride = null;
         _routeMap = null;
         _selected = null;
@@ -810,7 +811,7 @@ public partial class DeployView : UserControl
         if (ShowingLive)
         {
             if (_roster.Observations.LastOrDefault() is { } observation && observation.Map == map.Id)
-                foreach (var slot in observation.UncertainSlots.Where(slot => !VisibleUnits.Any(u => u.Mark.Slot == slot)))
+                foreach (var slot in observation.UncertainSlots.Where(slot => !slot.Bench && !VisibleUnits.Any(u => u.Mark.Slot == slot)))
                 {
                     var uncertain = LiveTile(null);
                     uncertain.Child = Text("…",13,"TextPrimaryBrush",bold:true,center:true);
@@ -1885,6 +1886,7 @@ public partial class DeployView : UserControl
         {
             var name = names[i];
             if (!_operators.ContainsKey(name)) { _tracking!.RecordEquipmentPurchase(name); continue; }
+            if (_liveScanner?.HasPassiveRoster == true) continue;
             int before = _state.CountOf(name);
             changed |= _ownership.Purchase(name, lastOffer ?? DateTimeOffset.UtcNow, round,
                 _liveScanner?.OwnershipContext.Game ?? default, cards?[i]);

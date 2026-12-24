@@ -67,6 +67,21 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\HongxueCompanion.CaptureHelper\HongxueCompanion.CaptureHelper.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="IncludeCaptureHelper" BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems;ComputeFilesToPublish"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <MSBuild Projects="..\HongxueCompanion.CaptureHelper\HongxueCompanion.CaptureHelper.csproj"
+             Targets="CaptureArtifacts" Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=false">
+      <Output TaskParameter="TargetOutputs" ItemName="_CaptureFile" />
+    </MSBuild>
+    <ItemGroup>
+      <Content Include="@(_CaptureFile)" Link="capture-helper\%(Filename)%(Extension)"
+               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
   <!-- RID-specific publish flattens the SDK's native asset into the app directory. -->
   <Target Name="IncludeFieldRuntimeInNativeDirectory" AfterTargets="ComputeFilesToPublish"
           Condition="'$(RuntimeIdentifier)' == 'win-x64'">

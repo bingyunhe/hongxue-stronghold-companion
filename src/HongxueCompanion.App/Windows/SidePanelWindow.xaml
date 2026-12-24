@@ -641,6 +641,16 @@
                                                 <TextBlock Text="对局中途启动助手时，在整备阶段自动打开游戏本局信息页录入禁用与盟约，完成后返回棋盘。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
+                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
+                                        <DockPanel>
+                                            <CheckBox x:Name="PassiveCaptureToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
+                                                      VerticalAlignment="Center" AutomationProperties.Name="旁路实时监听（实验）" />
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock Text="旁路实时监听（实验）" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="仅在本机读取游戏直连状态，不保存网络包。融合回合、阶段、资金、商店等级、模式、首领与特训敌人、每波小怪、本席干员、禁用盟约与观战归属，断流自动回退视觉识别。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock x:Name="PassiveCaptureStatus" Text="未开启" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </DockPanel>
                                     </StackPanel>
                                 </Border>
                                 <TextBlock Text="游戏内叠层显示" Style="{StaticResource SettingsCaption}" />

@@ -154,11 +154,15 @@ public sealed class GarrisonRoundRouteStore
             gateTotals.Add(gates);
         }
 
-        // If the reader reports a complete list but no group has exactly that list,
-        // its supersets can still suggest candidates, never a confirmed route.
+        // A boss preview may omit a fixed spawn. Different random keys can
+        // still describe the same level with identical spawns on every route.
+        var first = matches[0];
+        bool rosterMismatch = rosterComplete && !exact &&
+            (rules.BossRounds?.Contains(round) != true || matches.Skip(1).Any(m =>
+                m.Id != first.Id || !SameSpawns(first.Group, m.Group)));
         var lines = sources.Select(kv => new GarrisonRoundRoute(_data.Paths[kv.Key],
-            (rosterComplete && !exact) || occurrences[kv.Key] != matches.Count || _data.Paths[kv.Key].Approx,
-            kv.Value.Select(s => s.Key with { Candidate = s.Value != matches.Count || (rosterComplete && !exact) })
+            rosterMismatch || occurrences[kv.Key] != matches.Count || _data.Paths[kv.Key].Approx,
+            kv.Value.Select(s => s.Key with { Candidate = s.Value != matches.Count || rosterMismatch })
                 .OrderBy(s => s.Enemy).ThenBy(s => s.Level).ThenBy(s => s.Route).ToArray())
             {
                 Enemies = kv.Value.Keys.Select(s => s.Enemy).Distinct().ToDictionary(name => name,
@@ -170,9 +174,14 @@ public sealed class GarrisonRoundRouteStore
             lines, matches[0].Board.Grid is int grid ? _data.Grids[grid] : null)
         {
             GateTotals = gateTotals.SelectMany(g => g.Keys).Distinct().ToDictionary(g => g, g => Range(gateTotals, g)),
-            RosterMismatch = rosterComplete && !exact
+            RosterMismatch = rosterMismatch
         };
     }
+
+    private static bool SameSpawns(Group a, Group b) =>
+        a.Units.Count == b.Units.Count && a.Units.All(unit =>
+            b.Units.TryGetValue(unit.Key, out var routes) && routes.Count == unit.Value.Count &&
+            unit.Value.All(pair => routes.TryGetValue(pair.Key, out int count) && count == pair.Value));
 
     public GarrisonRoundRoute[] FindBountyPaths(string map, string? mode, int round, string name, string? lane)
     {

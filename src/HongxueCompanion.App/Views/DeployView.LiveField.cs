@@ -35,10 +35,11 @@ public partial class DeployView
             {
                 if (evidence.Sequence <= appliedSequence || !scanner.IsCurrentOwnership(evidence.Frame)) return;
                 appliedSequence = evidence.Sequence;
-                bool frozen = evidence.Sold is null && !ShowingLive && IsVisible && _shownPage == Page.Main && _plan != null;
+                bool frozen = !evidence.Frame.Passive && evidence.Sold is null && !ShowingLive && IsVisible && _shownPage == Page.Main && _plan != null;
                 var previous = frozen ? Candidates() : null;
                 if (!_ownership.Observe(evidence)) return;
-                if (evidence.Sold is not null) _frozenCandidates = null;
+                if (evidence.Frame.Passive || evidence.Sold is not null) _frozenCandidates = null;
+                if (evidence.Frame.Passive) _planCts?.Cancel();
                 SaveState();
                 RefreshOwnership(previous);
             }
@@ -82,7 +83,8 @@ public partial class DeployView
             OnMapChanged();
             return;
         }
-        if (_recommendationRoster is not null)
+        bool passive = roster.Observations.LastOrDefault()?.Passive == true;
+        if (_recommendationRoster is not null && !passive)
         {
             _roster = roster;
             RefreshOperatorSync();
@@ -91,7 +93,8 @@ public partial class DeployView
         var previousMap = CurrentMap?.Id;
         var previous = _ready && !ShowingLive ? Candidates() : null;
         _roster = roster;
-        if (_ready && IsVisible && !ShowingLive && roster.Units.Count > 0)
+        if (passive) _frozenCandidates = null;
+        if (_ready && !ShowingLive && (passive || IsVisible && roster.Units.Count > 0))
             _recommendationRoster = roster;
         if (previous is not null && (previousMap != CurrentMap?.Id || !previous.SequenceEqual(Candidates())))
         {
@@ -145,6 +148,12 @@ public partial class DeployView
         {
             var slot = new FieldSlot(col,-1);
             var tile = LiveTile(VisibleUnits.FirstOrDefault(u => u.Mark.Slot == slot));
+            if (tile.Child == null && _roster.Map == DisplayMap?.Id &&
+                _roster.Observations.LastOrDefault()?.UncertainSlots.Contains(slot) == true)
+            {
+                tile.Child = Text("…", 13, "TextPrimaryBrush", bold: true, center: true);
+                tile.ToolTip = $"{slot} · 占用待确认";
+            }
             if (tile.ContextMenu == null)
             {
                 tile.ContextMenu = new ContextMenu();
@@ -160,7 +169,7 @@ public partial class DeployView
         foreach (var unit in known)
         {
             var name = unit.Name!;
-            var candidate = new PlacementCandidate(name, _state.IsElite(name), pool.Count(p => p.Name == name));
+            var candidate = new PlacementCandidate(name, unit.Passive ? unit.IsElite : _state.IsElite(name), pool.Count(p => p.Name == name));
             pool.Add(candidate);
             if (!unit.Mark.Slot.Bench) positions[candidate.Key] = (new(unit.Mark.Slot.Col,unit.Mark.Slot.Row),Facing.Right);
         }
@@ -205,7 +214,7 @@ public partial class DeployView
                 body.Children.Add(confirm);
                 body.Children.Add(Text($"上次 {hint.LastSlot}",10,"TextSecondaryBrush"));
             }
-            else body.Children.Add(Text(name,11,"TextPrimaryBrush",bold:true));
+            else body.Children.Add(Text(unit.IsElite ? name + " · 精锐" : name,11,"TextPrimaryBrush",bold:true));
             if (op != null)
             {
                 var covenants = Text("", 9.5, "TextSecondaryBrush");
@@ -230,7 +239,7 @@ public partial class DeployView
         tile.Child = unit.Name is string name ? new Avatar {Text=name, Source=_operators.GetValueOrDefault(name)?.IconPath, Small=true}
             : Text("?",13,"TextPrimaryBrush",bold:true,center:true);
         tile.ToolTip = unit.Name == null ? $"{unit.Mark.Slot} · 身份待确认 · 右键复核或更换"
-            : $"{unit.Mark.Slot} · {unit.Name} · {unit.IdentitySource}\n右键复核或更换";
+            : $"{unit.Mark.Slot} · {unit.Name}{(unit.IsElite ? " · 精锐" : "")} · {unit.IdentitySource}\n右键复核或更换";
         tile.ContextMenu = LiveMenu(unit);
         tile.Cursor = Cursors.Hand;
         tile.MouseLeftButtonUp += async (_,e) => { e.Handled=true; if (_reviewSlot) { _reviewSlot=false; await ReadField(unit); }

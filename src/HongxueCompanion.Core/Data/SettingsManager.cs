@@ -393,6 +393,23 @@ public class SettingsManager
     public Task SaveNavigationVisibilityAsync(NavigationVisibility visibility) =>
         SavePreferenceAsync("navigation-visibility.json", JsonSerializer.Serialize(visibility.EnsureVisible(), JsonOptions));
 
+    public async Task<bool> LoadPassiveCaptureEnabledAsync()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "passive-capture.json")));
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (JsonException)
+        {
+            AppLogger.Warn("Settings", "旁路监听设置无效，恢复关闭");
+            return false;
+        }
+    }
+
+    public Task SavePassiveCaptureEnabledAsync(bool enabled) =>
+        SavePreferenceAsync("passive-capture.json", JsonSerializer.Serialize(enabled));
+
     public async Task<bool> LoadAutomaticPurchaseTrackingAsync()
     {
         try

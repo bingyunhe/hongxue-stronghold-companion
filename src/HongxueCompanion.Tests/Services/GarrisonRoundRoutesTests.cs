@@ -21,6 +21,46 @@ public sealed class GarrisonRoundRoutesTests
         Assert.Equal(expected, store.PlacementWaveRound(mode, round));
     }
 
+    [Theory]
+    [InlineData("深池侦察队长", "山海众秘使", "矩兽")]
+    [InlineData("深池侦察队长", "山海众秘使")]
+    [InlineData("深池侦察队长", "矩兽")]
+    public async Task ExpressBossHasOneWaveAndPreservesItsReturnPath(params string[] names)
+    {
+        var store = (await GarrisonRoundRouteStore.LoadAsync(DataDirectory))!;
+        var match = store.Find("desert_crates", "极速模拟", 9, names);
+        Assert.Equal(GarrisonRouteStatus.Confirmed, match.Status);
+        Assert.False(match.RosterMismatch);
+        Assert.Equal(new SpawnCount(25, 25), match.GateTotals["stage"]);
+        Assert.Equal(2, match.Routes.Count);
+        Assert.All(match.Routes, route =>
+        {
+            Assert.False(route.Candidate);
+            Assert.All(route.Sources, source => Assert.False(source.Candidate));
+        });
+        var ordinary = match.Routes.Single(r => r.Enemies.ContainsKey("深池侦察队长"));
+        Assert.Equal(new SpawnCount(22, 22), ordinary.Enemies["深池侦察队长"]);
+        Assert.Equal(new SpawnCount(2, 2), ordinary.Enemies["山海众秘使"]);
+        var boss = match.Routes.Single(r => r.Enemies.ContainsKey("矩兽"));
+        Assert.Equal(new SpawnCount(1, 1), boss.Enemies["矩兽"]);
+        Assert.Equal("routes/9", Assert.Single(boss.Sources).Route);
+        var segment = Assert.Single(boss.Path.Segments);
+        Assert.Equal(27, segment.Length);
+        Assert.Equal(new BoardCell(1, 4), segment[14]);
+        Assert.Equal(segment[2..14].Reverse(), segment[15..]);
+    }
+
+    [Fact]
+    public async Task DifferentBossCompositionsWithTheSameTotalRemainCandidates()
+    {
+        var store = (await GarrisonRoundRouteStore.LoadAsync(DataDirectory))!;
+        var match = store.Find("desert_crates", "极速模拟", 9, ["矩兽", "山海众秘使"]);
+        Assert.Equal(new SpawnCount(25, 25), match.GateTotals["stage"]);
+        Assert.Equal(GarrisonRouteStatus.Candidates, match.Status);
+        Assert.True(match.RosterMismatch);
+        Assert.All(match.Routes, route => Assert.True(route.Candidate));
+    }
+
     [Fact]
     public async Task RightBossPreviewUsesTheDistinctMultiplayerMovement()
     {
@@ -48,7 +88,7 @@ public sealed class GarrisonRoundRoutesTests
             ("desert_cactus", ["XGGGGGGX", "XGGGGGGX", "XGGGGXXX", "DGGGGXXG"]),
             ("desert_steel", ["XXXGGGGX", "XXXXGHHX", "XXXGGGGX", "DGGGGGGG"]),
             ("desert_laser", ["XXXXXXXX", "XGGGTGGX", "XGGGTGGX", "DGGXXXGG"]),
-            ("city", ["XXHTGGGX", "XXHTGGGX", "XXHTXGGX", "DGGTXGGG"]),
+            ("city", ["XXHTGGGX", "XXHTGGGX", "XXHTXGGX", "DGGGXGGG"]),
             ("desert_camo", ["XXXXHTGX", "XXXHGTGX", "XXHGGTGX", "DGGGGGGG"]),
             ("snow", ["XGGGGGGX", "XGGGTTXX", "XGXGHTXX", "DGGGXTGG"]),
             ("palace", ["XHGGGGGX", "XHGGGGGX", "XHGGGGGX", "DGGGGGXG"]),

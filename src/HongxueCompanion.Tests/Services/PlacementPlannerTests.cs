@@ -21,6 +21,57 @@ public class PlacementPlannerTests
         return (new PlacementPlanner(ops, covenants), board);
     }
 
+    // act3autochess m01–06, m09–12, including preplaced platforms, crates and fan tiles.
+    [Theory]
+    [InlineData("desert_crates", "XXGGGGGGXSXX/XXGGXGGGXXXX/XXGGXXGGXXXX/XDGGXXXGGSXX/XXXXXXXXXXXX")]
+    [InlineData("palace", "XXHGGGGGXSXX/XXHGGGGGXXXX/XXHGGGGGXXXX/XDGGGGGXGSXX/XXXXXXXXXXXX")]
+    [InlineData("snow", "XXGGGGGGXSXX/XXGGGTTXXXXX/XXGXGHTXXXXX/XDGGGXTGGSXX/XXXXXXXXXXXX")]
+    [InlineData("desert_camo", "XXXXXHTGXSXX/XXXXHGTGXXXX/XXXHGGTGXXXX/XDGGGGGGGSXX/XXXXXXXXXXXX")]
+    [InlineData("desert_steel", "XXXXGGGGXSXX/XXXXXGHHXXXX/XXHHGGGGXXXX/XDGGGGGGGSXX/XXXXXXXXXXXX")]
+    [InlineData("palace_arrows", "XXGGGGTXXSXX/XXGGGXTGXXXX/XXGGGXGXXXXX/XDGGGGTGGSXX/XXXXXXXXXXXX")]
+    [InlineData("desert_laser", "XXXXXXXXXSXX/XXGGGTGGXXXX/XXGGGTGGXXXX/XDGGXXXGGSXX/XXXXXXXXXXXX")]
+    [InlineData("city", "XXXHTGGXXSXX/XXXHTGGXXXXX/XXXHTXGXXXXX/XDGGGXGGGSXX/XXXXXXXXXXXX")]
+    [InlineData("desert_cactus", "XXGGGGGGXSXX/XXGGGGGGXXXX/XXGGGGXXXXXX/XDGGGGXXGSXX/XXXXXXXXXXXX")]
+    [InlineData("snow_ice", "XXGGGGGGXSXX/XXGGGGGGXXXX/XXGHXGGGXXXX/XDGGGGGXXSXX/XXXXXXXXXXXX")]
+    public async Task OrdinaryBoardMatchesLevelTiles(string id, string expected)
+    {
+        var map = (await GarrisonBoardStore.LoadAsync(DataDir))!.Find(id)!;
+        Assert.Equal(-2, map.FirstColumn);
+        Assert.Equal(12, map.ColumnCount);
+        Assert.Equal(5, map.RowCount);
+        Assert.Equal(expected.Replace("/", ""), new string(map.AllCells().Select(x => x.Type switch
+        {
+            BoardCellType.Blocked => 'X', BoardCellType.Ground => 'G', BoardCellType.High => 'H',
+            BoardCellType.Special => 'T', BoardCellType.Defense => 'D', BoardCellType.Spawn => 'S',
+            _ => throw new InvalidDataException()
+        }).ToArray()));
+    }
+
+    [Theory]
+    [InlineData(PlacementMode.Balanced)]
+    [InlineData(PlacementMode.Combat)]
+    [InlineData(PlacementMode.Stacking)]
+    public async Task DesertRangedDamageReachesTheFrontLine(PlacementMode mode)
+    {
+        var (planner, board) = await LoadAsync();
+        var map = board.Find("desert_crates")!;
+        string[] names = ["塞雷娅", "角峰", "烈夏", "夏栎", "折光", "霜叶", "水灯心", "烛煌"];
+        var options = Fast() with { FieldCount = 8, Mode = mode, WaveRound = 8,
+            Pins = new Dictionary<string, PlacementPin>
+            {
+                ["塞雷娅"] = new(new(4, 0), Facing.Right), ["角峰"] = new(new(5, 0), Facing.Right),
+                ["烈夏"] = new(new(4, 1), Facing.Right)
+            } };
+        var plan = planner.Plan(map, names.Select(n => new PlacementCandidate(n, false)).ToArray(), options);
+        Assert.Equal(8, plan.Placed.Count);
+        Assert.DoesNotContain(plan.Placed, p => p.Cell == new BoardCell(2, 3));
+        var op = plan.Find("折光")!;
+        var range = (await new JsonDataStore(DataDir).LoadOperatorsAsync()).Single(o => o.Name == "折光").Profile!.RangeFor(false)!;
+        var covered = range.Offsets(op.Facing).Select(d => new BoardCell(op.Cell.Col + d.Col, op.Cell.Row + d.Row)).ToHashSet();
+        var blockers = map.Routes.Select(route => route.First(cell => plan.Placed.Any(p => p.Cell == cell)));
+        Assert.Contains(blockers, covered.Contains);
+    }
+
     private static PlacementOptions Fast(int seed = 1) => new() { Iterations = 3000, Restarts = 3, Seed = seed };
 
     [Theory]

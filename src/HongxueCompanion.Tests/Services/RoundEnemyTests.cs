@@ -1,4 +1,5 @@
 using HongxueCompanion.Core.Interop;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.Data;
 using System.Runtime.InteropServices;
 using System.Drawing;
@@ -1716,6 +1717,74 @@ public sealed partial class RoundEnemyTests
             Assert.Equal(sequence == "retry-board" ? "已在棋盘，未发送返回点击。" : "已返回棋盘。", scanner.CurrentRoundEnemies.Hint);
         }
         Assert.Contains("名单已识别", scanner.RequestRoundEnemyRead());
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("off")]
+    [InlineData("lost")]
+    [InlineData("spectating")]
+    [InlineData("capture")]
+    [InlineData("run")]
+    [InlineData("missing")]
+    public async Task CompletePreviewSkipsAutomaticInputUntilVisualFallback(string reason)
+    {
+        using var closed = new Bitmap(1280, 720);
+        DrawEnemyButton(closed, 255);
+        var image = ImageBytes.Encode(closed);
+        var hud = new ShopEconomy(2, 5, 4, false, "规程等级7", true);
+        var ocr = new OversizedNameOcr(true);
+        using var connection = new GameConnectionService();
+        int clicks = 0, scrolls = 0, waves = 0, openings = 0;
+        using var scanner = new OcrScannerService(() => image, new GarrisonOcrStrategy(), new ShopReader(ocr, []),
+            ocr, new(), [], getConnection: () => connection)
+        {
+            RoundEnemyReader = new(ocr), EconomyReader = new(ocr), AutomaticRoundEnemies = true,
+            SaveRoundEnemySample = (_, _) => { },
+            SendCapturedClick = (_, _, _, _) => { clicks++; return ClickResult.Sent; },
+            RoundEnemyScroll = (_, _, _, _, _) => { scrolls++; return true; }
+        };
+        int run = scanner.RunRevision;
+        long capture = connection.CaptureRevision;
+        var game = scanner.OwnershipContext.Game;
+        for (int i = 0; i < 3; i++) scanner.PublishEconomyReading(hud, connection, run, capture, true);
+        scanner.RoundEnemiesChanged += () => waves++;
+        scanner.OpeningEnemiesDetected += _ => openings++;
+        var e = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Seat: 1, Round: new(2, 3),
+            Mode: (byte)Array.FindIndex(CaptureContract.Modes, x => x.Key == "mode_single_funny"),
+            Boss: 1, Training: [1, 2, 3],
+            Preview: [new(0, (ushort)Array.FindIndex(CaptureContract.Enemies, x => x.Key == "enemy_1116_liprr"), 1, 1, 1)]);
+        var snapshot = new PassiveMatchSnapshot { RunRevision = run, CaptureRevision = capture }.Apply(new(1, 1, 1, e));
+        scanner.ApplyPassiveSnapshot(snapshot);
+        var scene = e with { Kind = EventKind.Scene };
+        scanner.ApplyPassiveSnapshot(snapshot.Apply(new(1, 2, 2, scene)));
+        Assert.Equal(1, openings);
+        Assert.Equal(1, waves);
+        Assert.Equal("极速模拟", scanner.CurrentEconomy!.Mode);
+        Assert.Equal(hud, scanner.VisualEconomy);
+        Assert.Equal(["普通囚犯"], scanner.CurrentRoundEnemies!.Names);
+        Assert.True(scanner.CurrentRoundEnemies.HasCompleteList);
+        Task Observe() => scanner.ObserveRoundEnemiesAsync(image, hud, false, connection, run, capture, Environment.TickCount64);
+        await Observe();
+        Assert.Equal((0, 0, 0), (clicks, scrolls, ocr.Reads));
+        scanner.ApplyPassiveSnapshot(reason switch
+        {
+            "unknown" => snapshot.Apply(new(1, 2, 2, scene with { UnknownEnemy = true })),
+            "lost" => snapshot.Invalidate(false),
+            "spectating" => snapshot with { ViewOwnership = ViewOwnership.Spectating },
+            "capture" => snapshot with { CaptureRevision = capture + 1 },
+            "run" => snapshot with { RunRevision = run + 1 },
+            "missing" => snapshot.Apply(new(1, 2, 2, scene with { Preview = [] })),
+            _ => null
+        });
+        Assert.Equal(2, waves);
+        Assert.Null(scanner.CurrentRoundEnemies);
+        Assert.Equal(reason is "unknown" or "missing" ? "极速模拟" : hud.Mode, scanner.CurrentEconomy!.Mode);
+        await Observe();
+        Assert.Equal(1, clicks);
+        Assert.Equal(run, scanner.RunRevision);
+        Assert.Equal(game, scanner.OwnershipContext.Game);
+        Assert.False(scanner.RunEnded);
     }
 
     [Theory]

@@ -17,6 +17,7 @@ public sealed record FieldObservation(Guid Game, SampleFrame Frame, string Map, 
     public bool Spectating { get; init; }
     public Models.BoardSide? Side { get; init; }
     public ShopEconomy? ManualPreparation { get; init; }
+    public bool Passive { get; internal init; }
     internal bool PersonalRoster { get; init; }
     internal int BoardRevision { get; init; }
     internal GameConnectionService? Connection { get; init; }
