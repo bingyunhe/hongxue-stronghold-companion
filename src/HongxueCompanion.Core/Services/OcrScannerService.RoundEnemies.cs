@@ -9,7 +9,8 @@ public sealed record RoundEnemyInfo(int Round, IReadOnlyList<string> Names)
     public IReadOnlyList<string> Bounties { get; init; } = [];
     public IReadOnlyDictionary<string, string> BountyLanes { get; init; } = new Dictionary<string, string>();
     public IReadOnlyList<string> Leaders { get; init; } = [];
-    public IReadOnlyList<string> RouteNames => Leaders.Count == 0 ? Names : [.. Names, .. Leaders];
+    public IReadOnlyList<string> RouteNames => Leaders.Count == 0 ? Names :
+        [.. Names, .. Leaders.Where(name => !Names.Contains(name))];
     public int VisibleRows { get; init; }
     public int NamedVisibleRows { get; init; }
     public int ClippedRows { get; init; }
@@ -1658,7 +1659,10 @@ internal sealed record PendingEnemyWheel(
     internal bool ObservePosition(byte[] image, Bitmap frame, RoundEnemyReader.Layout layout, ulong stamp, long tick)
     {
         AtBottom = false;
-        if (Layout.ThumbBottom > 0 && layout.ThumbBottom > 0)
+        bool visibleThumb = Layout.ThumbBottom > 0 && layout.ThumbBottom > 0;
+        bool atFoot = visibleThumb && layout.Scrolled && layout.EndsAtBottom &&
+            layout.ThumbTop == Layout.ThumbTop && layout.ThumbBottom == Layout.ThumbBottom;
+        if (visibleThumb && !atFoot)
         {
             if (Up ? layout.ThumbTop >= Layout.ThumbTop : layout.ThumbTop <= Layout.ThumbTop)
             {
@@ -1671,7 +1675,8 @@ internal sealed record PendingEnemyWheel(
         {
             _anchor = null;
             AtBottom = !Up && Page is { HasUnreadRows: false, Rows.Length: > 0 } &&
-                Page.Rows.All(row => !row.Clipped && row.Name != null && row.Kind != null) &&
+                Page.Rows.All(row => row.Name != null && row.Kind != null &&
+                    (!row.Clipped || atFoot && !Page.StartsAtTop && ReferenceEquals(row, Page.Rows[0]))) &&
                 Settlement!.ObserveStationary(tick);
             return AtBottom;
         }
@@ -1915,8 +1920,10 @@ internal sealed class RoundEnemyState
                     else
                     {
                         var prior = _entries[index];
-                        bool keepKind = !row.HasHeading && row.Kind == "敌人" && prior.Kind is "悬赏" or "领袖";
+                        bool keepKind = !row.HasHeading && (prior.HasHeading ||
+                            row.Kind == "敌人" && prior.Kind is "悬赏" or "领袖");
                         _entries[index] = row with { Name = row.Name ?? prior.Name, Kind = keepKind ? prior.Kind : row.Kind ?? prior.Kind,
+                            HasHeading = row.HasHeading || prior.HasHeading,
                             Clipped = row.Clipped && prior.Clipped };
                     }
                 }

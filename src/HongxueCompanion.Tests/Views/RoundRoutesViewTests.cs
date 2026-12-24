@@ -17,6 +17,31 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class RoundRoutesViewTests(WpfTestHost ui)
 {
+    [Fact, Trait("Category", "UI")]
+    public Task MovingBossManualBoardChangesSideWithoutAutomaticScan() => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(GameShopTheme.Closure, false);
+        var data = GarrisonRoundRoutesTests.DataDirectory;
+        var maps = GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult();
+        var routes = GarrisonRoundRouteStore.LoadAsync(data).GetAwaiter().GetResult();
+        var view = new DeployView();
+        view.Initialize(new Dictionary<string, Operator>(), [], maps, new TrackingViewModel(),
+            new SettingsManager(Path.Combine(Path.GetTempPath(), $"manual-side-{Guid.NewGuid():N}")),
+            new DeployPoolState { ManualMap = "palace" }, false, routes);
+        ((ListBox)view.FindName("ModeList")).SelectedIndex = 0;
+        var button = (Button)view.FindName("BossSideButton");
+        var frame = new FieldObservation(Guid.NewGuid(), new(DateTimeOffset.Now, "", []), "palace", 14, [], [])
+        {
+            ManualPreparation = new(14, null, null, false, "绝境模拟", true),
+            Side = BoardSide.Right, PersonalBoard = true
+        };
+        view.ShowLiveRoster(new("palace", 14, []) { Observations = [frame] }, explicitRead: true);
+        Assert.Equal("右侧战区 ⇄", button.Content);
+        var other = frame with { Side = BoardSide.Left, PersonalBoard = false, Spectating = true };
+        view.ShowLiveRoster(new("palace", 14, []) { Observations = [other] }, explicitRead: true);
+        Assert.Equal("左侧战区 ⇄", button.Content);
+    }, nameof(MovingBossManualBoardChangesSideWithoutAutomaticScan));
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

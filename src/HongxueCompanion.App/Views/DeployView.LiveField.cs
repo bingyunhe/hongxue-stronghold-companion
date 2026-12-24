@@ -56,6 +56,19 @@ public partial class DeployView
 
     internal void ShowLiveRoster(LiveRoster roster, bool explicitRead = false)
     {
+        // A manual capture can complete while the automatic board scanner is off.
+        if (explicitRead && roster.Observations.LastOrDefault() is { Side: { } side, ManualPreparation: { } hud } frame &&
+            IsBossRound(hud.Mode, frame.Round))
+        {
+            if (_recognizedBossMap != frame.Map || _recognizedBossSide != side)
+            {
+                _recognizedBossMap = frame.Map;
+                _recognizedBossSide = side;
+                _routeMap = null;
+                _lastPos.Clear();
+            }
+            SetRoundRouteContext(hud, _liveScanner?.CurrentRoundEnemies ?? _routeEnemies);
+        }
         if (explicitRead && _state.ManualMap is { } manual && roster.Map is { } map && map != manual)
         {
             _state.ManualMap = null;
@@ -87,7 +100,7 @@ public partial class DeployView
         }
         if (_ready && ShowingLive && _shownPage == Page.Main)
         {
-            if (!_readingField && !_reviewSlot) LiveMessage.Text = "";
+            if (!_readingField && !_reviewSlot && _pendingBoard == null) LiveMessage.Text = "";
             RefreshAll();
         }
         else if (_ready) RefreshOperatorSync();
@@ -107,7 +120,7 @@ public partial class DeployView
     private void SetLiveSummary()
     {
         var last = _roster.Observations.LastOrDefault();
-        SyncReadFieldButton.Visibility = last is { PersonalBoard: false } && VisibleUnits.Count > 0
+        SyncReadFieldButton.Visibility = last is { PersonalBoard: false, Spectating: false } && VisibleUnits.Count > 0
             ? Visibility.Visible : Visibility.Collapsed;
         LastFieldRead.Visibility = last is null ? Visibility.Collapsed : Visibility.Visible;
         LastFieldRead.Text = last is null ? "" : $"上次识别：第 {last.Round} 回合 {last.Frame.Time:HH:mm}";
@@ -135,6 +148,7 @@ public partial class DeployView
             if (tile.ContextMenu == null)
             {
                 tile.ContextMenu = new ContextMenu();
+                AddMissingUnitItem(tile.ContextMenu, slot);
                 AddFeedbackItem(tile.ContextMenu,slot);
                 tile.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenSlot(slot); };
             }
@@ -368,11 +382,20 @@ public partial class DeployView
         var menu = unit == null ? new ContextMenu() : LiveMenu(unit);
         if (unit == null)
         {
+            if (ShowingLive && DisplayMap is { } map && GarrisonMap.CanDeploy(map.At(cell), false))
+                AddMissingUnitItem(menu, slot);
             if (!ShowingLive && _working.FirstOrDefault(p => p.Value.Cell == cell).Key is { } key)
                 AddPlanSaleItem(menu, key, slot);
             AddFeedbackItem(menu,slot);
         }
         return menu;
+    }
+
+    private void AddMissingUnitItem(ContextMenu menu, FieldSlot slot)
+    {
+        var item = new MenuItem { Header = "补录干员到此格" };
+        item.Click += (_, _) => OpenSlot(slot);
+        menu.Items.Add(item);
     }
 
     private void AddPlanSaleItem(ContextMenu menu, string key, FieldSlot? slot = null)
@@ -426,14 +449,14 @@ public partial class DeployView
         var roster = DisplayRoster;
         var observation = roster.Observations.LastOrDefault();
         var item = new MenuItem { Header = ShowingLive ? "这格识别有误" : "标记推荐站位有误",
-            IsEnabled = observation != null && observation.Map == DisplayMap?.Id };
+            IsEnabled = observation is { Spectating: false } && observation.Map == DisplayMap?.Id };
         var mode = ShowingLive ? "实况" : _state.Mode switch { PlacementMode.Combat => "战斗", PlacementMode.Stacking => "叠层", _ => "平衡" };
         var plan = _recommended;
         var planPool = _recommendedPool;
         menu.Opened += (_,_) =>
         {
             var latest = _liveScanner?.LiveRoster;
-            if (latest?.Observations.LastOrDefault() is not { } recent || recent.Game != observation?.Game ||
+            if (latest?.Observations.LastOrDefault() is not { Spectating: false } recent || recent.Game != observation?.Game ||
                 latest.Map != roster.Map || latest.Round != roster.Round || !latest.Bought.SequenceEqual(roster.Bought)) return;
             if (latest.Units.Select(u => (u.Id,u.Mark.Slot,u.Name,u.IdentitySource))
                 .SequenceEqual(roster.Units.Select(u => (u.Id,u.Mark.Slot,u.Name,u.IdentitySource)))) roster = latest;
@@ -462,6 +485,7 @@ public partial class DeployView
 
     private void OnSyncReadField(object sender, RoutedEventArgs e)
     {
+        if (_pendingBoard != null) HideCorrection();
         bool synced = _liveScanner?.SyncDisplayedField(_roster.Observations.LastOrDefault()) == true;
         LiveMessage.Visibility = Visibility.Visible;
         LiveMessage.Text = synced ? "已同步已确认干员，可切换查看推荐站位" : "棋盘已更新，请查看最新识别结果";
@@ -536,7 +560,7 @@ public partial class DeployView
             bool explicitRead = unit == null && observed is not null && !ReferenceEquals(previous, observed)
                 && LiveMessage.Text.StartsWith("上场", StringComparison.Ordinal);
             ShowLiveRoster(roster, explicitRead);
-            if (IsVisible && explicitRead && observed is not null)
+            if (IsVisible && explicitRead && observed is { Spectating: false })
             {
                 var unknown = roster.Units.FirstOrDefault(u => u.Name == null);
                 if (unknown != null) OpenSlot(unknown.Mark.Slot);

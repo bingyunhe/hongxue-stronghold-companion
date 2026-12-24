@@ -242,8 +242,8 @@
                                 <TextBlock x:Name="RoundRouteStatus" FontSize="11" TextWrapping="Wrap"
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                             </DockPanel>
-                            <TextBlock x:Name="LiveMessage" Visibility="Collapsed" FontSize="10" TextWrapping="Wrap" Margin="2,1"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                            <TextBlock x:Name="LiveMessage" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Margin="2,3"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
@@ -302,10 +302,14 @@
                         <StackPanel>
                             <TextBlock x:Name="CorrectionTitle" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                             <TextBlock x:Name="CorrectionHint" Margin="0,3" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <WrapPanel x:Name="CorrectionChoices" />
-                            <Button x:Name="PickCorrectionButton" Content="选其他干员" HorizontalAlignment="Left" Margin="0,4" Click="OnPickCorrection" Style="{StaticResource SmallActionButton}" />
-                            <Button x:Name="ConfirmCorrectionButton" Click="OnConfirmCorrection" Style="{StaticResource DialogPrimaryButton}" />
-                            <Button x:Name="CountOnlyButton" Margin="0,4,0,0" Click="OnCountOnly" Style="{StaticResource DialogSecondaryButton}" />
+                            <Button x:Name="ConfirmPersonalBoardButton" Content="确认这是我的棋盘并补录" Visibility="Collapsed"
+                                    Click="OnConfirmPersonalBoard" Style="{StaticResource DialogPrimaryButton}" />
+                            <StackPanel x:Name="CorrectionEditor">
+                                <WrapPanel x:Name="CorrectionChoices" />
+                                <Button x:Name="PickCorrectionButton" Content="选其他干员" HorizontalAlignment="Left" Margin="0,4" Click="OnPickCorrection" Style="{StaticResource SmallActionButton}" />
+                                <Button x:Name="ConfirmCorrectionButton" Click="OnConfirmCorrection" Style="{StaticResource DialogPrimaryButton}" />
+                                <Button x:Name="CountOnlyButton" Margin="0,4,0,0" Click="OnCountOnly" Style="{StaticResource DialogSecondaryButton}" />
+                            </StackPanel>
                             <Button x:Name="LeaveCorrectionButton" Click="OnLeaveCorrection" Margin="0,5,0,0" HorizontalAlignment="Center" Style="{StaticResource LinkButton}" />
                         </StackPanel>
                     </Border>

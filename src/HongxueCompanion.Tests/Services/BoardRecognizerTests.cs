@@ -121,6 +121,34 @@ public class BoardRecognizerTests
 
     private static byte[] Frame(string name) => File.ReadAllBytes(Path.Combine(FrameDir, name + ".bmp"));
 
+    [Theory]
+    [InlineData(BoardCamera.Expanded, .105)]
+    [InlineData(BoardCamera.Collapsed, .062)]
+    public async Task MovingBossNeedsUniqueGateAndDistinctTerrain(BoardCamera camera, double pan)
+    {
+        var data = await LoadAsync();
+        var reader = new BoardRecognizer(data);
+        var floor = Pan(data.Cameras[camera], pan, 0, BoardSide.Right);
+        using var frame = new Bitmap(1280, 720);
+        DrawGate(frame, floor);
+        Assert.Null(reader.Recognize(ImageBytes.Encode(frame)));
+        DrawTerrain(frame, floor, data.Fingerprints["palace"][camera], (1, 1, 1), (0, 0, 0));
+        Assert.NotEqual(BoardSide.Right, reader.Recognize(ImageBytes.Encode(frame))?.Side);
+        DrawGate(frame, floor);
+        var image = ImageBytes.Encode(frame);
+        var match = reader.Recognize(image);
+        Assert.Equal(BoardSide.Right, match?.Side);
+        Assert.Equal("palace", match!.Map.Id);
+        Assert.Equal(camera, match.Camera);
+        Assert.Null(reader.ForMap(data.Find("palace_arrows")!).Recognize(image));
+        Assert.Null(new BoardRecognizer(data) { MinMargin = 100 }.Recognize(image));
+        DrawGate(frame, data.Cameras[camera]);
+        Assert.NotEqual(BoardSide.Right, reader.Recognize(ImageBytes.Encode(frame))?.Side);
+        DrawTerrain(frame, data.Cameras[camera], data.Fingerprints["palace"][camera], (1, 1, 1), (0, 0, 0));
+        DrawGate(frame, data.Cameras[camera]);
+        Assert.NotEqual(BoardSide.Right, reader.Recognize(ImageBytes.Encode(frame))?.Side);
+    }
+
     [Fact]
     public async Task PreparationRequiresTerrainAndExactlyOneBlueGate()
     {

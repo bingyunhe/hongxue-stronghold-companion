@@ -18,6 +18,7 @@ public partial class DeployView
     private FieldSlot? _editSlot;
     private string? _editName;
     private FieldObservation? _choicesFrame;
+    private (FieldObservation Observation, FieldSlot Slot)? _pendingBoard;
     private (FieldObservation Frame, string[] Names, string Method)? _pickedChoice;
     private string[] DisplayedCorrectionChoices() => CorrectionChoices.Children.OfType<Button>().Select(b => (string)b.Content).ToArray();
     private int? _returnMode;
@@ -78,6 +79,14 @@ public partial class DeployView
 
     private void HideCorrection()
     {
+        if (_pendingBoard != null)
+        {
+            _pendingBoard = null;
+            ConfirmPersonalBoardButton.Visibility = Visibility.Collapsed;
+            CorrectionEditor.Visibility = Visibility.Visible;
+            LiveMessage.Text = "";
+            LiveMessage.Visibility = Visibility.Collapsed;
+        }
         _editRoster = null;
         _editSlot = null;
         _editUnit = null;
@@ -102,12 +111,56 @@ public partial class DeployView
         Notice(message);
     }
 
+    private void SlotNotice(string message)
+    {
+        Notice(message);
+        LiveMessage.Text = message;
+        LiveMessage.Visibility = Visibility.Visible;
+        LiveMessage.BringIntoView();
+    }
+
+    private void OnConfirmPersonalBoard(object sender, RoutedEventArgs e)
+    {
+        if (_pendingBoard is not { } pending) return;
+        HideCorrection();
+        // Confirm the frame the player saw, never a newer observation from the same map.
+        if (ShowingLive && pending.Observation.Map == DisplayMap?.Id && _liveScanner is { } scanner &&
+            scanner.SyncDisplayedField(pending.Observation))
+        {
+            var roster = scanner.LiveRoster;
+            ShowLiveRoster(roster);
+            if (roster.Observations.LastOrDefault() is { PersonalBoard: true } current &&
+                ReferenceEquals(current.Frame, pending.Observation.Frame))
+            {
+                OpenSlot(pending.Slot);
+                return;
+            }
+        }
+        SlotNotice("棋盘已过期，请重新识别阵容。");
+    }
+
     private async void OpenSlot(FieldSlot slot)
     {
+        HideCorrection();
         var observed = _roster.Observations.LastOrDefault();
-        if (observed == null) { Notice("先在休整期识别阵容，再点格子补录"); return; }
-        if (!observed.PersonalBoard) { Notice("请确认当前是自己的棋盘，点「识别阵容」旁的 ▾，选择「识别我的棋盘并同步」"); return; }
-        if (observed.Map != DisplayMap?.Id) { Notice("当前画面与地图不一致，请重新识别自己的棋盘"); return; }
+        if (observed == null) { SlotNotice("先在休整期识别阵容，再点格子补录"); return; }
+        if (observed.Spectating) { SlotNotice("正在观战，请返回自己的棋盘后补录"); return; }
+        if (observed.Map != DisplayMap?.Id) { SlotNotice("当前画面与地图不一致，请重新识别自己的棋盘"); return; }
+        Notice("");
+        if (!observed.PersonalBoard)
+        {
+            _pendingBoard = (observed, slot);
+            LiveMessage.Text = "补录前，请先确认这是你的棋盘。";
+            LiveMessage.Visibility = Visibility.Visible;
+            CorrectionTitle.Text = $"确认棋盘 · {slot}";
+            CorrectionHint.Text = "确认后会同步已识别的干员，再打开此格供你补录。";
+            CorrectionEditor.Visibility = Visibility.Collapsed;
+            ConfirmPersonalBoardButton.Visibility = Visibility.Visible;
+            LeaveCorrectionButton.Content = LeaveCorrectionText;
+            CorrectionPanel.Visibility = Visibility.Visible;
+            CorrectionPanel.BringIntoView();
+            return;
+        }
         var unit = _roster.Units.FirstOrDefault(u => u.Mark.Slot == slot);
         _editRoster = _roster;
         _editSlot = slot;
@@ -173,8 +226,11 @@ public partial class DeployView
         CountOnlyButton.Visibility = _editUnit != null ? Visibility.Collapsed : Visibility.Visible;
         CountOnlyButton.Content = $"仅补记 1 名（{count} → {count + 1}）";
         CountOnlyButton.IsEnabled = _editName != null && count < 9;
-        LeaveCorrectionButton.Content = _returnMode.HasValue ? $"稍后复核，返回{((ListBoxItem)ModeList.Items[_returnMode.Value]).Content}推荐" : "返回地图";
+        LeaveCorrectionButton.Content = LeaveCorrectionText;
     }
+
+    private string LeaveCorrectionText => _returnMode.HasValue
+        ? $"稍后复核，返回{((ListBoxItem)ModeList.Items[_returnMode.Value]).Content}推荐" : "返回地图";
 
     private void OnRecordHolding(object sender, RoutedEventArgs e)
     {

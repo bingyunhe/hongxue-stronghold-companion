@@ -15,6 +15,30 @@ namespace HongxueCompanion.Tests.Services;
 
 public class OcrScannerServiceTests
 {
+    [Theory]
+    [InlineData(100, 155)]
+    [InlineData(126, 205)]
+    public void MovingBossBoardControlsRequireIndependentEvidence(int background, int ink)
+    {
+        using var frame = new Bitmap(1280, 720);
+        using var g = Graphics.FromImage(frame);
+        (bool Shop, bool Spectating) Read() => BoardRecognizer.BoardControls(BmpPixels.TryRead(ImageBytes.Encode(frame))!);
+        Assert.Equal((false, false), Read());
+        using var bar = new SolidBrush(Color.FromArgb(background, background, background));
+        using var eye = new SolidBrush(Color.FromArgb(ink, ink, ink));
+        g.FillRectangle(bar, 481, 596, 318, 40);
+        g.FillEllipse(eye, 500, 608, 30, 16);
+        Assert.Equal((false, false), Read());
+        g.FillRectangle(Brushes.White, 20, 136, 75, 75);
+        g.FillRectangle(Brushes.Black, 40, 157, 30, 6);
+        g.FillRectangle(Brushes.Black, 47, 171, 22, 6);
+        Assert.Equal((false, true), Read());
+        g.FillRectangle(Brushes.White, 1133, 633, 20, 43);
+        Assert.Equal((false, false), Read());
+        g.FillRectangle(Brushes.Black, 0, 100, 900, 620);
+        Assert.Equal((true, false), Read());
+    }
+
     internal static bool TimerEnabled(OcrScannerService scanner, string field) =>
         ((System.Timers.Timer)typeof(OcrScannerService).GetField(field,
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(scanner)!).Enabled;
@@ -231,6 +255,7 @@ public class OcrScannerServiceTests
         await Scan(folded);
         await Scan(folded);
         Assert.Equal(BoardCamera.Collapsed, scanner.CurrentBoard?.Camera);
+        Assert.Null(scanner.CurrentBoard?.Side);
         var changes = new List<BoardCamera?>();
         scanner.BoardChanged += board => changes.Add(board?.Camera);
         await Scan(_screenshot);
