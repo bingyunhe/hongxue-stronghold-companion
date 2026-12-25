@@ -1,0 +1,81 @@
+<UserControl x:Class="HongxueCompanion.App.Views.ShopMarkerSettingsCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:HongxueCompanion.App.Controls">
+    <UserControl.Resources>
+        <Style x:Key="SampleCard" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}"/>
+            <Setter Property="CornerRadius" Value="{DynamicResource RowCornerRadius}"/>
+            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="Padding" Value="3,5"/>
+        </Style>
+        <Style x:Key="SampleName" TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+    </UserControl.Resources>
+    <StackPanel>
+        <DockPanel Margin="2,12,0,6">
+            <Button x:Name="Reset" Content="恢复默认" DockPanel.Dock="Right" Style="{StaticResource SmallActionButton}"
+                    Click="OnReset" AutomationProperties.Name="恢复默认商店标记"/>
+            <TextBlock Text="商店追踪标记" Style="{StaticResource SettingsCaption}" Margin="0" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Border Style="{StaticResource SettingsCard}">
+            <StackPanel>
+                <UniformGrid Columns="3" Margin="-2,0,-2,10" IsHitTestVisible="False">
+                    <Border Style="{StaticResource SampleCard}">
+                        <StackPanel>
+                            <Grid>
+                                <controls:Avatar Text="鸿雪" Source="icons/operators/鸿雪.png" Width="48" Height="48" Margin="0,18,0,0"/>
+                                <Grid x:Name="MainSample"/>
+                            </Grid>
+                            <TextBlock Text="主追踪" Style="{StaticResource SampleName}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SampleCard}">
+                        <StackPanel>
+                            <Grid>
+                                <controls:Avatar Text="折光" Source="icons/operators/折光.png" Width="48" Height="48" Margin="0,18,0,0"/>
+                                <Grid x:Name="TransitionSample"/>
+                            </Grid>
+                            <TextBlock Text="过渡干员" Style="{StaticResource SampleName}"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SampleCard}">
+                        <StackPanel>
+                            <Grid>
+                                <controls:Avatar Text="不屈弹射器" Source="icons/equipment/不屈弹射器.png" Width="48" Height="48" Margin="0,18,0,0"/>
+                                <Grid x:Name="EquipmentSample"/>
+                            </Grid>
+                            <TextBlock Text="追踪装备" Style="{StaticResource SampleName}"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+                <DockPanel Margin="0,0,0,6">
+                    <TextBlock Text="模式" Width="40" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <ComboBox x:Name="Mode" FontSize="12" AutomationProperties.Name="商店标记模式" SelectionChanged="OnSelectionChanged">
+                        <ComboBoxItem Content="追踪图标"/><ComboBoxItem Content="自定义文字"/>
+                    </ComboBox>
+                </DockPanel>
+                <DockPanel>
+                    <TextBlock Text="位置" Width="40" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    <ComboBox x:Name="Position" FontSize="12" AutomationProperties.Name="商店标记位置" SelectionChanged="OnSelectionChanged">
+                        <ComboBoxItem Content="名称上方"/><ComboBoxItem Content="顶部居中"/>
+                        <ComboBoxItem Content="左上角"/><ComboBoxItem Content="右上角"/>
+                    </ComboBox>
+                </DockPanel>
+                <DockPanel Margin="0,12,0,4">
+                    <Button x:Name="AddRule" Content="+ 新增种类" Style="{StaticResource SmallActionButton}" Tag="accent"
+                            Click="OnAdd" DockPanel.Dock="Right"/>
+                    <TextBlock x:Name="Count" VerticalAlignment="Center" FontWeight="Bold" FontSize="12"
+                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                </DockPanel>
+                <TextBlock FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"
+                           Text="从上到下匹配首项。关闭该项会隐藏标记，追踪仍保留。"/>
+                <StackPanel x:Name="Rows"/>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

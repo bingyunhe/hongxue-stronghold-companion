@@ -180,6 +180,8 @@ public static class ConfigurationArchive
         }
         if (files.Remove("settings/navigation-visibility.json", out var legacyNavigation))
             files.TryAdd("settings/settings.json", legacyNavigation);
+        if (manifest.Scope != ConfigurationScope.Lineups)
+            files.TryAdd("settings/" + SettingsManager.ShopMarkerFile, "{}"u8.ToArray());
         return new(manifest.Scope, files);
     }
 
@@ -231,6 +233,7 @@ public static class ConfigurationArchive
         else if (path == "skland-history.json") SklandHistoryCache.ValidateArchive(bytes);
         else if (path == "guide-window.json") _ = JsonSerializer.Deserialize<GuideWindowSettings>(bytes, JsonOptions);
         else if (path == "operator-filter-sections.json") _ = JsonSerializer.Deserialize<OperatorFilterSections>(bytes, JsonOptions);
+        else if (path == SettingsManager.ShopMarkerFile) _ = SettingsManager.ParseShopMarkers(bytes);
         else if (path == "tracking.json")
         {
             if (kind == JsonValueKind.Array) _ = SettingsManager.DeserializeLegacyTrackingEntries(json.RootElement, JsonOptions);

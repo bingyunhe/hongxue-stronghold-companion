@@ -221,7 +221,8 @@ public partial class DeployView
         }
     }
 
-    private void BuildRouteDetails(GarrisonRoundRouteMatch match, Dictionary<string, GarrisonRoundRoute[]> bountyRoutes)
+    private void BuildRouteDetails(GarrisonRoundRouteMatch match, Dictionary<string, GarrisonRoundRoute[]> bountyRoutes,
+        IReadOnlyDictionary<string, int>? counts)
     {
         var details = RoundEnemyPanel.RouteDetails;
         var canvas = match.Grid is null || _bossColumns > 0 ? BoardCanvas : StageRoutesCanvas;
@@ -236,17 +237,17 @@ public partial class DeployView
             var heading = new TextBlock { Text = $"{label} · {total} 只", VerticalAlignment = VerticalAlignment.Center,
                 FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 2, 0, 2) };
             var rows = new List<Border>();
+            var header = new DockPanel { Tag = gate.Key, Margin = new Thickness(2, 3, 0, 3), MinHeight = 20 };
+            var dot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 4, 0) };
+            dot.SetResourceReference(Shape.FillProperty, gate.Key == "lower" ? "SuccessTextBrush" : "AccentSolidBrush");
+            header.Children.Add(dot);
             if (foldable)
             {
                 heading.Text += $"（{kinds} 种候选）";
-                var header = new DockPanel { Tag = gate.Key, Margin = new Thickness(0, 2, 0, 2) };
                 var toggle = new Button { Style = (Style)FindResource("SmallActionButton"), Height = 22,
                     Padding = new Thickness(6, 0, 6, 0), Content = _expandedGates.Contains(gate.Key) ? "收起 ▴" : "展开 ▾" };
                 DockPanel.SetDock(toggle, Dock.Right);
                 header.Children.Add(toggle);
-                header.Children.Add(new Viewbox { Child = heading, StretchDirection = StretchDirection.DownOnly,
-                    HorizontalAlignment = HorizontalAlignment.Left });
-                details.Children.Add(header);
                 toggle.Click += (_, _) =>
                 {
                     bool expand = _expandedGates.Add(gate.Key);
@@ -255,12 +256,11 @@ public partial class DeployView
                     foreach (var row in rows) row.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
                 };
             }
-            else
-            {
-                if (match.RosterMismatch || total.Min != total.Max) heading.Text += "（候选）";
-                heading.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-                details.Children.Add(heading);
-            }
+            else if (match.RosterMismatch || total.Min != total.Max) heading.Text += "（候选）";
+            header.SetResourceReference(TextElement.ForegroundProperty, "TextPrimaryBrush");
+            header.Children.Add(new Viewbox { Child = heading, StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Left });
+            details.Children.Add(header);
             int number = 0;
             foreach (var route in gate)
             {
@@ -285,16 +285,26 @@ public partial class DeployView
         }
         foreach (var (name, paths) in bountyRoutes)
         {
-            var heading = new TextBlock { Text = paths.Length == 0 ? $"悬赏 {name}（额外敌人，关卡数据未标明出怪口）" : $"悬赏 {name}",
-                TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 2, 0, 4) };
-            heading.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            var heading = new WrapPanel { Margin = new Thickness(2, 4, 0, 0) };
+            var label = new TextBlock { Text = "悬赏", FontSize = 12, FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 6, 4), VerticalAlignment = VerticalAlignment.Center };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
+            heading.Children.Add(label);
+            var count = counts?.GetValueOrDefault(name) ?? 0;
+            heading.Children.Add(RouteEnemyChip(name, count > 0 ? new SpawnCount(count, count) : null, bounty: true));
             details.Children.Add(heading);
+            if (paths.Length == 0)
+            {
+                var note = new TextBlock { Text = "额外敌人，关卡数据未标明出怪口", TextWrapping = TextWrapping.Wrap, FontSize = 11 };
+                note.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+                details.Children.Add(note);
+            }
             for (int i = 0; i < paths.Length; i++)
             {
                 var route = paths[i];
-                var label = new TextBlock { Text = $"{(route.Path.Lane == "upper" ? "上口" : "下口")} · 候选{(route.Path.Flying ? "航线" : "路线")} {i + 1}", FontSize = 11.5 };
-                label.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-                var row = new Border { Child = label, Padding = new Thickness(4, 2, 2, 2), Tag = route };
+                var pathLabel = new TextBlock { Text = $"{(route.Path.Lane == "upper" ? "上口" : "下口")} · 候选{(route.Path.Flying ? "航线" : "路线")} {i + 1}", FontSize = 11.5 };
+                pathLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+                var row = new Border { Child = pathLabel, Padding = new Thickness(4, 2, 2, 2), Tag = route };
                 details.Children.Add(row);
                 AddPlayback(row, route);
             }

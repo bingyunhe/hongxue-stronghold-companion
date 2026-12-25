@@ -14,6 +14,37 @@
         <WindowChrome CaptionHeight="0" ResizeBorderThickness="0" GlassFrameThickness="0" />
     </WindowChrome.WindowChrome>
 
+    <Window.Resources>
+        <ControlTemplate x:Key="HistoryExpander" TargetType="Expander">
+            <DockPanel>
+                <ToggleButton DockPanel.Dock="Top" Style="{StaticResource ClickableToggleButtonBase}"
+                              IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                              Content="{TemplateBinding Header}">
+                    <ToggleButton.Template>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Border x:Name="Header" CornerRadius="6" Padding="8,3" Background="Transparent">
+                                <DockPanel>
+                                    <TextBlock x:Name="Arrow" DockPanel.Dock="Right" Text="›" FontSize="16" Margin="6,0"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <ContentPresenter VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="Text" Value="⌄"/></Trigger>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Header" Property="Background" Value="{DynamicResource AccentSoftBrush}"/></Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Header" Property="Background" Value="{DynamicResource AccentSoftBrush}"/></Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </ToggleButton.Template>
+                </ToggleButton>
+                <ContentPresenter x:Name="Body" Visibility="Collapsed"/>
+            </DockPanel>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsExpanded" Value="True"><Setter TargetName="Body" Property="Visibility" Value="Visible"/></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+    </Window.Resources>
+
     <Border Background="{DynamicResource PanelBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
         <DockPanel>
             <!-- Title bar -->
@@ -77,8 +108,38 @@
                 </Border>
                 <TextBlock DockPanel.Dock="Top" Text="更新内容" Style="{StaticResource SettingsCaption}" />
                 <Border Style="{StaticResource SettingsCard}" Padding="10">
-                    <ScrollViewer MaxHeight="340" Style="{StaticResource SidePanelScrollViewer}">
-                        <StackPanel x:Name="ReleaseNotesHost" />
+                    <ScrollViewer x:Name="NotesScroll" MaxHeight="340" Style="{StaticResource SidePanelScrollViewer}">
+                        <StackPanel>
+                            <StackPanel x:Name="ReleaseNotesHost" />
+                            <StackPanel x:Name="HistorySection" Visibility="Collapsed" Margin="0,12,0,0">
+                                <DockPanel Margin="0,0,0,2">
+                                    <TextBlock Text="往期版本说明（默认收起）" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <Border Height="1" Margin="6,0,0,0" Background="{DynamicResource LineBrush}" />
+                                </DockPanel>
+                                <ItemsControl x:Name="HistoryItems">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Margin="0,6,0,0" CornerRadius="6" BorderThickness="1"
+                                                    Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}">
+                                                <Expander IsExpanded="False" Expanded="OnHistoryExpanded" Template="{StaticResource HistoryExpander}"
+                                                          Foreground="{DynamicResource TextPrimaryBrush}">
+                                                    <Expander.Header>
+                                                        <StackPanel Orientation="Horizontal" Margin="3,4">
+                                                            <TextBlock Text="{Binding TagName}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" FontSize="12"/>
+                                                            <TextBlock Text="{Binding PublishedDate, StringFormat={}{0:yyyy-MM-dd}}" Margin="10,0,0,0"
+                                                                       VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="11"/>
+                                                        </StackPanel>
+                                                    </Expander.Header>
+                                                    <Border Background="{DynamicResource CardBackgroundBrush}" CornerRadius="5" Padding="9,6">
+                                                        <StackPanel/>
+                                                    </Border>
+                                                </Expander>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </StackPanel>
                     </ScrollViewer>
                 </Border>
             </DockPanel>

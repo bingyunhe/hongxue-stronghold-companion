@@ -28,7 +28,7 @@ public partial class OperatorDetailCard : UserControl
     public bool ShowPinHint
     {
         get => !IsPinned && HintRow.Visibility == Visibility.Visible;
-        set => HintRow.Visibility = Visible(IsPinned || value);
+        set => PinActions.Visibility = HintRow.Visibility = Visible(IsPinned || value);
     }
 
     public OperatorDetailCard() : this(false)
@@ -45,11 +45,13 @@ public partial class OperatorDetailCard : UserControl
         ShowPinHint = false;
         Width = isPinned ? 312 : 288;
         MaxHeight = 580;
-        PinActions.Visibility = Mode.Visibility = Tabs.Visibility = Visible(isPinned);
+        CloseButton.Visibility = Mode.Visibility = Tabs.Visibility = Visible(isPinned);
         Legend.Visibility = Visible(!isPinned);
         if (isPinned)
         {
             Frame.SetResourceReference(Border.BorderBrushProperty, "EliteBrush");
+            PinBadge.Tag = "Pinned";
+            PinnedLabel.Text = "已固定";
             Hint.Text = "已固定 · 再次单击或按 Esc 关闭";
         }
         Mode.SelectedIndex = 0;

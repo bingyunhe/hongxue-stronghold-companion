@@ -31,6 +31,7 @@ public partial class OcrScannerService : IDisposable
     private readonly int _normalScanIntervalMs;
     private bool _purchaseShopOpen;
     private readonly Timer _shopFrameTimer = new(200);
+    private readonly Timer _shopCloseTimer = new(120);
     internal sealed record ShopFrame(byte[] Bytes, long Tick, long Revision, int Run, byte[] Money, bool DuringManual = false, object? MarkerBoard = null);
     private readonly List<ShopFrame> _shopFrames = [];
     private bool _capturingShop;
@@ -151,6 +152,8 @@ public partial class OcrScannerService : IDisposable
     private volatile BoardRecognizer? _boardView;
     private volatile BoardRecognizer? _manualBoardView;
     private volatile BoardRecognizer? _passiveBoardView;
+    private sealed record StaticBoard(int Run, BoardRecognizer Reader, bool Review, BmpPixels Pixels, BoardMatch Match);
+    private StaticBoard? _staticBoard;
     private (int Run, int Width, int Height, int Misses, long Next, byte[] Scene)? _mapRetry;
     public BoardRecognizer? BoardRecognizer { get => _manualBoardView ?? _passiveBoardView ?? _boardView ?? _mapSearch; init => _mapSearch = value; }
     public GarrisonMap? ConfirmedMap => (_passiveBoardView ?? _boardView)?.KnownMap;
@@ -163,6 +166,7 @@ public partial class OcrScannerService : IDisposable
         {
             if (ManualMap?.Id == map?.Id) return;
             _manualBoardView = map == null ? null : _mapSearch.ForMap(map);
+            _staticBoard = null;
             _mapRetry = null;
             _checkedFrame = null;
             // Keep the automatic identity for Follow, never the previous camera or pending frame.
@@ -260,6 +264,8 @@ public partial class OcrScannerService : IDisposable
     public bool AutomaticGameTheme { get => _automaticGameTheme; set => _automaticGameTheme = value; }
     private GameShopTheme? _themeCandidate;
     private int _themeConfirmations;
+    private (int Run, long Generation) _themeContext;
+    private long _nextThemeRead;
     public TimeSpan TerminalReadInterval { get; init; } = TimeSpan.FromSeconds(4);
     private readonly TerminalLevelTracker _terminalTracker = new();
     private DateTime _nextTerminalRead = DateTime.MinValue;
@@ -317,6 +323,7 @@ public partial class OcrScannerService : IDisposable
         _scanTimer.Elapsed += OnScanTick;
         _panelProbeTimer.Elapsed += (_, _) => ProbeBusyRound();
         _shopFrameTimer.Elapsed += (_, _) => SampleOpenShop();
+        _shopCloseTimer.Elapsed += (_, _) => ProbeShopClose();
     }
 
     private volatile bool _autoRecognitionEnabled = true;
@@ -375,6 +382,8 @@ public partial class OcrScannerService : IDisposable
     private void UpdateScanInterval()
     {
         if (_disposed) return;
+        _shopCloseTimer.Enabled = _passiveShop != null && CanWatchShop;
+        if (!AutoRecognitionEnabled || _runEnded) _staticBoard = null;
         if (!AutoRecognitionEnabled)
         {
             _panelProbeTimer.Stop();
@@ -402,7 +411,8 @@ public partial class OcrScannerService : IDisposable
             _fastPurchaseUntil = 0;
         }
         if (_scanTimer.Interval != interval) _scanTimer.Interval = interval;
-        _panelProbeTimer.Enabled = _scanTimer.Enabled && !_runEnded && !Fusion.Battle && CaptureEnemyPanelFrame is not null;
+        _panelProbeTimer.Enabled = _scanTimer.Enabled && !_runEnded && !Fusion.Battle &&
+            CaptureEnemyPanelFrame is not null && NeedsEnemyPanel;
         _shopFrameTimer.Enabled = _scanTimer.Enabled && !_runEnded && samplePurchases
             && connection?.IsUsingMuMuEnhancedCapture == true;
         if (!samplePurchases || _runEnded)
@@ -807,6 +817,11 @@ public partial class OcrScannerService : IDisposable
 
             async Task<bool> ReadOpeningAsync(BmpPixels pixels)
             {
+                if (periodic && !_banScreenActive && !_runEnded)
+                {
+                    lock (_runLock)
+                        if (Fusion.HasOpening && (_board.Current != null || _purchaseShopOpen)) return false;
+                }
                 if (periodic && !_banScreenActive && _openingMiss is { } miss &&
                     miss.Fresh(imgWidth, imgHeight, runRevision, frameTick) && SampleBanTitle(pixels, miss.Colors) != null)
                     return false;
@@ -1008,7 +1023,7 @@ public partial class OcrScannerService : IDisposable
             if (checkStartup && boardMatch != null &&
                 await TryStartupInformationAsync(screenshot, connection, runRevision, captureRevision)) return;
             if (!AutoRecognitionEnabled) return;
-            if (!catchingUp && !spectating) ReadGameTheme(screenshot);
+            if (!catchingUp && !spectating) ReadGameTheme(screenshot, periodic, frameTick, runRevision);
             stageStart = elapsed.ElapsedMilliseconds;
             if (!ReferenceEquals(screenshot, sampledFrame)) balance = null;
             var shopPixels = Pixels()!;
@@ -1061,6 +1076,7 @@ public partial class OcrScannerService : IDisposable
             var shopMs = trackedShelf is null ? elapsed.ElapsedMilliseconds - stageStart : 0;
             if (passiveItems == null && trackedShelf == null)
             {
+                if (!catchingUp && !spectating && _shopReader.IsShopOpen) LogShopLayout("visual-ocr");
                 _shopReadRun = runRevision;
                 if (pixels != null && reuseShelf &&
                     _shopReader.CompareOpenShelf(pixels, pixels, rawItems) != null)
@@ -1339,7 +1355,9 @@ public partial class OcrScannerService : IDisposable
                 await ReadTerminalLevelAsync(screenshot, imgWidth, imgHeight, connection, captureRevision);
             if (connection is { IsAdb: false } && DesktopDialogEpoch != dialogEpoch) return;
             if (!AutoRecognitionEnabled) return;
-            if (!observedEnemyFrame && RoundEnemyReader is not null && (boardMatch is not null || VisualEconomy?.IsPreparation == true
+            bool checkPanel;
+            lock (_runLock) checkPanel = !observedEnemyFrame && RoundEnemyReader is not null && NeedsEnemyPanel;
+            if (checkPanel && (boardMatch is not null || VisualEconomy?.IsPreparation == true
                 || shopOpenThisScan || ProbeRoundEnemyPanel(screenshot)))
             {
                 // Funds-only reads can still carry a previous frame's round and phase.
@@ -1409,6 +1427,7 @@ public partial class OcrScannerService : IDisposable
             lock (_runLock)
             {
                 Interlocked.Exchange(ref _scanning, 0);
+                TryWakeShop();
                 if (!_disposed && _manualField == 0 && _shopFrames.Count > 0 &&
                     (_shopFrames[0].DuringManual || _shopFrameTimer.Enabled && CaptureTick() - _shopFrames[0].Tick > InteractiveShopFrameAgeMs &&
                         !IsIdleShopFrame(_shopFrames[0])))
@@ -1473,7 +1492,7 @@ public partial class OcrScannerService : IDisposable
         RegulationLevelChanged?.Invoke();
     }
 
-    private void ReadGameTheme(byte[] screenshot)
+    private void ReadGameTheme(byte[] screenshot, bool periodic, long tick, int run)
     {
         if (!AutomaticGameTheme || ThemeDetector is null)
         {
@@ -1481,6 +1500,16 @@ public partial class OcrScannerService : IDisposable
             _themeConfirmations = 0;
             return;
         }
+        DualSourceFusion fusion;
+        lock (_runLock) fusion = Fusion;
+        var context = (run, fusion.MatchGeneration);
+        if (_themeContext != context || _themeConfirmations >= 2 && _themeCandidate != _shopReader.Theme)
+        {
+            _themeContext = context;
+            _themeCandidate = null;
+            _themeConfirmations = 0;
+        }
+        if (periodic && fusion.ShopSize > 0 && _themeConfirmations >= 2 && tick < _nextThemeRead) return;
         var detected = ThemeDetector.Detect(screenshot);
         if (detected != _themeCandidate)
         {
@@ -1488,7 +1517,9 @@ public partial class OcrScannerService : IDisposable
             _themeConfirmations = 1;
         }
         else if (_themeConfirmations < 2) _themeConfirmations++;
-        if (!AutomaticGameTheme || detected is not { } theme || _themeConfirmations < 2 || theme == _shopReader.Theme) return;
+        if (!AutomaticGameTheme || detected is not { } theme || _themeConfirmations < 2) return;
+        _nextThemeRead = tick + 5000;
+        if (theme == _shopReader.Theme) return;
         _shopReader.Theme = theme;
         _nextTerminalRead = DateTime.MinValue;
         AppLogger.Info("Theme", $"Detected game theme {theme}");
@@ -1605,6 +1636,7 @@ public partial class OcrScannerService : IDisposable
             _regulationLevel = null;
             _nextRegulationRead = DateTime.MinValue;
             _mapRetry = null;
+            _staticBoard = null;
             hadBoard = _board.Current != null || _boardView != null || _manualBoardView != null;
             _manualBoardView = null;
             _boardView = null;
@@ -1662,7 +1694,33 @@ public partial class OcrScannerService : IDisposable
     {
         deferred = false;
         var reader = BoardRecognizer;
-        if (reader == null || reader.KnownMap != null) return RecognizeBoard(pixels);
+        if (reader == null) return null;
+        if (reader.KnownMap != null)
+        {
+            StaticBoard? previous;
+            bool review;
+            long generation;
+            lock (_runLock)
+            {
+                review = _economy.Current?.Round is 14 or 15;
+                var fusion = Fusion;
+                generation = periodic && fusion.ShopSize > 0 ? fusion.MatchGeneration : 0;
+                previous = _board.Current != null ? _staticBoard : null;
+            }
+            // The sparse BoardScene used for map discovery can miss a small camera movement.
+            bool cache = generation > 0 && !LiveFieldReader.IsDragging(pixels);
+            if (cache && previous != null && previous.Run == run && previous.Reader == reader &&
+                previous.Review == review && pixels.SameRegion(previous.Pixels, 0, 0, pixels.Width, pixels.Height))
+                return previous.Match;
+            var known = reader.Recognize(pixels, out _, review);
+            lock (_runLock)
+            {
+                _staticBoard = cache && known != null && run == _runRevision && reader == BoardRecognizer &&
+                    Fusion.MatchGeneration == generation && Fusion.ShopSize > 0
+                    ? new(run, reader, review, pixels, known) : null;
+            }
+            return known;
+        }
 
         var scene = BoardScene(pixels);
         int misses = 0;
@@ -1849,6 +1907,7 @@ public partial class OcrScannerService : IDisposable
             _scanTimer.Dispose();
             _panelProbeTimer.Dispose();
             _shopFrameTimer.Dispose();
+            _shopCloseTimer.Dispose();
             _shopFrames.Clear();
             _bufferedPanel = null;
         }

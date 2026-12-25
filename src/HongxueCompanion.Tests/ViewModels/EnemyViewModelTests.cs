@@ -10,6 +10,96 @@ namespace HongxueCompanion.Tests.ViewModels;
 
 public class EnemyViewModelTests
 {
+    [Fact]
+    public async Task RegulationUsesPlansAndActualWavesReplaceThem()
+    {
+        var routes = await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory);
+        var vm = new EnemyViewModel();
+        vm.ConfigureForecast(routes, new());
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect>());
+        var opening = new PassiveMatchSnapshot
+        {
+            Mode = "规程等级20", OpeningEnemies = new("假想敌：械", [], []) { HiddenBossName = "假想敌：管" },
+            Round = FieldGroup<RoundState>.Complete(new(1, 3), 1),
+            Waves = [new(2, 2), new(3, 5), new(14, 1), new(15, 1)]
+        };
+        vm.UpdateForecast(opening, catalog);
+        Assert.Empty(vm.Forecast[1].Detail);
+        Assert.Empty(vm.Forecast[1].Enemies);
+        Assert.Empty(vm.ForecastSourceHint);
+        var plan = opening with { PlannedRounds = opening.PlannedRounds
+            .Add(2, new(2, ["妖怪"]) { Counts = new Dictionary<string, int> { ["妖怪"] = 6 } })
+            .Add(14, new(14, ["乌萨斯突击者队长"]))
+            .Add(15, new(15, ["联合政府军犬pro"]) { Leaders = ["假想敌：管"] }) };
+        vm.UpdateForecast(plan, catalog);
+        Assert.Equal("妖怪 ×6", vm.Forecast[1].Detail);
+        Assert.Equal(new ForecastEnemy("妖怪", 6, false, false), Assert.Single(vm.Forecast[1].Enemies));
+        Assert.Equal("飞行", vm.Forecast[1].Category);
+        Assert.Null(vm.Forecast[1].Recorded);
+        Assert.Equal("持续", vm.Forecast[2].Category);
+        Assert.Null(vm.Forecast[2].Planned);
+        Assert.Equal("假想敌：械", Assert.Single(vm.Forecast[13].Planned!.Leaders));
+        Assert.Equal(new ForecastEnemy("假想敌：械", null, true, false), vm.Forecast[13].Enemies[^1]);
+        Assert.Equal("假想敌：管", Assert.Single(vm.Forecast[14].Planned!.Leaders));
+        var bossScene = new RoundEnemyInfo(15, ["联合政府军犬pro", "“裂管之音”/“断弦之音”", "假想敌：再生"]);
+        vm.UpdateForecast(plan with { KnownRounds = plan.KnownRounds.Add(15, bossScene) }, catalog);
+        Assert.Empty(bossScene.Leaders);
+        var bossRow = vm.Forecast[14];
+        Assert.Null(bossRow.Planned);
+        Assert.Equal("假想敌：管", Assert.Single(bossRow.Recorded!.Leaders));
+        var match = routes!.Find("desert_cactus", plan.Mode, 15, bossRow.Recorded.RouteNames);
+        Assert.Equal(GarrisonRouteStatus.Confirmed, match.Status);
+        Assert.False(match.RosterMismatch);
+        var actual = new RoundEnemyInfo(2, ["妖怪"]) { Bounties = ["鸭爵"],
+            Counts = new Dictionary<string, int> { ["妖怪"] = 7, ["鸭爵"] = 1 } };
+        vm.UpdateForecast(plan with { Mode = "规程等级1", KnownRounds = plan.KnownRounds.Add(2, actual) }, catalog);
+        Assert.Same(actual, vm.Forecast[1].Recorded);
+        Assert.Null(vm.Forecast[1].Planned);
+        Assert.Equal("妖怪 ×7、鸭爵 ×1", vm.Forecast[1].Detail);
+        Assert.Equal([new ForecastEnemy("妖怪", 7, false, false), new ForecastEnemy("鸭爵", 1, false, true)], vm.Forecast[1].Enemies);
+    }
+
+    [Theory]
+    [InlineData("极速模拟", 9)]
+    [InlineData("入门协议", 4)]
+    [InlineData("标准模拟", 14)]
+    [InlineData("险境模拟", 14)]
+    [InlineData("绝境模拟", 14)]
+    [InlineData("终极模拟", 14)]
+    public async Task PlansAndRecordedWavesUseTheModesOpeningBoss(string mode, int round)
+    {
+        var vm = new EnemyViewModel();
+        vm.ConfigureForecast(await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory), new());
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect>());
+        var opening = new PassiveMatchSnapshot
+        {
+            Mode = mode, OpeningEnemies = new("盐风主教昆图斯", [], []),
+            Round = FieldGroup<RoundState>.Complete(new(1, 3), 1)
+        };
+        var plan = opening with { PlannedRounds = opening.PlannedRounds.Add(round, new(round, ["妖怪"])) };
+        vm.UpdateForecast(plan, catalog);
+        var row = vm.Forecast[round - 1];
+        Assert.True(row.IsPlanned);
+        Assert.Equal("预看", row.Action);
+        Assert.Null(row.Recorded);
+        Assert.Equal(["妖怪", "盐风主教昆图斯"], row.Planned!.RouteNames);
+        Assert.Contains("盐风主教昆图斯", row.Detail);
+
+        var actual = new RoundEnemyInfo(round, ["潜水员"]) { Bounties = ["鸭爵"] };
+        vm.UpdateForecast(plan with
+        {
+            Round = FieldGroup<RoundState>.Complete(new((byte)round, 3), 2),
+            KnownRounds = plan.KnownRounds.Add(round, actual)
+        }, catalog);
+        row = vm.Forecast[round - 1];
+        Assert.True(row.Current);
+        Assert.Null(row.Planned);
+        Assert.Equal(["潜水员", "盐风主教昆图斯"], row.Recorded!.RouteNames);
+        Assert.Contains("鸭爵", row.Detail);
+        Assert.DoesNotContain("妖怪", row.Detail);
+        Assert.Empty(actual.Leaders);
+    }
+
     [Theory]
     [InlineData("规程等级16", "假想敌：械", 15)]
     [InlineData("规程等级16", "", 14)]
@@ -61,6 +151,34 @@ public class EnemyViewModelTests
     }
 
     [Fact]
+    public async Task ForecastHintDistinguishesCandidatesPlansAndRecordedWaves()
+    {
+        var vm = new EnemyViewModel();
+        vm.ConfigureForecast(await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory), new());
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect>());
+        var mid = new PassiveMatchSnapshot
+        {
+            Mode = "极速模拟", OpeningEnemies = new("矩兽", ["特训敌人·隐匿"], []),
+            Round = FieldGroup<RoundState>.Complete(new(3, 3), 1)
+        };
+        var hints = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.ForecastSourceHint)) hints.Add(vm.ForecastSourceHint);
+        };
+        const string hint = "· 中途接入，未来回合按候选显示";
+        vm.UpdateForecast(mid, catalog);
+        var plan = mid with { PlannedRounds = mid.PlannedRounds.Add(4, new(4, ["妖怪"])) };
+        vm.UpdateForecast(plan, catalog);
+        Assert.True(vm.HasPlannedWaves);
+        vm.UpdateForecast(plan with { KnownRounds = mid.KnownRounds.Add(4, new(4, ["妖怪MKII"])) }, catalog);
+        Assert.False(vm.HasPlannedWaves);
+        vm.UpdateForecast(mid, catalog);
+        vm.UpdateForecast(mid with { Waves = [new(4, 2)] }, catalog);
+        Assert.Equal([hint, "· 含开局计划", "", hint, ""], hints);
+    }
+
+    [Fact]
     public async Task VisualOpeningAndRoundReadingsWorkWithoutPassiveSnapshots()
     {
         var source = GarrisonRoundRoutesTests.DataDirectory;
@@ -74,12 +192,14 @@ public class EnemyViewModelTests
         vm.UpdateRound(1, new(1, ["源石虫"]));
         vm.UpdateRound(2, new(2, ["宿主士兵"]));
         Assert.Equal(9, vm.Forecast.Length);
+        Assert.Equal("· 中途接入，未来回合按候选显示", vm.ForecastSourceHint);
         Assert.Equal("源石虫", vm.Forecast[0].Detail);
         Assert.True(vm.Forecast[1].Current);
         Assert.Contains("隐形弩手", vm.Forecast[2].Groups);
         Assert.DoesNotContain("妖怪MKII", vm.Forecast[2].Groups);
         vm.Clear();
         Assert.Empty(vm.Forecast);
+        Assert.Empty(vm.ForecastSourceHint);
     }
 
     [Fact]

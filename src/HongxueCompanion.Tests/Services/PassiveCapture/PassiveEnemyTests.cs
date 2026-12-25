@@ -8,6 +8,128 @@ namespace HongxueCompanion.Tests.Services.PassiveCapture;
 
 public class PassiveEnemyTests
 {
+    [Fact]
+    public void AllSeasonBountiesHaveAPositiveEnemyCountAndKnownDuration()
+    {
+        using var data = Data("bounties");
+        var entries = data.RootElement.GetProperty("entries");
+        Assert.Equal(135, entries.GetArrayLength());
+        foreach (var entry in entries.EnumerateArray())
+        {
+            var effect = RunEffect.FromBounty(entry.GetProperty("title").GetString()!, entry.GetProperty("text").GetString()!,
+                entry.GetProperty("rounds").GetInt32());
+            Assert.True(effect.BountyCount > 0, effect.Name);
+            Assert.Contains(effect.BountyRounds, new[] { 1, 2, -1 });
+            Assert.Equal(entry.GetProperty("rounds").GetInt32(), effect.BountyRounds);
+        }
+    }
+
+    [Theory]
+    [InlineData(1, 3)]
+    [InlineData(2, 4)]
+    [InlineData(-1, 15)]
+    public void BountiesUseFirstAppearanceEvenWhenTheServerKeepsTheEffect(int duration, int last)
+    {
+        var effect = new MatchEffect(0, 123);
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect>
+        {
+            [CaptureContract.EffectKeys[0]] = RunEffect.FromBounty("逐腐兽", "添加1只逐腐兽", duration)
+        });
+        var scene = new CaptureEvent(EventKind.Scene, View: ViewOwnership.Own, Round: new(3, 3),
+            Preview: [new(1, 2, 0, 7, 3)], Effects: []);
+        var state = new PassiveMatchSnapshot();
+        void Emit(CaptureEvent e) => state = state.Apply(new(1, state.BattleSequence + 1, 1, e), catalog: catalog);
+        Emit(scene);
+        Emit(new(EventKind.Preparation, View: ViewOwnership.Own, Round: new(3, null), Effects: [effect]));
+        for (byte r = 3; r <= 15; r++)
+        {
+            if (r > 3) Emit(scene with { Round = new(r, 3), Effects = [effect], Preview = [new(1, 2, 0, 7, r)] });
+            Assert.Equal(3, state.EffectStartRounds[effect]);
+            var preview = state.Preview!;
+            Assert.Same(preview, state.KnownRounds[r]);
+            Assert.Equal(r <= last, preview.Bounties.Contains("逐腐兽"));
+            Assert.Equal(r <= last ? 1 : 0, preview.Counts.GetValueOrDefault("逐腐兽"));
+            Emit(new(EventKind.Purchase, View: ViewOwnership.Own, Round: new(r, null), Effects: [effect]));
+            Assert.Same(preview, state.Preview);
+        }
+        Assert.Empty(state.Invalidate(false).EffectStartRounds);
+        Assert.Equal(3, state.Invalidate(true).EffectStartRounds[effect]);
+        foreach (byte phase in new byte[] { 7, 8 })
+            Assert.Empty(state.Apply(new(1, state.BattleSequence + 1, 1, scene with { Round = new(15, phase) })).EffectStartRounds);
+        Emit(scene with { Kind = EventKind.Opening, Round = new(1, 3), Effects = [new(1, 10)] });
+        Assert.Equal(1, Assert.Single(state.EffectStartRounds).Value);
+        Assert.DoesNotContain(effect, state.EffectStartRounds.Keys);
+    }
+
+    [Fact]
+    public void OnlyNewBountyInstancesStackDuringOwnRestWithMatchingPreview()
+    {
+        var first = new MatchEffect(0, 1);
+        var second = new MatchEffect(0, 2);
+        var other = new MatchEffect(1, 3);
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect>
+        {
+            [CaptureContract.EffectKeys[0]] = RunEffect.FromBounty("逐腐兽", "添加1只逐腐兽", 2),
+            [CaptureContract.EffectKeys[1]] = RunEffect.FromBounty("无人机护障·P", "添加3只无人机护障·P", 1),
+            [CaptureContract.EffectKeys[2]] = new("战术", "添加2只", false)
+        });
+        var scene = new CaptureEvent(EventKind.Scene, View: ViewOwnership.Own, Round: new(3, 102),
+            Preview: [new(1, 2, 0, 7, 3)], Effects: []);
+        var state = new PassiveMatchSnapshot().Apply(new(1, 1, 1, scene));
+        var choice = new CaptureEvent(EventKind.Preparation, View: ViewOwnership.Own, Round: new(3, null), Effects: [first]);
+        PassiveMatchSnapshot Apply(PassiveMatchSnapshot s, CaptureEvent e) =>
+            s.Apply(new(1, s.BattleSequence + 1, 2, e), catalog: catalog);
+        var selected = Apply(state, choice);
+        var combined = Apply(selected, choice with { Kind = EventKind.Purchase, Effects = [second, other, first, second, new(2, 4)] });
+        Assert.Equal(["逐腐兽", "无人机护障·P"], combined.Preview!.Bounties);
+        Assert.Equal(2, combined.Preview.Counts["逐腐兽"]);
+        Assert.Equal(3, combined.Preview.Counts["无人机护障·P"]);
+        Assert.Equal(1, selected.Preview!.Counts["逐腐兽"]);
+        Assert.Same(combined.Preview, Apply(combined, choice with { Effects = [first, second, other] }).Preview);
+        var enemyId = checked((ushort)Array.FindIndex(CaptureContract.Enemies, entry => entry.Key == "enemy_1270_nhstlk"));
+        var nextRound = Apply(selected, scene with
+        {
+            Round = new(4, 3), Preview = [new(1, enemyId, 0, 1, 4)], Effects = [first]
+        });
+        Assert.Equal("逐腐兽", Assert.Single(nextRound.Preview!.Bounties));
+        var unchanged = Apply(nextRound, choice with { Round = new(4, null) });
+        Assert.Same(nextRound.Preview, unchanged.Preview);
+        Assert.Equal(1, unchanged.Preview!.Counts["逐腐兽"]);
+        foreach (byte count in new byte[] { 1, 2, 4 })
+        {
+            var stacked = Apply(combined, scene with
+            {
+                Round = new(4, 3), Preview = [new(1, enemyId, 0, count, 4)], Effects = [other, first, second]
+            });
+            Assert.Equal("逐腐兽", Assert.Single(stacked.Preview!.Bounties));
+            Assert.Equal(Math.Max(2, (int)count), stacked.Preview.Counts["逐腐兽"]);
+        }
+        Assert.Same(state.Preview, Apply(state, choice with { Effects = default }).Preview);
+        Assert.Same(state.Preview, Apply(state, choice with { Round = new(3, 4) }).Preview);
+        Assert.Same(state.Preview, Apply(state, choice with { Kind = EventKind.Movement }).Preview);
+        Assert.Null(Apply(state, choice with { View = ViewOwnership.Spectating }).Preview);
+        Assert.Null(Apply(state, choice with { Round = new(4, 3) }).Preview);
+        Assert.Null(Apply(state with { Preview = null }, choice).Preview);
+        Assert.Same(state.Preview, Apply(state with { Round = state.Round.Stale() }, choice with { Round = null }).Preview);
+    }
+
+    [Fact]
+    public async Task PlanSumsActionsAndDropsOnlyRoundsWithMissingEnemies()
+    {
+        var plan = GameDecoder.DecodePlan(GameFixture.Plan(("enemy_1116_liprr", 1, 3, 4),
+            ("enemy_1007_slime", 0, 5, 5), ("enemy_1116_liprr", 2, 6, 4), ("unknown", 1, 1, 5),
+            ("enemy_2001_duckmi", 3, 1, 6), ("unknown", 0, 2, 15)));
+        var frame = await CaptureContract.ReadAsync(new MemoryStream(CaptureContract.Encode(new(1, 2, 2, plan))), default);
+        Assert.Equal((1 << 5) | (1 << 15), frame.Event.IncompleteRounds);
+        var state = new PassiveMatchSnapshot().Apply(await Decode(new GameDecoder(), 1)).Apply(frame);
+        Assert.Equal([4, 6], state.PlannedRounds.Keys.Order());
+        Assert.Equal(9, state.PlannedRounds[4].Counts["普通囚犯"]);
+        Assert.Equal("鸭爵", Assert.Single(state.PlannedRounds[6].Bounties));
+        Assert.Same(state.PlannedRounds, state.Apply(frame with { Sequence = 3 }).PlannedRounds);
+        var replacement = GameDecoder.DecodePlan(GameFixture.Plan(("enemy_1116_liprr", 2, 1, 4)));
+        Assert.Equal(1, Assert.Single(state.Apply(new(1, 3, 3, replacement)).PlannedRounds).Value.Counts["普通囚犯"]);
+    }
+
     private static JsonDocument Data(string file) => JsonDocument.Parse(File.ReadAllBytes(
         Path.Combine(AppContext.BaseDirectory, "TestData", "Regulation", file + ".json")));
 

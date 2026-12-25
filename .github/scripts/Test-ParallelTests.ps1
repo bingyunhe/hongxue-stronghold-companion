@@ -50,6 +50,14 @@ try {
         })
         if ($matchesFound.Count -ne 1) { throw "Expected exactly one shard term for $name" }
     }
+    foreach ($class in $splitClasses) {
+        $split = Get-TestGroups @("$class.Foo(x: 1)", "$class.Foo(x: 2)", "$class.FooBar") $full
+        $foo = @($split.Values | Where-Object { $_.Terms -ccontains "FullyQualifiedName=$class.Foo" })
+        if ($split.Count -ne 2 -or $foo.Count -ne 1 -or $foo[0].Count -ne 2 -or
+            $split.Values.Terms -cnotcontains "FullyQualifiedName=$class.FooBar") {
+            throw "Expected exact method filters keeping theory rows together: $class"
+        }
+    }
     $tiny = Get-TestGroups @('Tests.Only.A') $full
     if ($tiny.Count -ne 1 -or $tiny.Values[0].Count -ne 1) { throw 'Invalid small suite fallback.' }
     Write-Output 'PASS theme scope, deterministic LPT, disjoint filters and small suite'

@@ -153,7 +153,55 @@ public sealed class RunTimelineTests
         var time = DateTimeOffset.Now.ToString("O");
         File.WriteAllText(Path.Combine(dir.FullName, "run-timeline-draft.json"),
             $$"""{"Start":"{{time}}","UpdatedAt":"{{time}}","Mode":"极速模拟","Boss":"","HiddenBoss":"","MapId":"","Training":[],"Waves":[],"Effects":[],"Bans":[],"Diy":[],"Rounds":{{rounds}}}""");
-        Assert.Empty(Assert.Single(store.ReadDraft()!.Rounds).GearChanges);
+        var draft = store.ReadDraft()!;
+        Assert.True(draft.Valid());
+        Assert.Null(draft.PlannedRounds);
+        Assert.Empty(Assert.Single(draft.Rounds).GearChanges);
+    }
+
+    [Fact]
+    public void DraftValidatesPlannedRoundsAndPreservesEnemyKindsAndBatchTotals()
+    {
+        var now = DateTimeOffset.Now;
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        var plan = new PlannedRoundDraft(14, [new("源石虫", "常规", 300), new("假想敌：茧", "领袖", 1), new("鸭爵", "悬赏", 1)]);
+        var draft = new RunTimelineDraft(now, now, "规程等级17", "", "", "", [], [], byte.MaxValue,
+            [], [], [], [], [plan]);
+        store.SaveDraft(draft);
+        var restored = store.ReadDraft()!;
+        Assert.Empty(restored.Rounds);
+        var row = Assert.Single(restored.PlannedRounds!);
+        Assert.Equal(plan.Round, row.Round);
+        Assert.Equal(plan.Enemies, row.Enemies);
+        foreach (var invalid in new PlannedRoundDraft[][]
+        {
+            [null!], [plan, plan], [plan with { Round = 0 }], [plan with { Round = 16 }],
+            [new(2, null!)], [new(2, [])], [new(2, [null!])], [new(2, [new(" ", "常规", 1)])],
+            [new(2, [new("源石虫", "未知", 1)])], [new(2, [new("源石虫", "常规", 0)])],
+            [new(2, [new("源石虫", "常规", int.MaxValue)])]
+        })
+            Assert.False((draft with { PlannedRounds = invalid }).Valid());
+    }
+
+    [Fact]
+    public void DraftLifetimeUsesLastUpdateAndOnlyRecognizedSoloModesGetSevenDays()
+    {
+        var updated = DateTimeOffset.Now;
+        void Check(string mode, TimeSpan lifetime)
+        {
+            var draft = new RunTimelineDraft(updated.AddHours(-1), updated, mode, "", "", "", [], [], byte.MaxValue,
+                [], [], [], []);
+            var deadline = updated + lifetime;
+            Assert.False(draft.Expired(deadline.AddTicks(-1)), mode);
+            Assert.False(draft.Expired(deadline), mode);
+            Assert.True(draft.Expired(deadline.AddTicks(1)), mode);
+        }
+
+        for (int level = 1; level <= 20; level++) Check($"规程等级{level}", TimeSpan.FromDays(7));
+        Check("极速模拟", TimeSpan.FromDays(7));
+        Check("入门协议", TimeSpan.FromDays(7));
+        foreach (var mode in new[] { "标准模拟", "险境模拟", "绝境模拟", "终极模拟", "规程等级21", "未知", "" })
+            Check(mode, TimeSpan.FromMinutes(10));
     }
 
     [Fact]
@@ -172,8 +220,6 @@ public sealed class RunTimelineTests
             var original = File.ReadAllBytes(history);
             var draft = new RunTimelineDraft(run.Start, now, run.Mode, "", "", "", [], [], byte.MaxValue,
                 [], [], run.Rounds, []);
-            Assert.False(draft.Expired(now.AddMinutes(45)));
-            Assert.True(draft.Expired(now.AddMinutes(45).AddTicks(1)));
             Parallel.For(0, 8, i =>
             {
                 store.SaveDraft(draft with { Effects = [new(1, i)] });
@@ -183,7 +229,7 @@ public sealed class RunTimelineTests
             foreach (var invalid in new[] { "{", "null", "{}",
                 JsonSerializer.Serialize(draft with { Diy = [new(0, byte.MaxValue)] }),
                 JsonSerializer.Serialize(draft with { Rounds = [null!] }),
-                JsonSerializer.Serialize(draft with { UpdatedAt = now.AddMinutes(-46) }) })
+                JsonSerializer.Serialize(draft with { UpdatedAt = now.AddMinutes(-11) }) })
             {
                 File.WriteAllText(file, invalid);
                 Assert.Null(store.ReadDraft());
@@ -228,7 +274,8 @@ public sealed class RunTimelineTests
         var entries = tactics.RootElement.EnumerateArray().ToDictionary(x => x.GetProperty("id").GetString()!,
             x => new RunEffect(x.GetProperty("name").GetString()!, x.GetProperty("desc").GetString()!, false));
         foreach (var x in bounties.RootElement.GetProperty("entries").EnumerateArray())
-            entries.Add(x.GetProperty("id").GetString()!, new(x.GetProperty("title").GetString()!, x.GetProperty("text").GetString()!, true));
+            entries.Add(x.GetProperty("id").GetString()!, RunEffect.FromBounty(x.GetProperty("title").GetString()!,
+                x.GetProperty("text").GetString()!, x.GetProperty("rounds").GetInt32()));
         Assert.Equal(entries.Keys.Order(), CaptureContract.EffectKeys.Order());
         var catalog = new RunEffectCatalog(entries);
         Assert.Equal(["自愈", "心虚设计师", "未知局内增益"], snapshot.Effects.Select(e => catalog.Resolve(e).Name));

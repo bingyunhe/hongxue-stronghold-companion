@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services.PassiveCapture;
 
 namespace HongxueCompanion.Core.Services;
@@ -11,30 +12,41 @@ public sealed record OverlayWindowSnapshot(bool IsVisible, bool Topmost, double 
     double Height, double DpiScale, string Reason, int ShopMarkers, int Placements, int Routes);
 
 public sealed record OverlaySnapshot(bool Board, bool Plan, bool Routes, bool HideWithAssistant, bool IsAdministrator,
-    OverlayWindowSnapshot? Window)
+    OverlayWindowSnapshot? Window, ShopMarkerMode Mode, ShopMarkerAnchor Anchor, int EnabledRules)
 {
     internal string Format()
     {
         static string State(bool value) => value ? "开" : "关";
         static string YesNo(bool value) => value ? "是" : "否";
+        var position = Anchor switch
+        {
+            ShopMarkerAnchor.NameTop => "名称上方",
+            ShopMarkerAnchor.CardTopCenter => "顶部居中",
+            ShopMarkerAnchor.CardTopLeft => "左上角",
+            ShopMarkerAnchor.CardTopRight => "右上角",
+            _ => Anchor.ToString()
+        };
         var text = $"覆盖层状态：\n棋盘覆盖层（游戏内显示）：{State(Board)}，推荐站位：{State(Plan)}，" +
             $"敌人路线覆盖层：{State(Routes)}，隐藏助手时隐藏覆盖层：{State(HideWithAssistant)}\n" +
+            $"商店追踪标记：{(Mode == ShopMarkerMode.Icon ? "图标" : "文字")}，锚点：{position}，启用自定义规则数：{EnabledRules}\n" +
             $"助手权限：{(IsAdministrator ? "管理员" : "普通权限")}\n";
         if (Window is not { } w) return text + "窗口：未创建";
         var bounds = double.IsFinite(w.Left) && double.IsFinite(w.Top)
             ? $"{w.Left:0.##}, {w.Top:0.##}, {w.Width:0.##}×{w.Height:0.##}" : "尚未定位";
         return text + $"窗口：已创建，IsVisible：{YesNo(w.IsVisible)}，Topmost：{YesNo(w.Topmost)}\n" +
             $"窗口矩形（DIP）：{bounds}，DPI 缩放：{w.DpiScale * 100:0.##}%\n显示状态或隐藏原因：{w.Reason}\n" +
-            $"商店绿框标记数：{w.ShopMarkers}，棋盘站位标记数：{w.Placements}，敌人路线条数：{w.Routes}";
+            $"商店追踪标记数：{w.ShopMarkers}，棋盘站位标记数：{w.Placements}，敌人路线条数：{w.Routes}";
     }
 }
 
-public sealed record PassiveCaptureSnapshot(bool Enabled, PassiveStatus Status, bool HasLocalTimeline)
+public sealed record PassiveCaptureSnapshot(bool Enabled, PassiveStatus Status, bool HasLocalTimeline,
+    bool HasLocalDraft, int PlannedRoundCount)
 {
     internal string Format() =>
         $"旁路监听状态：{(Enabled ? "开" : "关")}（{Status.State}）\n摘要：{Status.Summary}\n" +
         $"事件数：{Status.Events}，回合：{Status.Round?.ToString() ?? "未知"}，阶段：{Status.Phase?.ToString() ?? "未知"}，" +
-        $"视角：{Status.View}，本地复盘文件：{(HasLocalTimeline ? "有" : "无")}";
+        $"视角：{Status.View}，本地复盘文件：{(HasLocalTimeline ? "有" : "无")}\n" +
+        $"本地草稿文件：{(HasLocalDraft ? "有" : "无")}，整局波次计划：{(PlannedRoundCount > 0 ? $"有（{PlannedRoundCount} 回合）" : "无")}";
 }
 
 public sealed record FeedbackReport(string Environment, string Logs, RecognitionSnapshot? Recognition)
@@ -153,7 +165,7 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
     private static bool IsSharedLog(ReadOnlySpan<char> line) =>
         line.Contains("[LiveField]", StringComparison.Ordinal) || line.Contains("[RoundEnemy]", StringComparison.Ordinal) ||
         line.Contains("[ShopPurchase]", StringComparison.Ordinal) || line.Contains("[PassiveCapture]", StringComparison.Ordinal) ||
-        line.Contains("[Timeline]", StringComparison.Ordinal);
+        line.Contains("[Timeline]", StringComparison.Ordinal) || line.Contains("[ShopLayout]", StringComparison.Ordinal);
 
     private static IEnumerable<ReadOnlyMemory<char>> NewestLogLines(string logs)
     {

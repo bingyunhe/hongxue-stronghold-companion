@@ -686,6 +686,7 @@
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>
+                                <views:ShopMarkerSettingsCard x:Name="ShopMarkers" />
                                 </StackPanel>
                                 <StackPanel x:Name="InterfaceSettingsPage" Visibility="Collapsed">
                                 <TextBlock Text="主题相关" Style="{StaticResource SettingsCaption}" />

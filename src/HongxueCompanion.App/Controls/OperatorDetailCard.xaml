@@ -123,13 +123,10 @@
             <StackPanel DockPanel.Dock="Top">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" x:Name="PinActions" Orientation="Horizontal" VerticalAlignment="Top">
-                        <Viewbox Width="16" Height="16" Margin="4,0">
-                            <Canvas Width="24" Height="24">
-                                <Path Data="{StaticResource IconPin}" Stroke="{DynamicResource EliteBrush}" StrokeThickness="2"
-                                      Fill="{DynamicResource EliteTintBrush}" StrokeLineJoin="Round" />
-                            </Canvas>
-                        </Viewbox>
-                        <Button x:Name="CloseButton" Width="20" Height="20" Tag="{StaticResource IconClose}"
+                        <Border x:Name="PinBadge" Style="{StaticResource CataloguePinBadge}">
+                            <TextBlock x:Name="PinnedLabel" Text="单击固定"/>
+                        </Border>
+                        <Button x:Name="CloseButton" Width="20" Height="20" Margin="4,0,0,0" Tag="{StaticResource IconClose}"
                                 Style="{StaticResource RowIconButton}" AutomationProperties.Name="关闭干员详情" />
                     </StackPanel>
                     <controls:Avatar DockPanel.Dock="Left" Width="44" Height="44" Text="{Binding Name}"

@@ -1,5 +1,11 @@
 $testGroupNames = 1..6 | ForEach-Object { "shard-$_" }
 $themeClass = 'HongxueCompanion.Tests.Views.ThemeAndHighlightTests'
+$splitClasses = @(
+    $themeClass
+    'HongxueCompanion.Tests.Services.ShopReaderTests'
+    'HongxueCompanion.Tests.Services.UpdateScriptExecutionTests'
+    'HongxueCompanion.Tests.Views.SklandHistoryViewTests'
+)
 
 function Get-TestBaseFilter {
     param([Parameter(Mandatory)][ValidateSet('full', 'representative')][string]$ThemeScope)
@@ -19,16 +25,13 @@ function Get-TestGroups {
     foreach ($name in $Names) {
         $method = $name.Split('(', 2)[0]
         if ($method -notmatch '^\w+(?:\.\w+)+$') { throw "Unsupported test name: $name" }
-        $key = if ($method.StartsWith("$themeClass.", [StringComparison]::Ordinal)) {
-            $method
-        } else {
-            $method.Substring(0, $method.LastIndexOf('.'))
-        }
+        $class = $method.Substring(0, $method.LastIndexOf('.'))
+        $key = if ($class -cin $splitClasses) { $method } else { $class }
         if (-not $counts.ContainsKey($key)) { $counts[$key] = 0 }
         $counts[$key]++
     }
 
-    # PR #69 TRX mean seconds per case for keys totaling >= 1s. Scale with discovered theory rows.
+    # Mean seconds per case from PR #74 TRX and v1.13.2 local regressions normalized to CI timings.
     $weights = Get-Content "$PSScriptRoot/test-weights.json" -Raw | ConvertFrom-Json -AsHashtable
     $jobs = foreach ($key in $counts.Keys) {
         $perCase = if ($weights.Contains($key)) { [Math]::Round([decimal]$weights[$key], 4) } else { 0.03d }
@@ -64,7 +67,7 @@ function Get-TestGroups {
         $loads[$target] += $job.Seconds
         $bucket.Seconds = $loads[$target]
         # xUnit's FullyQualifiedName omits theory arguments. Equality separates Foo from FooBar.
-        $bucket.Terms += if ($key.StartsWith("$themeClass.", [StringComparison]::Ordinal)) {
+        $bucket.Terms += if ($key.Substring(0, $key.LastIndexOf('.')) -cin $splitClasses) {
             "FullyQualifiedName=$key"
         } else {
             "FullyQualifiedName~$key."

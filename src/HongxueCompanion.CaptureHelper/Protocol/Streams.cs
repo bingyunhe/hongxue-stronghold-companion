@@ -9,6 +9,7 @@ internal sealed class Frames(bool outbound, bool room, FrameHandler receive, Act
 {
     private readonly ProxyPrefix? _prefix = probe == null ? null : new(outbound);
     internal bool Probing => probe is { Verified: false };
+    internal bool Confirmed { get; set; }
     internal const int MaxBody = 1 << 20;
     private readonly byte[] _header = new byte[8];
     private int _used, _id;
@@ -76,10 +77,10 @@ internal sealed class Frames(bool outbound, bool room, FrameHandler receive, Act
                 _aligned = true;
                 _used = 0;
                 _remaining = length;
-                // All uploads, including authentication, are consumed only by
-                // length. Even recognized actions only expose the message ID.
-                _id = downstream || action ? id : 0;
-                _body = downstream ? new byte[length] : null;
+                // Only a confirmed battle may expose a plan. Actions remain ID-only.
+                bool plan = outbound && !isRoom && id == 303 && Confirmed && !Probing;
+                _id = downstream || action || plan ? id : 0;
+                _body = downstream || plan ? new byte[length] : null;
             }
             int take = (int)Math.Min(_remaining, block.Length);
             if (_body != null) block[..take].CopyTo(_body.AsSpan(_body.Length - (int)_remaining));

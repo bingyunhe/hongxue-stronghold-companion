@@ -398,6 +398,26 @@ internal sealed class GameDecoder
             pieces, positions, new((ushort)enemies, decisions.Count, decisions.Options), bonds, effects.ToImmutable(), hp, gear);
     }
 
+    internal static CaptureEvent DecodePlan(ReadOnlySpan<byte> body)
+    {
+        var r = new Reader(body);
+        int size = r.Count(CaptureContract.PlanLimit);
+        if (size == 0) throw new InvalidDataException();
+        var rows = ImmutableArray.CreateBuilder<SpawnPreview>(size);
+        ushort incomplete = 0;
+        for (int i = 0; i < size; i++)
+        {
+            byte type = r.Byte();
+            int enemy = Lookup(r.Text(), Enemies);
+            byte action = r.Byte(), count = r.Byte(), round = r.Round();
+            if (round == 0 || count == 0) throw new InvalidDataException();
+            if (enemy < 0) incomplete |= (ushort)(1 << round);
+            else rows.Add(new(type, (ushort)enemy, action, count, round));
+        }
+        r.Finish();
+        return new(EventKind.Plan, Preview: rows.ToImmutable(), IncompleteRounds: incomplete);
+    }
+
     private CaptureEvent Scene(ref Reader r, bool opening)
     {
         byte mode = byte.MaxValue, stageId = byte.MaxValue, boss = byte.MaxValue, hiddenBoss = byte.MaxValue;

@@ -31,7 +31,7 @@ class Probe {
     }
     & (Join-Path $PSScriptRoot 'Prepare-PortablePackage.ps1') -PackageDirectory $package -Version '1.9.4' -Commit local
     $instructions = Get-Content -LiteralPath (Join-Path $package '使用说明.txt') -Raw -Encoding utf8
-    foreach ($keyword in 'v1.9.4','旁路实时监听','管理员权限','本地回环代理','绿灯','黄灯','红灯','主机驱动','路由/虚拟网卡模式','导航栏','战绩','逐回合复盘') {
+    foreach ($keyword in 'v1.9.4','旁路实时监听','管理员权限','本地回环代理','绿灯','黄灯','红灯','主机驱动','路由/虚拟网卡模式','导航栏','战绩','逐回合复盘','全模式整局波次预知','悬赏即时同步','悬浮查看小怪','设置 → 游戏 → 商店追踪标记') {
         if (!$instructions.Contains($keyword)) { throw "使用说明缺少 $keyword" }
     }
     $guide = Join-Path $package '问题排查指南.md'
@@ -39,7 +39,7 @@ class Probe {
         throw '便携包排查指南与源文件不一致'
     }
     $text = Get-Content -LiteralPath $guide -Raw -Encoding utf8
-    foreach ($keyword in 'settings/settings.json','passive-capture.json','run-timelines.json','run-timeline-draft.json','PassiveCapture|Timeline','CaptureHelper','45 分钟','原始网络包') {
+    foreach ($keyword in 'settings/settings.json','passive-capture.json','run-timelines.json','run-timeline-draft.json','PassiveCapture|Timeline','CaptureHelper','单人模式可在 7 天内续记','多人模式或未识别模式可在 10 分钟内续记','原始网络包') {
         if (!$text.Contains($keyword)) { throw "排查指南缺少 $keyword" }
     }
     $arguments = @('', '普通参数', 'with space', 'C:\trailing slash\', 'a"b', 'a\"b', 'a\\"b', '& $ [x]')

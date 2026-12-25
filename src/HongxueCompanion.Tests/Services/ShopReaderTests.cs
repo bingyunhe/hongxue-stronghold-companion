@@ -16,6 +16,110 @@ namespace HongxueCompanion.Tests.Services;
 public class ShopReaderTests(ShopReaderFixture fixture, Xunit.Abstractions.ITestOutputHelper output) : IClassFixture<ShopReaderFixture>
 {
     [Fact]
+    public async Task ThreeDimSeamsLocateFourOffersAndKeepVisualSlotsAfterEdgesDisappear()
+    {
+        using var frame = new Bitmap(1280, 720);
+        using (var g = Graphics.FromImage(frame))
+        using (var seam = new SolidBrush(Color.FromArgb(18, 18, 18)))
+        {
+            g.Clear(Color.Black);
+            for (int i = 1; i <= 3; i++) g.FillRectangle(seam, 448 + i * 162 - 1, 540, 2, 104);
+        }
+        var pixels = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+        var edges = ShopReader.DetectSlots(pixels, 1280);
+        Assert.Equal([448, 610, 772, 934], edges.Lefts);
+        Assert.Equal(162, edges.Pitch);
+        OcrTextResult[] labels = [new("慕斯", (2410, 390, 90, 45)), new("收起", (3472, 358, 200, 72))];
+        var ocr = new Mock<IOcrEngine>();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns((byte[] b, int x, int y, int w, int h) => Task.FromResult(SimulatedShopRegion(labels, b, x, y, w, h)));
+        var reader = new ShopReader(ocr.Object, ["慕斯"]);
+        var layout = Assert.IsType<ShopLayout>(await reader.LocateAsync(pixels, 4));
+        Assert.False(layout.Estimated);
+        Assert.Equal(934, layout.RightmostLeft);
+        Assert.Equal(162, layout.Pitch);
+        using (var g = Graphics.FromImage(frame)) g.Clear(Color.Black);
+        var blank = BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+        Assert.Same(layout, await reader.LocateAsync(blank, 4));
+        Assert.Single(ocr.Invocations);
+        var visual = Assert.IsType<ShopOffer>(Assert.Single(await reader.ReadFreshAsync(blank, ["慕斯"], 1)));
+        Assert.Equal(layout.Slot(1), visual.Slot);
+    }
+
+    [Theory]
+    [InlineData(90, 934)]
+    [InlineData(192, 934)]
+    [InlineData(162, 790)]
+    public void InvalidPitchOrMisplacedThreeSeamsDoNotEstablishAShelf(int pitch, int right)
+    {
+        using var frame = new Bitmap(1280, 720);
+        using (var g = Graphics.FromImage(frame))
+            for (int i = 0; i < 3; i++) g.FillRectangle(Brushes.White, right - i * pitch - 1, 540, 2, 104);
+        Assert.Empty(ShopReader.DetectSlots(BmpPixels.TryRead(ImageBytes.Encode(frame))!, 1280).Lefts);
+    }
+
+    [Fact]
+    public async Task LockedSlotsSurviveGlowAndButtonNoiseButRequireValidSizeThemeAndCount()
+    {
+        var engine = new Mock<IOcrEngine>();
+        bool open = true;
+        engine.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, It.IsAny<int>(), It.IsAny<int>()))
+            .ReturnsAsync(() => open ? [new OcrTextResult("收起", (510, 165, 55, 30))] : []);
+        var reader = new ShopReader(engine.Object, []);
+        using var frame = new Bitmap(1920, 1080);
+        BmpPixels Frame(int pitch, int light, int edges = 6, int? right = null)
+        {
+            using (var g = Graphics.FromImage(frame))
+            {
+                g.Clear(Color.Black);
+                using var brush = new SolidBrush(Color.FromArgb(light, light, light));
+                g.FillRectangle(brush, 1740, 960, 100, 60);
+                if (edges == 0) g.FillRectangle(Brushes.Gold, 200, 811, 1450, 240);
+                else for (int i = -1; i < edges; i++)
+                    g.FillRectangle(Brushes.White, (right ?? 1920 - 2 * pitch) - i * pitch, 820, 1, 130);
+            }
+            return BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+        }
+
+        var stable = Frame(238, 170);
+        var layout = Assert.IsType<ShopLayout>(await reader.LocateAsync(stable, 6));
+        var slots = reader.Slots.ToArray();
+        var glow = Frame(238, 176, 0);
+        Assert.Empty(ShopReader.DetectSlots(glow, 1920).Lefts);
+        var watch = Stopwatch.StartNew();
+        for (int i = 0; i < 100; i++)
+            Assert.Same(layout, await reader.LocateAsync(glow, 6));
+        output.WriteLine($"100 glow frames: {watch.Elapsed.TotalMilliseconds:F2} ms, additional OCR={engine.Invocations.Count - 1}");
+        Assert.Single(engine.Invocations);
+        Assert.Equal(slots, reader.Slots);
+        Assert.Same(layout, await reader.LocateAsync(Frame(220, 210), 6));
+        Assert.Equal(2, engine.Invocations.Count);
+        Assert.Equal(slots, reader.Slots);
+        open = false;
+        Assert.Null(await reader.LocateAsync(Frame(220, 0, 0), 6));
+        Assert.False(reader.IsShopOpen);
+        open = true;
+        Assert.Same(layout, await reader.LocateAsync(Frame(220, 170, 0), 6));
+        reader.Theme = GameShopTheme.Closure;
+        var changed = Assert.IsType<ShopLayout>(await reader.LocateAsync(Frame(220, 170), 6));
+        Assert.Equal(220, changed.Pitch);
+        Assert.Equal(GameShopTheme.Closure, changed.Theme);
+        using var smaller = new Bitmap(1280, 720);
+        var resized = Assert.IsType<ShopLayout>(await reader.LocateAsync(BmpPixels.TryRead(ImageBytes.Encode(smaller))!, 6));
+        Assert.True(resized.Estimated);
+        Assert.Equal((1280, 720, 162d), (resized.Width, resized.Height, resized.Pitch));
+        Assert.Equal(238, (await reader.LocateAsync(stable, 6))!.Pitch);
+        Assert.Null(await reader.LocateAsync(stable, 7));
+        Assert.Equal(220, (await reader.LocateAsync(Frame(220, 170), 6))!.Pitch);
+        foreach (var weak in new[] { Frame(220, 150, 3), Frame(220, 150, 5, 1500) })
+        {
+            var tentative = new ShopReader(engine.Object, []);
+            Assert.NotNull(await tentative.LocateAsync(weak, 5));
+            Assert.Equal(238, (await tentative.LocateAsync(stable, 5))!.Pitch);
+        }
+    }
+
+    [Fact]
     public Task ProfileSegmentedAuto() => ProfileSegmentedShop(false);
 
     [Fact]

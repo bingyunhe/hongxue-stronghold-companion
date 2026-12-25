@@ -388,7 +388,7 @@ public sealed class GameStartSettingsViewTests(WpfTestHost ui)
         return (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
     }
 
-    private static void OpenSettings(SidePanelWindow panel)
+    internal static void OpenSettings(SidePanelWindow panel)
     {
         ((Button)panel.FindName("SettingsButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var settings = (Border)panel.FindName("SettingsPanel");

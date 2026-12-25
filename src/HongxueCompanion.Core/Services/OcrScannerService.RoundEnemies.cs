@@ -48,7 +48,7 @@ public partial class OcrScannerService
             capture = pc.CaptureRevision;
             if (_bufferedPanel is { } saved && saved.Run == run && saved.Round == round &&
                 saved.Connection == connection && saved.Capture == capture) return;
-            if (Fusion.Preview != null || !_roundEnemyState.NeedsPanelFrame(round)) return;
+            if (!NeedsEnemyPanel || !_roundEnemyState.NeedsPanelFrame(round)) return;
             _probeBusy = true;
         }
         try
@@ -60,7 +60,7 @@ public partial class OcrScannerService
             {
                 if (_disposed || _pauseBanScreenDetection || _banScreenActive || _runRevision != run ||
                     !IsCurrentCapture(connection, capture) || _economy.Current is not { IsPreparation: true } hud ||
-                    hud.Round != round || !_roundEnemyState.NeedsPanelFrame(round) ||
+                    hud.Round != round || !NeedsEnemyPanel || !_roundEnemyState.NeedsPanelFrame(round) ||
                     _roundEnemyState.Info?.IsReading == true && frameTick < _roundEnemyState.ManualStartTick) return;
                 _roundEnemyState.ManualOpen = null;
                 _bufferedPanel = new(bytes, frameTick, round, run, connection, capture);
@@ -100,6 +100,8 @@ public partial class OcrScannerService
     }
 
     private DateTime _nextRoundEnemyProbe;
+    // Read under _runLock. A manual recheck can follow dismissal of a complete preview.
+    private bool NeedsEnemyPanel => Fusion.Preview == null || _roundEnemyState.ManualPending;
     private volatile bool _automaticRoundEnemies;
     public bool AutomaticRoundEnemies { get => _automaticRoundEnemies; set => _automaticRoundEnemies = value; }
     public RoundEnemyReader? RoundEnemyReader { get; init; }
@@ -161,7 +163,7 @@ public partial class OcrScannerService
                 (_roundEnemyState.Info is not { IsReading: false } info || info.Round != round)) return;
             _dismissedPreview = Fusion.Preview;
             _roundEnemyState.ClearCurrent(round);
-            if (!AutoRecognitionEnabled) UpdateScanInterval();
+            UpdateScanInterval();
             _bufferedPanel = null;
             resume = PlacementOverlayPaused;
             _placementOverlayPaused = false;
@@ -242,12 +244,13 @@ public partial class OcrScannerService
                 pending.Context.Run != _runRevision || !IsCurrentCapture(pending.Context.Connection, pending.Context.Capture)))
                 return $"第 {round} 回合的名单已识别。";
             if (!_roundEnemyState.RequestManual()) return null;
+            _nextRoundEnemyProbe = default;
             if (!AutoRecognitionEnabled)
             {
                 var connection = _getConnection?.Invoke();
                 _manualEnemyContext = (connection, connection?.CaptureRevision ?? 0, _runRevision, _roundEnemyState.ManualVersion);
-                UpdateScanInterval();
             }
+            UpdateScanInterval();
             _placementOverlayPaused = true;
             _bufferedPanel = null;
         }
@@ -332,8 +335,11 @@ public partial class OcrScannerService
     private bool ProbeRoundEnemyPanel(byte[] screenshot)
     {
         var now = DateTime.UtcNow;
-        if (now < _nextRoundEnemyProbe) return false;
-        _nextRoundEnemyProbe = now.AddSeconds(1);
+        lock (_runLock)
+        {
+            if (!NeedsEnemyPanel || now < _nextRoundEnemyProbe) return false;
+            _nextRoundEnemyProbe = now.AddSeconds(1);
+        }
         using var stream = new MemoryStream(screenshot);
         using var frame = new Bitmap(stream);
         return !RoundEnemyReader.Inspect(frame, locateButton: false).Title.IsEmpty;
@@ -453,7 +459,7 @@ public partial class OcrScannerService
             }
             game = _fieldGame;
             round = confirmedRound;
-            if (Fusion.Preview != null && !_roundEnemyState.ManualPending && resumed?.Manual != true) return;
+            if (!NeedsEnemyPanel && resumed?.Manual != true) return;
             newRound = _roundEnemyState.Observe(round);
             if (_roundEnemyState.Info?.Round != round || _roundEnemyState.Cleared) return;
             if (resumed != null && (resumed.Version != _roundEnemyState.ManualVersion ||

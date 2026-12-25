@@ -10,8 +10,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using HongxueCompanion.Core.Data;
 
 namespace HongxueCompanion.Core.Services;
+
+public sealed record PreviousRelease(string TagName, DateOnly? PublishedDate, string ReleaseNotes);
 
 public record UpdateInfo(
     string TagName,
@@ -22,6 +25,7 @@ public record UpdateInfo(
     string? ChecksumsUrl)
 {
     public UpdateDelta? Delta { get; init; }
+    public IReadOnlyList<PreviousRelease> PreviousReleases { get; init; } = [];
     public long FullSize { get; init; }
     public long MirrorSize { get; init; }
     public bool MirrorIncremental { get; init; }
@@ -48,7 +52,7 @@ public partial class UpdateService
     public const string FeedOverrideVariable = "ASPA_UPDATE_FEED";
 
     private const string GitHubReleasesUrl = "https://api.github.com/repos/bingyunhe/hongxue-stronghold-companion/releases";
-    public const string DefaultFeedUrl = GitHubReleasesUrl + "/latest";
+    public const string DefaultFeedUrl = GitHubReleasesUrl + "?per_page=5";
     private const string InvalidGitHubToken = "GitHub Token 无效或已过期，请在设置 → 关于中检查或留空保存后重试";
     private const string GitHubRateLimit = "GitHub API 匿名访问达到速率限制，可在设置 → 关于填写 GitHub Token 后重试";
 
@@ -125,6 +129,7 @@ public partial class UpdateService
                 $"hongxue-stronghold-companion-v{version}-win-x64.zip", null)
             {
                 FromMirrorChyan = true, MirrorSize = mirrorSize,
+                PreviousReleases = PreviousReleases(version, []),
                 MirrorIncremental = release.UpdateType == "incremental",
                 FullSize = reference?.FullSize ?? 0, Delta = reference?.Delta
             };
@@ -171,7 +176,14 @@ public partial class UpdateService
                 return null;
             }
             response.EnsureSuccessStatusCode();
-            var release = await response.Content.ReadFromJsonAsync<GitHubRelease>(cancellationToken: ct);
+            // The tag endpoint and local test feeds can still return a single release.
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            GitHubRelease?[] releases = json.ValueKind == JsonValueKind.Array
+                ? json.Deserialize<GitHubRelease?[]>()!
+                : [json.Deserialize<GitHubRelease>()];
+            var stable = releases.OfType<GitHubRelease>().Where(r => !r.Draft && !r.Prerelease)
+                .OrderByDescending(r => TryParseVersion(r.TagName)).ToArray();
+            var release = stable.FirstOrDefault();
             if (release is null || string.IsNullOrEmpty(release.TagName))
             {
                 LastError = "更新源返回的数据不完整";
@@ -186,7 +198,8 @@ public partial class UpdateService
             }
             if (latestVersion <= CurrentVersion) return null;
 
-            var asset = release.Assets.FirstOrDefault(a =>
+            var assets = release.Assets ?? [];
+            var asset = assets.FirstOrDefault(a =>
                 a.Name.EndsWith(PackageSuffix, StringComparison.OrdinalIgnoreCase));
             if (asset is null)
             {
@@ -194,11 +207,11 @@ public partial class UpdateService
                 return null;
             }
 
-            var checksums = release.Assets.FirstOrDefault(a =>
+            var checksums = assets.FirstOrDefault(a =>
                 string.Equals(a.Name, ChecksumsAssetName, StringComparison.OrdinalIgnoreCase));
 
             var patchName = $"delta-v{CurrentVersion.ToString(3)}-to-v{latestVersion}.zip";
-            var patch = release.Assets.FirstOrDefault(a => a.Name == patchName && a.Size > 0 && a.Size < asset.Size);
+            var patch = assets.FirstOrDefault(a => a.Name == patchName && a.Size > 0 && a.Size < asset.Size);
             return new UpdateInfo(
                 release.TagName,
                 latestVersion.ToString(),
@@ -208,6 +221,7 @@ public partial class UpdateService
                 checksums?.DownloadUrl)
             {
                 FullSize = asset.Size,
+                PreviousReleases = PreviousReleases(latestVersion, stable.Skip(1)),
                 Delta = patch is not null && checksums is not null ? new(patch.Name, patch.DownloadUrl, patch.Size) : null
             };
         }
@@ -774,10 +788,43 @@ public partial class UpdateService
     [GeneratedRegex(@"^(?<hash>[0-9a-fA-F]{64})\s+\*?(?<name>.+)$")]
     private static partial Regex ChecksumLine();
 
+    private static IReadOnlyList<PreviousRelease> PreviousReleases(Version latest, IEnumerable<GitHubRelease> remote)
+    {
+        var history = new Dictionary<Version, PreviousRelease>();
+        foreach (var release in remote)
+        {
+            if (TryParseVersion(release.TagName) is not { } version || version >= latest ||
+                string.IsNullOrWhiteSpace(release.Body)) continue;
+            history.TryAdd(version, new(release.TagName,
+                release.PublishedAt is { } date ? DateOnly.FromDateTime(date.LocalDateTime) : null, release.Body));
+            if (history.Count == 2) break;
+        }
+        if (history.Count < 2)
+        {
+            try
+            {
+                foreach (var entry in UpdateHistory.Load(Path.Combine(AppContext.BaseDirectory, "data", "update-history.json")))
+                {
+                    if (TryParseVersion(entry.Version) is not { } version || version >= latest) continue;
+                    history.TryAdd(version, new(entry.Version, entry.PublishedDate, entry.Content));
+                    if (history.Count == 2) break;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+            {
+                AppLogger.Warn("Update", $"无法补充本地更新说明：{ex.Message}");
+            }
+        }
+        return history.OrderByDescending(pair => pair.Key).Select(pair => pair.Value).ToArray();
+    }
+
     private record GitHubRelease(
         [property: JsonPropertyName("tag_name")] string TagName,
         [property: JsonPropertyName("body")] string? Body,
-        [property: JsonPropertyName("assets")] List<GitHubAsset> Assets);
+        [property: JsonPropertyName("assets")] List<GitHubAsset>? Assets,
+        [property: JsonPropertyName("draft")] bool Draft = false,
+        [property: JsonPropertyName("prerelease")] bool Prerelease = false,
+        [property: JsonPropertyName("published_at")] DateTimeOffset? PublishedAt = null);
 
     private record GitHubAsset(
         [property: JsonPropertyName("name")] string Name,

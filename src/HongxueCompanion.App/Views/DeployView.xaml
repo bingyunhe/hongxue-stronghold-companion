@@ -17,15 +17,6 @@
             <Setter Property="Padding" Value="10" />
             <Setter Property="Margin" Value="0,0,5,8" />
         </Style>
-        <Style x:Key="RouteEnemyChip" TargetType="Border">
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="Background" Value="{DynamicResource NeutralTintBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="5,2" />
-            <Setter Property="Margin" Value="0,0,4,3" />
-            <Setter Property="TextElement.Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-        </Style>
         <Style x:Key="MapActionButton" TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
             <Setter Property="Height" Value="26" />
             <Setter Property="Padding" Value="7,0" />

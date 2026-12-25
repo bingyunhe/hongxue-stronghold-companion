@@ -30,7 +30,7 @@ public sealed record Pools(ushort Enemies, ushort Decisions, ushort Options);
 
 internal enum EventKind : ushort
 {
-    Status = 1, RoomLost, BattleLost, View, Opening = 300, Scene = 302, Preparation = 306,
+    Status = 1, RoomLost, BattleLost, View, Opening = 300, Scene = 302, Plan = 303, Preparation = 306,
     Movement = 328, Purchase = 354, Bans = 802
 }
 
@@ -54,7 +54,8 @@ internal sealed record CaptureEvent(EventKind Kind, CaptureState Status = Captur
     byte HiddenBoss = byte.MaxValue, ImmutableArray<WaveForecast> Waves = default,
     ImmutableArray<MatchBond> MatchBonds = default, ImmutableArray<MatchEffect> Effects = default,
     ImmutableArray<PresetCount> TeammatePresets = default, ImmutableArray<StoredEquipment> Equips = default,
-    short? Hp = null, ushort? HpCost = null, ImmutableArray<EscapedEnemy> Escaped = default)
+    short? Hp = null, ushort? HpCost = null, ImmutableArray<EscapedEnemy> Escaped = default,
+    ushort IncompleteRounds = 0)
 {
     internal bool Room => Kind is EventKind.Bans or EventKind.RoomLost;
 }
@@ -67,6 +68,7 @@ internal static partial class CaptureContract
 {
     internal const byte Start = 1, Stop = 2;
     internal const int HeaderSize = 32, MaxPayload = 4096;
+    internal const int PlanLimit = 600;
     internal const int PresetCountLimit = 144;
     internal const ushort FirstEquipment = 312, LastEquipment = 427;
     internal static bool IsEquipment(ushort id) => id is >= FirstEquipment and <= LastEquipment;
@@ -166,10 +168,20 @@ internal static partial class CaptureContract
             w.Write(checked((byte)e.Waves.AsSpan().Length));
             foreach (var wave in e.Waves.AsSpan()) { w.Write(wave.Round); w.Write(wave.Type); }
         }
-        if (e.Kind is EventKind.Opening or EventKind.Scene)
+        if (e.Kind is EventKind.Opening or EventKind.Scene or EventKind.Plan)
         {
-            w.Write(e.UnknownEnemy);
-            w.Write(checked((byte)e.Preview.AsSpan().Length));
+            if (e.Kind == EventKind.Plan)
+            {
+                if (e != new CaptureEvent(EventKind.Plan, Preview: e.Preview, IncompleteRounds: e.IncompleteRounds)
+                    || e.Preview.AsSpan().Length > PlanLimit) throw new InvalidDataException();
+                w.Write(e.IncompleteRounds);
+                w.Write((ushort)e.Preview.AsSpan().Length);
+            }
+            else
+            {
+                w.Write(e.UnknownEnemy);
+                w.Write(checked((byte)e.Preview.AsSpan().Length));
+            }
             foreach (var row in e.Preview.AsSpan())
             {
                 w.Write(row.Type);
@@ -178,6 +190,9 @@ internal static partial class CaptureContract
                 w.Write(row.Count);
                 w.Write(row.Number);
             }
+        }
+        if (e.Kind is EventKind.Opening or EventKind.Scene)
+        {
             w.Write(checked((byte)e.TeammatePresets.AsSpan().Length));
             foreach (var item in e.TeammatePresets.AsSpan()) { w.Write(item.PresetIndex); w.Write(item.Copies); }
         }
@@ -328,20 +343,37 @@ internal static partial class CaptureContract
         ImmutableArray<SpawnPreview> preview = default;
         ImmutableArray<PresetCount> teammates = default;
         bool unknown = false;
-        if (kind is EventKind.Opening or EventKind.Scene)
+        ushort incomplete = 0;
+        if (kind is EventKind.Opening or EventKind.Scene or EventKind.Plan)
         {
-            unknown = Flag();
-            int size = r.ReadByte();
+            int size;
+            if (kind == EventKind.Plan)
+            {
+                incomplete = r.ReadUInt16();
+                size = r.ReadUInt16();
+                if ((incomplete & 1) != 0 || size == 0 && incomplete == 0 || size > PlanLimit ||
+                    length - r.BaseStream.Position != size * 6) throw new InvalidDataException();
+            }
+            else
+            {
+                unknown = Flag();
+                size = r.ReadByte();
+            }
             var rows = ImmutableArray.CreateBuilder<SpawnPreview>(size);
             for (int i = 0; i < size; i++)
             {
                 byte type = r.ReadByte();
                 ushort enemy = r.ReadUInt16();
                 if (enemy >= Enemies.Length) throw new InvalidDataException();
-                rows.Add(new(type, enemy, r.ReadByte(), r.ReadByte(), r.ReadByte()));
+                byte action = r.ReadByte(), amount = r.ReadByte(), wave = r.ReadByte();
+                if (kind == EventKind.Plan && (amount == 0 || wave is < 1 or > 15)) throw new InvalidDataException();
+                rows.Add(new(type, enemy, action, amount, wave));
             }
             preview = rows.MoveToImmutable();
-            size = r.ReadByte();
+        }
+        if (kind is EventKind.Opening or EventKind.Scene)
+        {
+            int size = r.ReadByte();
             if (size > PresetCountLimit) throw new InvalidDataException();
             var counts = ImmutableArray.CreateBuilder<PresetCount>(size);
             for (int i = 0; i < size; i++)
@@ -411,6 +443,7 @@ internal static partial class CaptureContract
         {
             EventKind.Status => status != CaptureState.Off,
             EventKind.Bans => !bans.IsDefault,
+            EventKind.Plan => !personal && seat == 0 && view == ViewOwnership.Unknown && round == null && pools == null,
             EventKind.Opening or EventKind.Scene => round?.Phase != null,
             EventKind.Preparation or EventKind.Purchase => economy != null && round != null,
             EventKind.Movement => seat > 0,
@@ -424,7 +457,7 @@ internal static partial class CaptureContract
             throw new InvalidDataException();
         return new(gen, sequence, time, new(kind, status, view, seat, round, economy, pieces, bans, pools, diy,
             mode, boss, training, preview, unknown, stage, hiddenBoss, waves, bonds, effects, teammates,
-            equips, hp, cost, escaped.MoveToImmutable()));
+            equips, hp, cost, kind == EventKind.Plan ? default : escaped.MoveToImmutable(), incomplete));
 
         ushort ReadEquipment()
         {

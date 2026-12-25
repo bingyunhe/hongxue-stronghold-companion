@@ -10,9 +10,14 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace HongxueCompanion.Core.ViewModels;
 
+public sealed record ForecastEnemy(string Name, int? Count, bool Leader, bool Bounty);
+
 public sealed record ForecastRow(int Round, string Category, string Detail, bool Current)
 {
+    public IReadOnlyList<ForecastEnemy> Enemies { get; init; } = [];
     public RoundEnemyInfo? Recorded { get; init; }
+    public RoundEnemyInfo? Planned { get; init; }
+    public bool IsPlanned => Planned != null;
     public IReadOnlySet<string>? Keys { get; init; }
     public string? Boss { get; init; }
     public string? Groups { get; init; }
@@ -40,8 +45,16 @@ public partial class EnemyViewModel : BossHealthViewModel
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasForecast))]
+    [NotifyPropertyChangedFor(nameof(ForecastSourceHint))]
+    [NotifyPropertyChangedFor(nameof(HasPlannedWaves))]
     private ForecastRow[] _forecast = [];
     public bool HasForecast => Forecast.Length > 0;
+    public int ForecastRevision { get; private set; }
+    public int PlannedRoundCount => _displayedForecast?.PlannedRounds.Count ?? 0;
+    public bool HasPlannedWaves => Forecast.Any(row => row.IsPlanned);
+    public string ForecastSourceHint => HasForecast && _displayedForecast?.Waves.IsEmpty != false &&
+        _displayedForecast?.PlannedRounds.IsEmpty != false ? "· 中途接入，未来回合按候选显示" :
+        HasPlannedWaves ? "· 含开局计划" : "";
 
     [ObservableProperty]
     private string _activeBonds = "暂无激活盟约";
@@ -83,8 +96,11 @@ public partial class EnemyViewModel : BossHealthViewModel
     {
         var previous = _displayedForecast;
         _displayedForecast = snapshot;
-        if (previous == null || previous.Waves != snapshot.Waves || previous.Round.Value?.Round != snapshot.Round.Value?.Round ||
-            previous.KnownRounds != snapshot.KnownRounds || previous.Mode != snapshot.Mode ||
+        bool newMatch = previous != null && (previous.MatchGeneration != snapshot.MatchGeneration || previous.RunRevision != snapshot.RunRevision);
+        if (newMatch) ForecastRevision++;
+        if (previous == null || newMatch || previous.Waves != snapshot.Waves || previous.Round.Value?.Round != snapshot.Round.Value?.Round ||
+            previous.KnownRounds != snapshot.KnownRounds || previous.PlannedRounds != snapshot.PlannedRounds ||
+            previous.Mode != snapshot.Mode ||
             previous.OpeningEnemies != snapshot.OpeningEnemies || snapshot.Round.Value?.Phase is 7 or 8)
             UpdateWaves();
         if (previous != null && snapshot.Bonds.SequenceEqual(previous.Bonds) && snapshot.Effects.SequenceEqual(previous.Effects)) return;
@@ -101,10 +117,12 @@ public partial class EnemyViewModel : BossHealthViewModel
         var current = snapshot?.Round.Freshness == DataFreshness.Complete ? snapshot.Round.Value?.Round : _currentRound;
         var opening = _opening ?? snapshot?.OpeningEnemies;
         var mode = snapshot?.Mode ?? CurrentMode;
+        var plans = snapshot?.PlannedRounds;
         var modeLast = _routes?.LastRound(mode, opening?.HiddenBossName.Length > 0 || current == 15) ?? 0;
         var last = waves.IsEmpty ? modeLast : waves.Max(w => (int)w.Round);
+        if (plans is { Count: > 0 }) last = Math.Max(last, plans.Keys.Max());
         if (snapshot?.Round.Value?.Phase is 7 or 8 || last == 0 ||
-            waves.IsEmpty && opening is not { BossName.Length: > 0, EnemyTypes.Count: > 0 })
+            waves.IsEmpty && plans is not { Count: > 0 } && opening is not { BossName.Length: > 0, EnemyTypes.Count: > 0 })
         {
             if (HasForecast) Forecast = [];
             return;
@@ -120,21 +138,27 @@ public partial class EnemyViewModel : BossHealthViewModel
         {
             var wave = waves.FirstOrDefault(w => w.Round == round);
             var recorded = snapshot?.KnownRounds.GetValueOrDefault(round) ?? _visualRounds.GetValueOrDefault(round);
-            if (recorded != null)
-            {
-                var names = recorded.RouteNames.Concat(recorded.Bounties).Select(name =>
-                    recorded.Counts.GetValueOrDefault(name) is > 0 and var count ? $"{name} ×{count}" : name);
-                var label = wave.Round != 0 ? wave.Category : round == current ? "当前" : "实录";
-                rows[round - 1] = new(round, label, string.Join("、", names), round == current)
-                    { Recorded = recorded };
-                continue;
-            }
+            var planned = plans?.GetValueOrDefault(round);
             var boss = _routes?.PlacementWaveRound(mode, round) switch
             {
                 14 => opening?.BossName,
                 15 => opening?.HiddenBossName,
                 _ => null
             };
+            if ((recorded ?? planned) is { } enemies)
+            {
+                // Both 303 and 302 can omit the fixed boss. Keep the opening name out of the run log.
+                var fixedBoss = planned != null && enemies.Leaders.Count == 0 ? boss : null;
+                if (!string.IsNullOrEmpty(fixedBoss)) enemies = enemies with { Leaders = [fixedBoss] };
+                var chips = enemies.RouteNames.Concat(enemies.Bounties).Select(name => new ForecastEnemy(name,
+                    enemies.Counts.GetValueOrDefault(name) is > 0 and var count ? count : null,
+                    enemies.Leaders.Contains(name), enemies.Bounties.Contains(name))).ToArray();
+                var names = chips.Select(chip => chip.Count is int n ? $"{chip.Name} ×{n}" : chip.Name);
+                var label = wave.Round != 0 ? wave.Category : recorded == null ? "计划" : round == current ? "当前" : "实录";
+                rows[round - 1] = new(round, label, string.Join("、", names), round == current)
+                    { Recorded = recorded != null ? enemies : null, Planned = recorded == null ? enemies : null, Boss = fixedBoss, Enemies = chips };
+                continue;
+            }
             if (wave.Round != 0)
             {
                 var keys = _types?.LookupByTypeName(wave.Category) is { } type ? Keys([type]) : [];
@@ -152,6 +176,7 @@ public partial class EnemyViewModel : BossHealthViewModel
             rows[round - 1] = new(round, "候选", groups.Length == 0 ? "暂无匹配怪组" : $"{summary} · {groups.Length} 组", round == current)
                 { Keys = poolKeys, Boss = boss, Groups = string.Join("\n", groups) };
         }
+        if (!HasForecast) ForecastRevision++;
         Forecast = rows;
 
         static HashSet<string> Keys(IEnumerable<EnemyTypeEntry> types) => types

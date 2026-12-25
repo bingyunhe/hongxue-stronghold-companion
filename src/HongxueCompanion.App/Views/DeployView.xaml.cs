@@ -217,10 +217,13 @@ public partial class DeployView : UserControl
     internal void SetForecast(ForecastRow[] rows)
     {
         bool previewing = _previewRound.HasValue;
+        var boss = CurrentOpeningBoss;
         _forecasts = rows;
+        bool bossChanged = boss != CurrentOpeningBoss;
+        if (bossChanged) _routeMap = null;
         if (rows.Length == 0 || _previewRound > LastRouteRound) _previewRound = null;
         if (previewing && !_previewRound.HasValue) _expandedGates.Clear();
-        if (_ready && _shownPage == Page.Main && previewing) DrawBoard();
+        if (_ready && _shownPage == Page.Main && (previewing || bossChanged)) DrawBoard();
         else NextRound.IsEnabled = _routeRound < LastRouteRound;
     }
 
@@ -247,7 +250,8 @@ public partial class DeployView : UserControl
         if (_routeRound == round && _routeMode == mode &&
             (ReferenceEquals(_routeEnemies, enemies) || (_routeEnemies is not null && enemies is not null &&
              _routeEnemies.IsPartial == enemies.IsPartial && _routeEnemies.Names.SequenceEqual(enemies.Names) && _routeEnemies.Leaders.SequenceEqual(enemies.Leaders)
-             && _routeEnemies.Bounties.SequenceEqual(enemies.Bounties) && _routeEnemies.BountyLanes.SequenceEqual(enemies.BountyLanes)))) return;
+             && _routeEnemies.Bounties.SequenceEqual(enemies.Bounties) && _routeEnemies.BountyLanes.SequenceEqual(enemies.BountyLanes)
+             && _routeEnemies.Counts.SequenceEqual(enemies.Counts)))) return;
         var previousMap = CurrentMap;
         if (_routeRound != round || _routeMode != mode)
         {
@@ -573,11 +577,25 @@ public partial class DeployView : UserControl
     private GarrisonRoundRouteMatch? RoundRoutesFor(GarrisonMap map) =>
         _routeMap == map.Id ? _routeMatch : FindRoutes(map);
 
-    private GarrisonRoundRouteMatch? FindRoutes(GarrisonMap map) =>
-        _routeRound is int round
-            ? _roundRouteStore?.Find(map.Id, _routeMode, round, _routeEnemies?.RouteNames ?? [], _routeEnemies?.IsPartial != true,
-                IsBossRound(_routeMode, round) ? BossSideFor(map, BossViewFor(map)) : null)
-            : null;
+    private string? CurrentOpeningBoss
+    {
+        get
+        {
+            if (_routeRound is not (14 or 15) || _routeMode?.StartsWith("规程等级", StringComparison.Ordinal) != true ||
+                _routeEnemies is not { IsPartial: false, Leaders.Count: 0 }) return null;
+            var row = _forecasts.ElementAtOrDefault(_routeRound.Value - 1);
+            return row is { Keys: null, Boss.Length: > 0 } ? row.Boss : null;
+        }
+    }
+
+    private GarrisonRoundRouteMatch? FindRoutes(GarrisonMap map)
+    {
+        if (_routeRound is not int round) return null;
+        IReadOnlyList<string> names = _routeEnemies?.RouteNames ?? [];
+        if (CurrentOpeningBoss is { } boss) names = [.. names, boss];
+        return _roundRouteStore?.Find(map.Id, _routeMode, round, names, _routeEnemies?.IsPartial != true,
+            IsBossRound(_routeMode, round) ? BossSideFor(map, BossViewFor(map)) : null);
+    }
 
     private void RefreshBoardRoutes()
     {
@@ -613,6 +631,7 @@ public partial class DeployView : UserControl
         _routeArrowTransform.BeginAnimation(MatrixTransform.MatrixProperty, null);
         _routeRows.Clear();
         RoundEnemyPanel.RouteDetails.Children.Clear();
+        RoundEnemyPanel.UnroutedEnemies.Children.Clear();
         BoardCanvas.Children.Clear();
         StageRoutesCanvas.Children.Clear();
         StageRoutesBox.Visibility = Visibility.Collapsed;
@@ -632,7 +651,7 @@ public partial class DeployView : UserControl
         PreviousRound.IsEnabled = displayRound > 1;
         NextRound.IsEnabled = displayRound < LastRouteRound;
         var wave = _previewRound is int number ? _forecasts.ElementAtOrDefault(number - 1) : null;
-        var displayEnemies = _previewRound.HasValue ? wave?.Recorded : _routeEnemies;
+        var displayEnemies = _previewRound.HasValue ? wave?.Recorded ?? wave?.Planned : _routeEnemies;
         var displayMatch = _routeMatch;
         var displayBounties = _bountyRoutes;
         var category = wave is { Category: not "候选" } ? wave.Category : "";
@@ -774,7 +793,7 @@ public partial class DeployView : UserControl
                 foreach (var route in displayBounties.Values.SelectMany(routes => routes))
                     foreach (var segment in route.Path.Segments)
                         DrawRoute(segment, (Brush)FindResource("AccentBrush"), 2.6, [3, 2], route);
-                BuildRouteDetails(displayMatch, displayBounties);
+                BuildRouteDetails(displayMatch, displayBounties, displayEnemies?.Counts);
                 if (!_previewRound.HasValue && displayMatch.Routes.Any(r => r.Sources.Count > 0))
                     RoundRouteStatus.ToolTip = detail + "\n" + string.Join("\n", displayMatch.Routes.SelectMany(r => r.Sources).Distinct()
                         .GroupBy(s => (s.Enemy, s.Level, s.Candidate)).Select(g =>
@@ -788,6 +807,21 @@ public partial class DeployView : UserControl
                 DrawRoute(map.Routes[k], (Brush)FindResource("DangerBrush"), k == map.Routes.Count - 1 ? 2.6 : 1.4, [3, 2], null);
         }
         RoundEnemyPanel.ShowRound(displayRound, _previewRound.HasValue, category, displayMatch, displayEnemies);
+        if (displayMatch != null && RoundEnemyPanel.RouteDetails.Visibility == Visibility.Collapsed &&
+            displayEnemies is { IsPartial: false, IsReading: false, Hint: null } roster)
+        {
+            var names = roster.RouteNames;
+            if (roster.Bounties.Count > 0 || names.Any(n => EnemyCatalog.Default.Find(n) != null || EnemyCatalog.Default.FindBoss(n) != null))
+            {
+                RoundEnemyPanel.SummaryText.Visibility = RoundEnemyPanel.PreviewFallback.Visibility = Visibility.Collapsed;
+                foreach (var name in names.Concat(roster.Bounties))
+                {
+                    var count = roster.Counts.GetValueOrDefault(name);
+                    RoundEnemyPanel.UnroutedEnemies.Children.Add(RouteEnemyChip(name,
+                        count > 0 ? new SpawnCount(count, count) : null, roster.Bounties.Contains(name)));
+                }
+            }
+        }
         UpdateRoutePlayback();
 
         void DrawRoute(IReadOnlyList<BoardCell> route, Brush brush, double thickness, DoubleCollection? dash, GarrisonRoundRoute? match)
@@ -1038,11 +1072,8 @@ public partial class DeployView : UserControl
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
 
-    private Border RouteEnemyChip(string name, SpawnCount count) => new()
-    {
-        Style = (Style)FindResource("RouteEnemyChip"),
-        Child = new TextBlock { Text = $"{name} ×{count}", FontSize = 11, TextWrapping = TextWrapping.Wrap }
-    };
+    internal Border RouteEnemyChip(string name, SpawnCount? count, bool bounty = false) =>
+        EnemyDetails.RouteEnemyChip(this, name, count, bounty);
 
     private void RefreshBench()
     {

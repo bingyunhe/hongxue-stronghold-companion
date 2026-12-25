@@ -1,5 +1,6 @@
 // Modified for ASP Assistant Arknights on 2026-11-10; see NOTICE.
 using HongxueCompanion.Core.Interop;
+using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using FluentAssertions;
 
@@ -7,6 +8,53 @@ namespace HongxueCompanion.Tests.Services;
 
 public class WindowGeometryTests
 {
+    [Theory]
+    [InlineData(1280, 720, 162)]
+    [InlineData(2560, 1080, 243)]
+    public void UnmeasuredCardsIgnoreNameWidthAndHeightJitter(double width, double height, double pitch)
+    {
+        double? top = null;
+        for (int i = 0; i < 4; i++)
+        foreach (double boxHeight in new[] { .025, .028, .031 })
+        {
+            var left = width - (5.14 - i) * pitch;
+            var item = new ShopOffer { OcrRegion = ((left + .18 * pitch) / width, .97 - boxHeight, .02 + i * .015, boxHeight) };
+            var (x, y) = WindowGeometry.ShopMarkerPosition(item, ShopMarkerAnchor.CardTopCenter, width, height, 27, 27);
+            Assert.Equal(left + pitch / 2, x + 13.5, 6);
+            Assert.Equal(height - pitch * 1.27 - 29, y, 6);
+            top ??= y;
+            Assert.Equal(top.Value, y);
+        }
+    }
+
+    [Theory]
+    [InlineData(1280, 720, 162)]
+    [InlineData(2000, 1125, 228)]
+    [InlineData(2560, 1080, 243)]
+    public void MarkerAnchorsUseLockedPitchAndClampWholeTextBadge(double width, double height, double pitch)
+    {
+        var item = new ShopOffer { Slot = (.4, pitch / width), OcrRegion = (.42, .93, .06, .02) };
+        (double X, double Y) At(ShopMarkerAnchor anchor) => WindowGeometry.ShopMarkerPosition(item, anchor, width, height, 72, 27);
+        var name = At(ShopMarkerAnchor.NameTop);
+        Assert.Equal(.48 * width - 72, name.X, 6);
+        Assert.Equal(.93 * height - 29, name.Y, 6);
+        foreach (var (anchor, offset) in new[] { (ShopMarkerAnchor.CardTopLeft, 0d),
+            (ShopMarkerAnchor.CardTopCenter, .5), (ShopMarkerAnchor.CardTopRight, 1d) })
+        {
+            var point = At(anchor);
+            Assert.Equal(.4 * width + offset * (pitch - 72), point.X, 6);
+            Assert.Equal(height - 1.27 * pitch - 29, point.Y, 6);
+            item.OcrRegion = (.43, .92, .02, .03);
+            Assert.Equal(point, At(anchor));
+        }
+        item.Slot = (-.1, 1);
+        Assert.Equal((0d, 0d), At(ShopMarkerAnchor.CardTopLeft));
+        item.Slot = (.99, .1);
+        Assert.Equal(width - 72, At(ShopMarkerAnchor.CardTopRight).X);
+        item.OcrRegion = (1, 2, .1, .1);
+        Assert.Equal((width - 72, height - 27), At(ShopMarkerAnchor.NameTop));
+    }
+
     [Theory]
     [InlineData(1.0)]
     [InlineData(1.25)]

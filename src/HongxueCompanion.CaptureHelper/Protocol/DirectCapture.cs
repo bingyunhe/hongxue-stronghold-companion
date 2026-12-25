@@ -101,6 +101,7 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
 {
     private readonly Dictionary<Flow, Conversation> _streams = [];
     private long _refreshAt, _urgentAt, _generation, _statusSequence;
+    private long? _conflictSince;
     private CaptureState _status;
     private Flow? _pendingBattleSyn;
     internal bool HasDirectConnection => _loop == null && _streams.Count != 0;
@@ -119,6 +120,7 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
         _streams.Clear();
         CloseLoopback();
         _pendingBattleSyn = null;
+        _conflictSince = null;
         _refreshAt = 0;
     }
 
@@ -133,12 +135,23 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
     {
         var selection = lookup();
         _refreshAt = now + 250;
+        bool grace = false;
+        if (HasDirectConnection && selection.State == CaptureState.Conflict)
+        {
+            long deadline = (_conflictSince ??= now) + 1500;
+            grace = now < deadline;
+            if (grace) _refreshAt = Math.Min(_refreshAt, deadline);
+        }
         foreach (var (key, stream) in _streams.ToArray())
         {
+            // Bytes received before the second owner check cannot survive an ambiguous lookup.
+            if (grace && (stream.Confirmed || !stream.HasTraffic)) continue;
             if (selection.Active.Contains(stream.Connection)) continue;
             stream.Lost(now);
             _streams.Remove(key);
         }
+        if (grace) return;
+        _conflictSince = null;
         if (selection.State == CaptureState.Proxy)
         {
             SyncLoopback(selection, now);
@@ -183,6 +196,7 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
             Refresh(now);
         }
         if (!_streams.TryGetValue(segment.Flow, out var stream)) return;
+        if (_conflictSince.HasValue && !stream.Confirmed && !segment.Closed) return;
         if (reply && prior != null && prior != stream) return;
         // Both the fresh battle tuple and an established room must identify the
         // very same process instance. A room alone can never admit a payload.
@@ -217,7 +231,8 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
         internal Connection Connection { get; }
         internal uint? Opening;
         internal bool HasTraffic { get; private set; }
-        internal bool Confirmed { get; private set; }
+        internal bool Confirmed => _uploads.Confirmed;
+        private readonly Frames _uploads;
         internal int Bytes { get; private set; }
         private readonly Queue<(Segment Segment, byte[] Data, long At)> _early = [];
         private readonly TcpSide _up, _down;
@@ -236,7 +251,8 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
             _generation = generation;
             _publish = publish;
             if (connection.Flow.IsLoopback) _probe = new();
-            _up = new(true, new(true, connection.Flow.Room, Upload, Gap, _probe), Gap);
+            _uploads = new(true, connection.Flow.Room, Upload, Gap, _probe);
+            _up = new(true, _uploads, Gap);
             _down = new(false, new(false, connection.Flow.Room, Download, Gap, _probe), Gap);
         }
 
@@ -245,8 +261,16 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
         {
             if (e != null && !_incomplete) _publish(new(_generation, ++_sequence, now, e));
         }
-        private void Upload(int id, ReadOnlySpan<byte> _, long now)
+        private void Upload(int id, ReadOnlySpan<byte> data, long now)
         {
+            if (id == 303)
+            {
+                CaptureEvent plan;
+                try { plan = GameDecoder.DecodePlan(data); }
+                catch (InvalidDataException) { return; }
+                Emit(plan, now);
+                return;
+            }
             var e = _decoder.Request(id, now);
             if (_probe is not { Verified: false }) Emit(e, now);
         }
@@ -279,7 +303,7 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
         internal void Confirm(long now)
         {
             if (Confirmed) return;
-            Confirmed = true;
+            _uploads.Confirmed = true;
             Expire(now);
             while (_early.TryDequeue(out var part))
             {

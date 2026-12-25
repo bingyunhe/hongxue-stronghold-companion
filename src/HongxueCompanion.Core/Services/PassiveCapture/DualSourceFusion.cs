@@ -35,7 +35,7 @@ internal readonly record struct DualSourceFusion(ViewOwnership View, RoundState?
     internal bool HasOpening => !Diy.IsDefault || OpeningEnemies != null;
     internal bool Battle => Round?.Phase is 4 or 6 or 100 or 101 or 104;
     internal int OperatorSlots => Economy is { Slots.IsDefault: false }
-        ? Economy.Slots.Where(s => s.ChessId < 312).DistinctBy(s => s.Slot).Count() : 0;
+        ? Economy.Slots.Where(s => s.ChessId < CaptureContract.FirstEquipment).DistinctBy(s => s.Slot).Count() : 0;
 
     internal Dictionary<string, int> HeldCopies(DeployPoolState? fallback)
     {
@@ -91,9 +91,17 @@ internal readonly record struct DualSourceFusion(ViewOwnership View, RoundState?
         {
             if (slot.Slot == previous) return null;
             previous = slot.Slot;
-            if (slot.ChessId >= 312) continue;
-            if (PassiveChessCatalog.Resolve(slot.ChessId, Diy) is not { } op) return null;
-            var name = op.OperatorName;
+            string name;
+            if (slot.ChessId >= CaptureContract.FirstEquipment)
+            {
+                if (!CaptureContract.IsEquipment(slot.ChessId)) continue;
+                name = PassiveEquipmentCatalog.Resolve(slot.ChessId).Name;
+            }
+            else
+            {
+                if (PassiveChessCatalog.Resolve(slot.ChessId, Diy) is not { } op) return null;
+                name = op.OperatorName;
+            }
             var position = layout.Slot(slot.Slot);
             cards.Add(new ShopOffer
             {

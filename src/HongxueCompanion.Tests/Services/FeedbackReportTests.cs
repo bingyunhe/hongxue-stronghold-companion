@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using HongxueCompanion.Core;
 using HongxueCompanion.Core.GameModes.GarrisonProtocol;
+using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.Services.PassiveCapture;
 using FluentAssertions;
@@ -36,20 +37,22 @@ public sealed class FeedbackReportTests : IDisposable
     {
         FeedbackReport.Prepare().Environment.Should().NotContain("覆盖层状态");
         var overlay = new OverlaySnapshot(true, false, false, true, false,
-            new(false, true, -120, 45, 800, 500, 1.25, @"游戏被遮挡 C:\Users\private\game", 3, 4, 2));
+            new(false, true, -120, 45, 800, 500, 1.25, @"游戏被遮挡 C:\Users\private\game", 3, 4, 2),
+            ShopMarkerMode.Text, ShopMarkerAnchor.CardTopRight, 2);
         var report = FeedbackReport.Prepare(overlay);
         var preview = report.PreviewSummary("其他", "", "");
         preview.Should().Contain("覆盖层状态").And.Contain("棋盘覆盖层（游戏内显示）：开").And.Contain("推荐站位：关")
             .And.Contain("敌人路线覆盖层：关").And.Contain("隐藏助手时隐藏覆盖层：开").And.Contain("助手权限：普通权限")
             .And.Contain("窗口：已创建，IsVisible：否，Topmost：是").And.Contain("-120, 45, 800×500").And.Contain("DPI 缩放：125%")
-            .And.Contain("游戏被遮挡 <本地路径>").And.Contain("商店绿框标记数：3，棋盘站位标记数：4，敌人路线条数：2");
+            .And.Contain("游戏被遮挡 <本地路径>").And.Contain("商店追踪标记数：3，棋盘站位标记数：4，敌人路线条数：2")
+            .And.Contain("商店追踪标记：文字，锚点：右上角，启用自定义规则数：2");
         var path = Path.Combine(_directory, "overlay.zip");
         report.Export(path, "其他", "测试", "", false);
         using var archive = ZipFile.OpenRead(path);
         using var reader = new StreamReader(archive.GetEntry("反馈说明.txt")!.Open());
         reader.ReadToEnd().Should().Contain(report.Environment).And.NotContain(@"C:\Users\private");
-        FeedbackReport.Prepare(overlay with { IsAdministrator = true, Window = null }).Environment
-            .Should().Contain("助手权限：管理员").And.Contain("窗口：未创建");
+        FeedbackReport.Prepare(overlay with { IsAdministrator = true, Window = null, Mode = ShopMarkerMode.Icon }).Environment
+            .Should().Contain("助手权限：管理员").And.Contain("窗口：未创建").And.Contain("商店追踪标记：图标");
     }
 
     [Fact]
@@ -58,16 +61,19 @@ public sealed class FeedbackReportTests : IDisposable
         Assert.DoesNotContain("旁路监听状态", FeedbackReport.Prepare().Environment);
         var store = new LocalRunTimelineStore(_directory);
         Assert.False(store.HasLocalTimeline);
-        var off = new PassiveCaptureSnapshot(false, new(CaptureState.Off, 0, null, null, ViewOwnership.Unknown), store.HasLocalTimeline);
+        var off = new PassiveCaptureSnapshot(false, new(CaptureState.Off, 0, null, null, ViewOwnership.Unknown), store.HasLocalTimeline, store.HasLocalDraft, 0);
         FeedbackReport.Prepare(passive: off).Environment.Should().Contain("旁路监听状态：关（Off）")
-            .And.Contain("摘要：未开启").And.Contain("回合：未知，阶段：未知").And.Contain("本地复盘文件：无");
+            .And.Contain("摘要：未开启").And.Contain("回合：未知，阶段：未知").And.Contain("本地复盘文件：无")
+            .And.Contain("本地草稿文件：无，整局波次计划：无");
 
         File.WriteAllText(Path.Combine(_directory, "run-timelines.json"), "timeline-content-marker");
+        File.WriteAllText(Path.Combine(_directory, "run-timeline-draft.json"), "draft-content-marker");
         Assert.True(store.HasLocalTimeline);
         var status = new PassiveStatus(CaptureState.LoopbackPc, 17, 4, 3, ViewOwnership.Own);
-        var report = FeedbackReport.Prepare(passive: new(true, status, store.HasLocalTimeline));
+        var report = FeedbackReport.Prepare(passive: new(true, status, store.HasLocalTimeline, store.HasLocalDraft, 14));
         report.Environment.Should().Contain("旁路监听状态：开（LoopbackPc）").And.Contain(status.Summary)
-            .And.Contain("事件数：17，回合：4，阶段：3，视角：Own，本地复盘文件：有");
+            .And.Contain("事件数：17，回合：4，阶段：3，视角：Own，本地复盘文件：有")
+            .And.Contain("本地草稿文件：有，整局波次计划：有（14 回合）");
         Assert.Contains(report.Environment, report.PreviewSummary("其他", "", ""));
         var path = Path.Combine(_directory, "passive.zip");
         report.Export(path, "其他", "", "", false);
@@ -75,7 +81,7 @@ public sealed class FeedbackReportTests : IDisposable
         var entry = Assert.Single(zip.Entries);
         Assert.Equal("反馈说明.txt", entry.FullName);
         using var reader = new StreamReader(entry.Open());
-        reader.ReadToEnd().Should().Contain(report.Environment).And.NotContain("timeline-content-marker").And.NotContain(_directory);
+        reader.ReadToEnd().Should().Contain(report.Environment).And.NotContain("timeline-content-marker").And.NotContain("draft-content-marker").And.NotContain(_directory);
     }
 
     [Fact]
@@ -86,6 +92,7 @@ public sealed class FeedbackReportTests : IDisposable
         var sample = Assert.Single(FieldFeedback.LoadGames(_directory));
         File.AppendAllLines(AppLogger.LogFilePath!,
         [
+            "[ShopLayout] source=passive-locked",
             "[PassiveCapture] backend=ETW state=Pc",
             @"[Timeline] 读取失败 C:\Users\hidden-marker\run-timelines.json",
             "[PassiveCapture] Authorization: Bearer hidden-marker",
@@ -95,10 +102,10 @@ public sealed class FeedbackReportTests : IDisposable
             "[DeployOwnership] 其他对局"
         ]);
         var status = new PassiveStatus(CaptureState.Pc, 0, null, null, ViewOwnership.Unknown) { DataTimedOut = true };
-        var report = FeedbackReport.Prepare(passive: new(true, status, false)) with { Selected = sample };
+        var report = FeedbackReport.Prepare(passive: new(true, status, false, false, 0)) with { Selected = sample };
         void Check(string text)
         {
-            text.Should().Contain(status.Summary).And.Contain("[PassiveCapture] backend=ETW state=Pc")
+            text.Should().Contain("[ShopLayout] source=passive-locked").And.Contain(status.Summary).And.Contain("[PassiveCapture] backend=ETW state=Pc")
                 .And.Contain("[Timeline] 读取失败 <本地路径>").And.Contain("[PassiveCapture] Authorization: <已隐藏>")
                 .And.NotContain("hidden-marker").And.NotContain("unrelated-marker");
         }

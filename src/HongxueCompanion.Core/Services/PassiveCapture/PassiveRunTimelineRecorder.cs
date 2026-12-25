@@ -1,9 +1,21 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace HongxueCompanion.Core.Services.PassiveCapture;
 
-public sealed record RunEffect(string Name, string Description, bool Bounty);
+public sealed record RunEffect(string Name, string Description, bool Bounty, int BountyCount = 0, int BountyRounds = 0)
+{
+    public static RunEffect FromBounty(string name, string description, int rounds)
+    {
+        if (rounds is not (1 or 2 or -1))
+            throw new InvalidDataException($"悬赏「{name}」的生效回合数无效：{rounds}");
+        var match = Regex.Match(description, @"添加(\d+)[只个名]");
+        if (!int.TryParse(match.Groups[1].Value, out int count) || count <= 0)
+            throw new InvalidDataException($"无法解析悬赏「{name}」的敌人数量。");
+        return new(name, description, true, count, rounds);
+    }
+}
 public sealed class RunEffectCatalog(IReadOnlyDictionary<string, RunEffect> entries)
 {
     private static readonly RunEffect Unknown = new("未知局内增益", "暂未收录效果说明", false);
@@ -16,7 +28,25 @@ public sealed record RunUnit(string Name, bool Elite, int Col, int Row)
     public ushort[] Equipment { get; init; } = [];
 }
 public sealed record RunEquipmentChange(string Kind, ushort EquipId, string? Operator = null);
-public sealed record RunEnemy(string Name, string Kind, int Count);
+public sealed record RunEnemy(string Name, string Kind, int Count)
+{
+    internal static RunEnemy[] FromPreview(RoundEnemyInfo preview)
+    {
+        RunEnemy Enemy(string name, string kind) => new(name, kind, preview.Counts.GetValueOrDefault(name));
+        return [.. preview.Names.Select(n => Enemy(n, "常规")),
+            .. preview.Leaders.Select(n => Enemy(n, "领袖")), .. preview.Bounties.Select(n => Enemy(n, "悬赏"))];
+    }
+
+    internal static RoundEnemyInfo ToPreview(int round, RunEnemy[] enemies)
+    {
+        string[] Names(string kind) => [.. enemies.Where(e => e.Kind == kind).Select(e => e.Name)];
+        return new(round, Names("常规"))
+        {
+            Leaders = Names("领袖"), Bounties = Names("悬赏"), FromPreview = true,
+            Counts = enemies.GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.First().Count)
+        };
+    }
+}
 public sealed record RunBond(string Name, bool Active, int Count, int Layers, int Delta, bool WasActive);
 public sealed record RunAction(string Kind, string Name, int Money);
 public sealed class RunRound
@@ -71,7 +101,9 @@ public sealed record RunTimeline(Guid Id, DateTimeOffset Start, DateTimeOffset E
 public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
 {
     private readonly List<RunRound> rounds = [];
-    private readonly HashSet<MatchEffect> effects = [];
+    private readonly HashSet<MatchEffect> seenEffects = [];
+    // Keep the draft's instance IDs in the same order as the first appearances in RunRound.Effects.
+    private readonly List<MatchEffect> effects = [];
     private RunTimelineDraft? context;
     private EconomyState? economy;
     private ImmutableArray<Piece> roster;
@@ -80,6 +112,8 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
     private long burstStart;
     private long generation;
     internal bool Checkpoint { get; private set; }
+    internal bool IsAttached => context != null;
+    internal RunEffectCatalog Catalog { get; } = catalog;
 
     internal RunTimelineDraft? Draft(DateTimeOffset now) => context is null ? null :
         context with { UpdatedAt = now, Rounds = [.. rounds], Effects = [.. effects] };
@@ -91,7 +125,9 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
         rounds.Clear();
         rounds.AddRange(draft.Rounds);
         effects.Clear();
-        effects.UnionWith(draft.Effects);
+        effects.AddRange(draft.Effects);
+        seenEffects.Clear();
+        seenEffects.UnionWith(draft.Effects);
         // No economy, roster or action-time delta can be inferred across a disconnect.
         economy = null;
         roster = default;
@@ -112,14 +148,29 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
                 Detach();
                 return null;
             }
-            var opening = snapshot.OpeningEnemies;
-            Restore(new(now, now, snapshot.Mode ?? "", snapshot.MapId ?? "", opening?.BossName ?? "",
-                opening?.HiddenBossName ?? "", [.. opening?.EnemyTypes ?? []], [.. snapshot.Bans.Value.AsSpan()],
-                snapshot.BanMode, [.. snapshot.Diy.AsSpan()], [.. snapshot.Waves], [], []), snapshot.MatchGeneration);
-            gear = [];
+            // A matching re-entry has already restored this generation before Observe.
+            if (context == null || generation != snapshot.MatchGeneration)
+            {
+                var opening = snapshot.OpeningEnemies;
+                Restore(new(now, now, snapshot.Mode ?? "", snapshot.MapId ?? "", opening?.BossName ?? "",
+                    opening?.HiddenBossName ?? "", [.. opening?.EnemyTypes ?? []], [.. snapshot.Bans.Value.AsSpan()],
+                    snapshot.BanMode, [.. snapshot.Diy.AsSpan()], [.. snapshot.Waves], [], []), snapshot.MatchGeneration);
+                gear = [];
+            }
             Checkpoint = true;
         }
         if (context == null || e.Room || snapshot.MatchGeneration != generation) return null;
+        if (e.Kind == EventKind.Plan)
+        {
+            if (snapshot.Round.Freshness != DataFreshness.Complete || snapshot.Round.Value?.Phase is 7 or 8) return null;
+            context = context with
+            {
+                PlannedRounds = [.. snapshot.PlannedRounds.Values.OrderBy(p => p.Round)
+                    .Select(p => new PlannedRoundDraft(p.Round, RunEnemy.FromPreview(p)))]
+            };
+            Checkpoint = true;
+            return null;
+        }
         if (e.Round?.Phase is 7 or 8)
         {
             var completed = context;
@@ -183,14 +234,24 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
             row.PaidRefreshes ??= 0;
         }
         if (!e.Pieces.IsDefault && !e.Equips.IsDefault) RecordGear(row, e, snapshot.Diy);
-        if (snapshot.Preview is { } preview && e.Kind is EventKind.Scene or EventKind.Opening)
+        if (snapshot.Preview is { } preview && preview.Round == row.Round)
         {
-            RunEnemy Enemy(string name, string kind) => new(name, kind, preview.Counts.GetValueOrDefault(name));
-            row.Enemies = [.. preview.Names.Select(n => Enemy(n, "常规")),
-                .. preview.Leaders.Select(n => Enemy(n, "领袖")), .. preview.Bounties.Select(n => Enemy(n, "悬赏"))];
+            if (e.Kind is EventKind.Scene or EventKind.Opening)
+                row.Enemies = RunEnemy.FromPreview(preview);
+            else if (e.Kind is EventKind.Preparation or EventKind.Purchase && stage.Phase is null or 3 or 102 &&
+                preview.Bounties.Any(name => !row.Enemies.Any(enemy => enemy.Kind == "悬赏" && enemy.Name == name &&
+                    enemy.Count == preview.Counts.GetValueOrDefault(name))))
+            {
+                row.Enemies = RunEnemy.FromPreview(preview);
+                Checkpoint = true;
+            }
         }
         foreach (var effect in snapshot.Effects)
-            if (effects.Add(effect)) row.Effects.Add(catalog.Resolve(effect));
+        {
+            if (!seenEffects.Add(effect)) continue;
+            effects.Add(effect);
+            row.Effects.Add(Catalog.Resolve(effect));
+        }
 
         bool rest = stage.Phase is 3 or 102;
         if (!rest) lastAction = null;

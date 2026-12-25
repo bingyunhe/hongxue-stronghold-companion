@@ -5,10 +5,13 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Polyline = System.Windows.Shapes.Polyline;
 using HongxueCompanion.App;
+using HongxueCompanion.App.Controls;
+using static HongxueCompanion.Tests.Views.UpdateHistoryViewTests;
 using HongxueCompanion.App.Views;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.ViewModels;
 using HongxueCompanion.Tests.Services;
 
@@ -17,6 +20,141 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class RoundRoutesViewTests(WpfTestHost ui)
 {
+    [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    [InlineData(GameShopTheme.Ursus, true)]
+    public Task EnemyDetailsUseSharedHoverAndFitNarrowRows(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(theme, night);
+        var deploy = new DeployView();
+        var normal = deploy.RouteEnemyChip("猎狗pro", new(10, 13));
+        var leader = deploy.RouteEnemyChip("阿利斯泰尔，帝国余晖", new(1, 1));
+        var bounty = deploy.RouteEnemyChip("遮天面包机", new(2, 2), bounty: true);
+        var row = new WrapPanel { Children = { normal, leader, bounty } };
+        var window = new Window { Width = 220, Height = 450, Content = row, WindowStyle = WindowStyle.None,
+            ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Left = -20000, Top = -20000 };
+        window.SetResourceReference(Window.BackgroundProperty, "PanelBackgroundBrush");
+        try
+        {
+            window.Show();
+            Pump();
+            foreach (var chip in new[] { normal, leader, bounty })
+            {
+                Assert.True(chip.TranslatePoint(new Point(chip.ActualWidth, 0), row).X <= row.ActualWidth);
+                Assert.NotNull(Assert.Single(Descendants<Avatar>(chip)).Source);
+            }
+            Assert.Same(window.FindResource("AccentBrush"), leader.BorderBrush);
+            Assert.Same(window.FindResource("WarningTextBrush"), bounty.BorderBrush);
+            Save(window, Path.Combine(TestOutput.Directory, $"enemy-chips-{theme}-{night}.png"));
+            Open(normal, "ordinary", "1700");
+            Open(leader, "leader", "阿利斯泰尔，帝国余晖");
+            Open(bounty, "bounty", "悬赏敌人");
+            var model = new EnemyViewModel();
+            model.EnemyTypes.Add("特训敌人·特异");
+            var variant = new EnemyVariant { SpecialEnemyId = "enemy_1010_demon_2", EnemyName = "萨卡兹大剑组长",
+                IconPath = "icons/enemies/enemy_1010_demon_2.png" };
+            model.EnemyTypeDetails.Add(new() { TypeName = "特异", FirstHalfVariants = [variant] });
+            window.Content = new EnemyView { DataContext = model };
+            Pump();
+            var representative = Assert.Single(Descendants<Border>(window), b => b.ToolTip as string == variant.EnemyName);
+            Open(representative, "training", "特训·特异");
+
+            window.Width = 380;
+            window.Height = 650;
+            var forecast = Assert.IsType<EnemyView>(window.Content);
+            var snapshot = new PassiveMatchSnapshot
+            {
+                Round = FieldGroup<RoundState>.Complete(new(1, 3), 1),
+                Waves = [new(1, 2), new(2, 4), new(4, 5)]
+            };
+            model.UpdateForecast(snapshot with
+            {
+                KnownRounds = snapshot.KnownRounds.Add(1, new(1, ["猎狗pro"])
+                {
+                    Leaders = ["阿利斯泰尔，帝国余晖"], Bounties = ["遮天面包机"],
+                    Counts = new Dictionary<string, int> { ["猎狗pro"] = 10, ["遮天面包机"] = 2 }
+                }),
+                PlannedRounds = snapshot.PlannedRounds.Add(2, new(2, ["尖端萨卡兹枯朽战车", "妖怪MKII"])
+                {
+                    Counts = new Dictionary<string, int> { ["尖端萨卡兹枯朽战车"] = 12, ["妖怪MKII"] = 4 }
+                })
+            }, new(new Dictionary<string, RunEffect>()));
+            Pump();
+            var list = forecast.ForecastList;
+            var chips = Descendants<Border>(list).Where(b => b.Style == list.FindResource("RouteEnemyChip")).ToArray();
+            Assert.Equal(3, chips.Length);
+            var labels = Descendants<Border>(list).Where(b => b.Style == list.FindResource("ForecastEnemyLabel")).ToArray();
+            Assert.Equal(2, labels.Length);
+            Assert.All(labels, b => Assert.Empty(Descendants<Avatar>(b)));
+            Assert.Equal(new ForecastEnemy("猎狗pro", 10, false, false), model.Forecast[0].Enemies[0]);
+            Assert.True(model.Forecast[1].IsPlanned);
+            Assert.Empty(model.Forecast[2].Enemies);
+            Assert.Empty(model.Forecast[3].Enemies);
+            Assert.Contains(Descendants<TextBlock>(list), b => b.IsVisible && b.Text == "暂无实录");
+            Assert.Same(window.FindResource("AccentBrush"), chips[1].BorderBrush);
+            Assert.Same(window.FindResource("WarningTextBrush"), chips[2].BorderBrush);
+            Assert.Contains(Descendants<TextBlock>(labels[0]), b => b.Text == "×12");
+            foreach (var chip in chips)
+            {
+                Assert.IsType<WrapPanel>(chip.Parent);
+                Assert.Equal(20, Assert.Single(Descendants<Avatar>(chip)).ActualWidth);
+                Assert.InRange(chip.TranslatePoint(new Point(chip.ActualWidth, 0), list).X, 1, list.ActualWidth);
+            }
+            Save(window, Path.Combine(TestOutput.Directory, $"forecast-{theme}-{night}.png"));
+            Open(chips[0], "forecast", "1700");
+            Open(labels[0], "forecast-compact", "尖端萨卡兹枯朽战车");
+        }
+        finally
+        {
+            HoverDetails.Current?.Close();
+            window.Close();
+        }
+
+        void Open(Border target, string kind, string expected)
+        {
+            Assert.Equal(250, ToolTipService.GetInitialShowDelay(target));
+            var args = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, [true], null)!;
+            target.RaiseEvent(args);
+            Pump();
+            Assert.True(args.Handled);
+            var tip = Assert.IsType<HoverDetails>(HoverDetails.Current);
+            Assert.Same(target, tip.PlacementTarget);
+            Assert.True(tip.IsOpen);
+            Assert.InRange(tip.ActualWidth, 285, 300);
+            Assert.DoesNotContain(Descendants<TextBlock>(tip), t => t.Text is "单击固定" or "已固定");
+            Assert.Contains(Descendants<TextBlock>(tip), t => InlineText(t).Contains(expected));
+            var scroll = Descendants<ScrollViewer>(tip).First();
+            if (kind != "leader")
+            {
+                Assert.Equal(360, scroll.MaxHeight);
+                Assert.True(scroll.ActualHeight <= 360);
+            }
+            Assert.Same(window.FindResource("SidePanelScrollViewer"), scroll.Style);
+            Assert.Equal(0, scroll.ScrollableWidth);
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(tip.ActualWidth), (int)Math.Ceiling(tip.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(tip);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.Combine(TestOutput.Directory, $"enemy-{kind}-{theme}-{night}.png"));
+            png.Save(file);
+            if (kind == "leader")
+            {
+                Assert.True(scroll.ScrollableHeight > 0);
+                var wheel = new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
+                    { RoutedEvent = UIElement.PreviewMouseWheelEvent };
+                tip.RaiseEvent(wheel);
+                Pump();
+                Assert.True(wheel.Handled && scroll.VerticalOffset > 0);
+            }
+            tip.Close();
+        }
+    }, $"EnemyDetails-{theme}-{night}");
+
     [Fact, Trait("Category", "UI")]
     public Task MovingBossManualBoardChangesSideWithoutAutomaticScan() => ui.RunAsync(() =>
     {
@@ -511,11 +649,16 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             Assert.False(card.SummaryText.IsVisible);
             Assert.True(card.ReadButton.IsVisible && card.ClearButton.IsVisible);
             int phases = flying ? 3 : 2;
-            var headers = details.Children.OfType<TextBlock>().Select(t => t.Text).ToArray();
+            var headers = details.Children.OfType<DockPanel>().SelectMany(Descendants<TextBlock>).Select(t => t.Text).ToArray();
             Assert.Contains(flying ? "上口 · 12 只" : "上口 · 6 只", headers);
             Assert.Contains(flying ? "下口 · 7 只" : "下口 · 14 只", headers);
-            if (!flying) Assert.Contains("悬赏 未收录悬赏（额外敌人，关卡数据未标明出怪口）", headers);
-            Assert.Empty(details.Children.OfType<DockPanel>());
+            if (!flying)
+            {
+                var reward = Assert.Single(details.Children.OfType<WrapPanel>());
+                Assert.Contains(Descendants<TextBlock>(reward), t => t.Text == "未收录悬赏");
+                Assert.Contains(details.Children.OfType<TextBlock>(), t => t.Text == "额外敌人，关卡数据未标明出怪口");
+            }
+            Assert.Empty(Descendants<Button>(details));
             foreach (var row in details.Children.OfType<Border>())
             {
                 var route = Assert.IsType<GarrisonRoundRoute>(row.Tag);
@@ -525,7 +668,13 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
                 {
                     Assert.True(chip.IsVisible);
                     Assert.Same(deploy.FindResource("RouteEnemyChip"), chip.Style);
-                    Assert.Contains(" ×", Assert.IsType<TextBlock>(chip.Child).Text);
+                    var content = Assert.IsType<DockPanel>(chip.Child);
+                    var icon = Assert.Single(content.Children.OfType<Avatar>());
+                    Assert.Equal(new Size(20, 20), icon.RenderSize);
+                    Assert.Equal(new CornerRadius(0), icon.CornerRadius);
+                    var name = Assert.Single(content.Children.OfType<TextBlock>()).Text;
+                    var quantity = Assert.IsType<TextBlock>(Assert.Single(content.Children.OfType<Border>()).Child);
+                    Assert.Equal($"×{route.Enemies[name]}", quantity.Text);
                 });
             }
             var arrow = Assert.Single(canvas.Children.OfType<System.Windows.Shapes.Polygon>());
@@ -594,8 +743,8 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         }
         deploy.SetRoundRouteContext(hud with { Round = 4 }, bounty with { BountyLanes = new Dictionary<string,string> { ["遮天面包机"] = "lower" } });
         Assert.Contains("下口", ((TextBlock)Assert.Single(details.Children.OfType<Border>(), r => r.Child is TextBlock).Child).Text);
-        Assert.Contains(details.Children.OfType<TextBlock>(), t => t.Text == "上口 · 3 只");
-        Assert.Contains(details.Children.OfType<TextBlock>(), t => t.Text == "下口 · 7 只");
+        Assert.Contains(Descendants<TextBlock>(details), t => t.Text == "上口 · 3 只");
+        Assert.Contains(Descendants<TextBlock>(details), t => t.Text == "下口 · 7 只");
         for (int i = 0; i <= 3; i++)
         {
             if (i == 0) Pump(180); else WaitForNextPhase();
@@ -782,6 +931,13 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         Assert.All(canvas.Children.OfType<Polyline>(), line => Assert.NotEmpty(line.StrokeDashArray));
         Save("unmatched");
 
+        var knownMismatch = new RoundEnemyInfo(1, ["妖怪MKII"]);
+        deploy.RoundEnemyPanel.DataContext = new EnemyViewModel { RoundEnemies = knownMismatch };
+        deploy.SetRoundRouteContext(hud, knownMismatch);
+        host.UpdateLayout();
+        Assert.Equal("妖怪MKII", Assert.Single(deploy.RoundEnemyPanel.UnroutedEnemies.Children.OfType<Border>()).ToolTip);
+        Assert.False(deploy.RoundEnemyPanel.SummaryText.IsVisible);
+
         deploy.RoundEnemyPanel.DataContext = new EnemyViewModel { RoundEnemies = roster };
         deploy.SetRoundRouteContext(hud, roster with { IsPartial = true });
         Assert.False(Assert.Single(Lines()).Candidate);
@@ -814,7 +970,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         var wave = new RoundEnemyInfo(9, ["深池侦察队长", "山海众秘使"]);
         var details = deploy.RoundEnemyPanel.RouteDetails;
         deploy.SetRoundRouteContext(express, wave);
-        Assert.Equal("战区 · 25 只", Assert.Single(details.Children.OfType<TextBlock>()).Text);
+        Assert.Equal("战区 · 25 只", Assert.Single(Descendants<TextBlock>(Assert.Single(details.Children.OfType<DockPanel>()))).Text);
         var bossLine = Assert.Single(canvas.Children.OfType<Polyline>(), line =>
             line.Tag is GarrisonRoundRoute r && r.Sources.Any(s => s.Route == "routes/9"));
         Assert.True(bossLine.StrokeDashArray is null or { Count: 0 });

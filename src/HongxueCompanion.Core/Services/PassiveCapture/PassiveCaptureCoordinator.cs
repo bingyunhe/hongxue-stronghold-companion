@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using HongxueCompanion.Core.Data;
+using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.Core.Services.PassiveCapture;
 
@@ -46,7 +47,7 @@ public sealed class PassiveCaptureCoordinator : IDisposable
     private Task? _worker;
     private volatile PassiveMatchSnapshot _current = new();
     private readonly TimeProvider _clock;
-    private readonly object _statusGate = new();
+    private readonly object _gate = new();
     private ITimer? _firstEventTimer;
     private PassiveStatus _status = new(CaptureState.Off, 0, null, null, ViewOwnership.Unknown);
     public PassiveMatchSnapshot Current => _current;
@@ -85,27 +86,42 @@ public sealed class PassiveCaptureCoordinator : IDisposable
         if (_stop == null) return;
         _stop.Cancel();
         _worker!.GetAwaiter().GetResult();
-        if (_store != null && Timeline?.Draft(DateTimeOffset.Now) is { } draft)
+        lock (_gate)
         {
-            AccessDraft(s => s.SaveDraft(draft));
-            _pending = draft;
-            Timeline.Detach();
+            SuspendTimeline();
+            _stop.Dispose();
+            _stop = null;
+            _worker = null;
+            Publish(new(), CaptureState.Off);
         }
-        _stop.Dispose();
-        _stop = null;
-        _worker = null;
-        Publish(new(), CaptureState.Off);
     }
 
     public void Dispose() => Stop();
+
+    private void SuspendTimeline()
+    {
+        // Repeated loss notifications must not refresh an already pending draft.
+        if (_pending != null)
+        {
+            Timeline?.Detach();
+            return;
+        }
+        if (Timeline?.Draft(DateTimeOffset.Now) is not { } draft) return;
+        AccessDraft(s => s.SaveDraft(draft));
+        _pending = draft;
+        Timeline.Detach();
+    }
 
     private async Task ListenAsync(CancellationToken cancellation)
     {
         for (int attempt = 0; attempt < 3 && !cancellation.IsCancellationRequested; attempt++)
         {
-            var (run, capture) = _revisions();
-            Publish(new() { RunRevision = run, CaptureRevision = capture,
-                MatchGeneration = Current.MatchGeneration + (Current.BattleStreamGeneration == 0 ? 0 : 1) }, CaptureState.Starting);
+            lock (_gate)
+            {
+                var (run, capture) = _revisions();
+                Publish(new() { RunRevision = run, CaptureRevision = capture,
+                    MatchGeneration = Current.MatchGeneration + (Current.BattleStreamGeneration == 0 ? 0 : 1) }, CaptureState.Starting);
+            }
             CaptureState result;
             try { result = await _run(Receive, cancellation).ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or Win32Exception
@@ -114,60 +130,114 @@ public sealed class PassiveCaptureCoordinator : IDisposable
                 result = CaptureState.Unavailable;
             }
             if (cancellation.IsCancellationRequested) return;
-            Publish(Current.Invalidate(true).Invalidate(false), result);
+            lock (_gate)
+            {
+                SuspendTimeline();
+                Publish(Current.Invalidate(true).Invalidate(false), result);
+            }
             if (result != CaptureState.Interrupted || attempt == 2) return;
             try { await Task.Delay(500 << attempt, cancellation).ConfigureAwait(false); }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
         }
     }
 
+    public bool TryRestoreFromVisual(EnemyResult? opening, IReadOnlySet<string> bannedCovenants, int? currentRound = null)
+    {
+        if (opening is not { BossName.Length: > 0, EnemyTypes.Count: > 0 }) return false;
+        lock (_gate)
+        {
+            var snapshot = SnapshotForCurrentRun();
+            if (_status.State == CaptureState.Off || _pending is not { } draft || draft.Expired(DateTimeOffset.Now) ||
+                !snapshot.Waves.IsEmpty || !snapshot.PlannedRounds.IsEmpty || snapshot.Round.Value?.Phase is 7 or 8 ||
+                snapshot.ViewOwnership == ViewOwnership.Spectating) return false;
+            if (opening.BossName != draft.Boss || !opening.EnemyTypes.SequenceEqual(draft.Training) ||
+                bannedCovenants.Count > 0 && !bannedCovenants.SetEquals(draft.Bans.Select(id => PassiveBanSync.Names[id])) ||
+                currentRound < (draft.Rounds.LastOrDefault(r => r.Locked)?.Round ?? 1))
+            {
+                // A later roundless movement must not attach a different match to this recorder.
+                _pending = null;
+                return false;
+            }
+            // Only a real battle frame can bind the recorder to a stream generation.
+            Publish(snapshot.RestoreOpening(draft, null, _routes), _status.State);
+            return true;
+        }
+    }
+
     private void Receive(Envelope frame)
+    {
+        lock (_gate) ApplyFrame(frame);
+    }
+
+    private PassiveMatchSnapshot SnapshotForCurrentRun()
     {
         var (run, capture) = _revisions();
         var snapshot = Current;
-        if (snapshot.RunRevision != run || snapshot.CaptureRevision != capture)
-            snapshot = new() { RunRevision = run, CaptureRevision = capture, MatchGeneration = snapshot.MatchGeneration + 1 };
+        return snapshot.RunRevision == run && snapshot.CaptureRevision == capture ? snapshot :
+            new() { RunRevision = run, CaptureRevision = capture, MatchGeneration = snapshot.MatchGeneration + 1 };
+    }
+
+    private void ApplyFrame(Envelope frame)
+    {
+        var snapshot = SnapshotForCurrentRun();
         if (frame.Event.Kind == EventKind.Status)
         {
             if (_status.State is CaptureState.LoopbackPc or CaptureState.LoopbackEmulator &&
                 frame.Event.Status is CaptureState.Proxy or CaptureState.Conflict)
+            {
+                SuspendTimeline();
                 snapshot = snapshot.Invalidate(true).Invalidate(false);
+            }
             Publish(snapshot, frame.Event.Status);
         }
         else
         {
-            var next = snapshot.Apply(frame, _routes);
-            if (frame.Event.Kind == EventKind.Opening && next.Events != snapshot.Events)
+            var next = snapshot.Apply(frame, _routes, Timeline?.Catalog);
+            bool accepted = next.Events != snapshot.Events;
+            // BattleLost and sequence gaps invalidate without counting an event. A replacement
+            // stream may instead start directly with the scene that can resume this draft.
+            if (!frame.Event.Room && !ReferenceEquals(next, snapshot) &&
+                (!accepted || next.BattleStreamGeneration != snapshot.BattleStreamGeneration && frame.Event.Kind != EventKind.Opening))
+                SuspendTimeline();
+            if (frame.Event.Kind == EventKind.Opening && accepted)
                 AppLogger.Info("PassiveCapture", OpeningSummary(frame.Event));
-            if (next.Events != snapshot.Events && !frame.Event.Room && Timeline != null)
-                next = Record(frame, next, Timeline, DateTimeOffset.Now);
-            Publish(next, _status.State, next.Events != snapshot.Events);
+            if (accepted && !frame.Event.Room && Timeline != null)
+                next = Record(frame, snapshot, next, Timeline, DateTimeOffset.Now);
+            Publish(next, _status.State, accepted);
         }
     }
 
-    private PassiveMatchSnapshot Record(Envelope frame, PassiveMatchSnapshot next,
+    private PassiveMatchSnapshot Record(Envelope frame, PassiveMatchSnapshot previous, PassiveMatchSnapshot next,
         PassiveRunTimelineRecorder recorder, DateTimeOffset now)
     {
         var e = frame.Event;
         bool ended = e.Round?.Phase is 7 or 8;
-        if (e.Kind == EventKind.Opening)
+        var stage = next.Round.Freshness == DataFreshness.Complete ? next.Round.Value : null;
+        if (e.Kind == EventKind.Opening && (next.ViewOwnership != ViewOwnership.Own || ended || next.Round.Value?.Round is not > 0))
         {
             _pending = null;
-            if (e.View != ViewOwnership.Own) AccessDraft(s => s.ClearDraft());
+            if (next.ViewOwnership != ViewOwnership.Own) AccessDraft(s => s.ClearDraft());
         }
-        else if (_pending is { } draft && e.Kind is (EventKind.Scene or EventKind.Preparation or EventKind.Purchase or EventKind.Movement) &&
-            next.Round is { Freshness: DataFreshness.Complete, Value: { Round: > 0 } stage })
+        else if (_pending is { } draft &&
+            e.Kind is (EventKind.Opening or EventKind.Scene or EventKind.Preparation or EventKind.Purchase or EventKind.Movement) &&
+            (stage?.Round > 0 || e.Kind == EventKind.Movement && next.ViewOwnership == ViewOwnership.Own))
         {
-            if (draft.Expired(now) || stage.Round < (draft.Rounds.LastOrDefault(r => r.Locked)?.Round ?? 1))
+            if (draft.Expired(now) || stage?.Round < (draft.Rounds.LastOrDefault(r => r.Locked)?.Round ?? 1) ||
+                e.Kind == EventKind.Opening && !next.MatchesOpening(draft))
             {
+                // Remove any provisional visual/328 fields, retaining this frame's live data.
+                if (e.Kind != EventKind.Opening && previous.MatchBans)
+                    next = previous.Invalidate(false).Apply(frame, _routes, recorder.Catalog);
+                recorder.Detach();
                 _pending = null;
                 AccessDraft(s => s.ClearDraft());
             }
-            else if (next.ViewOwnership == ViewOwnership.Own)
+            else if (next.ViewOwnership == ViewOwnership.Own && (stage != null || !recorder.IsAttached))
             {
-                _pending = null;
+                // A movement can resume the stream before the first round can confirm continuity.
+                if (stage != null) _pending = null;
                 recorder.Restore(draft, next.MatchGeneration);
-                if (!ended) next = next.RestoreOpening(draft, frame, _routes);
+                if (!ended) next = next.RestoreOpening(draft, frame, _routes, recorder.Catalog);
             }
         }
 
@@ -223,25 +293,31 @@ public sealed class PassiveCaptureCoordinator : IDisposable
         }
         _current = snapshot;
         if (changed) SnapshotChanged?.Invoke(snapshot);
-        // Snapshot counters outlive a connection. Loss notices and sequence gaps
-        // neither prove that data arrived nor restart the first-event deadline.
+        // Loss notices and sequence gaps do not restart the first-event deadline.
         if (!newState && !accepted && !_status.Receiving) return;
-        long events = newState ? 0 : _status.Events + (accepted ? 1 : 0);
         var stage = snapshot.Round.Freshness == DataFreshness.Complete ? snapshot.Round.Value : null;
-        lock (_statusGate)
+        var status = new PassiveStatus(state, _status.Events + (accepted ? 1 : 0),
+            stage?.Round, stage?.Phase, snapshot.ViewOwnership);
+        if (newState && status.Events > 0)
         {
-            _firstEventTimer?.Dispose();
-            _firstEventTimer = null;
-            _status = new(state, events, stage?.Round, stage?.Phase, snapshot.ViewOwnership);
-            if (_status.HasTarget && !_status.Receiving)
-                _firstEventTimer = _clock.CreateTimer(OnFirstEventTimeout, _status, TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
-            StatusChanged?.Invoke(_status);
+            // A transient conflict can leave the match intact. Waiting marks a new
+            // connection even when the snapshot still counts the previous stream.
+            bool sameMatch = (_status.HasTarget || _status.State == CaptureState.Conflict) &&
+                (status.HasTarget || state == CaptureState.Conflict) && snapshot.Events > 0 &&
+                (stage != null || snapshot.ViewOwnership != ViewOwnership.Unknown);
+            if (!sameMatch) status = status with { Events = 0 };
         }
+        _firstEventTimer?.Dispose();
+        _firstEventTimer = null;
+        _status = status;
+        if (_status.HasTarget && !_status.Receiving)
+            _firstEventTimer = _clock.CreateTimer(OnFirstEventTimeout, _status, TimeSpan.FromSeconds(10), Timeout.InfiniteTimeSpan);
+        StatusChanged?.Invoke(_status);
     }
 
     private void OnFirstEventTimeout(object? pending)
     {
-        lock (_statusGate)
+        lock (_gate)
         {
             // A disposed timer may already have queued its callback.
             if (!ReferenceEquals(pending, _status)) return;
