@@ -1,12 +1,14 @@
 #requires -Version 7.4
-# Run with pwsh on Windows x64. Uses gh and the application's actual delta installer.
+# Default: verify metadata and the two text attachments. Use -FullReplay on Windows x64
+# to download the ZIPs, run CaptureHelper and optionally replay -PreviousVersion.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [ValidatePattern('^(?:\d+\.\d+\.\d+)?$')][string]$PreviousVersion = '',
     [ValidatePattern('^[\w.-]+/[\w.-]+$')][string]$Repo = 'bingyunhe/hongxue-stronghold-companion',
     [string]$Proxy,
-    [string]$TempRoot = "$env:SystemDrive\temp\hx-verify"
+    [string]$TempRoot = "$env:SystemDrive\temp\hx-verify",
+    [switch]$FullReplay
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -22,43 +24,83 @@ function Get-VerifiedRelease([string]$Number, [string]$Directory, [switch]$BaseO
         throw "Expected a stable release for $tag."
     }
 
-    $names = @($package, 'SHA256SUMS.txt')
+    $names = @('SHA256SUMS.txt')
+    $zips = @($package)
     if (!$BaseOnly) {
         $names += 'PACKAGE-MANIFEST.txt'
         $pattern = '^delta-v\d+\.\d+\.\d+-to-' + [regex]::Escape($tag) + '\.zip$'
-        $names += @($release.assets.name | Where-Object { $_ -cmatch $pattern })
-        if ($release.assets.Count -ne $names.Count) { throw "Unexpected attachments for $tag." }
-        if ($PreviousVersion -and "delta-v$PreviousVersion-to-$tag.zip" -cnotin $names) {
+        $deltas = @($release.assets.name | Where-Object { $_ -cmatch $pattern })
+        $zips += $deltas
+        if ($deltas.Count -gt 3 -or $release.assets.Count -ne $names.Count + $zips.Count) {
+            throw "Unexpected attachments for $tag."
+        }
+        if ($PreviousVersion -and "delta-v$PreviousVersion-to-$tag.zip" -cnotin $deltas) {
             throw "Missing delta v$PreviousVersion -> $tag."
         }
     }
     [IO.Directory]::CreateDirectory($Directory) | Out-Null
     $options = @{}
     if ($Proxy) { $options.Proxy = $Proxy }
-    foreach ($name in $names) {
-        $asset = @($release.assets | Where-Object name -CEQ $name)
-        if ($asset.Count -ne 1) { throw "Expected one $name for $tag." }
+    $assets = @{}
+    foreach ($name in $names + $zips) {
+        $matchesByName = @($release.assets | Where-Object name -CEQ $name)
+        if ($matchesByName.Count -ne 1 -or $matchesByName[0].size -le 0) {
+            throw "Expected one non-empty $name for $tag."
+        }
+        $asset = $matchesByName[0]
+        $assets[$name] = $asset
+        if (!$FullReplay -and $name -cin $zips) { continue }
         Write-Host "Downloading $name"
-        Invoke-WebRequest -Uri $asset[0].url -OutFile "$Directory/$name" -ProgressAction SilentlyContinue @options
+        Invoke-WebRequest -Uri $asset.url -OutFile "$Directory/$name" -ProgressAction SilentlyContinue @options
+        $file = Get-Item -LiteralPath "$Directory/$name"
+        $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        if ($file.Length -ne $asset.size -or $asset.digest -ne "sha256:$hash") {
+            throw "GitHub size or SHA256 mismatch: $name"
+        }
+        Write-Host "PASS $name ($($file.Length) bytes) SHA256 $hash"
     }
 
-    $sums = @{}
+    $sums = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($line in Get-Content -LiteralPath "$Directory/SHA256SUMS.txt") {
-        if ($line -notmatch '^([a-f0-9]{64})  ([\w.-]+\.zip)$' -or $sums.ContainsKey($Matches[2])) {
+        if ($line -cnotmatch '^([a-fA-F0-9]{64})  ([\w.-]+\.zip)$' -or $sums.ContainsKey($Matches[2])) {
             throw "Invalid checksum list for $tag."
         }
         $sums[$Matches[2]] = $Matches[1]
     }
-    if (!$BaseOnly -and $sums.Count -ne $names.Count - 2) { throw "Unexpected ZIP count for $tag." }
-    foreach ($name in $names) {
-        $asset = @($release.assets | Where-Object name -CEQ $name)
-        $file = Get-Item -LiteralPath "$Directory/$name"
-        $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
-        if ($file.Length -ne $asset[0].size -or $asset[0].digest -ne "sha256:$hash") {
-            throw "GitHub size or SHA256 mismatch: $name"
+    if (!$BaseOnly -and $sums.Count -ne $zips.Count) { throw "Unexpected ZIP count for $tag." }
+    foreach ($name in $zips) {
+        if (!$sums.ContainsKey($name) -or $assets[$name].digest -ne "sha256:$($sums[$name])") {
+            throw "SHA256SUMS mismatch: $name"
         }
-        if ($file.Extension -eq '.zip' -and $hash -ne $sums[$name]) { throw "SHA256SUMS mismatch: $name" }
-        Write-Host "PASS $name ($($file.Length) bytes) SHA256 $hash"
+        Write-Host "PASS GitHub digest vs SHA256SUMS: $name ($($assets[$name].size) bytes)"
+    }
+    if (!$BaseOnly) {
+        $manifest = Get-Content -LiteralPath "$Directory/PACKAGE-MANIFEST.txt" | Where-Object { $_.Contains(':') } | Out-String | ConvertFrom-StringData -Delimiter ':'
+        # release.yml prints rounded MiB. Check exact bytes against the response headers in lightweight mode.
+        $size = $assets[$package].size
+        if ($manifest.tag -cne $tag -or $manifest.folder -cne $folder -or
+            $manifest.zip -cne "$package ($([math]::Round($size / 1MB, 2)) MiB)" -or
+            $manifest.SHA256 -ne $sums[$package] -or $manifest.FileVersion -cne "$Number.0" -or
+            $manifest.entries -notmatch '^[1-9][0-9]*$') {
+            throw "Package manifest mismatch for $tag."
+        }
+        Write-Host "PASS manifest for $tag ($($manifest.entries) entries)"
+    }
+    if (!$FullReplay) {
+        $head = Invoke-WebRequest -Method Head -Uri $assets[$package].url -ProgressAction SilentlyContinue @options
+        if ([long]$head.Headers['Content-Length'][0] -ne $size) { throw "Content-Length mismatch: $package" }
+        Write-Host "PASS HEAD $package ($size bytes)"
+        $history = "$PSScriptRoot/../../data/update-history.json"
+        if (Test-Path -LiteralPath $history -PathType Leaf) {
+            $latest = (Get-Content -LiteralPath $history -Raw | ConvertFrom-Json)[0]
+            if ($latest.Version -ceq $tag) {
+                if ($latest.Content.Replace("`r",'').Trim() -cne $release.body.Replace("`r",'').Trim()) {
+                    throw "Repository update history differs from the GitHub release for $tag."
+                }
+                Write-Host "PASS repository and GitHub notes for $tag"
+            }
+        }
+        return
     }
     $expanded = Join-Path $Directory 'unzipped'
     [IO.Compression.ZipFile]::ExtractToDirectory("$Directory/$package", $expanded)
@@ -68,12 +110,9 @@ function Get-VerifiedRelease([string]$Number, [string]$Directory, [switch]$BaseO
     }
     if ($BaseOnly) { return $root }
 
-    $manifest = Get-Content -LiteralPath "$Directory/PACKAGE-MANIFEST.txt" | Where-Object { $_.Contains(':') } | Out-String | ConvertFrom-StringData -Delimiter ':'
     $count = @(Get-ChildItem -LiteralPath $root -File -Recurse -Force).Count
     $product = (Get-Item -LiteralPath "$root/app/HongxueCompanion.exe").VersionInfo
-    if ($manifest.tag -cne $tag -or $manifest.folder -cne $folder -or
-        !$manifest.zip.StartsWith("$package (") -or $manifest.SHA256 -ne $sums[$package] -or
-        [int]$manifest.entries -ne $count -or $product.FileVersion -ne "$Number.0" -or
+    if ([int]$manifest.entries -ne $count -or
         $manifest.FileVersion -ne $product.FileVersion -or $manifest.ProductVersion -ne $product.ProductVersion) {
         throw "Package manifest mismatch for $tag."
     }
@@ -144,10 +183,12 @@ try {
         }
     }
     $target = Get-VerifiedRelease $Version "$work/current"
-    Test-CaptureHelper $target
-    if ($PreviousVersion) {
-        $installed = Get-VerifiedRelease $PreviousVersion "$work/base" -BaseOnly
-        Test-Delta $installed $target
+    if ($FullReplay) {
+        Test-CaptureHelper $target
+        if ($PreviousVersion) {
+            $installed = Get-VerifiedRelease $PreviousVersion "$work/base" -BaseOnly
+            Test-Delta $installed $target
+        }
     }
 }
 finally {
