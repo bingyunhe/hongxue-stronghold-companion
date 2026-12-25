@@ -141,17 +141,23 @@ public class PassiveScannerTests(ShopReaderFixture fixture, Xunit.Abstractions.I
         var reader = new ShopReader(shop.Object, fixture.Names);
         var state = new Core.GameState.GameState();
         long now = 0;
-        using var scanner = new OcrScannerService(() => image, new GarrisonOcrStrategy(), reader,
+        int captures = 0;
+        using var scanner = new OcrScannerService(() => { captures++; return image; }, new GarrisonOcrStrategy(), reader,
             other.Object, state, fixture.Names) { CaptureTick = () => now };
-        scanner.ApplyPassiveSnapshot(Shelf(1, new ShopSlot(0, 2, 162, false)));
+        var shelf = Shelf(1, new ShopSlot(0, 2, 162, false));
+        scanner.ApplyPassiveSnapshot(shelf);
+        var watch = Stopwatch.StartNew();
         for (int i = 0; i < 10; i++)
         {
+            scanner.ApplyPassiveSnapshot(shelf with { Events = i + 1 });
             now += 500;
             await scanner.ScanAsync(true);
             Assert.False(reader.IsShopOpen);
             Assert.False(reader.HasFreshRead(now, fixture.Names));
         }
-        output.WriteLine($"10 folded passive frames: {shop.Invocations.Count} control reads");
+        output.WriteLine($"10 folded passive frames: captures={captures}, shop OCR={shop.Invocations.Count}, other OCR={other.Invocations.Count}, elapsed={watch.Elapsed.TotalMilliseconds:F1} ms");
+        Assert.Equal(10, captures);
+        Assert.Equal(2, other.Invocations.Count);
         Assert.Single(shop.Invocations);
         screen.SetPixel(1247, 810, Color.Red);
         image = ImageBytes.Encode(screen);
@@ -637,6 +643,7 @@ public class PassiveScannerTests(ShopReaderFixture fixture, Xunit.Abstractions.I
         Assert.False(Enabled());
         scanner.PublishEconomyReading(new(6, 30, 5, false, "规程等级7", true), null, 0, 0, true, confirmRound: true);
         scanner.ClearRoundEnemies(6);
+        Assert.False(Enabled());
         Assert.Null(scanner.RequestRoundEnemyRead());
         Assert.True(Enabled());
         Assert.True(scanner.CurrentRoundEnemies?.IsReading);
@@ -985,6 +992,12 @@ public class PassiveScannerTests(ShopReaderFixture fixture, Xunit.Abstractions.I
         var active = Shelf(2) with { CaptureRevision = connection.CaptureRevision, Economy = default };
         scanner.ApplyPassiveSnapshot(active);
         async Task TryLens() => Assert.False(await scanner.TryStartupInformationAsync(lens, connection, scanner.RunRevision, connection.CaptureRevision));
+        await TryLens();
+        Assert.Equal(0, captures);
+        int manual = 0;
+        Assert.True(await scanner.RecordInformationFromSceneAsync(() => Task.FromResult<byte[]?>(null),
+            () => throw new InvalidOperationException(), () => { manual++; return Task.FromResult(true); }));
+        Assert.Equal(1, manual);
         await TryLens();
         Assert.Equal(0, captures);
         var (width, height) = ImageBytes.GetDimensions(image);

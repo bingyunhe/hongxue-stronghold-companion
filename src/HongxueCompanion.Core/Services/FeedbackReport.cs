@@ -165,7 +165,8 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
     private static bool IsSharedLog(ReadOnlySpan<char> line) =>
         line.Contains("[LiveField]", StringComparison.Ordinal) || line.Contains("[RoundEnemy]", StringComparison.Ordinal) ||
         line.Contains("[ShopPurchase]", StringComparison.Ordinal) || line.Contains("[PassiveCapture]", StringComparison.Ordinal) ||
-        line.Contains("[Timeline]", StringComparison.Ordinal) || line.Contains("[ShopLayout]", StringComparison.Ordinal);
+        line.Contains("[Timeline]", StringComparison.Ordinal) || line.Contains("[ShopLayout]", StringComparison.Ordinal) ||
+        line.Contains("[RecognitionSource]", StringComparison.Ordinal);
 
     private static IEnumerable<ReadOnlyMemory<char>> NewestLogLines(string logs)
     {

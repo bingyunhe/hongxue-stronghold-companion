@@ -15,13 +15,48 @@ public partial class OcrScannerService
     private long? _endedGeneration;
     private CustomRosterReading? _passiveCustomOpening;
     public CustomRosterReading? PassiveCustomOpening { get { lock (_runLock) return Fusion.Diy.IsDefault ? null : _passiveCustomOpening; } }
-    private bool HasPassiveOpening { get { lock (_runLock) return Fusion.HasOpening; } }
     private long CaptureRevision => _getConnection?.Invoke().CaptureRevision ?? 0;
 
     // Read under _runLock. Recheck the capture even between ordinary scan ticks.
     private DualSourceFusion Fusion => _passiveSnapshot == null ? default :
         DualSourceFusion.Read(_passiveSnapshot, _runRevision, CaptureRevision);
-    private bool PassiveSpectating { get { lock (_runLock) return Fusion.View == ViewOwnership.Spectating; } }
+    private bool PassiveSpectating { get { lock (_runLock) return Arbitration.Spectating; } }
+
+    // Read under _runLock. A visual veto applies to this frame only, never to the next packet.
+    private RecognitionArbitration Arbitration => ArbitrationFor(Fusion);
+
+    private RecognitionArbitration ArbitrationFor(DualSourceFusion source) =>
+        new(source, AutoRecognitionEnabled, _runEnded, _roundEnemyState.ManualPending,
+            source.Preview != null && source.Preview == _dismissedPreview,
+            PassiveMapLocked: _manualBoardView == null && _passiveBoardView != null,
+            KnownMap: BoardRecognizer?.KnownMap != null);
+
+    private RecognitionArbitration FrameArbitration(bool visualSpectating = false)
+    {
+        lock (_runLock) return Arbitration with { VisualSpectating = visualSpectating };
+    }
+
+    private RecognitionDecision _lastShop, _lastEconomy, _lastBoard, _lastEnemies, _lastOpening;
+
+    private static void LogSource(string capability, ref RecognitionDecision last, RecognitionDecision next,
+        RecognitionDecision? previous = null)
+    {
+        if (last.Reason != null && previous == next) return;
+        if (last.DisplaySource == next.DisplaySource && last.TriggerMode == next.TriggerMode && last.Reason == next.Reason) return;
+        AppLogger.Info("RecognitionSource", $"capability={capability} from={last.DisplaySource} to={next.DisplaySource} trigger={next.TriggerMode} reason={next.Reason}");
+        last = next;
+    }
+
+    // A money-only update must not undo the last frame's visual veto. Wait for the
+    // measured shop layout before reporting a pending anchor as a successful switch.
+    private void LogSources(in RecognitionArbitration view, RecognitionArbitration? previous = null, bool locating = false)
+    {
+        if (!locating) LogSource("shop", ref _lastShop, view.Shop, previous?.Shop);
+        LogSource("economy", ref _lastEconomy, view.Economy, previous?.Economy);
+        LogSource("board", ref _lastBoard, view.Board, previous?.Board);
+        LogSource("enemies", ref _lastEnemies, view.Enemies, previous?.Enemies);
+        LogSource("opening", ref _lastOpening, view.Opening, previous?.Opening);
+    }
 
     public EnemyResult? PassiveOpeningEnemies { get { lock (_runLock) return Fusion.OpeningEnemies; } }
     public event Action<EnemyResult>? OpeningEnemiesDetected;
@@ -60,15 +95,17 @@ public partial class OcrScannerService
                 (next.MatchGeneration <= _endedGeneration || next.MatchGeneration < before.MatchGeneration)) return;
             _passiveSnapshot = next.View == ViewOwnership.Unknown ? null : snapshot;
             if (before == next) return;
+            var previous = ArbitrationFor(before);
             regulationChanged = before.MergeRegulation(_regulationLevel) != next.MergeRegulation(_regulationLevel);
             if (next.Diy.IsDefault) _passiveCustomOpening = null;
             else if (before.MatchGeneration != next.MatchGeneration || before.Diy.IsDefault ||
                 !before.Diy.AsSpan().SequenceEqual(next.Diy.AsSpan()))
                 custom = _passiveCustomOpening = next.CustomOpening();
             shopChanged = UpdatePassiveShop(before, next);
-            if (_passiveShop == null && next.ShopSize > 0 &&
+            if (_passiveShop == null && ArbitrationFor(next).Shop.TriggerMode == TriggerMode.EventWake &&
                 (before.MatchGeneration != next.MatchGeneration || before.Round != next.Round ||
-                 before.ShopSize != next.ShopSize || !before.Economy!.Slots.AsSpan().SequenceEqual(next.Economy!.Slots.AsSpan())))
+                 before.ShopSize != next.ShopSize || before.ShopFailure() != null ||
+                 !before.Economy!.Slots.AsSpan().SequenceEqual(next.Economy!.Slots.AsSpan())))
             {
                 _shopWakePending = true;
                 TryWakeShop();
@@ -130,7 +167,9 @@ public partial class OcrScannerService
                 _sampleChangingShelf = false;
                 _liveState?.CancelShelfConfirmation();
             }
-            if (sourceChanged || (before.Preview == null) != (next.Preview == null)) UpdateScanInterval();
+            var view = ArbitrationFor(next);
+            if (sourceChanged || previous.Enemies.TriggerMode != view.Enemies.TriggerMode) UpdateScanInterval();
+            LogSources(view, previous);
             fieldChanged = ownership != null || !before.Roster.IsDefault && next.Roster.IsDefault ||
                 before.View != next.View && _fieldObservations.Length > 0;
             if (next.View == ViewOwnership.Spectating && before.View != next.View)
@@ -164,8 +203,8 @@ public partial class OcrScannerService
     }
 
     // Called under _runLock. Only an active scanner with a fresh, own preparation shelf may capture.
-    private bool CanWatchShop => !_disposed && AutoRecognitionEnabled && _scanTimer.Enabled && !_runEnded &&
-        !_pauseBanScreenDetection && !_banScreenActive && Fusion.ShopSize > 0;
+    private bool CanWatchShop => !_disposed && _scanTimer.Enabled && !_pauseBanScreenDetection && !_banScreenActive &&
+        Arbitration.Shop.TriggerMode == TriggerMode.EventWake;
 
     private void TryWakeShop()
     {
@@ -202,7 +241,7 @@ public partial class OcrScannerService
             var (bytes, _) = CaptureForScan();
             if (bytes == null || !IsCurrentCapture(connection, revision) ||
                 connection is { IsAdb: false } && dialog != DesktopDialogEpoch) return;
-            if (BmpPixels.TryRead(ImageBytes.ToBmp(bytes)) is { } pixels)
+            if (BmpPixels.TryRead(ImageBytes.ToBmp(bytes)) is { } pixels && !BoardRecognizer.BoardControls(pixels).Spectating)
                 await ReadPassiveShopAsync(pixels, connection, run, revision, observed);
         }
         catch (Exception ex)
@@ -287,9 +326,9 @@ public partial class OcrScannerService
             before.Round?.Phase is 3 or 102 && next.Round?.Phase is not (3 or 102))
             return SetPassiveShop(null, []);
         if (_passiveShop is not { } layout) return false;
-        if (!AutoRecognitionEnabled || _pauseBanScreenDetection || _banScreenActive ||
+        if (_pauseBanScreenDetection || _banScreenActive || !ArbitrationFor(next).ShopFor(layout).Needs(FrameEvidence.LocateAnchor) ||
             before.MatchGeneration != next.MatchGeneration || before.Round?.Round != next.Round?.Round ||
-            layout.Theme != _shopReader.Theme || !layout.Fits(next.ShopSize))
+            layout.Theme != _shopReader.Theme)
             return SetPassiveShop(null, []);
         if (before.Diy == next.Diy && before.Economy!.Slots.AsSpan().SequenceEqual(next.Economy!.Slots.AsSpan())) return false;
         return next.ShopItems(layout) is { } items ? SetPassiveShop(layout, items) : SetPassiveShop(null, []);
@@ -317,16 +356,18 @@ public partial class OcrScannerService
     private async Task<PassiveShopResult> ReadPassiveShopAsync(BmpPixels pixels, GameConnectionService? connection,
         int run, long capture, DualSourceFusion observed)
     {
-        if (observed.ShopSize == 0) return new(PassiveShopStatus.Fallback);
         var theme = _shopReader.Theme;
         var layout = await _shopReader.LocateAsync(pixels, observed.ShopSize);
         bool changed;
         List<ShopItem>? items;
         lock (_runLock)
         {
-            var current = Fusion;
+            var view = Arbitration;
+            var current = view.Source;
             if (_disposed || _runEnded || !AutoRecognitionEnabled || _pauseBanScreenDetection || _banScreenActive ||
                 _runRevision != run || !IsCurrentCapture(connection, capture)) return new(PassiveShopStatus.Discard);
+            if (_shopReader.Theme != theme || _passiveShop != null && _passiveShop.Theme != theme)
+                LogSource("shop", ref _lastShop, new(DisplaySource.None, FrameEvidence.LocateAnchor, TriggerMode.EventWake, "theme-changed"));
             if (_shopReader.Theme != theme)
             {
                 if (CanWatchShop) _shopWakePending = true;
@@ -336,9 +377,10 @@ public partial class OcrScannerService
             if (current.View != ViewOwnership.Own || current.MatchGeneration != observed.MatchGeneration ||
                 current.Round?.Phase is not (3 or 102) || current.Round.Round != observed.Round!.Round)
                 return new(PassiveShopStatus.Discard);
-            if (current.ShopSize == 0) return new(PassiveShopStatus.Fallback);
+            var shop = view.ShopFor(layout);
+            LogSource("shop", ref _lastShop, shop);
             // A closed shelf is authoritative. Missing edges on an open shelf use the button estimate.
-            items = layout != null ? current.ShopItems(layout) : [];
+            items = !shop.Needs(FrameEvidence.LocateAnchor) ? null : layout != null ? current.ShopItems(layout) : [];
             changed = items != null ? SetPassiveShop(layout, items) :
                 _passiveShop != null && SetPassiveShop(null, []);
         }

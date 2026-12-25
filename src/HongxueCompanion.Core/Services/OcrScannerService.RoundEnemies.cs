@@ -1,4 +1,5 @@
 using HongxueCompanion.Core.Interop;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using System.Diagnostics;
 using System.Drawing;
 
@@ -77,7 +78,7 @@ public partial class OcrScannerService
         {
             lock (_runLock)
             {
-                if (!ReferenceEquals(_bufferedPanel, saved) || saved.Run != revision || saved.Connection != connection ||
+                if (!NeedsEnemyPanel || !ReferenceEquals(_bufferedPanel, saved) || saved.Run != revision || saved.Connection != connection ||
                     saved.Capture != captureRevision || EffectiveEconomy is not { IsPreparation: true } hud || hud.Round != saved.Round ||
                     !_roundEnemyState.NeedsPanelFrame(saved.Round)) return;
             }
@@ -101,7 +102,7 @@ public partial class OcrScannerService
 
     private DateTime _nextRoundEnemyProbe;
     // Read under _runLock. A manual recheck can follow dismissal of a complete preview.
-    private bool NeedsEnemyPanel => Fusion.Preview == null || _roundEnemyState.ManualPending;
+    private bool NeedsEnemyPanel => Arbitration.Enemies.Needs(FrameEvidence.EnemyPanel);
     private volatile bool _automaticRoundEnemies;
     public bool AutomaticRoundEnemies { get => _automaticRoundEnemies; set => _automaticRoundEnemies = value; }
     public RoundEnemyReader? RoundEnemyReader { get; init; }
@@ -163,6 +164,7 @@ public partial class OcrScannerService
                 (_roundEnemyState.Info is not { IsReading: false } info || info.Round != round)) return;
             _dismissedPreview = Fusion.Preview;
             _roundEnemyState.ClearCurrent(round);
+            LogSource("enemies", ref _lastEnemies, Arbitration.Enemies);
             UpdateScanInterval();
             _bufferedPanel = null;
             resume = PlacementOverlayPaused;
@@ -250,6 +252,7 @@ public partial class OcrScannerService
             if (!_roundEnemyState.RequestManual()) return null;
             _nextRoundEnemyProbe = default;
             _manualEnemyContext = (connection, capture, _runRevision, _roundEnemyState.ManualVersion);
+            LogSource("enemies", ref _lastEnemies, Arbitration.Enemies);
             UpdateScanInterval();
             _placementOverlayPaused = true;
             _bufferedPanel = null;
@@ -490,7 +493,7 @@ public partial class OcrScannerService
             mayOpen = !retryReturn && connection is not null && (manual || !_roundEnemyState.Info.IsPartial) &&
                 _roundEnemyState.CanOpen(AutoRecognitionEnabled && AutomaticRoundEnemies, sceneRecognized || round == 15 || !manual && verifiedHud, DateTime.UtcNow);
         }
-        bool RequestCurrent() => (manualRequest || Fusion.Preview == null) &&
+        bool RequestCurrent() => (Arbitration with { ManualEnemies = manualRequest }).Enemies.Needs(FrameEvidence.EnemyPanel) &&
             (connection is not { IsAdb: false } || DesktopDialogEpoch == dialogEpoch) && !_disposed &&
             version == _roundEnemyState.ManualVersion && EffectiveEconomy is { IsPreparation: true } current && current.Round == round;
         string? At(Point point, Size size) => connection is { IsAdb: false } ?
