@@ -161,6 +161,24 @@ jobs:
             }
             $vi = (Get-Item -LiteralPath (Join-Path $appRoot 'HongxueCompanion.exe')).VersionInfo
 
+            foreach ($suffix in @('exe', 'dll', 'deps.json', 'runtimeconfig.json')) {
+              $file = "HongxueCompanion.CaptureHelper.$suffix"
+              if (-not (Test-Path -LiteralPath (Join-Path $appRoot $file) -PathType Leaf)) { throw "包内缺少 app/$file" }
+            }
+            if (Test-Path -LiteralPath (Join-Path $appRoot 'capture-helper')) { throw '包内仍有旧的 app/capture-helper 目录' }
+            $config = Get-Content -LiteralPath (Join-Path $appRoot 'HongxueCompanion.CaptureHelper.runtimeconfig.json') -Raw | ConvertFrom-Json
+            if ($config.runtimeOptions.includedFrameworks.name -notcontains 'Microsoft.NETCore.App') {
+              throw 'CaptureHelper 缺少自包含运行时配置'
+            }
+            $helper = Join-Path $appRoot 'HongxueCompanion.CaptureHelper.exe'
+            $check = Start-Process -FilePath $helper -ArgumentList '--self-check' -Wait -PassThru -Environment @{
+              DOTNET_ROOT = $null
+              'DOTNET_ROOT(x86)' = $null
+              DOTNET_ROOT_X64 = $null
+              DOTNET_MULTILEVEL_LOOKUP = '0'
+            }
+            if ($check.ExitCode -ne 0) { throw "CaptureHelper 自检失败，退出码 $($check.ExitCode)" }
+
             $bosses = Get-Content -LiteralPath (Join-Path $appRoot 'data/bosses.json') -Raw | ConvertFrom-Json
             $types = Get-Content -LiteralPath (Join-Path $appRoot 'data/enemy_types.json') -Raw | ConvertFrom-Json
             if ($bosses.bosses -isnot [array] -or $bosses.bosses.Count -lt 1) {

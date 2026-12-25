@@ -68,7 +68,7 @@ internal static class CaptureHost
 
     internal static async Task<CaptureState> RunAsync(Action<Envelope> receive, CancellationToken cancellation)
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "capture-helper", CaptureContract.Helper);
+        string path = Path.Combine(AppContext.BaseDirectory, CaptureContract.Helper);
         string name = CaptureContract.Prefix + Guid.NewGuid().ToString("N");
         using var pipe = CreatePipe(name);
         using var parent = Process.GetCurrentProcess();
