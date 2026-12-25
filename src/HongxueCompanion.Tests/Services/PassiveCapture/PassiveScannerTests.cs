@@ -347,6 +347,255 @@ public class PassiveScannerTests(ShopReaderFixture fixture, Xunit.Abstractions.I
         Assert.Equal(beforeDrag + 2, cameras.Reads);
     }
 
+    [Theory]
+    [InlineData("disconnect", 2)]
+    [InlineData("missing-diy", 2)]
+    [InlineData("missing-economy", 2)]
+    [InlineData("duplicate-slot", 2)]
+    [InlineData("next-match", 1)]
+    [InlineData("next-round", 1)]
+    [InlineData("battle", 1)]
+    [InlineData("spectating", 1)]
+    [InlineData("settlement", 1)]
+    [InlineData("reset", 1)]
+    [InlineData("connection", 1)]
+    [InlineData("paused", 1)]
+    [InlineData("disabled", 1)]
+    [InlineData("theme", 1)]
+    public async Task DelayedShopLocationOnlyFallsBackForIncompleteData(string change, int expectedProbes)
+    {
+        using var screen = new Bitmap(1920, 1080);
+        var image = ImageBytes.Encode(screen);
+        using var connection = new GameConnectionService();
+        using var replacement = new GameConnectionService();
+        var active = connection;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shop = EmptyOcr();
+        int captures = 0, probes = 0;
+        shop.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270)).Returns(async () =>
+        {
+            if (++probes > 1) return Array.Empty<OcrTextResult>();
+            entered.SetResult();
+            await release.Task;
+            return [new OcrTextResult("收起", (510, 165, 55, 30))];
+        });
+        var reader = new ShopReader(shop.Object, fixture.Names) { Theme = GameShopTheme.Terminal };
+        var state = new Core.GameState.GameState();
+        using var scanner = new OcrScannerService(() => { captures++; return image; }, new GarrisonOcrStrategy(),
+            reader, EmptyOcr().Object, state, fixture.Names, getConnection: () => active);
+        var shelf = Shelf(1, new ShopSlot(0, 2, 311, false)) with
+        {
+            CaptureRevision = connection.CaptureRevision, Diy = [new(11, 1)]
+        };
+        scanner.ApplyPassiveSnapshot(shelf);
+        var scan = scanner.ScanAsync(true);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            switch (change)
+            {
+                case "connection": active = replacement; break;
+                case "reset": scanner.ResetEconomy(); break;
+                case "paused": scanner.SetBanScreenDetectionPaused(true); break;
+                case "disabled": scanner.AutoRecognitionEnabled = false; break;
+                case "theme": reader.Theme = GameShopTheme.Closure; break;
+                default:
+                    scanner.ApplyPassiveSnapshot(change switch
+                    {
+                        "disconnect" => null,
+                        "missing-diy" => shelf with { Diy = default },
+                        "missing-economy" => shelf with { Economy = default },
+                        "duplicate-slot" => shelf with { Economy = Shelf(1, new(0, 1, 38, false), new(0, 1, 38, false)).Economy },
+                        "next-match" => shelf with { MatchGeneration = 2 },
+                        "next-round" => shelf with { Round = FieldGroup<RoundState>.Complete(new(7, 3), 2) },
+                        "battle" => shelf with { Round = FieldGroup<RoundState>.Complete(new(6, 4), 2) },
+                        "settlement" => shelf with { Round = FieldGroup<RoundState>.Complete(new(6, 7), 2) },
+                        "spectating" => shelf with { ViewOwnership = ViewOwnership.Spectating },
+                        _ => throw new ArgumentException(change)
+                    });
+                    break;
+            }
+        }
+        finally { release.TrySetResult(); }
+        await scan;
+        output.WriteLine($"{change}: captures={captures}, shop OCR={shop.Invocations.Count}, probes={probes}");
+        Assert.Equal(1, captures);
+        Assert.Equal(expectedProbes, probes);
+        Assert.Equal(expectedProbes == 2, reader.HasFreshRead(scanner.CaptureTick(), fixture.Names));
+        Assert.Empty(state.ShopItems);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DelayedVisualShopCannotStartPurchaseTrackingAfterReset(bool reset)
+    {
+        using var screen = new Bitmap(1920, 1080);
+        var image = ImageBytes.Encode(screen);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shop = EmptyOcr();
+        shop.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270)).Returns(async () =>
+        {
+            entered.SetResult();
+            await release.Task;
+            return [];
+        });
+        int captures = 0, purchases = 0;
+        using var scanner = new OcrScannerService(() => { captures++; return image; }, new GarrisonOcrStrategy(),
+            new ShopReader(shop.Object, fixture.Names), EmptyOcr().Object, new(), fixture.Names)
+        {
+            AutomaticPurchaseTracking = true,
+            PurchaseTargets = () => { purchases++; return new HashSet<string>(); }
+        };
+        var scan = scanner.ScanAsync(true);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (reset) scanner.ResetEconomy();
+        }
+        finally { release.TrySetResult(); }
+        await scan;
+        Assert.Equal(1, captures);
+        Assert.Single(shop.Invocations);
+        Assert.Equal(reset ? 0 : 1, purchases);
+    }
+
+    [Fact]
+    public async Task DelayedShopLocationReacquiresNewThemeWithoutWaitingForNextTick()
+    {
+        using var screen = new Bitmap(1920, 1080);
+        var image = ImageBytes.Encode(screen);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shown = new TaskCompletionSource<GameShopTheme>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shop = EmptyOcr();
+        shop.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270)).Returns(async () =>
+        {
+            entered.TrySetResult();
+            await release.Task;
+            return [new OcrTextResult("收起", (510, 165, 55, 30))];
+        });
+        int captures = 0;
+        var reader = new ShopReader(shop.Object, fixture.Names) { Theme = GameShopTheme.Terminal };
+        using var scanner = new OcrScannerService(() => { Interlocked.Increment(ref captures); return image; },
+            new GarrisonOcrStrategy(), reader, EmptyOcr().Object, new(), fixture.Names, intervalMs: 60000);
+        scanner.GameStateUpdated += game =>
+        {
+            if (game.ShopItems.FirstOrDefault() is ShopOffer { Theme: { } theme }) shown.TrySetResult(theme);
+        };
+        scanner.Start();
+        scanner.ApplyPassiveSnapshot(Shelf(1, new ShopSlot(0, 2, 38, false)));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            reader.Theme = GameShopTheme.Closure;
+        }
+        finally { release.TrySetResult(); }
+        Assert.Equal(GameShopTheme.Closure, await shown.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(2, shop.Invocations.Count);
+        Assert.True(captures >= 2);
+    }
+
+    [Theory]
+    [InlineData("unchanged")]
+    [InlineData("reset-run")]
+    [InlineData("end-run")]
+    [InlineData("connection")]
+    [InlineData("reset-level")]
+    [InlineData("restore-level")]
+    [InlineData("passive-level")]
+    [InlineData("pause")]
+    public async Task DelayedTerminalReadOnlyConfirmsTheOriginalContext(string change)
+    {
+        using var screen = new Bitmap(1920, 1080);
+        var image = ImageBytes.Encode(screen);
+        var shop = EmptyOcr();
+        shop.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270))
+            .ReturnsAsync([new("收起", (510, 165, 55, 30))]);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var levels = EmptyOcr();
+        levels.Setup(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns(async () =>
+            {
+                entered.SetResult();
+                await release.Task;
+                return [new OcrTextResult("已满级", default)];
+            });
+        using var connection = new GameConnectionService();
+        using var replacement = new GameConnectionService();
+        var active = connection;
+        int captures = 0;
+        var state = new Core.GameState.GameState();
+        using var scanner = new OcrScannerService(() => { captures++; return image; }, new GarrisonOcrStrategy(),
+            new ShopReader(shop.Object, fixture.Names), EmptyOcr().Object, state, fixture.Names, getConnection: () => active)
+        { TerminalReader = new(levels.Object) };
+        var shelf = Shelf(2) with { CaptureRevision = connection.CaptureRevision };
+        scanner.ApplyPassiveSnapshot(shelf with { Economy = default });
+        scanner.RestoreTerminalLevel(6);
+        var changes = new List<int>();
+        scanner.TerminalLevelChanged += changes.Add;
+        var scan = scanner.ScanAsync(true);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            switch (change)
+            {
+                case "reset-run": scanner.ResetEconomy(); break;
+                case "end-run": scanner.ApplyPassiveSnapshot(shelf with { Round = FieldGroup<RoundState>.Complete(new(6, 8), 2) }); break;
+                case "connection": active = replacement; break;
+                case "reset-level": scanner.ResetTerminalLevel(); break;
+                case "restore-level": scanner.RestoreTerminalLevel(6); break;
+                case "passive-level": scanner.ApplyPassiveSnapshot(shelf); break;
+                case "pause": scanner.SetBanScreenDetectionPaused(true); break;
+            }
+        }
+        finally { release.TrySetResult(); }
+        await scan;
+        if (change == "passive-level") scanner.ApplyPassiveSnapshot(null);
+        output.WriteLine($"{change}: captures={captures}, terminal OCR={levels.Invocations.Count}, events={string.Join(",", changes)}");
+        Assert.Equal(1, captures);
+        Assert.Single(levels.Invocations);
+        Assert.Equal(change == "reset-level" ? 0 : 6, state.TerminalLevel);
+        Assert.Equal(change is not ("unchanged" or "reset-level"), scanner.TerminalLevelRestored);
+        Assert.Equal<int>(change switch { "passive-level" => [2, 6], "unchanged" => [6], _ => [] }, changes);
+        var next = (DateTime)typeof(OcrScannerService).GetField("_nextTerminalRead",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(scanner)!;
+        Assert.Equal(change == "unchanged", next != default);
+    }
+
+    [Fact]
+    public async Task ColdPassiveEconomyWithoutRosterReadsTheLiveBoard()
+    {
+        var data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        var image = ImageBytes.ToBmp(File.ReadAllBytes(fixture.Sample("shop-terminal-ui100-2000x1125.png")));
+        int captures = 0;
+        var hud = EmptyOcr();
+        using var scanner = new OcrScannerService(() => { captures++; return image; }, new GarrisonOcrStrategy(),
+            new ShopReader(fixture.Engine, []), fixture.Engine, new(), [])
+        {
+            BoardRecognizer = new(maps), EconomyReader = new(hud.Object), LiveReader = new(data, maps), AutomaticLiveField = true
+        };
+        var shelf = Shelf(2) with { Roster = default, MapId = "desert_crates" };
+        scanner.ApplyPassiveSnapshot(shelf);
+        await scanner.ScanNowAsync();
+        output.WriteLine($"captures={captures}, economy OCR={hud.Invocations.Count}, observations={scanner.LiveRoster.Observations.Length}");
+        Assert.Equal(1, captures);
+        Assert.Empty(hud.Invocations);
+        Assert.Null(scanner.VisualEconomy);
+        Assert.Equal(6, scanner.LiveRoster.Round);
+        Assert.False(scanner.LiveRoster.Observations.Last().Passive);
+        scanner.PublishEconomyReading(new(6, 10, 4, false, null, true), null, scanner.RunRevision, 0, true, confirmRound: true);
+        scanner.ApplyPassiveSnapshot(shelf with { Round = FieldGroup<RoundState>.Complete(new(7, 3), 2) });
+        await scanner.ScanNowAsync();
+        Assert.Equal(7, scanner.LiveRoster.Round);
+        Assert.Equal(7, scanner.OwnershipContext.Round);
+        Assert.Equal(6, scanner.VisualEconomy?.Round);
+    }
+
     [Fact]
     public async Task PassivePreviewStopsAutomaticProbesButManualAndLossWakeThem()
     {
@@ -374,7 +623,9 @@ public class PassiveScannerTests(ShopReaderFixture fixture, Xunit.Abstractions.I
         scanner.ApplyPassiveSnapshot(rest);
         Assert.True(Enabled());
         await scanner.ScanAsync(true);
-        Assert.NotEqual(default, ProbeTime());
+        Assert.Equal(6, scanner.CurrentRoundEnemies?.Round);
+        Assert.Null(scanner.VisualEconomy);
+        Assert.Equal(default, ProbeTime());
         scanner.ApplyPassiveSnapshot(known);
         Assert.False(Enabled());
         scanner.ApplyPassiveSnapshot(null);

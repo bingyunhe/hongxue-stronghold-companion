@@ -39,7 +39,7 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             if (_disposed || !AutoRecognitionEnabled || _runEnded || _scanning == 0 || _probeBusy || _pauseBanScreenDetection || _banScreenActive ||
-                _economy.Current is not { IsPreparation: true, Round: int current } ||
+                EffectiveEconomy is not { IsPreparation: true, Round: int current } ||
                 EconomyReader is null || RoundEnemyReader is null || CaptureEnemyPanelFrame is null ||
                 _getConnection?.Invoke() is not { IsAdb: false } pc) return;
             round = current;
@@ -59,7 +59,7 @@ public partial class OcrScannerService
             lock (_runLock)
             {
                 if (_disposed || _pauseBanScreenDetection || _banScreenActive || _runRevision != run ||
-                    !IsCurrentCapture(connection, capture) || _economy.Current is not { IsPreparation: true } hud ||
+                    !IsCurrentCapture(connection, capture) || EffectiveEconomy is not { IsPreparation: true } hud ||
                     hud.Round != round || !NeedsEnemyPanel || !_roundEnemyState.NeedsPanelFrame(round) ||
                     _roundEnemyState.Info?.IsReading == true && frameTick < _roundEnemyState.ManualStartTick) return;
                 _roundEnemyState.ManualOpen = null;
@@ -78,7 +78,7 @@ public partial class OcrScannerService
             lock (_runLock)
             {
                 if (!ReferenceEquals(_bufferedPanel, saved) || saved.Run != revision || saved.Connection != connection ||
-                    saved.Capture != captureRevision || _economy.Current?.Round != saved.Round ||
+                    saved.Capture != captureRevision || EffectiveEconomy is not { IsPreparation: true } hud || hud.Round != saved.Round ||
                     !_roundEnemyState.NeedsPanelFrame(saved.Round)) return;
             }
             using var stream = new MemoryStream(saved.Bytes);
@@ -202,7 +202,7 @@ public partial class OcrScannerService
         {
             if (_runEnded && AutoRecognitionEnabled) return RunEndedMessage;
             if (_disposed || _pauseBanScreenDetection || _banScreenActive) return RoundPreparationHint;
-            refresh = !AutoRecognitionEnabled || _economy.Current is not { Round: not null, IsPreparation: true } ||
+            refresh = !AutoRecognitionEnabled || EffectiveEconomy is not { Round: not null, IsPreparation: true } ||
                 _roundEnemyState.Info?.HasCompleteList == true;
             revision = _runRevision;
             capture = connection?.CaptureRevision ?? 0;
@@ -216,25 +216,29 @@ public partial class OcrScannerService
                 PublishEconomyReading(hud, connection, revision, capture, fullHud: false, confirmRound: true) is null)
                 return RoundPreparationHint;
         }
-        lock (_runLock)
-        {
-            if (_runRevision != revision || !IsCurrentCapture(connection, capture)) return RoundPreparationHint;
-            if (!AutoRecognitionEnabled)
-            {
-                _runEnded = false;
-                if (_roundEnemyState.Info?.Round > _economy.Current?.Round) _roundEnemyState.Reset();
-            }
-        }
-        return RequestRoundEnemyRead();
+        return StartRoundEnemyRequest((connection, capture, revision));
     }
 
-    public string? RequestRoundEnemyRead()
+    public string? RequestRoundEnemyRead() => StartRoundEnemyRequest(null);
+
+    private string? StartRoundEnemyRequest((GameConnectionService? Connection, long Capture, int Run)? confirmed)
     {
         lock (_runLock)
         {
+            var connection = _getConnection?.Invoke();
+            var capture = connection?.CaptureRevision ?? 0;
+            if (confirmed is { } context)
+            {
+                if (context != (connection, capture, _runRevision)) return RoundPreparationHint;
+                if (!AutoRecognitionEnabled)
+                {
+                    _runEnded = false;
+                    if (_roundEnemyState.Info?.Round > EffectiveEconomy?.Round) _roundEnemyState.Reset();
+                }
+            }
             if (_runEnded) return RunEndedMessage;
             if (_disposed || _pauseBanScreenDetection || _banScreenActive ||
-                _economy.Current is not { Round: int round, IsPreparation: true })
+                EffectiveEconomy is not { Round: int round, IsPreparation: true })
                 return RoundPreparationHint;
             _roundEnemyState.Observe(round);
             if (_roundEnemyState.Info?.Round != round) return "正在确认当前回合，请稍后重试。";
@@ -245,11 +249,7 @@ public partial class OcrScannerService
                 return $"第 {round} 回合的名单已识别。";
             if (!_roundEnemyState.RequestManual()) return null;
             _nextRoundEnemyProbe = default;
-            if (!AutoRecognitionEnabled)
-            {
-                var connection = _getConnection?.Invoke();
-                _manualEnemyContext = (connection, connection?.CaptureRevision ?? 0, _runRevision, _roundEnemyState.ManualVersion);
-            }
+            _manualEnemyContext = (connection, capture, _runRevision, _roundEnemyState.ManualVersion);
             UpdateScanInterval();
             _placementOverlayPaused = true;
             _bufferedPanel = null;
@@ -266,33 +266,26 @@ public partial class OcrScannerService
     private async Task ScanManualEnemiesAsync()
     {
         GameConnectionService? connection;
-        long capture, version;
+        long capture;
+        long? version = null;
         int run;
         string? failure = null;
-        lock (_runLock)
-        {
-            (connection, capture, run, version) = _manualEnemyContext;
-            if (_disposed || version != _roundEnemyState.ManualVersion || !_roundEnemyState.ManualPending)
-            {
-                Interlocked.Exchange(ref _scanning, 0);
-                return;
-            }
-        }
         try
         {
-            if (run != RunRevision || !IsCurrentCapture(connection, capture))
+            lock (_runLock)
             {
-                failure = "游戏连接或对局已变化，请重新识别。";
-                return;
+                (connection, capture, run, version) = _manualEnemyContext;
+                if (_disposed || version != _roundEnemyState.ManualVersion || !_roundEnemyState.ManualPending) return;
+                if (Fusion.Battle) failure = "已进入战斗，已结束小怪识别。";
+                else if (_runEnded || run != _runRevision || !IsCurrentCapture(connection, capture))
+                    failure = "游戏连接或对局已变化，请重新识别。";
+                var now = CaptureTick();
+                if (failure == null && (now - _roundEnemyState.ManualStartTick >= 15000 ||
+                    _roundEnemyState.ReturnWatch is { } watch && now > watch.Until))
+                    failure = "识别或返回确认超时，请检查游戏画面后重试。";
+                if (failure != null || _pauseBanScreenDetection || _banScreenActive ||
+                    connection is { IsAdb: false } && (DesktopDialogEpoch & 1) != 0) return;
             }
-            var now = CaptureTick();
-            if (now - _roundEnemyState.ManualStartTick >= 15000 ||
-                _roundEnemyState.ReturnWatch is { } watch && now > watch.Until)
-            {
-                failure = "识别或返回确认超时，请检查游戏画面后重试。";
-                return;
-            }
-            if (_pauseBanScreenDetection || connection is { IsAdb: false } && (DesktopDialogEpoch & 1) != 0) return;
             var image = _captureScreen();
             var tick = CaptureTick();
             if (image == null || EconomyReader == null || RoundEnemyReader == null)
@@ -304,11 +297,14 @@ public partial class OcrScannerService
             var (width, height) = ImageBytes.GetDimensions(image);
             var hud = await EconomyReader.ReadPreparationAsync(image, width, height);
             lock (_runLock)
-                if (version != _roundEnemyState.ManualVersion || !_roundEnemyState.ManualPending) return;
-            if (hud.Round is int round && round != CurrentRoundEnemies?.Round)
             {
-                failure = "回合已变化，请重新识别。";
-                return;
+                if (_disposed || version != _roundEnemyState.ManualVersion || !_roundEnemyState.ManualPending ||
+                    _runEnded || Fusion.Battle || _pauseBanScreenDetection || _banScreenActive) return;
+                if (run != _runRevision || !IsCurrentCapture(connection, capture))
+                    failure = "游戏连接或对局已变化，请重新识别。";
+                else if (hud.Round is int round && round != _roundEnemyState.Info?.Round)
+                    failure = "回合已变化，请重新识别。";
+                if (failure != null) return;
             }
             if (hud is not { IsPreparation: true, Round: not null }) return;
             await ObserveRoundEnemiesAsync(image, hud, true, connection, run, capture, tick);
@@ -320,14 +316,18 @@ public partial class OcrScannerService
         }
         finally
         {
+            bool resume, stopped;
             lock (_runLock)
             {
-                if (failure != null && version == _roundEnemyState.ManualVersion) _roundEnemyState.StopReading(failure);
-                if (!_roundEnemyState.ManualPending) _placementOverlayPaused = false;
+                stopped = version == _roundEnemyState.ManualVersion && failure != null;
+                if (stopped) _roundEnemyState.StopReading(failure!);
+                resume = !_roundEnemyState.ManualPending && _placementOverlayPaused;
+                if (resume) _placementOverlayPaused = false;
                 Interlocked.Exchange(ref _scanning, 0);
                 UpdateScanInterval();
             }
-            if (failure != null) RoundEnemiesChanged?.Invoke();
+            if (stopped) RoundEnemiesChanged?.Invoke();
+            if (resume) PlacementOverlayPauseChanged?.Invoke();
         }
     }
 
@@ -361,7 +361,7 @@ public partial class OcrScannerService
                 !IsCurrentCapture(connection, capture) || _roundEnemyState.ManualVersion != watch.Version ||
                 _runRevision != run || _pauseBanScreenDetection || _banScreenActive || _runEnded ||
                 _roundEnemyState.Info is not { HasCompleteList: true } info ||
-                _economy.Current is not { IsPreparation: true } hud || hud.Round != info.Round ||
+                EffectiveEconomy is not { IsPreparation: true } hud || hud.Round != info.Round ||
                 !watch.Sent && !watch.Manual && !AutomaticRoundEnemies)
             {
                 _roundEnemyState.ReturnWatch = null;
@@ -448,9 +448,9 @@ public partial class OcrScannerService
         Guid game;
         lock (_runLock)
         {
-            if (revision != _runRevision || _pauseBanScreenDetection || !IsCurrentCapture(connection, captureRevision)
+            if (_disposed || _runEnded || revision != _runRevision || _pauseBanScreenDetection || _banScreenActive || !IsCurrentCapture(connection, captureRevision)
                 || (!AutoRecognitionEnabled && !_roundEnemyState.ManualPending && resumed?.Manual != true)
-                || _economy.Current is not { Round: int confirmedRound, IsPreparation: true }) return;
+                || EffectiveEconomy is not { Round: int confirmedRound, IsPreparation: true }) return;
             if (_roundEnemyState.OpenedPanel != (connection, captureRevision)) _roundEnemyState.OpenedPanel = null;
             if (_roundEnemyState.PanelContext is { } owner && owner != (connection, captureRevision, revision))
             {
@@ -491,7 +491,8 @@ public partial class OcrScannerService
                 _roundEnemyState.CanOpen(AutoRecognitionEnabled && AutomaticRoundEnemies, sceneRecognized || round == 15 || !manual && verifiedHud, DateTime.UtcNow);
         }
         bool RequestCurrent() => (manualRequest || Fusion.Preview == null) &&
-            (connection is not { IsAdb: false } || DesktopDialogEpoch == dialogEpoch) && !_disposed && version == _roundEnemyState.ManualVersion;
+            (connection is not { IsAdb: false } || DesktopDialogEpoch == dialogEpoch) && !_disposed &&
+            version == _roundEnemyState.ManualVersion && EffectiveEconomy is { IsPreparation: true } current && current.Round == round;
         string? At(Point point, Size size) => connection is { IsAdb: false } ?
             CoverAt(connection, point, size, captureRevision) : null;
         void Notify(string stage, Point point, Size size, string message) => ReportEnemyCover(connection!, captureRevision, revision,
@@ -584,7 +585,6 @@ public partial class OcrScannerService
             {
                 bool Current() => RequestCurrent() && !_runEnded && !_pauseBanScreenDetection && !_banScreenActive &&
                     revision == _runRevision && IsCurrentCapture(connection, captureRevision) &&
-                    _economy.Current is { IsPreparation: true } current && current.Round == round &&
                     _roundEnemyState.Info is { IsReading: true } info && info.Round == round &&
                     _roundEnemyState.AwaitingPanel && _bufferedPanel == null;
                 ManualEnemyOpen? first;
@@ -752,7 +752,7 @@ public partial class OcrScannerService
         var sampleId = samples.Begin("小怪名单", round, includeRecent: true);
         samples.Step(sampleId, "敌人面板", screenshot);
         var readTimer = Stopwatch.StartNew();
-        var mode = hud.Mode ?? _economy.Current?.Mode;
+        var mode = hud.Mode ?? CurrentEconomy?.Mode;
         bool StillRequested() { lock (_runLock) return RequestCurrent(); }
         string? coveredHint = null;
         string coveredStage = "";
@@ -1183,7 +1183,6 @@ public partial class OcrScannerService
             {
                 lock (_runLock) return RequestCurrent() && !_disposed && !_runEnded && revision == _runRevision && !_pauseBanScreenDetection && !_banScreenActive
                     && IsCurrentCapture(connection, captureRevision) && _roundEnemyState.Info?.Round == round
-                    && _economy.Current is { IsPreparation: true } current && current.Round == round
                     && (manual || AutomaticRoundEnemies || ownedReturn && _roundEnemyState.OpenedPanel == (connection, captureRevision));
             }
             var info = CurrentRoundEnemies;
@@ -1301,8 +1300,7 @@ public partial class OcrScannerService
                 await Task.Delay(150);
                 lock (_runLock)
                     if (!RequestCurrent() || revision != _runRevision || _runEnded || _pauseBanScreenDetection || _banScreenActive ||
-                        !IsCurrentCapture(connection, captureRevision) || _roundEnemyState.Info?.Round != round ||
-                        _economy.Current is not { IsPreparation: true } current || current.Round != round) return;
+                        !IsCurrentCapture(connection, captureRevision) || _roundEnemyState.Info?.Round != round) return;
                 if (_captureScreen() is not { } after) { timedOutOpen = false; continue; }
                 using var afterStream = new MemoryStream(after);
                 using var afterFrame = new Bitmap(afterStream);
@@ -1335,7 +1333,7 @@ public partial class OcrScannerService
             {
                 lock (_runLock)
                     if (RequestCurrent() && revision == _runRevision && IsCurrentCapture(connection, captureRevision) &&
-                        _roundEnemyState.Info?.Round == round && _economy.Current is { IsPreparation: true } current && current.Round == round)
+                        _roundEnemyState.Info?.Round == round)
                     {
                         _roundEnemyState.PendingReturn = ((connection, captureRevision, revision), lastPage);
                         if (!observeDelivery)

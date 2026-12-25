@@ -113,7 +113,7 @@ public partial class OcrScannerService
     private int _boardRevision;
     private bool _personalRoster;
     private LiveFieldState? _otherViewState;
-    public (Guid Game, int? Round) OwnershipContext { get { lock (_runLock) return (_fieldGame, _economy.Current?.Round ?? _liveState?.Roster.Round); } }
+    public (Guid Game, int? Round) OwnershipContext { get { lock (_runLock) return (_fieldGame, EffectiveEconomy?.Round ?? _liveState?.Roster.Round); } }
 
     public bool IsCurrentOwnership(FieldObservation frame)
     {
@@ -319,7 +319,7 @@ public partial class OcrScannerService
         {
             if (displayed == null || _liveState == null || !ReferenceEquals(displayed, _fieldObservations.LastOrDefault()) ||
                 !IsCurrentOwnership(displayed) || displayed.PersonalBoard || displayed.Spectating ||
-                _economy.Current is { Round: var round } && round != displayed.Round) return false;
+                EffectiveEconomy is { Round: var round } && round != displayed.Round) return false;
             _liveState.SetExclusions(_reviewExcluded);
             _fieldObservations = [.. _fieldObservations[..^1], displayed with { PersonalBoard = true, Units = _liveState.Roster.Units }];
             ownership = Ownership()! with { SyncReviewedNames = true };
@@ -335,7 +335,7 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             if (displayed == null || displayed.Spectating || !ReferenceEquals(displayed, _fieldObservations.LastOrDefault()) ||
-                !IsCurrentOwnership(displayed) || _economy.Current is { Round: var round } && round != displayed.Round ||
+                !IsCurrentOwnership(displayed) || EffectiveEconomy is { Round: var round } && round != displayed.Round ||
                 _observedBoard is not { } board || _liveState?.MarkEmpty(unit,
                     LiveReader!.SampleManualSlot(board.Frame, board.Board, unit.Mark.Slot, 0)) != true) return false;
             ResolveLiveSlot(unit.Mark.Slot);
@@ -364,7 +364,7 @@ public partial class OcrScannerService
         {
             if (displayed.Observations.LastOrDefault() is { Passive: true } frame && IsCurrentOwnership(frame))
                 return ownership.ReconcileFromField(new(frame, displayed.Units) { ActionAt = DateTimeOffset.UtcNow });
-            if (!SameCorrectionBoard(displayed) || _economy.Current is { Round: var round } && round != displayed.Round)
+            if (!SameCorrectionBoard(displayed) || EffectiveEconomy is { Round: var round } && round != displayed.Round)
                 return null;
             var result = ownership.ReconcileFromField(new(_fieldObservations[^1], _liveState!.Roster.Units)
                 { ActionAt = DateTimeOffset.UtcNow });
@@ -454,7 +454,7 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             if (target.Name is not { Length: > 0 } name || !SameCorrectionBoard(displayed) ||
-                _economy.Current is { Round: var round } && round != displayed.Round) return false;
+                EffectiveEconomy is { Round: var round } && round != displayed.Round) return false;
             var current = _liveState!.Roster.Units.FirstOrDefault(unit => unit.Id == target.Id &&
                 unit.Mark.Slot == target.Mark.Slot && unit.Name == name && unit.MemberId == target.MemberId);
             if (current is null || _observedBoard is not { } board || !_liveState.MarkEmpty(current,
@@ -607,10 +607,11 @@ public partial class OcrScannerService
         IReadOnlyList<ShopItem> cards, ShopEconomy? wallet, bool shopOpen, long tick, int run,
         GameConnectionService? connection, long revision, string? mode, bool freshMode, bool uncovered, bool observedPhase)
     {
+        if (EconomyReader == null) return false;
         if (uncovered && !observedPhase)
         {
             // Funds-only and throttled HUD reads may carry the previous round.
-            var hud = await EconomyReader!.ReadPreparationAsync(image, pixels.Width, pixels.Height);
+            var hud = await EconomyReader.ReadPreparationAsync(image, pixels.Width, pixels.Height);
             if (!hud.IsPreparation || hud.Round != round) return false;
         }
         if (!uncovered && connection is { IsAdb: false } && CaptureRosterWindow is { } capture)
@@ -621,7 +622,7 @@ public partial class OcrScannerService
             var fresh = BmpPixels.TryRead(clean)!;
             if (RecognizeBoard(fresh) is not { } match || match.Map.Id != board.Map.Id ||
                 match.Camera != board.Camera || LiveFieldReader.IsDragging(fresh)) return false;
-            var hud = await EconomyReader!.ReadPreparationAsync(clean, fresh.Width, fresh.Height);
+            var hud = await EconomyReader.ReadPreparationAsync(clean, fresh.Width, fresh.Height);
             if (!hud.IsPreparation || hud.Round != round || connection.FindGameWindow() != hwnd) return false;
             (image, pixels, board) = (clean, fresh, match);
         }
