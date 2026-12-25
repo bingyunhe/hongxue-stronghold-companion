@@ -93,6 +93,7 @@ public sealed class FeedbackReportTests : IDisposable
         File.AppendAllLines(AppLogger.LogFilePath!,
         [
             "[ShopLayout] source=passive-locked",
+            @"[RecognitionSource] capability=shop from=Passive to=Visual trigger=Periodic reason=missing-diy C:\Users\hidden-marker\sample.png",
             "[PassiveCapture] backend=ETW state=Pc",
             @"[Timeline] 读取失败 C:\Users\hidden-marker\run-timelines.json",
             "[PassiveCapture] Authorization: Bearer hidden-marker",
@@ -106,6 +107,7 @@ public sealed class FeedbackReportTests : IDisposable
         void Check(string text)
         {
             text.Should().Contain("[ShopLayout] source=passive-locked").And.Contain(status.Summary).And.Contain("[PassiveCapture] backend=ETW state=Pc")
+                .And.Contain("[RecognitionSource] capability=shop from=Passive to=Visual trigger=Periodic reason=missing-diy <本地路径>")
                 .And.Contain("[Timeline] 读取失败 <本地路径>").And.Contain("[PassiveCapture] Authorization: <已隐藏>")
                 .And.NotContain("hidden-marker").And.NotContain("unrelated-marker");
         }
@@ -389,6 +391,71 @@ public sealed class FeedbackReportTests : IDisposable
         RecognitionDiagnostics.Record(now.AddSeconds(1), "large", new byte[RecognitionDiagnostics.MaximumFrameBytes + 1], new { Status = "too large" });
         RecognitionDiagnostics.Latest!.Frame.Should().BeEmpty();
         RecognitionDiagnostics.Latest.Result.Should().Contain("too large");
+    }
+
+    [Fact]
+    public async Task RecognitionSourcesOnlyLogChangesAcrossPacketsAndPeriodicFrames()
+    {
+        AppLogger.SetGamePresenceCheck(static () => true);
+        using var bitmap = new Bitmap(960, 540);
+        var image = ImageBytes.Encode(bitmap);
+        var engine = new Mock<IOcrEngine>();
+        engine.Setup(x => x.RecognizeRegionAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>())).ReturnsAsync([]);
+        engine.Setup(x => x.RecognizeLineAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>())).ReturnsAsync([]);
+        using var scanner = new OcrScannerService(() => image, new GarrisonOcrStrategy(), new ShopReader(engine.Object, []), engine.Object, new(), []);
+        var snapshot = new PassiveMatchSnapshot
+        {
+            ViewOwnership = ViewOwnership.Own, MatchGeneration = 1, Mode = "标准模拟", Diy = [new(11, 1)],
+            Round = FieldGroup<RoundState>.Complete(new(6, 3), 1),
+            Economy = FieldGroup<EconomyState>.Complete(new(21, 1, 0, 5, [new(0, 2, 311, false)]), 1),
+            Roster = new([], 1, DataFreshness.Complete), Preview = new(6, ["源石虫"]) { FromPreview = true }
+        };
+        string[] Sources() => File.ReadLines(AppLogger.LogFilePath!).Where(line => line.Contains("[RecognitionSource]")).ToArray();
+        scanner.ApplyPassiveSnapshot(snapshot);
+        var initial = Sources();
+        Assert.Equal(5, initial.Length);
+        Assert.Contains(initial, line => line.EndsWith("capability=shop from=None to=Passive trigger=EventWake reason=passive-ready"));
+        for (int i = 0; i < 10; i++)
+        {
+            scanner.ApplyPassiveSnapshot(snapshot with { Events = i + 1, Economy = FieldGroup<EconomyState>.Complete(
+                snapshot.Economy.Value! with { Money = (byte)(21 + i) }, i + 2) });
+            await scanner.ScanAsync(periodic: true);
+        }
+        Assert.Equal(initial, Sources());
+        var fallback = snapshot with { Diy = default, Roster = snapshot.Roster.Stale() };
+        scanner.ApplyPassiveSnapshot(fallback);
+        var changes = Sources().Skip(initial.Length).ToArray();
+        Assert.Equal(3, changes.Length);
+        Assert.Contains(changes, line => line.EndsWith("capability=shop from=Passive to=Visual trigger=Periodic reason=missing-diy"));
+        Assert.Contains(changes, line => line.EndsWith("capability=board from=Hybrid to=Visual trigger=Periodic reason=roster-stale"));
+        Assert.Contains(changes, line => line.EndsWith("capability=opening from=Passive to=Visual trigger=Periodic reason=opening-incomplete"));
+        for (int i = 0; i < 10; i++)
+        {
+            scanner.ApplyPassiveSnapshot(fallback with { Events = i + 1 });
+            await scanner.ScanAsync(periodic: true);
+        }
+        Assert.Equal(8, Sources().Length);
+        scanner.ApplyPassiveSnapshot(null);
+        Assert.Contains(Sources(), line => line.EndsWith("capability=economy from=Passive to=Visual trigger=Periodic reason=disconnected"));
+
+        scanner.ApplyPassiveSnapshot(snapshot);
+        using var spectating = new Bitmap(1280, 720);
+        foreach (var (x, y) in new[] { (505, 616), (515, 616), (525, 616), (30, 150), (68, 150), (28, 179) })
+            spectating.SetPixel(x, y, Color.White);
+        image = ImageBytes.Encode(spectating);
+        await scanner.ScanAsync(periodic: true);
+        var veto = Sources();
+        Assert.Contains(veto, line => line.EndsWith("capability=shop from=Passive to=Visual trigger=Periodic reason=spectating"));
+        for (int i = 0; i < 10; i++)
+        {
+            scanner.ApplyPassiveSnapshot(snapshot with { Economy = FieldGroup<EconomyState>.Complete(
+                snapshot.Economy.Value! with { Money = (byte)(30 + i) }, i + 2) });
+            await scanner.ScanAsync(periodic: true);
+        }
+        Assert.Equal(veto, Sources());
+        image = ImageBytes.Encode(bitmap);
+        await scanner.ScanAsync(periodic: true);
+        Assert.Contains(Sources().Skip(veto.Length), line => line.EndsWith("capability=shop from=Visual to=Passive trigger=EventWake reason=passive-ready"));
     }
 
     [Fact]

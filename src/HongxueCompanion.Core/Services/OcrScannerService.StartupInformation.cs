@@ -1,5 +1,6 @@
 using System.Drawing;
 using HongxueCompanion.Core.Interop;
+using HongxueCompanion.Core.Services.PassiveCapture;
 
 namespace HongxueCompanion.Core.Services;
 
@@ -14,7 +15,7 @@ public partial class OcrScannerService
     internal async Task<bool> TryStartupInformationAsync(byte[] observed,
         GameConnectionService? connection, int run, long capture)
     {
-        if (!AutoRecognitionEnabled || !StartupInformationEnabled || HasPassiveOpening || _startupOpportunityConsumed || _startupCancelled ||
+        if (!StartupInformationEnabled || !FrameArbitration().Opening.Needs(FrameEvidence.OpeningLens) || _startupOpportunityConsumed || _startupCancelled ||
             connection is null ||
             RecordStartupInformationAsync is not { } record || EconomyReader is not { } economy) return false;
         var result = await OpenAndRecordInformationAsync(observed, connection, run, capture, economy,
@@ -34,6 +35,7 @@ public partial class OcrScannerService
         }
         try
         {
+            lock (_runLock) LogSource("opening", ref _lastOpening, (Arbitration with { ManualOpening = true }).Opening);
             WaitForMarkerBoard();
             if (await beginCapture() is not { } observed) return await record();
             var connection = _getConnection?.Invoke();
@@ -63,7 +65,14 @@ public partial class OcrScannerService
                 connection.CaptureRevision, economy, captureCurrent, record, startup: false, onCovered: onCovered);
             return result.Attempted ? result.Recorded : await record();
         }
-        finally { Interlocked.Exchange(ref _scanning, 0); }
+        finally
+        {
+            lock (_runLock)
+            {
+                LogSource("opening", ref _lastOpening, Arbitration.Opening);
+                Interlocked.Exchange(ref _scanning, 0);
+            }
+        }
     }
 
     private async Task<(bool Attempted, bool Recorded)> OpenAndRecordInformationAsync(byte[] observed,
@@ -86,7 +95,8 @@ public partial class OcrScannerService
                 size.Width * 16 / 100, size.Height / 10);
             if (!ready.Any(t => t.Text.Replace(" ", "").Contains("准备就绪"))) return (false, false);
         }
-        if (!Current() || startup && (_startupOpportunityConsumed || HasPassiveOpening)) return (false, false);
+        bool NeedsLens() => (FrameArbitration() with { ManualOpening = !startup }).Opening.Needs(FrameEvidence.OpeningLens);
+        if (!Current() || startup && _startupOpportunityConsumed || !NeedsLens()) return (false, false);
         var round = currentHud.Round;
         _startupOpportunityConsumed = true;
         var sample = RecognitionDiagnostics.Samples.Begin(startup ? "中途启动录入" : "对局中手动录入", round);
@@ -97,7 +107,7 @@ public partial class OcrScannerService
         }
         using var markers = startup ? HideBoardMarkers() : null;
         if (startup) WaitForMarkerBoard();
-        if (startup && HasPassiveOpening) return (false, false);
+        if (!NeedsLens()) return (false, false);
         var opened = SendCapturedClick(connection, lens.Point, lens.Size, capture);
         Step($"放大镜 {lens.Point} · {opened}", fresh);
         if (opened == ClickResult.Covered && !connection.IsAdb)

@@ -9,6 +9,9 @@ internal readonly record struct DualSourceFusion(ViewOwnership View, RoundState?
     string? Mode = null, EnemyResult? OpeningEnemies = null, RoundEnemyInfo? Preview = null, string? MapId = null,
     ImmutableArray<PresetCount> TeammatePresets = default, ImmutableArray<StoredEquipment> Equips = default)
 {
+    internal bool EconomyStale { get; init; }
+    internal bool RosterStale { get; init; }
+
     internal static DualSourceFusion Read(PassiveMatchSnapshot? snapshot, int run, long capture)
     {
         if (snapshot == null || snapshot.RunRevision != run || snapshot.CaptureRevision != capture)
@@ -22,7 +25,11 @@ internal readonly record struct DualSourceFusion(ViewOwnership View, RoundState?
             snapshot.Roster.Freshness == DataFreshness.Complete ? snapshot.Roster.Value : default,
             snapshot.Diy, snapshot.MatchGeneration, snapshot.Mode, snapshot.OpeningEnemies,
             round != null && snapshot.Preview?.Round == round.Round ? snapshot.Preview : null, snapshot.MapId,
-            snapshot.TeammatePresets, snapshot.Roster.Freshness == DataFreshness.Complete ? snapshot.Equips : default);
+            snapshot.TeammatePresets, snapshot.Roster.Freshness == DataFreshness.Complete ? snapshot.Equips : default)
+        {
+            EconomyStale = snapshot.Economy.Freshness == DataFreshness.Stale,
+            RosterStale = snapshot.Roster.Freshness == DataFreshness.Stale
+        };
     }
 
     internal int? Level => Economy?.Level is >= 1 and <= TerminalLevelTracker.MaxLevel ? Economy.Level : null;
@@ -82,15 +89,32 @@ internal readonly record struct DualSourceFusion(ViewOwnership View, RoundState?
         }
     }
 
+    // Check the shelf without constructing cards or sorting on every scan tick.
+    internal string? ShopFailure(ShopLayout? layout = null)
+    {
+        if (View != ViewOwnership.Own) return View == ViewOwnership.Spectating ? "spectating" : "disconnected";
+        if (Round?.Phase is not (3 or 102)) return Battle ? "battle" : "not-preparation";
+        if (Economy is not { Slots.IsDefault: false }) return EconomyStale ? "economy-stale" : "missing-economy";
+        if (Level == null) return "invalid-level";
+        int seen = 0;
+        foreach (var slot in Economy.Slots)
+        {
+            if (slot.Slot >= 6) return "invalid-slot";
+            int bit = 1 << slot.Slot;
+            if ((seen & bit) != 0) return "duplicate-slot";
+            seen |= bit;
+            if (slot.ChessId < CaptureContract.FirstEquipment && PassiveChessCatalog.Resolve(slot.ChessId, Diy) == null)
+                return "missing-diy";
+        }
+        return layout != null && !layout.Fits(ShopSize) ? "layout-mismatch" : null;
+    }
+
     internal List<ShopItem>? ShopItems(ShopLayout layout)
     {
-        if (!layout.Fits(ShopSize)) return null;
+        if (ShopFailure(layout) != null) return null;
         var cards = new List<ShopItem>();
-        int previous = -1;
         foreach (var slot in Economy!.Slots.OrderByDescending(s => s.Slot))
         {
-            if (slot.Slot == previous) return null;
-            previous = slot.Slot;
             string name;
             if (slot.ChessId >= CaptureContract.FirstEquipment)
             {
@@ -99,8 +123,7 @@ internal readonly record struct DualSourceFusion(ViewOwnership View, RoundState?
             }
             else
             {
-                if (PassiveChessCatalog.Resolve(slot.ChessId, Diy) is not { } op) return null;
-                name = op.OperatorName;
+                name = PassiveChessCatalog.Resolve(slot.ChessId, Diy)!.Value.OperatorName;
             }
             var position = layout.Slot(slot.Slot);
             cards.Add(new ShopOffer

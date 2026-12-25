@@ -25,6 +25,103 @@ public class DualSourceFusionTests
         return new(() => null, new GarrisonOcrStrategy(), new ShopReader(ocr, []), ocr, new(), []);
     }
 
+    [Fact]
+    public void ArbitrationKeepsFundsProjectionRosterAndOpeningIndependent()
+    {
+        var snapshot = Own() with
+        {
+            Mode = "规程等级7", MapId = "desert_crates", Diy = [],
+            Roster = FieldGroup<System.Collections.Immutable.ImmutableArray<Piece>>.Complete([], 1).Stale(),
+            Preview = new(9, ["源石虫"]) { FromPreview = true }
+        };
+        var view = new RecognitionArbitration(DualSourceFusion.Read(snapshot, 0, 0), PassiveMapLocked: true);
+        Assert.Equal(new(DisplaySource.Passive, FrameEvidence.LocateAnchor, TriggerMode.EventWake, "passive-ready"), view.Shop);
+        Assert.Equal(new(DisplaySource.Passive, FrameEvidence.PreparationHud, TriggerMode.EventWake, "passive-ready"), view.Economy);
+        Assert.Equal(new(DisplaySource.Hybrid, FrameEvidence.ProjectBoard | FrameEvidence.VisualRoster,
+            TriggerMode.Periodic, "roster-stale"), view.Board);
+        Assert.Equal(new(DisplaySource.Passive, FrameEvidence.None, TriggerMode.EventWake, "passive-ready"), view.Enemies);
+        Assert.Equal(new(DisplaySource.Passive, FrameEvidence.None, TriggerMode.EventWake, "passive-ready"), view.Opening);
+        var restored = view with { Source = view.Source with { RosterStale = false, Roster = [] } };
+        Assert.Equal("map-locked", restored.Board.Reason);
+        Assert.True(restored.Board.Needs(FrameEvidence.ProjectBoard | FrameEvidence.PassiveRoster));
+        Assert.False(restored.Board.Needs(FrameEvidence.SearchMap));
+        Assert.True((restored with { PassiveMapLocked = false }).Board.Needs(FrameEvidence.SearchMap));
+
+        var dismissed = view with { PreviewDismissed = true };
+        Assert.Equal(new(DisplaySource.None, FrameEvidence.None, TriggerMode.Sleep, "preview-dismissed"), dismissed.Enemies);
+        Assert.Equal(new(DisplaySource.Visual, FrameEvidence.EnemyPanel | FrameEvidence.PreparationHud,
+            TriggerMode.Manual, "manual-override"), (dismissed with { ManualEnemies = true }).Enemies);
+        Assert.Equal(new(DisplaySource.Visual, FrameEvidence.OpeningLens | FrameEvidence.PreparationHud,
+            TriggerMode.Manual, "manual-override"), (view with { ManualOpening = true }).Opening);
+        var partial = view with { Source = view.Source with { Diy = default, OpeningEnemies = new("首领", [], []) } };
+        Assert.Equal(FrameEvidence.CustomRoster, partial.Opening.FrameEvidence);
+    }
+
+    [Fact]
+    public void LifecycleSuspendsAutomaticWorkButPreservesManualExceptions()
+    {
+        var view = new RecognitionArbitration(DualSourceFusion.Read(Own(4) with { Mode = "标准模拟", Diy = [] }, 0, 0));
+        Assert.Equal(TriggerMode.Sleep, view.Board.TriggerMode);
+        Assert.Equal("battle", view.Shop.Reason);
+        Assert.Equal(DisplaySource.Passive, view.Economy.DisplaySource);
+        Assert.Equal(TriggerMode.Sleep, view.Economy.TriggerMode);
+        var ended = new RecognitionArbitration(default, RunEnded: true);
+        Assert.Equal("run-ended", ended.Enemies.Reason);
+        Assert.Equal(TriggerMode.Sleep, ended.Opening.TriggerMode);
+        var manual = new RecognitionArbitration(default, Enabled: false, ManualOpening: true, ManualEnemies: true);
+        Assert.Equal("recognition-off", manual.Shop.Reason);
+        Assert.Equal(TriggerMode.Manual, manual.Opening.TriggerMode);
+        Assert.Equal(TriggerMode.Manual, manual.Enemies.TriggerMode);
+    }
+
+    [Fact]
+    public void PartialEconomyDistinguishesHudPollingFromActionEvidence()
+    {
+        var snapshot = Own(null) with { Mode = "标准模拟" };
+        var phase = new RecognitionArbitration(DualSourceFusion.Read(snapshot, 0, 0));
+        Assert.Equal(new(DisplaySource.Hybrid, FrameEvidence.PreparationHud, TriggerMode.EventWake, "phase-missing"), phase.Economy);
+        var stale = new RecognitionArbitration(DualSourceFusion.Read(snapshot with { Economy = snapshot.Economy.Stale() }, 0, 0));
+        Assert.Equal(new(DisplaySource.Hybrid, FrameEvidence.PreparationHud | FrameEvidence.VisualHud | FrameEvidence.TerminalLevel,
+            TriggerMode.Periodic, "economy-stale"), stale.Economy);
+        Assert.Equal("partial-round-only", new RecognitionArbitration(DualSourceFusion.Read(Own() with { Economy = default }, 0, 0)).Economy.Reason);
+        var loading = new RecognitionArbitration(DualSourceFusion.Read(Own(1), 0, 0));
+        Assert.Equal("economy-loading", loading.Economy.Reason);
+        Assert.True(loading.Economy.Needs(FrameEvidence.VisualHud | FrameEvidence.RegulationLevel | FrameEvidence.PreparationHud));
+        Assert.False(loading.Economy.Needs(FrameEvidence.TerminalLevel));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EitherSpectatingSourceVetoesPersonalEvidence(bool visual)
+    {
+        var snapshot = Own() with { ViewOwnership = visual ? ViewOwnership.Own : ViewOwnership.Spectating, Roster = new([], 1, DataFreshness.Complete) };
+        var view = new RecognitionArbitration(DualSourceFusion.Read(snapshot, 0, 0), VisualSpectating: visual);
+        Assert.True(view.Spectating);
+        Assert.Equal("spectating", view.Shop.Reason);
+        Assert.True(view.Shop.Needs(FrameEvidence.FullVisual));
+        Assert.True(view.Economy.Needs(FrameEvidence.VisualHud));
+        Assert.False(view.Board.Needs(FrameEvidence.PassiveRoster));
+        Assert.True(view.Enemies.Needs(FrameEvidence.EnemyPanel | FrameEvidence.PreparationHud));
+        Assert.True(view.Opening.Needs(FrameEvidence.OpeningLens | FrameEvidence.PreparationHud));
+    }
+
+    [Theory]
+    [InlineData(0, 311, "missing-diy")]
+    [InlineData(6, 38, "invalid-slot")]
+    [InlineData(1, 38, "duplicate-slot")]
+    [InlineData(0, 38, "layout-mismatch")]
+    public void ShopFallbackHasSpecificReasonWithoutDisablingFunds(byte slot, ushort id, string reason)
+    {
+        var snapshot = Own() with { Economy = FieldGroup<EconomyState>.Complete(new(21, 4, 0, 5,
+            [new(slot, 2, id, false), new(1, 3, 38, false)]), 1) };
+        var layout = new ShopLayout(1920, 1080, GameShopTheme.Terminal, reason == "layout-mismatch" ? 550 : 1448, 243);
+        var view = new RecognitionArbitration(DualSourceFusion.Read(snapshot, 0, 0));
+        Assert.Equal(new(DisplaySource.Visual, FrameEvidence.FullVisual, TriggerMode.Periodic, reason), view.ShopFor(layout));
+        Assert.Null(view.Source.ShopItems(layout));
+        Assert.False(view.Economy.Needs(FrameEvidence.VisualHud));
+    }
+
     [Theory]
     [InlineData(1, 4, 3)]
     [InlineData(2, 5, 102)]
