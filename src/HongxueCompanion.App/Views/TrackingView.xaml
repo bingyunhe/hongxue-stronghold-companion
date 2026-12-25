@@ -67,7 +67,7 @@
 
         <!-- One tracked operator: avatar ringed in the role color, name, covenants or route stages -->
         <DataTemplate x:Key="TrackedCellTemplate" DataType="{x:Type views:TrackedCell}">
-            <Border x:Name="cell" Height="53" Margin="0,0,5,5" Background="{DynamicResource CardBackgroundBrush}"
+            <Border x:Name="cell" MinHeight="53" Margin="0,0,5,5" Background="{DynamicResource CardBackgroundBrush}"
                     BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}"
                     ToolTip="{StaticResource CatalogueDetailsTip}" ToolTipOpening="OnOperatorDetailsOpening"
                     ToolTipService.InitialShowDelay="250" ToolTipService.ShowDuration="60000" ToolTipService.IsEnabled="{Binding HasDetails}">
@@ -82,7 +82,7 @@
                     </Grid.ColumnDefinitions>
                     <controls:Avatar x:Name="ring" Width="34" Height="34" VerticalAlignment="Center"
                                      Text="{Binding Name}" Source="{Binding IconPath}" Ring="{DynamicResource FinalBrush}" />
-                    <StackPanel Grid.Column="1" Margin="8,0,2,0" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" Margin="8,5,2,5" VerticalAlignment="Center">
                         <DockPanel HorizontalAlignment="Left">
                             <TextBlock DockPanel.Dock="Right" DataContext="{Binding Operator}" FontSize="10.5" Style="{StaticResource OperatorNameTier}" />
                             <TextBlock x:Name="OperatorName" Text="{Binding Name}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis"
@@ -101,6 +101,10 @@
                             <TextBlock x:Name="sub" Grid.Column="1" Margin="6,0,4,0" Text="{Binding Sub}" FontSize="10.5" VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondaryBrush}" />
                         </Grid>
+                        <TextBlock x:Name="PoolBadge" Text="{Binding PoolLabel}" ToolTip="{Binding Odds.Details}" TextWrapping="Wrap"
+                                   ToolTipService.InitialShowDelay="200" ToolTipService.ShowDuration="60000"
+                                   HorizontalAlignment="Left" Margin="0,2,0,0" Padding="5,1" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource AccentTintBrush}" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="取消转职" Click="OnCellClearTransform" Style="{StaticResource SmallActionButton}" Margin="0,0,3,0" Padding="4,2" FontSize="10"
@@ -114,6 +118,13 @@
                 </Grid>
             </Border>
             <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding PoolLabel}" Value="{x:Null}">
+                    <Setter TargetName="PoolBadge" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Odds.Low}" Value="True">
+                    <Setter TargetName="PoolBadge" Property="Foreground" Value="{DynamicResource WarningTextBrush}" />
+                    <Setter TargetName="PoolBadge" Property="Background" Value="{DynamicResource WarningTintBrush}" />
+                </DataTrigger>
                 <DataTrigger Binding="{Binding Sub}" Value="">
                     <Setter TargetName="sub" Property="Visibility" Value="Collapsed" />
                 </DataTrigger>
@@ -214,6 +225,8 @@
                             </Border>
                             </UniformGrid>
                         </Border>
+                        <TextBlock x:Name="PoolSummary" Visibility="Collapsed" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,3" TextWrapping="Wrap" />
                         <DockPanel Margin="0,2,0,0">
                             <TextBlock x:Name="ProgressSummary" VerticalAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextSecondaryBrush}" />
                             <TextBlock x:Name="LevelDetail" FontSize="10.5" Margin="5,0,0,0" TextAlignment="Right" TextWrapping="Wrap"

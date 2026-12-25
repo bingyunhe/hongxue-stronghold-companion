@@ -8,10 +8,12 @@ namespace HongxueCompanion.Core.Models;
 public record EnemyResult(string BossName, IReadOnlyList<string> EnemyTypes, IReadOnlyList<string> RawTexts)
 {
     public int? RegulationLevel { get; init; }
+    public string HiddenBossName { get; init; } = "";
 
     public EnemyResult FillMissing(EnemyResult fallback) => this with
     {
         BossName = BossName.Length > 0 ? BossName : fallback.BossName,
+        HiddenBossName = HiddenBossName.Length > 0 ? HiddenBossName : fallback.HiddenBossName,
         EnemyTypes = EnemyTypes.Concat(fallback.EnemyTypes).Distinct().Take(3).ToArray()
     };
 }

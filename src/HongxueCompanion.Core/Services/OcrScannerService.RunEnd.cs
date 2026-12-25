@@ -1,3 +1,5 @@
+using HongxueCompanion.Core.Services.PassiveCapture;
+
 namespace HongxueCompanion.Core.Services;
 
 public partial class OcrScannerService
@@ -6,10 +8,19 @@ public partial class OcrScannerService
     private volatile bool _runEnded;
     public bool RunEnded => _runEnded;
 
-    private void EndRun()
+    private void EndRun(int run, PassiveMatchSnapshot? ending = null)
     {
         lock (_runLock)
         {
+            if (_disposed || _runEnded || run != _runRevision) return;
+            if (ending != null)
+            {
+                var current = Fusion;
+                if (ending.CaptureRevision != CaptureRevision || current.Round?.Phase == null ||
+                    current.MatchGeneration != ending.MatchGeneration || ending.MatchGeneration <= _endedGeneration ||
+                    ending.BattleSequence < _passiveSnapshot!.BattleSequence) return;
+                _endedGeneration = ending.MatchGeneration;
+            }
             _runEnded = true;
             _runRevision++;
             _purchases.Reset("run-ended");

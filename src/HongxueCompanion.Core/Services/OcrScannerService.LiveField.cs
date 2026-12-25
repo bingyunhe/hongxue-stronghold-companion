@@ -625,6 +625,7 @@ public partial class OcrScannerService
             if (!hud.IsPreparation || hud.Round != round || connection.FindGameWindow() != hwnd) return false;
             (image, pixels, board) = (clean, fresh, match);
         }
+        if (HasPassiveRoster) return true;
         var previous = LiveRoster;
         if (ObserveField(image, pixels, board, round, cards, wallet, shopOpen, tick, run, connection,
             revision, false, mode, freshMode, false) && LiveRoster.Observations.LastOrDefault()?.Spectating != true)

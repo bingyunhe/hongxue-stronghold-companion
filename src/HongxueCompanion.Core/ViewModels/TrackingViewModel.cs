@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 
 namespace HongxueCompanion.Core.ViewModels;
 
@@ -133,6 +134,46 @@ public partial class TrackingViewModel : ObservableObject
     private ShopEconomy? _economy;
 
     public int TerminalLevel => ManualTerminalLevel ?? DetectedTerminalLevel ?? 0;
+
+    private ShopPool? _shopPool;
+    public ShopPool? ShopPool => _shopPool;
+    public string? ShopPoolSummary { get; private set; }
+
+    public void UpdateShopPool(IReadOnlyList<Operator> operators, BanViewModel bans, PassiveMatchSnapshot? snapshot,
+        int run, long capture, bool ended, int observedSlots, string? fallbackMode = null)
+    {
+        var live = DualSourceFusion.Read(snapshot, run, capture);
+        if (ended || live.Ended || Economy?.Round is not > 0 || TerminalLevel == 0 ||
+            IsTerminalLevelRestored && ManualTerminalLevel == null)
+        {
+            if (_shopPool == null) return;
+            _shopPool = null;
+            ShopPoolSummary = null;
+            OnPropertyChanged(nameof(ShopPool));
+            return;
+        }
+
+        string? modeName = live.Mode ?? Economy.Mode ?? fallbackMode;
+        int mode = Array.FindIndex(CaptureContract.Modes, m => m.Name == modeName);
+        bool multi = mode < 0 ? !live.TeammatePresets.IsDefaultOrEmpty
+            : CaptureContract.Modes[mode].Key.StartsWith("mode_multi_", StringComparison.Ordinal);
+        var missing = PassiveBanSync.MissingForMode(mode < 0 ? byte.MaxValue : (byte)mode);
+        var presets = operators.Where(o => !o.IsCustom && !o.IsRotatedOut && o.RequiredStrategyId.Length == 0
+            && !bans.IsBanned(o.Name) && !CovenantBanRules.HasMissingCovenant(o, missing)
+            && !CovenantBanRules.HasMissingCovenant(o, bans.MissingCovenants)
+            && !CovenantBanRules.IsExcluded(o, bans.BannedCovenants));
+        var team = multi ? live.SharedCopies() : null;
+        var pool = ShopPoolProbability.Calculate(multi, TerminalLevel, presets, _deployPool?.CarriedCustom ?? [],
+            live.HeldCopies(_deployPool), team, live.Economy == null ? observedSlots : live.OperatorSlots);
+        string note = mode < 0 && !multi ? " · 按单人估算" : multi && team == null ? " · 未计队友"
+            : live.Roster.IsDefault ? " · 持有估算" : "";
+        string summary = $"可用池剩余 {pool.Remaining}/{pool.Initial} 张 · 每刷 {pool.Slots} 格{note}";
+        if (summary == ShopPoolSummary && _shopPool != null && _shopPool.Odds.Count == pool.Odds.Count
+            && pool.Odds.All(p => _shopPool.Odds.GetValueOrDefault(p.Key) == p.Value)) return;
+        _shopPool = pool;
+        ShopPoolSummary = summary;
+        OnPropertyChanged(nameof(ShopPool));
+    }
 
     public string TerminalLevelText => TerminalLevel == 0 ? "终端等级：未识别"
         : ManualTerminalLevel is not null ? $"终端 {TerminalLevel} 级（手动）"

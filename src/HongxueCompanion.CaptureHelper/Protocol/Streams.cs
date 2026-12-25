@@ -5,8 +5,10 @@ namespace HongxueCompanion.CaptureHelper;
 
 internal delegate void FrameHandler(int id, ReadOnlySpan<byte> payload, long now);
 
-internal sealed class Frames(bool outbound, bool room, FrameHandler receive, Action lost)
+internal sealed class Frames(bool outbound, bool room, FrameHandler receive, Action lost, LoopbackProbe? probe = null)
 {
+    private readonly ProxyPrefix? _prefix = probe == null ? null : new(outbound);
+    internal bool Probing => probe is { Verified: false };
     internal const int MaxBody = 1 << 20;
     private readonly byte[] _header = new byte[8];
     private int _used, _id;
@@ -28,10 +30,14 @@ internal sealed class Frames(bool outbound, bool room, FrameHandler receive, Act
 
     internal void Append(ReadOnlySpan<byte> block, long now)
     {
+        if (_prefix != null && !_prefix.Skip(ref block)) { lost(); return; }
         while (!block.IsEmpty)
         {
             if (_remaining == 0)
             {
+                // After CONNECT/SOCKS, TLS is common. Reject its first byte
+                // without retaining even a partial record in the frame header.
+                if (probe != null && _used == 0 && block[0] != 0) { lost(); return; }
                 int copy = Math.Min(8 - _used, block.Length);
                 block[..copy].CopyTo(_header.AsSpan(_used));
                 block = block[copy..];
@@ -39,6 +45,11 @@ internal sealed class Frames(bool outbound, bool room, FrameHandler receive, Act
                 if (_used < 8) return;
                 int length = ReadInt32BigEndian(_header);
                 int id = ReadInt32BigEndian(_header.AsSpan(4));
+                if (probe != null)
+                {
+                    if (!probe.Accept(outbound, length, id)) { lost(); return; }
+                    _aligned = true;
+                }
                 if (outbound && id == 5)
                 {
                     // Never search an authentication body for a new anchor,
@@ -49,8 +60,9 @@ internal sealed class Frames(bool outbound, bool room, FrameHandler receive, Act
                     continue;
                 }
                 bool heartbeat = id == (outbound ? 1 : 2) && length == 12;
-                bool downstream = !outbound && (room ? id == 802 : id is 300 or 302 or 306 or 328 or 354);
-                bool action = outbound && !room && id is 317 or 327 or 355;
+                bool isRoom = probe == null ? room : probe.Room == true;
+                bool downstream = !outbound && (isRoom ? id == 802 : id is 300 or 302 or 306 or 328 or 354);
+                bool action = outbound && !isRoom && id is 317 or 327 or 355;
                 bool anchor = heartbeat || downstream;
                 if ((uint)length > MaxBody || id is <= 0 or > 65535 ||
                     id is 1 or 2 && !heartbeat || !_aligned && !anchor)
@@ -141,7 +153,7 @@ internal sealed class TcpSide(bool outbound, Frames frames, Action lost)
         {
             // An out-of-order upload might be the middle of an authentication
             // message. Never cache it, even for a previously identified socket.
-            if (outbound || delta > Frames.MaxBody || Buffered + data.Length > Frames.MaxBody || _pending.Count >= 128)
+            if (outbound || frames.Probing || delta > Frames.MaxBody || Buffered + data.Length > Frames.MaxBody || _pending.Count >= 128)
             {
                 Reset();
                 lost();

@@ -6,6 +6,7 @@ namespace HongxueCompanion.Core.Services;
 
 public sealed record RoundEnemyInfo(int Round, IReadOnlyList<string> Names)
 {
+    public IReadOnlyDictionary<string, int> Counts { get; init; } = new Dictionary<string, int>();
     public IReadOnlyList<string> Bounties { get; init; } = [];
     public IReadOnlyDictionary<string, string> BountyLanes { get; init; } = new Dictionary<string, string>();
     public IReadOnlyList<string> Leaders { get; init; } = [];

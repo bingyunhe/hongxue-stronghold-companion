@@ -1,0 +1,420 @@
+using System.Collections.Immutable;
+using System.Text;
+using System.Text.Json;
+using HongxueCompanion.CaptureHelper;
+using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
+
+namespace HongxueCompanion.Tests.Services.PassiveCapture;
+
+public sealed class RunTimelineTests
+{
+    [Theory]
+    [InlineData(26, 0)]
+    [InlineData(20, -6)]
+    public void OpeningPlaceholderIsNotHealing(int finalHp, int expectedDelta)
+    {
+        var recorder = new PassiveRunTimelineRecorder(new(new Dictionary<string, RunEffect>()));
+        var state = new PassiveMatchSnapshot();
+        int seq = 0;
+        RunTimeline? Step(CaptureEvent e)
+        {
+            var frame = new Envelope(1, ++seq, 1000 * seq, e);
+            state = state.Apply(frame);
+            return recorder.Observe(frame, state, DateTimeOffset.Now);
+        }
+        var open = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Seat: 1,
+            Round: new(1, 1), Hp: 0, Pieces: []);
+        Step(open);
+        Step(open with { Kind = EventKind.Scene, Round = new(1, 3), Hp = 26 });
+        Step(open with { Kind = EventKind.Scene, Round = new(1, 4), Hp = 26 });
+        var run = Step(open with { Kind = EventKind.Scene, Round = new(1, 7), Hp = (short)finalHp })!;
+        var first = Assert.Single(run.Rounds);
+        Assert.Equal(26, first.StartHp);
+        Assert.Equal(expectedDelta, first.HpDelta);
+        Assert.Equal(-expectedDelta, first.Damage);
+        Assert.Null(new RunRound { Round = 1, StartHp = 0, Hp = 26 }.HpDelta);
+        Assert.Equal(-6, new RunRound { Round = 1, StartHp = 0, Hp = 20, HpCost = 6 }.HpDelta);
+        Assert.Equal(2, new RunRound { Round = 2, StartHp = 20, Hp = 22 }.HpDelta);
+    }
+
+    [Fact]
+    public void EquipmentHealthAndShopSurviveDraftAndLateSettlement()
+    {
+        var path = Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N"));
+        var store = new LocalRunTimelineStore(path);
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect>());
+        var recorder = new PassiveRunTimelineRecorder(catalog);
+        var state = new PassiveMatchSnapshot();
+        var now = DateTimeOffset.Now;
+        int seq = 0;
+        var shop = new EconomyState(25, 3, 1, 6, [new(0, 1, 12, false)]);
+        var frame = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Seat: 2, Round: new(1, 3),
+            Pieces: [new(38, 0x30004)], Economy: shop, Hp: 26, Bans: [0, 1], Diy: [new(0, 9)], Equips: []);
+        RunTimeline? Step(CaptureEvent e)
+        {
+            var envelope = new Envelope(1, ++seq, seq * 1000, e);
+            state = state.Apply(envelope);
+            return recorder.Observe(envelope, state, now);
+        }
+        Step(frame);
+        frame = frame with { Kind = EventKind.Preparation, Bans = default, Diy = default, Round = new(1, null),
+            Equips = [new(313, 0), new(313, -1)], Economy = shop = shop with { FreeRefresh = 0 } };
+        Step(frame);
+        Step(frame);
+        frame = frame with { Equips = [new(352, 0)], Economy = shop = shop with { Money = 24, Slots = [new(0, 1, 48, false)] } };
+        Step(frame);
+        frame = frame with { Pieces = [new(38, 0x30004, [352])], Equips = [], Economy = shop with { Level = 4, Money = 18 } };
+        Step(frame);
+        Step(frame with { Kind = EventKind.Scene, Round = new(1, 4) });
+        store.SaveDraft(recorder.Draft(now)!);
+        var draft = store.ReadDraft()!;
+        recorder = new(catalog);
+        recorder.Restore(draft, state.MatchGeneration);
+        frame = frame with { Kind = EventKind.Scene, Round = new(2, 3), Hp = 20, HpCost = 6, Escaped = [new(2, 2)] };
+        Step(frame);
+        Step(frame);
+        frame = frame with { Kind = EventKind.Preparation, Round = new(2, null), HpCost = null, Escaped = [],
+            Pieces = [new(38, -1)], Equips = [new(352, 0)] };
+        Step(frame);
+        Step(frame with { Equips = [] });
+        Step(frame with { Kind = EventKind.Scene, Round = new(2, 4), Equips = [new(321, 0)] });
+        var result = Step(frame with { Kind = EventKind.Scene, Round = new(2, 7), Hp = 17, HpCost = 3 })!;
+        store.Save(result);
+        var run = Assert.Single(store.Read());
+        Assert.Equal(["炎", "萨尔贡"], Assert.IsType<string[]>(run.Bans));
+        Assert.Equal(["令"], Assert.IsType<string[]>(run.Diy));
+        Assert.Equal(17, run.FinalHp);
+        Assert.Equal(9, run.TotalDamage);
+        Assert.Equal(4, run.FinalLevel);
+        Assert.Equal(1, run.PeakRound);
+        var first = run.Rounds[0];
+        Assert.Equal(18, first.Balance);
+        Assert.True(first.Upgraded);
+        Assert.Equal(1, first.FreeRefreshes);
+        Assert.Equal(1, first.PaidRefreshes);
+        Assert.Equal(-6, first.HpDelta);
+        Assert.Equal(20, first.Hp);
+        Assert.Equal(new RunEnemy("猎狗pro", "漏怪", 2), Assert.Single(first.Escaped));
+        Assert.Equal(2, first.GearChanges.Count(g => g.Kind == "获得" && g.EquipId == 313));
+        Assert.Contains(new RunEquipmentChange("合成精锐", 352), first.GearChanges);
+        Assert.DoesNotContain(first.GearChanges, g => g.Kind == "消耗" && g.EquipId == 313);
+        Assert.Contains(new RunEquipmentChange("穿戴", 352, "风絮"), first.GearChanges);
+        Assert.Equal(352, Assert.Single(Assert.Single(first.Units).Equipment));
+        var second = run.Rounds[1];
+        Assert.False(second.Upgraded);
+        Assert.Equal(-3, second.HpDelta);
+        Assert.Empty(second.Escaped);
+        Assert.Contains(new RunEquipmentChange("拆下", 352, "风絮"), second.GearChanges);
+        Assert.Contains(new RunEquipmentChange("消耗", 352), second.GearChanges);
+        Assert.Equal(321, Assert.Single(second.Stored!));
+    }
+
+    [Fact]
+    public void MixedFusionAndNetHealthWhenNextPreparationArrivesBeforeScene()
+    {
+        var recorder = new PassiveRunTimelineRecorder(new(new Dictionary<string, RunEffect>()));
+        var state = new PassiveMatchSnapshot();
+        int seq = 0;
+        RunTimeline? Step(CaptureEvent e)
+        {
+            var frame = new Envelope(1, ++seq, 1000 * seq, e);
+            state = state.Apply(frame);
+            return recorder.Observe(frame, state, DateTimeOffset.Now);
+        }
+        var open = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Seat: 1,
+            Round: new(1, 3), Hp: 26, Pieces: [], Equips: [new(400, 0), new(401, -1)]);
+        Step(open);
+        var locked = open with { Kind = EventKind.Scene, Round = new(1, 4), Equips = [new(402, 0)] };
+        Step(locked);
+        Step(locked with { Kind = EventKind.Preparation, Round = new(2, null), Hp = 20 });
+        Step(locked with { Round = new(2, 3), Hp = 20, HpCost = 0 });
+        Step(locked with { Round = new(2, 4), Hp = 22 });
+        var run = Step(locked with { Round = new(2, 7), Hp = 19, HpCost = 3 })!;
+        Assert.Equal(["获得", "获得", "合成精锐"], run.Rounds[0].GearChanges.Select(g => g.Kind));
+        Assert.Equal(-6, run.Rounds[0].HpDelta);
+        Assert.Equal(-1, run.Rounds[1].HpDelta);
+        Assert.Equal(9, run.TotalDamage);
+        Assert.All(run.Rounds, row => Assert.Empty(row.Escaped));
+    }
+
+    [Fact]
+    public void LegacyArchiveAndDraftWithoutNewFieldsStillLoad()
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        var store = new LocalRunTimelineStore(dir.FullName);
+        const string rounds = """[{"Round":1,"Locked":true,"Units":[{"Name":"风絮","Elite":false,"Col":3,"Row":1}]}]""";
+        File.WriteAllText(Path.Combine(dir.FullName, "run-timelines.json"),
+            $$"""[{"Boss":"","HiddenBoss":"","Mode":"极速模拟","Rounds":{{rounds}}}]""");
+        var old = Assert.Single(store.Read());
+        Assert.Null(old.FinalHp);
+        Assert.Null(old.Bans);
+        Assert.Empty(old.Rounds[0].Units[0].Equipment);
+        var time = DateTimeOffset.Now.ToString("O");
+        File.WriteAllText(Path.Combine(dir.FullName, "run-timeline-draft.json"),
+            $$"""{"Start":"{{time}}","UpdatedAt":"{{time}}","Mode":"极速模拟","Boss":"","HiddenBoss":"","MapId":"","Training":[],"Waves":[],"Effects":[],"Bans":[],"Diy":[],"Rounds":{{rounds}}}""");
+        Assert.Empty(Assert.Single(store.ReadDraft()!.Rounds).GearChanges);
+    }
+
+    [Fact]
+    public void DraftIsAtomicAndDamagedOrExpiredDataNeverTouchesHistory()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new LocalRunTimelineStore(folder.FullName);
+            var now = DateTimeOffset.Now;
+            var run = new RunTimeline(Guid.NewGuid(), now.AddHours(-1), now, "标准模拟", "", "",
+                [new() { Round = 1, Locked = true }]);
+            store.Save(run);
+            string history = Path.Combine(folder.FullName, "run-timelines.json");
+            string file = Path.Combine(folder.FullName, "run-timeline-draft.json");
+            var original = File.ReadAllBytes(history);
+            var draft = new RunTimelineDraft(run.Start, now, run.Mode, "", "", "", [], [], byte.MaxValue,
+                [], [], run.Rounds, []);
+            Assert.False(draft.Expired(now.AddMinutes(45)));
+            Assert.True(draft.Expired(now.AddMinutes(45).AddTicks(1)));
+            Parallel.For(0, 8, i =>
+            {
+                store.SaveDraft(draft with { Effects = [new(1, i)] });
+                Assert.Single(store.ReadDraft()!.Effects);
+            });
+            Assert.Equal(2, folder.GetFiles().Length);
+            foreach (var invalid in new[] { "{", "null", "{}",
+                JsonSerializer.Serialize(draft with { Diy = [new(0, byte.MaxValue)] }),
+                JsonSerializer.Serialize(draft with { Rounds = [null!] }),
+                JsonSerializer.Serialize(draft with { UpdatedAt = now.AddMinutes(-46) }) })
+            {
+                File.WriteAllText(file, invalid);
+                Assert.Null(store.ReadDraft());
+                Assert.False(File.Exists(file));
+            }
+            store.SaveDraft(draft);
+            store.ClearDraft();
+            Assert.False(File.Exists(file));
+            Assert.Equal(original, File.ReadAllBytes(history));
+            Assert.Equal(run.Id, Assert.Single(store.Read()).Id);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task OpeningKeepsFifteenForecastsAndOnlyWhitelistedOwnData()
+    {
+        var fixture = new GameFixture { Timeline = true };
+        fixture.Scene(1, initial: true);
+        var decoder = new GameDecoder();
+        var bytes = CaptureContract.Encode(new(1, 1, 0, decoder.Decode(300, fixture.Bytes, 0)!));
+        foreach (var key in new[] { "allybuff", "enemyeffect", "discard-example" })
+            Assert.DoesNotContain(key, Encoding.ASCII.GetString(bytes));
+        var opening = await CaptureContract.ReadAsync(new MemoryStream(bytes), default);
+        var snapshot = new PassiveMatchSnapshot().Apply(opening);
+        Assert.False(opening.Event.UnknownEnemy);
+        Assert.Null(snapshot.Preview);
+        Assert.Equal(Enumerable.Range(1, 15), snapshot.Waves.Select(w => (int)w.Round));
+        Assert.Equal("隐匿 元素 折射 特异 特异 特异 特异 折射 元素 隐匿 折射 隐匿 元素 特异 特异",
+            string.Join(" ", snapshot.Waves.Select(w => w.Category)));
+        // V3_1_1 bondInfoDict.identifier, including the ten zero-count entries in calib-2c.
+        Assert.Equal("炎 萨尔贡 维多利亚 谢拉格 阿戈尔 叙拉古 卡西米尔 乌萨斯 伊比利亚 莱塔尼亚 精准 迅捷 灵巧 坚守 助力 远见 奇迹 投资人 突袭 不屈 调和 协防干员 独行 绝技 聚合 奥术",
+            string.Join(" ", snapshot.Bonds.Select(b => b.Name)));
+        Assert.All(snapshot.Bonds, b => Assert.Equal(2, b.Count));
+        Assert.Equal(new MatchBond(14, true, 314, 2), Assert.Single(snapshot.Bonds.Where(b => b.Active)));
+        Assert.Equal(339, snapshot.Effects[0].Value);
+        Assert.Equal(657, snapshot.Effects[1].Value);
+        Assert.Equal(byte.MaxValue, snapshot.Effects[2].Index);
+        var dir = GarrisonRoundRoutesTests.DataDirectory;
+        using var tactics = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "tactics.json")));
+        using var bounties = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "bounties.json")));
+        var entries = tactics.RootElement.EnumerateArray().ToDictionary(x => x.GetProperty("id").GetString()!,
+            x => new RunEffect(x.GetProperty("name").GetString()!, x.GetProperty("desc").GetString()!, false));
+        foreach (var x in bounties.RootElement.GetProperty("entries").EnumerateArray())
+            entries.Add(x.GetProperty("id").GetString()!, new(x.GetProperty("title").GetString()!, x.GetProperty("text").GetString()!, true));
+        Assert.Equal(entries.Keys.Order(), CaptureContract.EffectKeys.Order());
+        var catalog = new RunEffectCatalog(entries);
+        Assert.Equal(["自愈", "心虚设计师", "未知局内增益"], snapshot.Effects.Select(e => catalog.Resolve(e).Name));
+        Assert.All(snapshot.Effects, e => Assert.DoesNotContain("_", catalog.Resolve(e).Description));
+        var scene = new GameFixture();
+        scene.Scene(3, preview: [(6, "enemy_1043_zomsbr"), (6, "enemy_1043_zomsbr")]);
+        snapshot = snapshot.Apply(new(1, 2, 10, decoder.Decode(302, scene.Bytes, 10)!));
+        Assert.Equal(15, snapshot.Waves.Length);
+        Assert.Equal(8, Assert.Single(snapshot.Preview!.Counts).Value);
+        Assert.Same(snapshot.Preview, snapshot.KnownRounds[3]);
+    }
+
+    [Theory]
+    // Distinct deployed pieces and active IDs at the 15 combat locks. Off-board (0,0)
+    // pieces are excluded. 16 counts the bench, 24 counts elites, DIY 289/295 supply 炎.
+    [InlineData("168", "")]
+    [InlineData("222 168 286", "")]
+    [InlineData("282 168 286", "")]
+    [InlineData("168 196 286 240 282 220", "14")]
+    [InlineData("168 282 286 240 196 120 220", "14")]
+    [InlineData("169 262 240 162 286 282 220", "13 14")]
+    [InlineData("169 262 240 162 286 282 220 282", "13 14")]
+    [InlineData("196 220 282 162 40 240 286", "1 13")]
+    [InlineData("262 289 282 162 40 240", "1 13")]
+    [InlineData("282 262 289 152 40 240", "1 11 13")]
+    [InlineData("289 262 228 41 39 240 152 42", "1 13 24 25")]
+    [InlineData("39 289 152 228 41 282 240 42", "1 11 13 24")]
+    [InlineData("240 140 228 282 41 289 295 42", "1 11 13")]
+    [InlineData("289 266 140 44 228 41 240 152", "1 11 12 13")]
+    [InlineData("266 263 44 174 41 140 152 289", "1 11 12 16 21 24", "42 148 39")]
+    public void ActiveIdentifiersHaveRosterEvidence(string field, string active, string bench = "")
+    {
+        using var data = JsonDocument.Parse(File.ReadAllText(Path.Combine(GarrisonRoundRoutesTests.DataDirectory, "operators.json")));
+        var ids = field.Split(' ').Select(ushort.Parse).ToArray();
+        var names = ids.Select(id => PassiveChessCatalog.Resolve(id)?.OperatorName).ToHashSet();
+        foreach (var piece in bench.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            names.Add(PassiveChessCatalog.Resolve(ushort.Parse(piece))?.OperatorName);
+        var covenants = data.RootElement.GetProperty("operators").EnumerateArray().Where(op => names.Contains(op.GetProperty("name").GetString()))
+            .SelectMany(op => op.GetProperty("coreCovenants").EnumerateArray().Concat(op.GetProperty("additionalCovenants").EnumerateArray()))
+            .Select(c => c.GetString()).ToHashSet();
+        if (ids.Count(id => id % 2 == 1 && id < 288) >= 2) covenants.Add("绝技");
+        foreach (var key in active.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            Assert.Contains(new MatchBond(byte.Parse(key), true, 0, 0).Name, covenants);
+    }
+
+    [Fact]
+    public void IncrementalBondsReplaceOnlyMovedEntriesAndNeverLeakToSpectating()
+    {
+        var snapshot = new PassiveMatchSnapshot().Apply(new(1, 1, 0,
+            new(EventKind.Opening, View: ViewOwnership.Own, Seat: 1, Round: new(1, 3),
+                MatchBonds: [new(14, true, 6, 2), new(20, false, 2, 1)], Effects: [new(1, 10)])));
+        snapshot = snapshot.Apply(new(1, 2, 1, new(EventKind.Movement, View: ViewOwnership.Own,
+            Seat: 1, MatchBonds: [new(14, false, 8, 1)])));
+        Assert.Equal([8, 2], snapshot.Bonds.Select(b => (int)b.Layers));
+        snapshot = snapshot.Apply(new(1, 3, 2, new(EventKind.View, View: ViewOwnership.Spectating)));
+        Assert.Empty(snapshot.Bonds);
+        Assert.Empty(snapshot.Effects);
+    }
+
+    [Fact]
+    public async Task InvalidIndicesDoNotCrossThePipe()
+    {
+        var e = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Seat: 1, Round: new(1, 1));
+        foreach (var invalid in new[] { e with { MatchBonds = [new(0, true, 3, 1)] },
+            e with { Waves = [new(1, 1), new(1, 2)] }, e with { Effects = [new(240, 1)] },
+            e with { View = ViewOwnership.Spectating, Effects = [new(1, 1)] } })
+        {
+            var bytes = CaptureContract.Encode(new(1, 1, 1, invalid));
+            await Assert.ThrowsAsync<InvalidDataException>(() => CaptureContract.ReadAsync(new MemoryStream(bytes), default).AsTask());
+        }
+    }
+
+    [Fact]
+    public void ShopChangesAndRepeatedFramesCountOnceAndCombatDoesNotCount()
+    {
+        var recorder = new PassiveRunTimelineRecorder(new(new Dictionary<string, RunEffect>()));
+        PassiveMatchSnapshot state = new();
+        int seq = 0;
+        RunTimeline? Step(EventKind kind, byte? phase, EconomyState economy)
+        {
+            var e = new CaptureEvent(kind, View: ViewOwnership.Own, Seat: 1, Round: new(1, phase), Economy: economy, Pieces: []);
+            var frame = new Envelope(1, ++seq, seq * 2500, e);
+            state = state.Apply(frame);
+            return recorder.Observe(frame, state, DateTimeOffset.Now);
+        }
+        var shop = new EconomyState(10, 1, 1, 5, [new(0, 2, 12, false)]);
+        Step(EventKind.Opening, 3, shop);
+        Step(EventKind.Preparation, null, shop);
+        shop = shop with { FreeRefresh = 0, Slots = [new(0, 2, 168, false)] };
+        Step(EventKind.Preparation, null, shop);
+        Step(EventKind.Preparation, null, shop with { Level = 2, Money = 5 });
+        Step(EventKind.Scene, 4, shop with { Level = 2, Money = 5 });
+        Step(EventKind.Movement, null, shop);
+        var run = Step(EventKind.Scene, 7, shop)!;
+        Assert.Equal(2, run.Operations);
+        Assert.Equal(["刷新", "升级"], run.Rounds[0].Actions.Select(a => a.Kind));
+        Assert.Equal(48, run.Apm);
+    }
+
+    [Fact]
+    public void TradesTurnoverAndActiveTimeUseEveryStepAndLockAtCombat()
+    {
+        var recorder = new PassiveRunTimelineRecorder(new(new Dictionary<string, RunEffect>()));
+        PassiveMatchSnapshot state = new();
+        int seq = 0;
+        RunTimeline? Step(int time, EventKind kind, byte round, byte? phase, byte money,
+            ImmutableArray<Piece> pieces, ImmutableArray<MatchBond> bonds = default,
+            ImmutableArray<MatchEffect> effects = default)
+        {
+            var e = new CaptureEvent(kind, View: ViewOwnership.Own, Seat: 1, Round: new(round, phase),
+                Economy: new(money, 1, 0, 5, []), Pieces: pieces, Stage: 1, MatchBonds: bonds, Effects: effects);
+            var frame = new Envelope(1, ++seq, time, e);
+            state = state.Apply(frame);
+            return recorder.Observe(frame, state, DateTimeOffset.UnixEpoch.AddMilliseconds(time));
+        }
+        Piece a = new(168, 0x40006), b = new(168, 0), elite = new(169, 0x40006);
+        Step(0, EventKind.Opening, 1, 1, 0, []);
+        Step(30000, EventKind.Scene, 1, 3, 25, []);
+        Step(60000, EventKind.Purchase, 1, null, 20, [a]);
+        Step(63000, EventKind.Purchase, 1, null, 15, [a, b]);
+        Step(65000, EventKind.Purchase, 1, null, 10, [elite]);
+        Step(67000, EventKind.Purchase, 1, null, 5, [elite, b]);
+        Step(68000, EventKind.Scene, 1, 4, 5, [elite, b], [new(14, true, 6, 2)], [new(255, 1)]);
+        Step(80000, EventKind.Scene, 1, 4, 5, [], []);
+        Step(150000, EventKind.Scene, 2, 3, 10, [elite, b], effects: [new(255, 1)]);
+        Step(170000, EventKind.Preparation, 2, null, 12, [elite]);
+        Step(190000, EventKind.Movement, 2, null, 12, [new(169, 0x40007)]);
+        Step(196000, EventKind.Scene, 2, 4, 12, [new(169, 0x40007)], [new(14, false, 14, 1)]);
+        var run = Step(230000, EventKind.Scene, 2, 7, 12, [])!;
+        Assert.Equal(2, run.Rounds.Length);
+        var first = run.Rounds[0];
+        var second = run.Rounds[1];
+        Assert.True(first.Turnover);
+        Assert.Equal(4, first.Actions.Count(a => a.Kind == "买入"));
+        Assert.Single(first.Actions, a => a.Kind == "精锐合成");
+        Assert.Equal(32, run.Gain);
+        Assert.Equal(20, run.Spend);
+        Assert.Equal(240d / 7, first.Apm);
+        Assert.Equal(40, run.Apm);
+        Assert.Equal(6, run.Operations);
+        Assert.Equal("desert_cactus", first.MapId);
+        Assert.Contains(new RunUnit("摆渡人", true, 3, 1), first.Units);
+        Assert.Contains(new RunUnit("摆渡人", false, 9, -1), first.Units);
+        Assert.Equal("卖出", second.Actions.Single(a => a.Money == 2).Kind);
+        Assert.Equal("换位", second.Actions.Last().Kind);
+        Assert.Equal(new RunBond("坚守", false, 1, 14, 8, true), Assert.Single(second.Bonds));
+        Assert.Single(first.Effects);
+        Assert.Empty(second.Effects);
+        Assert.DoesNotContain("Image", JsonSerializer.Serialize(run));
+    }
+
+    [Theory]
+    [InlineData(14)]
+    [InlineData(15)]
+    public void LocalArchiveMergesOnlyMatchingResultsAndShowsFinalLayers(int number)
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new LocalRunTimelineStore(folder.FullName);
+            var end = DateTimeOffset.Now;
+            var bond = new RunBond("炎", true, 4, 132, 6, true);
+            var last = new RunRound { Locked = true, Round = number, Units = [new("余", true, 1, 2)], Bonds = [bond] };
+            var run = new RunTimeline(Guid.NewGuid(), end.AddMinutes(-19), end, "险境模拟", "假想敌：茧",
+                number == 15 ? "假想敌：管" : "", [last]);
+            Parallel.For(0, 3, _ => store.Save(run));
+            Assert.Equal(run.Id, Assert.Single(store.Read()).Id);
+            Assert.Single(folder.GetFiles());
+            var service = new SklandHistoryService([], [], [], new([], [], new Dictionary<string, string>()), new Dictionary<string, string>());
+            var official = SklandHistoryServiceTests.Row("match", "MULTI") with
+            {
+                StartTime = run.Start, EndTime = run.End.AddSeconds(20), Difficulty = "NORMAL",
+                Bosses = [new("boss_12", true)], Operators = [new("余", true, "", "")], Covenants = [new("yan", 190)]
+            };
+            Assert.StartsWith("local-", LocalRunTimelineStore.LocalRecord(run).Id);
+            foreach (var other in new[] { official with { Difficulty = "HARD" }, official with { ModeType = "SINGLE" },
+                official with { EndTime = end.AddHours(1) }, official with { Bosses = [new("boss_11", true)] },
+                official with { Operators = [new("角峰", true, "", "")] } })
+                Assert.Equal(LocalRunTimelineStore.LocalId(run), LocalRunTimelineStore.Associate([run], [other], service).Single().Key);
+            Assert.Equal("match", LocalRunTimelineStore.Associate([run], [official], service).Single().Key);
+            Assert.Equal(190, LocalRunTimelineStore.FinalLayer(run, last, bond, official));
+            Assert.Null(LocalRunTimelineStore.FinalLayer(run, new() { Round = 13 }, bond, official));
+            File.WriteAllText(folder.GetFiles().Single().FullName, "{");
+            Assert.Throws<InvalidDataException>(() => store.Save(run));
+            Assert.Equal("{", File.ReadAllText(folder.GetFiles().Single().FullName));
+        }
+        finally { folder.Delete(true); }
+    }
+}

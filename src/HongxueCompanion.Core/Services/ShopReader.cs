@@ -8,6 +8,16 @@ namespace HongxueCompanion.Core.Services;
 
 internal readonly record struct ShopUpgrade(int Center, double Pitch, bool Maxed);
 
+internal sealed record ShopLayout(int Width, int Height, GameShopTheme Theme, int RightmostLeft, double Pitch)
+{
+    // Protocol slot zero stays next to the controls, even when a bonus extends the shelf to the left.
+    internal (double Left, double Width) Slot(int index) => ((RightmostLeft - index * Pitch) / Width, Pitch / Width);
+    internal bool Fits(int count) => count is >= 4 and <= 6 && RightmostLeft + Pitch <= Width &&
+        RightmostLeft - (count - 1) * Pitch >= 0;
+    internal double NameTop => 1 - Pitch * (Theme == GameShopTheme.Terminal ? .28 : .3365) / Height;
+    internal double NameHeight => Pitch * (Theme == GameShopTheme.Terminal ? .118 : .1365) / Height;
+}
+
 // Marker bounds may scroll inside the slot. Keep the measured card geometry separately.
 internal sealed class ShopOffer : ShopItem
 {
@@ -28,6 +38,7 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
     public bool IsShopOpen { get; private set; }
     public string DiagnosticText { get; private set; } = "";
     private (double X, double Y, double Width, double Height) _controlRegion;
+    private (ShopLayout Layout, Rectangle Box, byte[] Digest)? _openButton;
     private (double Left, double Width)[] _cardSlots = [];
     internal IReadOnlyList<(double Left, double Width)> Slots => _cardSlots;
     internal ShopUpgrade? Upgrade { get; private set; }
@@ -176,25 +187,42 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         DiagnosticText = "";
     }
 
-    internal async Task<IReadOnlyList<ShopItem>> ReadFreshAsync(
-        BmpPixels pixels, IReadOnlyList<string> trackedNames, long tick)
+    internal async Task<ShopLayout?> LocateAsync(BmpPixels pixels, int count)
     {
         ClearRead();
-        if (trackedNames.Count == 0) return [];
-        var theme = Theme;
-        int width = pixels.Width, height = pixels.Height;
-        IReadOnlyList<ShopItem> Remember(IReadOnlyList<ShopItem> cards)
+        int w = pixels.Width, h = pixels.Height;
+        byte[] Digest(Rectangle box) => pixels.RegionDigest(box.Left, box.Top, box.Right, box.Bottom);
+        ShopLayout layout;
+        if (_openButton is { } cached && cached.Layout.Width == w && cached.Layout.Height == h &&
+            cached.Layout.Theme == Theme && cached.Digest.AsSpan().SequenceEqual(Digest(cached.Box)))
+            layout = cached.Layout;
+        else
         {
-            if (!IsShopOpen || cards.Count > 0)
-            {
-                var bands = SampleBands(pixels.Width, pixels.Height, cards);
-                _sample = new(pixels.Width, pixels.Height, theme, trackedNames.ToArray(), tick,
-                    bands, SampleShop(pixels, bands)!, cards);
-            }
-            return cards;
+            _openButton = null;
+            using var stream = new MemoryStream(pixels.EncodedFrame);
+            using var source = new Bitmap(stream);
+            if (await ProbeControlAsync(source) == null) return null;
+            IsShopOpen = true;
+            var (lefts, pitch) = DetectSlots(pixels, w);
+            // Measured right margins vary with UI scale (about 1.95–2.14 pitches including slot zero).
+            // A missing right border shifts the candidate by a whole pitch.
+            if (lefts.Count == 0 || (w - lefts[^1]) / pitch is < 1.8 or > 2.3) return null;
+            layout = new(w, h, Theme, lefts[^1], pitch);
+            var box = Rectangle.Intersect(new(0, 0, w, h), Rectangle.FromLTRB(
+                (int)(_controlRegion.X * w), (int)(_controlRegion.Y * h),
+                (int)Math.Ceiling((_controlRegion.X + _controlRegion.Width) * w),
+                (int)Math.Ceiling((_controlRegion.Y + _controlRegion.Height) * h)));
+            if (box.Width > 0 && box.Height > 0) _openButton = (layout, box, Digest(box));
         }
-        using var stream = new MemoryStream(pixels.EncodedFrame);
-        using var source = new Bitmap(stream);
+        IsShopOpen = true;
+        if (!layout.Fits(count)) return null;
+        _cardSlots = Enumerable.Range(0, count).Reverse().Select(layout.Slot).ToArray();
+        return layout;
+    }
+
+    private async Task<OcrTextResult?> ProbeControlAsync(Bitmap source)
+    {
+        int width = source.Width, height = source.Height;
         int probeLeft = (int)(width * .65), probeTop = height * 3 / 4;
         int probeWidth = width - probeLeft, probeHeight = height - probeTop;
         double scale = Math.Min(900d / probeWidth, 1080d / height);
@@ -209,12 +237,36 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         var controls = await engine.RecognizeRegionAsync(ImageBytes.Encode(probe), 0, 0, probe.Width, probe.Height);
         var hit = controls.FirstOrDefault(t => t.Text.Contains("收起", StringComparison.Ordinal));
         DiagnosticText = $"右下角探测 {probe.Width}x{probe.Height}：" + string.Join("; ", controls.Select(t => t.Text));
-        if (hit == null) return Remember([]);
+        if (hit == null) return null;
         _controlRegion = ((probeLeft + hit.Box.X * (double)probeWidth / probe.Width) / width,
             (probeTop + hit.Box.Y * (double)probeHeight / probe.Height) / height,
             hit.Box.W * (double)probeWidth / probe.Width / width,
             hit.Box.H * (double)probeHeight / probe.Height / height);
+        return hit;
+    }
 
+    internal async Task<IReadOnlyList<ShopItem>> ReadFreshAsync(
+        BmpPixels pixels, IReadOnlyList<string> trackedNames, long tick)
+    {
+        ClearRead();
+        if (trackedNames.Count == 0) return [];
+        var theme = Theme;
+        IReadOnlyList<ShopItem> Remember(IReadOnlyList<ShopItem> cards)
+        {
+            if (!IsShopOpen || cards.Count > 0)
+            {
+                var bands = SampleBands(pixels.Width, pixels.Height, cards);
+                _sample = new(pixels.Width, pixels.Height, theme, trackedNames.ToArray(), tick,
+                    bands, SampleShop(pixels, bands)!, cards);
+            }
+            return cards;
+        }
+        using var stream = new MemoryStream(pixels.EncodedFrame);
+        using var source = new Bitmap(stream);
+        _openButton = null;
+        var hit = await ProbeControlAsync(source);
+        if (hit == null) return Remember([]);
+        int width = pixels.Width, height = pixels.Height;
         // Work in the original 2x name coordinates, enlarging only the control-anchored name band.
         int frameHeight = height;
         height = Math.Max(1080, height);
@@ -438,7 +490,8 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         var edges = new List<double>();
         int edgeStart = -1, edgeLast = -1;
         int edgeTop = (int)(pixels.Height * .77), edgeBottom = (int)(pixels.Height * .87);
-        for (int x = (int)(pixels.Width * .15); x < pixels.Width * .90; x++)
+        // A sixth card can start at 12.1% of the viewport, left of the five-card scan band.
+        for (int x = Math.Max(1, (int)(pixels.Width * .08)); x < pixels.Width * .90; x++)
         {
             int votes = 0;
             for (int y = edgeTop; y < edgeBottom; y++)

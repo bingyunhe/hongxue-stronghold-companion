@@ -123,6 +123,7 @@ public static class ConfigurationArchive
 
     private static string? Normalize(string path, ConfigurationScope scope)
     {
+        if (path == "settings/settings.json" && scope != ConfigurationScope.Lineups) return path;
         if (path.Contains('\\') || path.Split('/').Any(part => part is "" or "." or ".." || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) || Path.IsPathRooted(path)) return null;
         if (scope != ConfigurationScope.Software && path.StartsWith("lineups/", StringComparison.Ordinal))
         {
@@ -177,6 +178,8 @@ public static class ConfigurationArchive
             ValidateContent(destination, bytes);
             files[destination] = bytes;
         }
+        if (files.Remove("settings/navigation-visibility.json", out var legacyNavigation))
+            files.TryAdd("settings/settings.json", legacyNavigation);
         return new(manifest.Scope, files);
     }
 
@@ -212,7 +215,7 @@ public static class ConfigurationArchive
             if (TerminalUpgradeReminder.DataError(lineup.UpgradeReminders) is { Length: > 0 } error) throw new InvalidDataException(error);
         }
         else if (path.StartsWith("lineups/order/", StringComparison.Ordinal)) _ = JsonSerializer.Deserialize<List<string>>(bytes);
-        else if (path == "navigation-visibility.json") _ = JsonSerializer.Deserialize<NavigationVisibility>(bytes, JsonOptions)
+        else if (path is "navigation-visibility.json" or "settings.json") _ = JsonSerializer.Deserialize<NavigationVisibility>(bytes, JsonOptions)
             ?? throw new JsonException("导航栏设置为空");
         else if (path is "auto-recognition.json" or "automatic-current-run-filters.json" or "automatic-purchases.json" or "automatic-round-enemies.json"
             or "board-overlay.json" or "enemy-route-overlay.json" or "startup-information.json" or "game-theme-auto.json" or "light-theme.json" or "multiple-lineups.json") _ = JsonSerializer.Deserialize<bool>(bytes);

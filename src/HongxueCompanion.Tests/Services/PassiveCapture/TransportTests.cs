@@ -187,6 +187,24 @@ public class TransportTests
     }
 
     [Fact]
+    public void OnlyFullConnectionReplacementRestartsTheDataDeadline()
+    {
+        var selection = Active;
+        var events = new List<Envelope>();
+        using var capture = new DirectCapture(() => selection, events.Add);
+        capture.Tick(0);
+        var room = Live with { Flow = Battle with { ServerPort = 6001 } };
+        selection = new(CaptureState.Pc, [Live, room]);
+        capture.Tick(250);
+        selection = new(CaptureState.Pc, [room]);
+        capture.Tick(500);
+        selection = Active;
+        capture.Tick(750);
+        Assert.Equal([CaptureState.Pc, CaptureState.Waiting, CaptureState.Pc],
+            events.Where(e => e.Event.Kind == EventKind.Status).Select(e => e.Event.Status));
+    }
+
+    [Fact]
     public void SynOnReusedMidstreamTupleDiscardsEarlyBytesBeforeNewOwnerLookup()
     {
         var selection = Active;

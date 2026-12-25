@@ -46,7 +46,9 @@ public sealed class FocusVisualStyleTests(WpfTestHost ui)
             panel.MainTabs.SelectedItem = panel.LineupsTab;
             CheckPages(panel.LineupsSegment, 2); // Selecting the online catalogue would start a network request.
             panel.MainTabs.SelectedItem = panel.RunInfoTab;
-            CheckPages(panel.RunInfoSegment, panel.RunInfoSegment.Items.Count);
+            CheckTree(panel, checkedElements);
+            panel.MainTabs.SelectedItem = panel.HistoryTab;
+            CheckTree(panel, checkedElements);
             panel.SettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.True(panel.SettingsPanel.IsVisible);
             CheckPages(panel.SettingsCategoryList, panel.SettingsCategoryList.Items.Count);

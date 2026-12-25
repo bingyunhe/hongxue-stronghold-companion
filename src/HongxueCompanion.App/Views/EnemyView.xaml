@@ -104,7 +104,9 @@
                         <MultiDataTrigger>
                             <MultiDataTrigger.Conditions>
                                 <Condition Binding="{Binding BossName}" Value="" />
+                                <Condition Binding="{Binding HasHiddenBoss}" Value="False" />
                                 <Condition Binding="{Binding EnemyTypes.Count}" Value="0" />
+                                <Condition Binding="{Binding HasForecast}" Value="False" />
                             </MultiDataTrigger.Conditions>
                             <Setter Property="Visibility" Value="Visible" />
                         </MultiDataTrigger>
@@ -119,7 +121,9 @@
                         <MultiDataTrigger>
                             <MultiDataTrigger.Conditions>
                                 <Condition Binding="{Binding BossName}" Value="" />
+                                <Condition Binding="{Binding HasHiddenBoss}" Value="False" />
                                 <Condition Binding="{Binding EnemyTypes.Count}" Value="0" />
+                                <Condition Binding="{Binding HasForecast}" Value="False" />
                             </MultiDataTrigger.Conditions>
                             <Setter Property="Visibility" Value="Collapsed" />
                         </MultiDataTrigger>
@@ -139,6 +143,9 @@
                 <Border Style="{StaticResource SectionBar}" />
                 <TextBlock Text="首领" FontSize="13" FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimaryBrush}" />
+                <TextBlock Text="第 14 回合" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"
+                           Visibility="{Binding HasForecast, Converter={StaticResource DetailsBoolToVis}}"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
             </StackPanel>
             <Border Style="{StaticResource ItemCardBorder}" Padding="10,8">
                 <Expander x:Name="BossExpander" AutomationProperties.Name="首领" Style="{StaticResource DetailSection}" IsExpanded="True">
@@ -171,6 +178,70 @@
                     <views:BossHealthView x:Name="HealthView" ShowFeaturedHp="False" Margin="0,5,0,0" />
                 </Expander>
             </Border>
+            <Border Style="{StaticResource ItemCardBorder}" Padding="10,8"
+                    Visibility="{Binding HasHiddenBoss, Converter={StaticResource DetailsBoolToVis}}">
+                <Expander x:Name="HiddenBossExpander" DataContext="{Binding HiddenBoss}" AutomationProperties.Name="隐藏首领"
+                          Style="{StaticResource DetailSection}" IsExpanded="False" DataContextChanged="OnHiddenBossChanged">
+                    <Expander.Header>
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="4" Padding="5,1" HorizontalAlignment="Right">
+                                    <TextBlock Text="隐藏首领" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" />
+                                </Border>
+                                <TextBlock x:Name="HiddenRoundHpText" Text="{Binding CurrentBossHp.HiddenRoundHp}" TextAlignment="Right"
+                                           Visibility="{Binding HasCurrentBossHp, Converter={StaticResource DetailsBoolToVis}}"
+                                           FontSize="14" FontWeight="Bold" Foreground="{DynamicResource DangerBrush}" />
+                            </StackPanel>
+                            <ContentPresenter Content="{Binding Panel}" ContentTemplate="{StaticResource BossHeaderTemplate}" Margin="0,0,0,-8">
+                                <ContentPresenter.Resources>
+                                    <Thickness x:Key="BossTitleMargin">0</Thickness>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
+                        </DockPanel>
+                    </Expander.Header>
+                    <views:BossHealthView x:Name="HiddenHealthView" Margin="0,5,0,0" />
+                </Expander>
+            </Border>
+            <Expander x:Name="ForecastExpander" AutomationProperties.Name="整局波次预知"
+                      Style="{StaticResource DetailSection}" IsExpanded="True" Margin="0,3,0,4"
+                      Visibility="{Binding HasForecast, Converter={StaticResource DetailsBoolToVis}}">
+                <Expander.Header>
+                    <StackPanel Orientation="Horizontal">
+                        <Border Style="{StaticResource SectionBar}" />
+                        <TextBlock Text="整局波次预知" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        <TextBlock Text="{Binding Forecast.Length, StringFormat='共 {0} 回合'}" FontSize="11" Margin="8,0,0,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                    </StackPanel>
+                </Expander.Header>
+                <Border Style="{StaticResource ItemCardBorder}" Padding="5,4" Margin="0,3,0,4">
+                    <ItemsControl x:Name="ForecastList" ItemsSource="{Binding Forecast}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Padding="6,3" CornerRadius="5">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Current}" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource AccentTintBrush}" />
+                                                    <Setter Property="TextElement.FontWeight" Value="Bold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource SmallActionButton}" Content="{Binding Action}"
+                                                Command="{Binding DataContext.ShowRouteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding Round}" Margin="5,0,0,0" />
+                                        <TextBlock Text="{Binding Label}" Width="36" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                                        <TextBlock Text="{Binding Category}" Width="42" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <TextBlock Text="{Binding Detail}" ToolTip="{Binding Groups}" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </Expander>
             <!-- 特训敌人 -->
             <StackPanel Orientation="Horizontal" Margin="0,4,0,6" VerticalAlignment="Center">
                 <Border Style="{StaticResource SectionBar}" />
@@ -203,26 +274,6 @@
                                       AutomationProperties.Name="{Binding TypeName}">
                                 <Expander.Header>
                                     <DockPanel LastChildFill="True" HorizontalAlignment="Stretch">
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
-                                                    VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding TypeCode}"
-                                                       FontSize="10" FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       Opacity="0.85"
-                                                       VerticalAlignment="Center"
-                                                       Margin="8,0,0,0">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding TypeCode}" Value="">
-                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </StackPanel>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <controls:Avatar Width="32" Height="32" Margin="0,0,10,0" Text="{Binding TypeName}" Source="{Binding TypeIconPath}" />
                                             <TextBlock Text="{Binding TypeName}"
@@ -273,6 +324,36 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,6">
+                <Border Style="{StaticResource SectionBar}" />
+                <TextBlock Text="已激活盟约与局内增益" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
+            </StackPanel>
+            <Border Style="{StaticResource ItemCardBorder}" Padding="10,8">
+                <StackPanel>
+                    <TextBlock Text="{Binding ActiveBonds}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" LineHeight="20" TextWrapping="Wrap" />
+                    <ItemsControl ItemsSource="{Binding RunEffects}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,7,0,0">
+                                    <TextBlock Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" FontSize="12">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Text" Value="{Binding Name}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Bounty}" Value="True">
+                                                        <Setter Property="Text" Value="{Binding Name, StringFormat='悬赏 · {0}'}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Text="{Binding Description}" TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </Grid>
 </UserControl>

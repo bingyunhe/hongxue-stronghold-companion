@@ -17,6 +17,15 @@
             <Setter Property="Padding" Value="10" />
             <Setter Property="Margin" Value="0,0,5,8" />
         </Style>
+        <Style x:Key="RouteEnemyChip" TargetType="Border">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="{DynamicResource NeutralTintBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="5,2" />
+            <Setter Property="Margin" Value="0,0,4,3" />
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        </Style>
         <Style x:Key="MapActionButton" TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
             <Setter Property="Height" Value="26" />
             <Setter Property="Padding" Value="7,0" />
@@ -194,7 +203,6 @@
                         </StackPanel>
                     </Border>
                     <StackPanel x:Name="MapContent">
-                    <views:RoundEnemyCard x:Name="RoundEnemyPanel" Margin="0,0,5,8" />
 
                     <!-- Toolbar: mode + field size -->
                     <DockPanel Margin="0,0,5,8">
@@ -218,9 +226,19 @@
                     <!-- Mini board -->
                     <Border x:Name="BoardCard" Style="{StaticResource DeployCard}" Padding="6,8,6,7">
                         <StackPanel>
-                            <DockPanel Margin="2,0,2,4">
-                                <TextBlock x:Name="BoardStatusText" DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource AccentBrush}" />
-                                <StackPanel Orientation="Horizontal">
+                            <DockPanel Margin="2,0,2,4" Height="24">
+                                <Border DockPanel.Dock="Right" Margin="8,0,0,0" Padding="6,1" CornerRadius="6"
+                                        VerticalAlignment="Center"
+                                        Background="{DynamicResource AccentSoftBrush}" Visibility="{Binding Visibility, ElementName=RoutePhaseNumber}">
+                                    <TextBlock x:Name="RoutePhaseNumber" Visibility="Collapsed" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentBrush}" />
+                                </Border>
+                                <TextBlock x:Name="BoardStatusText" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                           FontSize="11" Foreground="{DynamicResource AccentBrush}" />
+                                <Button x:Name="BossSideButton" DockPanel.Dock="Right" Visibility="Collapsed" Margin="2,0,0,0"
+                                        Style="{StaticResource SmallActionButton}" Click="OnToggleBossSide"
+                                        ToolTip="点击依次查看左侧、右侧和全场战区" />
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock x:Name="BoardTitleText" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
                                     <Border x:Name="BoardHelp" Style="{StaticResource HelpBadge}" Child="{StaticResource HelpBadgeGlyph}">
                                         <Border.ToolTip>
@@ -231,38 +249,29 @@
                                     </Border>
                                 </StackPanel>
                             </DockPanel>
-                            <Button x:Name="BossSideButton" Visibility="Collapsed" HorizontalAlignment="Left" Margin="2,0,0,4"
-                                    Style="{StaticResource SmallActionButton}" Click="OnToggleBossSide"
-                                    ToolTip="点击依次查看左侧、右侧和全场战区" />
-                            <DockPanel Margin="2,0,2,5">
+                            <DockPanel Margin="2,0,2,5" Height="30">
 
-                                <TextBlock x:Name="RoutePhaseNumber" DockPanel.Dock="Right" Margin="5,0,0,0"
-                                           Visibility="Collapsed" FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource AccentBrush}" />
-                                <TextBlock x:Name="RoundRouteStatus" FontSize="11" TextWrapping="Wrap"
+                                <StackPanel x:Name="RoundSteps" DockPanel.Dock="Right" Visibility="Collapsed" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
+                                    <Button x:Name="ReturnRound" Content="回当前" Style="{StaticResource SmallActionButton}" Click="OnRoundStep" Padding="4,0" Margin="0,0,4,0" />
+                                    <Button x:Name="PreviousRound" Content="‹" AutomationProperties.Name="上一回合" Style="{StaticResource SmallActionButton}" Click="OnRoundStep" Padding="5,0" FontSize="15" />
+                                    <TextBlock x:Name="RouteRoundLabel" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="11" Margin="5,0" />
+                                    <Button x:Name="NextRound" Content="›" AutomationProperties.Name="下一回合" Style="{StaticResource SmallActionButton}" Click="OnRoundStep" Padding="5,0" FontSize="15" />
+                                </StackPanel>
+                                <TextBlock x:Name="RoundRouteStatus" FontSize="11" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                            Foreground="{DynamicResource TextSecondaryBrush}" />
                             </DockPanel>
                             <TextBlock x:Name="LiveMessage" Visibility="Collapsed" FontSize="12" TextWrapping="Wrap" Margin="2,3"
                                        Foreground="{DynamicResource TextPrimaryBrush}" />
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <StackPanel x:Name="RouteDetails" Margin="2,0,2,0" />
-                                <Viewbox Grid.Row="1" x:Name="StageRoutesBox" Stretch="Uniform" MaxWidth="380" MaxHeight="200"
-                                         HorizontalAlignment="Center" Visibility="Collapsed" Margin="0,0,0,6">
-                                    <Canvas x:Name="StageRoutesCanvas" Background="{DynamicResource PanelBackgroundBrush}" />
-                                </Viewbox>
-                                <Viewbox Grid.Row="2" x:Name="BoardBox" Stretch="Uniform" MaxWidth="380" HorizontalAlignment="Center"
-                                         ToolTip="拖动干员换位置，点一下看详情">
-                                    <Canvas x:Name="BoardCanvas" Background="Transparent"
-                                            MouseMove="OnBoardMouseMove" MouseLeftButtonUp="OnBoardMouseUp"
-                                            PreviewMouseRightButtonUp="OnBoardFeedbackMenu" />
-                                </Viewbox>
-                            </Grid>
+                            <Viewbox x:Name="BoardBox" Stretch="Uniform" MaxWidth="380" HorizontalAlignment="Center"
+                                     ToolTip="拖动干员换位置，点一下看详情">
+                                <Canvas x:Name="BoardCanvas" Background="Transparent"
+                                        MouseMove="OnBoardMouseMove" MouseLeftButtonUp="OnBoardMouseUp"
+                                        PreviewMouseRightButtonUp="OnBoardFeedbackMenu" />
+                            </Viewbox>
+                            <Viewbox x:Name="StageRoutesBox" Stretch="Uniform" MaxWidth="380" MaxHeight="200"
+                                     HorizontalAlignment="Center" Visibility="Collapsed" Margin="0,6,0,0">
+                                <Canvas x:Name="StageRoutesCanvas" Background="{DynamicResource PanelBackgroundBrush}" />
+                            </Viewbox>
                     <!-- Bench + pool entry -->
                     <Border x:Name="BenchCard" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="2,4,2,0" Margin="0,3,0,0">
                         <StackPanel>
@@ -294,6 +303,8 @@
                             </Border>
                         </StackPanel>
                     </Border>
+
+                    <views:RoundEnemyCard x:Name="RoundEnemyPanel" Margin="0,0,5,8" />
 
                     <TextBlock x:Name="StatusText" FontSize="11" Margin="2,0,5,8" TextWrapping="Wrap"
                                Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed" />

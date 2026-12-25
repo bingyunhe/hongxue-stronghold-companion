@@ -46,7 +46,7 @@ internal static class PassiveChessCatalog
 
     internal static FieldSlot? Slot(Piece piece)
     {
-        if (piece.BenchIndex is int col) return col is >= 0 and <= 9 ? new(col, -1) : null;
+        if (piece.BenchIndex is int col) return col is >= 0 and <= 9 ? new(9 - col, -1) : null;
         if (piece.Row is not (>= 2 and <= 5) || piece.Column is not (>= 3 and <= 9)) return null;
         return new(piece.Column.Value - 3, 5 - piece.Row.Value);
     }

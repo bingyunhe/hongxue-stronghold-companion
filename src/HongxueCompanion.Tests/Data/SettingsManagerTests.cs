@@ -28,12 +28,20 @@ public class SettingsManagerTests : IDisposable
         var selected = new NavigationVisibility(false, true, false, true);
         await _manager.SaveNavigationVisibilityAsync(selected);
         Assert.Equal(selected, await new SettingsManager(_tempDir).LoadNavigationVisibilityAsync());
-        var none = new NavigationVisibility(false, false, false, false);
+        path = Path.Combine(_manager.PreferencesDirectory, "settings.json");
+        var none = new NavigationVisibility(false, false, false, false, false);
         var fallback = none with { Codex = true };
         await _manager.SaveNavigationVisibilityAsync(none);
         Assert.Equal(fallback, System.Text.Json.JsonSerializer.Deserialize<NavigationVisibility>(await File.ReadAllTextAsync(path)));
         await File.WriteAllTextAsync(path, System.Text.Json.JsonSerializer.Serialize(none));
         Assert.Equal(fallback, await _manager.LoadNavigationVisibilityAsync());
+        await File.WriteAllTextAsync(path, """{"Lineups":false,"Order":["History","Tracking","Tracking","RunInfo","Other"]}""");
+        Assert.Equal(new NavigationVisibility(Lineups: false), await _manager.LoadNavigationVisibilityAsync());
+        var reordered = selected with { History = false, Order = ["Tracking", "History", "Codex", "Lineups", "RunInfo"] };
+        await _manager.SaveNavigationVisibilityAsync(reordered);
+        var loaded = await new SettingsManager(_tempDir).LoadNavigationVisibilityAsync();
+        Assert.Equal(reordered.Order, loaded.Order);
+        Assert.Equal(reordered, loaded with { Order = reordered.Order });
     }
 
     [Fact]

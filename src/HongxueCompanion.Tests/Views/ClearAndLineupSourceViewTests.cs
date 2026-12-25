@@ -53,7 +53,7 @@ internal static class ClearAndLineupSourceViewTests
             var segment = (ListBox)panel.FindName("CodexSegment");
             var operatorView = (OperatorBrowseView)panel.FindName("OperatorView");
             var equipmentView = (EquipmentBrowseView)panel.FindName("EquipmentView");
-            tabs.Items.OfType<TabItem>().Select(t => t.Header).Should().Equal("图鉴", "追踪", "阵容", "对局信息");
+            tabs.Items.OfType<TabItem>().Select(t => t.Header).Should().Equal("图鉴", "追踪", "阵容", "对局", "战绩");
             segment.SelectedIndex.Should().Be(0);
             operatorView.Visibility.Should().Be(Visibility.Visible);
             equipmentView.Visibility.Should().Be(Visibility.Collapsed);

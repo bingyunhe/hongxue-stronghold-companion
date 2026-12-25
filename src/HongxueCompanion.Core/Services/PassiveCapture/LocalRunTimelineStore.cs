@@ -1,0 +1,192 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace HongxueCompanion.Core.Services.PassiveCapture;
+
+internal sealed record RunTimelineDraft(DateTimeOffset Start, DateTimeOffset UpdatedAt, string Mode,
+    string MapId, string Boss, string HiddenBoss, string[] Training, string[] Bans, byte BanMode,
+    DiySlot[] Diy, WaveForecast[] Waves, RunRound[] Rounds, MatchEffect[] Effects)
+{
+    internal bool Expired(DateTimeOffset now) => now - UpdatedAt > TimeSpan.FromMinutes(45);
+
+    internal bool Valid()
+    {
+        if (Start == default || UpdatedAt < Start || Mode == null || MapId == null || Boss == null || HiddenBoss == null)
+            return false;
+        if (Training is not { Length: <= 3 } || Training.Any(t => !CaptureContract.Training.Any(e => t == "特训敌人·" + e.Name)) ||
+            Bans == null || Bans.Any(b => b == null || !PassiveBanSync.Names.ContainsKey(b)) ||
+            BanMode != byte.MaxValue && BanMode >= CaptureContract.Modes.Length) return false;
+        if (Diy is not { Length: <= DiyOperators.Slots } || Diy.Any(d => d.Slot >= DiyOperators.Slots || d.Operator >= DiyOperators.Entries.Length) ||
+            Diy.DistinctBy(d => d.Slot).Count() != Diy.Length) return false;
+        if (Waves is not { Length: <= 15 } || Waves.Any(w => w.Round is < 1 or > 15 || w.Type == 0 || w.Type > CaptureContract.Training.Length) ||
+            Waves.DistinctBy(w => w.Round).Count() != Waves.Length) return false;
+        if (Effects == null || Effects.Any(e => e.Index != byte.MaxValue && e.Index >= CaptureContract.EffectKeys.Length) ||
+            Rounds is not { Length: <= 15 }) return false;
+        for (int i = 0; i < Rounds.Length; i++)
+        {
+            var r = Rounds[i];
+            if (r == null || r.Round != i + 1 || r.Actions == null || r.Actions.Any(a => a == null || a.Money is < -255 or > 255) ||
+                r.Effects == null || r.Effects.Any(e => e == null) || r.Units == null || r.Units.Any(u => u?.Name == null) ||
+                r.Enemies == null || r.Enemies.Any(e => e?.Name == null) || r.Bonds == null || r.Bonds.Any(b => b?.Name == null) ||
+                r.Bonds.DistinctBy(b => b.Name).Count() != r.Bonds.Length || !LocalRunTimelineStore.ValidDetails(r)) return false;
+        }
+        return true;
+    }
+}
+
+public sealed class LocalRunTimelineStore(string directory)
+{
+    internal static bool ValidDetails(RunRound row) =>
+        row.Units.All(u => u?.Equipment != null && u.Equipment.All(CaptureContract.IsEquipment))
+        && (row.Stored == null || row.Stored.All(CaptureContract.IsEquipment))
+        && row.GearChanges != null && row.GearChanges.All(g => g != null && CaptureContract.IsEquipment(g.EquipId))
+        && row.Escaped != null && row.Escaped.All(e => e?.Name != null && e.Count > 0);
+
+    private readonly string path = Path.GetFullPath(Path.Combine(directory, "run-timelines.json"));
+    private readonly string draftPath = Path.GetFullPath(Path.Combine(directory, "run-timeline-draft.json"));
+    public bool HasLocalTimeline => File.Exists(path);
+
+    public RunTimeline[] Read()
+    {
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var data = JsonSerializer.Deserialize<RunTimeline[]>(file);
+            if (data == null || data.Any(run => run?.Rounds is not { Length: >= 1 and <= 15 } ||
+                !run.Rounds.Any(r => r?.Locked == true) || run.Mode == null || run.Boss == null || run.HiddenBoss == null ||
+                run.Rounds.Any(r => r?.Round is not (>= 1 and <= 15) || r.Actions == null || r.Bonds == null ||
+                    r.Units == null || r.Effects == null || r.Enemies == null || !ValidDetails(r))))
+                throw new InvalidDataException("本地复盘数据结构无效。");
+            return data;
+        }
+        catch (FileNotFoundException) { return []; }
+        catch (DirectoryNotFoundException) { return []; }
+        catch (JsonException ex) { throw new InvalidDataException("无法读取本地复盘数据。", ex); }
+    }
+
+    public void Save(RunTimeline run) => WithMutex(path, () =>
+        WriteAtomic(path, Read().Where(r => r.Id != run.Id).Prepend(run)));
+
+    internal RunTimelineDraft? ReadDraft()
+    {
+        RunTimelineDraft? draft = null;
+        WithMutex(draftPath, () =>
+        {
+            try
+            {
+                using var file = File.OpenRead(draftPath);
+                var data = JsonSerializer.Deserialize<RunTimelineDraft>(file);
+                if (data != null && data.Valid() && !data.Expired(DateTimeOffset.Now))
+                {
+                    draft = data;
+                    return;
+                }
+            }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
+            catch (JsonException) { /* Discard only the unreadable draft under the same lock. */ }
+            File.Delete(draftPath);
+        });
+        return draft;
+    }
+
+    internal void SaveDraft(RunTimelineDraft draft) => WithMutex(draftPath, () => WriteAtomic(draftPath, draft));
+
+    internal void ClearDraft() => WithMutex(draftPath, () =>
+    {
+        try { File.Delete(draftPath); }
+        catch (DirectoryNotFoundException) { /* No draft has been saved. */ }
+    });
+
+    private static void WithMutex(string path, Action action)
+    {
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())));
+        using var mutex = new Mutex(false, @"Local\HongxueCompanion.Timeline." + key);
+        try { mutex.WaitOne(); }
+        catch (AbandonedMutexException) { /* Atomic replacement leaves the last complete archive readable. */ }
+        try { action(); }
+        finally { mutex.ReleaseMutex(); }
+    }
+
+    private static void WriteAtomic<T>(string path, T value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(file, value);
+                file.Flush(true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { File.Delete(temp); }
+    }
+
+    public static Dictionary<string, RunTimeline> Associate(IEnumerable<RunTimeline> runs,
+        IReadOnlyList<SklandHistoryRecord> history, SklandHistoryService catalogue)
+    {
+        Dictionary<string, RunTimeline> result = [];
+        foreach (var run in runs.OrderByDescending(r => r.End))
+        {
+            var candidates = history.Where(row => !result.ContainsKey(row.Id) && Matches(run, row, catalogue))
+                .OrderBy(row => Math.Abs(((row.EndTime ?? row.StartTime)!.Value -
+                    (row.EndTime.HasValue ? run.End : run.Start)).TotalSeconds));
+            result.Add(candidates.FirstOrDefault()?.Id ?? LocalId(run), run);
+        }
+        return result;
+    }
+
+    private static bool Solo(string mode) => mode.StartsWith("规程等级", StringComparison.Ordinal)
+        || mode is "入门协议" or "极速模拟";
+
+    private static bool Matches(RunTimeline run, SklandHistoryRecord row, SklandHistoryService catalogue)
+    {
+        if (SklandSeasonStatistics.Season(row) != SklandSeasonStatistics.SequenceOne || row.PlayedAt == null || row.StartTime is { } start && (start - run.Start).Duration() > TimeSpan.FromMinutes(3)
+            || row.EndTime is { } end && (end - run.End).Duration() > TimeSpan.FromMinutes(3)) return false;
+        if (row.Mode != SklandHistoryMode.All && Solo(run.Mode) != (row.Mode == SklandHistoryMode.Solo)) return false;
+        var difficulty = row.DifficultyLabel.Replace(" ", "");
+        if (difficulty.StartsWith("规程等级", StringComparison.Ordinal) && difficulty.Contains('-'))
+        {
+            var range = difficulty[4..].Split('-');
+            if (!run.Mode.StartsWith("规程等级", StringComparison.Ordinal) || !int.TryParse(run.Mode.AsSpan(4), out int level)
+                || !int.TryParse(range[0], out int low) || !int.TryParse(range[1], out int high)
+                || level < low || level > high) return false;
+        }
+        else if (run.Mode.Length > 0 && difficulty != run.Mode &&
+            (row.ModeLabel.Length > 0 || row.Difficulty.Length > 0)) return false;
+        foreach (var boss in row.Bosses)
+        {
+            string expected = boss.IsHidden ? run.HiddenBoss : run.Boss;
+            string? name = CaptureContract.Bosses.FirstOrDefault(b => b.Key == boss.Id).Name
+                ?? row.Names?.Bosses.GetValueOrDefault(boss.Id);
+            if (expected.Length > 0 && name != null && name != expected) return false;
+        }
+        var squad = run.Rounds.LastOrDefault(r => r.Locked)?.Units.Where(u => u.Row >= 0)
+            .Select(u => u.Name).ToHashSet() ?? [];
+        var official = row.Operators.Select(op => catalogue.FindOperator(row, op.CharId)?.Name
+            ?? row.Names?.Operators.GetValueOrDefault(op.CharId) ?? op.CharId).ToHashSet();
+        int common = official.Count(squad.Contains);
+        return common > 0 && common * 2 >= Math.Max(squad.Count, official.Count);
+    }
+
+    public static string LocalId(RunTimeline run) => $"local-{run.Id:N}";
+
+    public static SklandHistoryRecord LocalRecord(RunTimeline run)
+    {
+        var last = run.Rounds.Last(r => r.Locked);
+        return new(LocalId(run), "", [.. last.Units.Where(u => u.Row >= 0)
+            .Select(u => new SklandHistoryOperator(u.Name, u.Elite, "", ""))], [], false, run.Start, run.End,
+            run.Spend, null, [], [], Solo(run.Mode) ? "SOLO" : "MULTI", run.Mode, last.Round, "",
+            SklandSeasonStatistics.SequenceOne) { ModeLabel = run.Mode };
+    }
+
+    public static int? FinalLayer(RunTimeline run, RunRound round, RunBond bond, SklandHistoryRecord record)
+    {
+        if (round.Round is not (14 or 15) || round != run.Rounds[^1] || !round.Locked) return null;
+        return record.Covenants.FirstOrDefault(c => !c.IsStunt &&
+            PassiveBanSync.Names.GetValueOrDefault(SklandHistoryService.NormalizeBondId(c.Id) + "Ship") == bond.Name)?.Layer;
+    }
+}

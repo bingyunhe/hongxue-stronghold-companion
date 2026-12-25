@@ -369,6 +369,7 @@ public partial class App : Application
         var enemyRecognizer = new EnemyRecognizer(ocrEngine, garrisonMode.OcrStrategy, bossDataService);
         var boardData = await Core.Data.GarrisonBoardStore.LoadAsync(dataDir);
         var roundRoutes = await GarrisonRoundRouteStore.LoadAsync(dataDir);
+        enemyVm.ConfigureForecast(roundRoutes, enemyTypeDataService);
         _ocrScanner = new OcrScannerService(
             captureService.CaptureScreen, garrisonMode.OcrStrategy, shopReader, ocrEngine, gameState, shopNames,
             intervalMs: 500,
@@ -417,7 +418,16 @@ public partial class App : Application
         sidePanel.InitOperatorFilterSections(await _settingsManager.LoadOperatorFilterSectionsAsync());
         sidePanel.EnableSklandStartup();
         sidePanel.SetCodexBosses(bossDataService.Bosses);
-        sidePanel.SetCodexTactics(await dataStore.LoadTacticsAsync());
+        var tactics = await dataStore.LoadTacticsAsync();
+        sidePanel.SetCodexTactics(tactics);
+        var effects = tactics.ToDictionary(t => t.Id, t => new RunEffect(t.Name, t.Desc, false));
+        foreach (var bounty in Views.CodexBounty.Load())
+            effects.Add(bounty.Id, new(bounty.Title, bounty.Text, true));
+        var effectCatalog = new RunEffectCatalog(effects);
+        var timelineStore = new LocalRunTimelineStore(_settingsManager.DataDirectory);
+        sidePanel.HistoryView.TimelineStore = timelineStore;
+        sidePanel.HistoryView.Boards = boardData;
+        sidePanel.HistoryView.Routes = roundRoutes;
         sidePanel.InitGameStartSettings(await _settingsManager.LoadGameStartSettingsAsync());
         if (configurationImport is not null) sidePanel.ShowConfigurationImportResult(configurationImport);
         sidePanel.GameThemeChanged += theme => shopReader.Theme = theme;
@@ -425,8 +435,13 @@ public partial class App : Application
         sidePanel.AutomaticGameThemeChanged += automatic => _ocrScanner.AutomaticGameTheme = automatic;
         sidePanel.InitAutomaticPurchaseTracking(_ocrScanner.AutomaticPurchaseTracking);
         var passive = _passiveCapture = new PassiveCaptureCoordinator(
-            () => (_ocrScanner.RunRevision, captureService.Connection.CaptureRevision), roundRoutes);
-        passive.StatusChanged += status => Dispatcher.InvokeAsync(() => sidePanel.ShowPassiveCaptureStatus(status.Summary));
+            () => (_ocrScanner.RunRevision, captureService.Connection.CaptureRevision), roundRoutes, timelineStore)
+        {
+            Timeline = new(effectCatalog)
+        };
+        passive.RunCompleted += _ => Dispatcher.InvokeAsync(sidePanel.HistoryView.RefreshLocalRuns);
+        passive.RunSaveFailed += () => Dispatcher.InvokeAsync(() => sidePanel.ShowToast("本地复盘保存失败，请检查数据目录"));
+        passive.StatusChanged += status => Dispatcher.InvokeAsync(() => sidePanel.ShowPassiveCaptureStatus(status));
         sidePanel.PassiveCaptureChanged += enabled =>
         {
             if (enabled) passive.Start();
@@ -666,6 +681,24 @@ public partial class App : Application
             });
         };
 
+        var operatorNames = operators.Select(o => o.Name).ToHashSet(StringComparer.Ordinal);
+        int observedSlots = 0;
+        bool poolRefreshPending = false;
+        void RefreshShopPool()
+        {
+            // One scene can change the roster, bans, level and economy in the same dispatcher turn.
+            if (poolRefreshPending) return;
+            poolRefreshPending = true;
+            Dispatcher.InvokeAsync(() =>
+            {
+                poolRefreshPending = false;
+                trackingVm.UpdateShopPool(operators, banVm, passive.Current, _ocrScanner.RunRevision,
+                    captureService.Connection.CaptureRevision, _ocrScanner.RunEnded, observedSlots, enemyVm.CurrentMode);
+            });
+        }
+        banVm.BansChanged += RefreshShopPool;
+        sidePanel.CustomRunChanged += RefreshShopPool;
+
         // Wire OCR scanner → GameState → overlay markers
         _ocrScanner.GameStateUpdated += state =>
         {
@@ -676,6 +709,12 @@ public partial class App : Application
                     state.ShopItems, _shopTrackingEntries);
 
                 _lastShopItems = state.ShopItems;
+                int slots = state.ShopItems.Count(item => operatorNames.Contains(item.Name));
+                if (observedSlots != slots || _ocrScanner.RunEnded)
+                {
+                    observedSlots = slots;
+                    RefreshShopPool();
+                }
 
                 state.CovenantCounts = Core.GameState.GameStateUpdater.ComputeCovenantCounts(
                     [.. state.FieldOperators, .. state.BenchOperators], operators);
@@ -737,8 +776,10 @@ public partial class App : Application
         sidePanel.InitCustomRun(deployState);
         _ocrScanner.CustomOpeningRead += (reading, capture, run) => Dispatcher.Invoke(() =>
         {
-            if (capture == captureService.Connection.CaptureRevision && run == _ocrScanner.RunRevision)
-                sidePanel.ApplyCustomOpening(reading);
+            if (capture != captureService.Connection.CaptureRevision || run != _ocrScanner.RunRevision) return;
+            var passiveReading = _ocrScanner.PassiveCustomOpening;
+            if (passiveReading != null && !ReferenceEquals(passiveReading, reading)) return;
+            sidePanel.ApplyCustomOpening(reading, passiveReading != null);
         });
         deploy.ConnectLiveField(_ocrScanner);
         _ocrScanner.PurchasesDetected += (names, captureRevision, runRevision) => Dispatcher.Invoke(() =>
@@ -826,8 +867,9 @@ public partial class App : Application
                 var typeEntries = result.EnemyTypes
                     .Select(t => enemyTypeDataService.LookupByTypeName(t.Split('·').Last()))
                     .ToList();
-                enemyVm.Update(result, bossInfo, typeEntries);
+                enemyVm.Update(result, bossInfo, typeEntries, bossDataService.Lookup(result.HiddenBossName));
                 if (_ocrScanner.CurrentEconomy?.Mode is { } mode) enemyVm.CurrentMode = mode;
+                UpdateRoundContext(_ocrScanner.CurrentEconomy);
             });
         }
         _ocrScanner.OpeningEnemiesDetected += UpdateEnemyPage;
@@ -873,6 +915,10 @@ public partial class App : Application
             {
                 if (!ReferenceEquals(passive.Current, snapshot) || Dispatcher.HasShutdownStarted) return;
                 _ocrScanner.ApplyPassiveSnapshot(snapshot);
+                RefreshShopPool();
+                if (snapshot.ViewOwnership != ViewOwnership.Unknown && (snapshot.RunRevision != _ocrScanner.RunRevision ||
+                    snapshot.CaptureRevision != captureService.Connection.CaptureRevision) && snapshot.Round.Value?.Phase is not (7 or 8)) return;
+                enemyVm.UpdateForecast(snapshot, effectCatalog);
                 if (passiveBans.Take(snapshot, _ocrScanner.RunRevision, captureService.Connection.CaptureRevision) is not { } bans) return;
                 passiveBans.ApplyAutomatic(banVm, _banScreenAnalyzer.ComputeAutoBans(bans));
                 ApplyCovenants(bans);
@@ -981,17 +1027,22 @@ public partial class App : Application
             using var markers = _ocrScanner.HideBoardMarkers();
             await RecordInformationAsync();
         };
+        void UpdateRoundContext(ShopEconomy? economy)
+        {
+            enemyVm.UpdateRound(economy?.Round, _ocrScanner.CurrentRoundEnemies);
+            if (economy is { Mode: null } && enemyVm.CurrentMode is { } mode)
+                economy = economy with { Mode = mode };
+            deploy.SetRoundRouteContext(economy, enemyVm.RoundEnemies);
+        }
         _ocrScanner.RegulationLevelChanged += () =>
             Dispatcher.Invoke(() =>
             {
                 if (_ocrScanner.CurrentEconomy?.Mode is { } mode) enemyVm.CurrentMode = mode;
                 else enemyVm.RegulationLevel = _ocrScanner.RegulationLevel;
+                RefreshShopPool();
+                UpdateRoundContext(_ocrScanner.CurrentEconomy);
             });
-        _ocrScanner.RoundEnemiesChanged += () => Dispatcher.Invoke(() =>
-        {
-            enemyVm.RoundEnemies = _ocrScanner.CurrentRoundEnemies;
-            deploy.SetRoundRouteContext(_ocrScanner.CurrentEconomy, enemyVm.RoundEnemies);
-        });
+        _ocrScanner.RoundEnemiesChanged += () => Dispatcher.Invoke(() => UpdateRoundContext(_ocrScanner.CurrentEconomy));
         enemyVm.RoundEnemyClearRequested += _ocrScanner.ClearRoundEnemies;
         enemyVm.RoundEnemyReadRequested += async () =>
         {
@@ -1007,10 +1058,9 @@ public partial class App : Application
         {
             var economy = _ocrScanner.CurrentEconomy;
             trackingVm.Economy = economy;
-            enemyVm.RoundEnemies = _ocrScanner.CurrentRoundEnemies;
-            deploy.SetRoundRouteContext(economy, enemyVm.RoundEnemies);
             if (economy is null) enemyVm.CurrentMode = null;
             if (economy?.Mode is { } mode) enemyVm.CurrentMode = mode;
+            UpdateRoundContext(economy);
             RefreshGameOverlay();
         });
         _ocrScanner.TerminalLevelChanged += level =>
@@ -1032,6 +1082,9 @@ public partial class App : Application
         }
         trackingVm.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName is nameof(TrackingViewModel.Economy) or nameof(TrackingViewModel.TerminalLevel)
+                or nameof(TrackingViewModel.IsTerminalLevelRestored) or nameof(TrackingViewModel.OperatorProgress))
+                RefreshShopPool();
             if (e.PropertyName == nameof(TrackingViewModel.TerminalLevel)) RefreshOverlayTracking(trackingVm);
             else if (e.PropertyName == nameof(TrackingViewModel.OperatorProgress) &&
                 trackingVm.ShowAllStages && !trackingVm.StageTargetsUpdating)

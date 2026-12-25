@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace HongxueCompanion.Core.Models;
 
-public enum UiScaleTarget { Codex, Tracking, Lineups, RunInfo, LineupEditor, OperatorPicker }
+public enum UiScaleTarget { Codex, Tracking, Lineups, RunInfo, LineupEditor, OperatorPicker, History }
 
 /// <summary>
 /// Side panel look: one of the three mode themes (终端 / 乌萨斯 / 可露希尔), each with a day and a night palette.

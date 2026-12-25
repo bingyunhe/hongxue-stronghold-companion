@@ -117,7 +117,7 @@ public class PassiveEnemyTests
     }
 
     [Fact]
-    public async Task OpeningReadsOnlyThePrimaryBossAndForwardsAllTenStageIndices()
+    public async Task OpeningReadsBothBossesAndForwardsAllTenStageIndices()
     {
         string[] maps = ["desert_crates", "desert_cactus", "desert_steel", "desert_laser", "city",
             "desert_camo", "snow", "palace", "snow_ice", "palace_arrows"];
@@ -132,12 +132,14 @@ public class PassiveEnemyTests
             var e = new GameDecoder().Decode(300, fixture.Bytes, 0)!;
             var bytes = CaptureContract.Encode(new(1, 1, 10, e));
             Assert.DoesNotContain("act3autochess", Encoding.ASCII.GetString(bytes));
+            Assert.DoesNotContain("boss_17", Encoding.ASCII.GetString(bytes));
             var frame = await CaptureContract.ReadAsync(new MemoryStream(bytes), default);
             var snapshot = new PassiveMatchSnapshot().Apply(frame);
             Assert.Equal(maps[i], snapshot.MapId);
             Assert.Equal("假想敌：铳", snapshot.OpeningEnemies!.BossName);
+            Assert.Equal("矩兽", snapshot.OpeningEnemies.HiddenBossName);
             Assert.Equal("极速模拟", snapshot.Mode);
-            Assert.Equal($"Opening mode=极速模拟 map={maps[i]} boss=假想敌：铳 trainingCount=3 bansCount=1 previewCount=1",
+            Assert.Equal($"Opening mode=极速模拟 map={maps[i]} boss=假想敌：铳 hiddenBoss=矩兽 trainingCount=3 bansCount=1 previewCount=1",
                 PassiveCaptureCoordinator.OpeningSummary(frame.Event));
             Assert.Null(snapshot.Invalidate(false).MapId);
         }
@@ -150,12 +152,14 @@ public class PassiveEnemyTests
         fixture.Scene(3, initial: true, stage: "not-listed", boss: "unknown", hiddenBoss: "boss_1", training: ["DOT", "unknown", "FLY"]);
         var e = new GameDecoder().Decode(300, fixture.Bytes, 0)!;
         var frame = await CaptureContract.ReadAsync(new MemoryStream(CaptureContract.Encode(new(1, 1, 1, e))), default);
-        Assert.Equal("Opening mode=- map=- boss=- trainingCount=2 bansCount=1 previewCount=0",
+        Assert.Equal("Opening mode=- map=- boss=- hiddenBoss=假想敌：胄 trainingCount=2 bansCount=1 previewCount=0",
             PassiveCaptureCoordinator.OpeningSummary(frame.Event));
         var training = PassiveEnemyCatalog.Opening(frame.Event)!;
         Assert.Empty(training.BossName);
         Assert.Equal(["特训敌人·持续", "特训敌人·飞行"], training.EnemyTypes);
-        var boss = PassiveEnemyCatalog.Opening(e with { Boss = 1, Training = default })!;
+        var boss = PassiveEnemyCatalog.Opening(e with { Boss = 1, Training = default, HiddenBoss = byte.MaxValue })!;
+        Assert.Equal("假想敌：胄", training.FillMissing(boss).HiddenBossName);
+        Assert.Equal("假想敌：胄", boss.FillMissing(training).HiddenBossName);
         Assert.Empty(boss.EnemyTypes);
         Assert.Equal("假想敌：铳", training.FillMissing(boss).BossName);
         Assert.Equal(training.EnemyTypes, boss.FillMissing(training).EnemyTypes);
@@ -180,18 +184,25 @@ public class PassiveEnemyTests
         Assert.True(snapshot.Preview.HasCompleteList);
     }
 
-    [Fact]
-    public async Task UnknownOpeningDoesNotReplaceVisualDataAndInvalidPipeIndicesAreRejected()
+    [Theory]
+    [InlineData("")]
+    [InlineData("unknown")]
+    public async Task UnknownOpeningDoesNotReplaceVisualDataAndInvalidPipeIndicesAreRejected(string hidden)
     {
         var fixture = new GameFixture();
-        fixture.Scene(3, initial: true, mode: "not-listed", boss: "boss_2", training: ["DOT", "FLY", "unknown"]);
+        fixture.Scene(3, initial: true, mode: "not-listed", boss: "boss_2", hiddenBoss: hidden, training: ["DOT", "FLY", "unknown"]);
         var e = new GameDecoder().Decode(300, fixture.Bytes, 1)!;
+        var frame = await CaptureContract.ReadAsync(new MemoryStream(CaptureContract.Encode(new(1, 1, 1, e))), default);
+        Assert.Equal(byte.MaxValue, frame.Event.HiddenBoss);
+        Assert.Empty(PassiveEnemyCatalog.Opening(frame.Event)!.HiddenBossName);
+        Assert.Contains("hiddenBoss=- ", PassiveCaptureCoordinator.OpeningSummary(frame.Event));
         Assert.Null(PassiveEnemyCatalog.Mode(e));
         var partial = PassiveEnemyCatalog.Opening(e)!;
         Assert.Equal("假想敌：铳", partial.BossName);
         Assert.Equal(["特训敌人·持续", "特训敌人·飞行"], partial.EnemyTypes);
         Assert.Null(PassiveEnemyCatalog.Opening(e with { Boss = byte.MaxValue, Training = default }));
-        foreach (var invalid in new[] { e with { Stage = 240 }, e with { Boss = 250 }, e with { Mode = 240 }, e with { Training = [1, 2, 99] },
+        foreach (var invalid in new[] { e with { Stage = 240 }, e with { Boss = 250 }, e with { HiddenBoss = 250 },
+            e with { Mode = 240 }, e with { Training = [1, 2, 99] },
             e with { Training = [1, 1, 2] }, e with { Preview = [new(1, ushort.MaxValue, 0, 0, 0)] } })
         {
             var bytes = CaptureContract.Encode(new(1, 1, 1, invalid));

@@ -55,7 +55,9 @@ public partial class SidePanelWindow
         try
         {
             var overlay = CaptureOverlay();
-            var report = await Task.Run(() => FeedbackReport.Prepare(overlay));
+            var passive = new PassiveCaptureSnapshot(PassiveCaptureToggle.IsChecked == true, _passiveStatus,
+                HistoryView.TimelineStore?.HasLocalTimeline == true);
+            var report = await Task.Run(() => FeedbackReport.Prepare(overlay, passive));
             new FeedbackWindow(report) { Owner = this }.ShowDialog();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

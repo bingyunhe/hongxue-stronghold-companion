@@ -27,6 +27,32 @@ public enum TrackingRole
     Transition
 }
 
+// Live shopping information is separate from the saved tracking targets.
+public sealed record ShopPoolOdds(int Tier, int Initial, int Own, int Teammates, bool IsCustom, bool Unlocked,
+    int PoolRemaining, int Slots, bool Multiplayer, bool TeamSynced)
+{
+    public int Remaining => Math.Max(0, Initial - Own - Teammates);
+    public bool Low => Unlocked && Remaining <= 1;
+    private double PerSlot => Unlocked ? (double)Remaining / Math.Max(1, PoolRemaining) : 0;
+    public double Rate => Math.Min(1, PerSlot * Slots);
+    public double AtLeastOne => 1 - Math.Pow(1 - PerSlot, Slots);
+
+    public string Badge => !Unlocked ? $"{Tier}级解锁" : Remaining == 0 ? "已空 · 0%"
+        : $"剩 {Remaining}/{Initial} · {Rate:0.##%}";
+    public string Details
+    {
+        get
+        {
+            string source = IsCustom ? " · 自选独立" : !Multiplayer ? ""
+                : TeamSynced ? $"\n队友占用随场景同步 · {Teammates} 张" : "\n队友占用未同步";
+            string rate = !Unlocked ? Badge : Remaining == 0 ? "0%"
+                : $"{Remaining}/{PoolRemaining} × {Slots} = {Rate:0.##%}";
+            return $"剩余 {Remaining}/{Initial} 张 · 本人占用 {Own} 张{source}\n可用池剩余 {PoolRemaining} 张\n"
+                + $"单刷期望出率 {rate}\n单刷至少出 1 张 {AtLeastOne:0.##%}";
+        }
+    }
+}
+
 public class TrackingEntry
 {
     [JsonPropertyName("name")]

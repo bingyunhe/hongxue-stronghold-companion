@@ -62,6 +62,10 @@ Placement and planning statistics were generated offline using CarlosDJY/garriso
 (405d328, https://github.com/CarlosDJY/garrison-rl) and its Stronghold-Protocol
 simulator (9a41bbe). The desktop application embeds derived statistics.
 
+Passive capture protocol field layout checks reference wire.py from
+prts-stronghold (MIT License); the decoder is implemented independently in C#
+with numeric whitelisted fields only.
+
 The offline generator for data/search_keys.json uses pypinyin. The application
 ships derived initials for names and Han characters. The generator's license follows.
 

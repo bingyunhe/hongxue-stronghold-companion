@@ -1,4 +1,5 @@
 // Modified for ASP Assistant Regulation on 2026-11-13; see NOTICE.
+using System.Collections.ObjectModel;
 using System.IO;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -19,6 +20,7 @@ using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.ViewModels;
 
 namespace HongxueCompanion.App.Windows;
@@ -161,8 +163,23 @@ public partial class SidePanelWindow : Window
             _userHeightDip = placement.HeightDip;
         }
         WindowUiScale.Register();
-        for (int i = 0; i < MainTabs.Items.Count; i++)
-            ((DependencyObject)((TabItem)MainTabs.Items[i]).Content).SetValue(WindowUiScale.PageTargetProperty, (UiScaleTarget)i);
+        void RegisterPage(UiScaleTarget target, TabItem tab, CheckBox toggle)
+        {
+            tab.SetValue(WindowUiScale.PageTargetProperty, target);
+            ((DependencyObject)tab.Content).SetValue(WindowUiScale.PageTargetProperty, target);
+            var row = (DockPanel)toggle.Parent;
+            row.Tag = tab;
+            _rows.Add(target.ToString(), row);
+        }
+        RegisterPage(UiScaleTarget.Codex, CodexTab, CodexNavigationToggle);
+        RegisterPage(UiScaleTarget.Tracking, TrackingTab, TrackingNavigationToggle);
+        RegisterPage(UiScaleTarget.Lineups, LineupsTab, LineupsNavigationToggle);
+        RegisterPage(UiScaleTarget.RunInfo, RunInfoTab, RunInfoNavigationToggle);
+        RegisterPage(UiScaleTarget.History, HistoryTab, HistoryNavigationToggle);
+        _tabs = new(MainTabs.Items.Cast<TabItem>());
+        MainTabs.Items.Clear();
+        MainTabs.ItemsSource = _tabs;
+        InitNavigation(new());
         SyncUiScaleControls();
         ApplyUiScale();
         UiScaleSlider.ValueChanged += OnUiScaleValueChanged;
@@ -260,6 +277,19 @@ public partial class SidePanelWindow : Window
         TrackingView.DataContext = trackingVm;
         EnemyView.DataContext = enemyVm;
         TrackingView.DeployPage.RoundEnemyPanel.DataContext = enemyVm;
+        enemyVm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(EnemyViewModel.Forecast))
+                TrackingView.DeployPage.SetForecast(enemyVm.Forecast);
+        };
+        enemyVm.RouteRequested += round =>
+        {
+            if (TrackingTab.Visibility != Visibility.Visible) return;
+            MainTabs.SelectedItem = TrackingTab;
+            TrackingView.TrackingPageList.SelectedIndex = 2;
+            TrackingView.DeployPage.PreviewRound(round);
+            TrackingView.DeployPage.BoardCard.BringIntoView();
+        };
         SklandAccount = new(new SklandCredentialStore(settingsManager.PreferencesDirectory), settingsManager.DataDirectory);
         HistoryView.Configure(SklandAccount, new SklandHistoryCache(Path.Combine(settingsManager.DataDirectory, "skland-history.json")),
             new SklandAvatarCache(settingsManager.DataDirectory),
@@ -963,6 +993,13 @@ public partial class SidePanelWindow : Window
         LayoutUpdated -= ClearRestoringFlag;
     }
 
+    private void OnBrandTitleSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Keep measuring the title slot, but avoid a lone ellipsis next to the status chip.
+        var title = (TextBlock)sender;
+        title.Visibility = e.NewSize.Width < title.FontSize + 4 ? Visibility.Hidden : Visibility.Visible;
+    }
+
     private void OnTitleBarDrag(object sender, MouseButtonEventArgs e)
     {
         if (e.LeftButton == MouseButtonState.Pressed)
@@ -1022,38 +1059,76 @@ public partial class SidePanelWindow : Window
         }
     }
 
+    private readonly ObservableCollection<TabItem> _tabs;
+    private readonly Dictionary<string, DockPanel> _rows = [];
+
     public void InitNavigation(NavigationVisibility visibility)
     {
         CodexNavigationToggle.IsChecked = visibility.Codex;
         TrackingNavigationToggle.IsChecked = visibility.Tracking;
         LineupsNavigationToggle.IsChecked = visibility.Lineups;
         RunInfoNavigationToggle.IsChecked = visibility.RunInfo;
+        HistoryNavigationToggle.IsChecked = visibility.History;
+        NavigationRows.Children.Clear();
+        foreach (var key in visibility.Order ?? NavigationVisibility.DefaultOrder)
+            NavigationRows.Children.Add(_rows[key]);
         ApplyNavigation();
     }
 
     private void ApplyNavigation()
     {
-        CheckBox[] switches = [CodexNavigationToggle, TrackingNavigationToggle, LineupsNavigationToggle, RunInfoNavigationToggle];
-        int count = switches.Count(toggle => toggle.IsChecked == true);
-        for (int i = 0; i < switches.Length; i++)
+        var selected = MainTabs.SelectedItem as TabItem;
+        int count = _rows.Values.Count(row => row.Children.OfType<CheckBox>().Single().IsChecked == true);
+        for (int i = 0; i < NavigationRows.Children.Count; i++)
         {
-            var toggle = switches[i];
+            var row = (DockPanel)NavigationRows.Children[i];
+            var tab = (TabItem)row.Tag;
+            var toggle = row.Children.OfType<CheckBox>().Single();
+            if (_tabs[i] != tab) _tabs.Move(_tabs.IndexOf(tab), i);
+            foreach (var button in row.Children.OfType<Button>())
+                button.IsEnabled = (string)button.Tag == "-1" ? i > 0 : i < _tabs.Count - 1;
             bool visible = toggle.IsChecked == true;
-            ((TabItem)MainTabs.Items[i]).Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            tab.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             toggle.IsEnabled = !visible || count > 1;
             toggle.ToolTip = visible && count == 1 ? "至少保留一个导航栏位" : null;
         }
-        if (MainTabs.SelectedItem is not TabItem { Visibility: Visibility.Visible })
-            MainTabs.SelectedItem = MainTabs.Items.Cast<TabItem>().First(tab => tab.Visibility == Visibility.Visible);
+        MainTabs.SelectedItem = selected is { Visibility: Visibility.Visible }
+            ? selected : _tabs.First(tab => tab.Visibility == Visibility.Visible);
+    }
+
+    private async void OnMoveNavigation(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        var row = (DockPanel)button.Parent;
+        int index = NavigationRows.Children.IndexOf(row);
+        int destination = index + ((string)button.Tag == "-1" ? -1 : 1);
+        NavigationRows.Children.RemoveAt(index);
+        NavigationRows.Children.Insert(destination, row);
+        ApplyNavigation();
+        await SaveNavigationAsync();
+    }
+
+    private async void OnResetNavigation(object sender, RoutedEventArgs e)
+    {
+        InitNavigation(new());
+        await SaveNavigationAsync();
     }
 
     private async void OnNavigationChanged(object sender, RoutedEventArgs e)
     {
         ApplyNavigation();
-        var visibility = new NavigationVisibility(CodexNavigationToggle.IsChecked == true, TrackingNavigationToggle.IsChecked == true,
-            LineupsNavigationToggle.IsChecked == true, RunInfoNavigationToggle.IsChecked == true);
-        await SavePreferenceAsync(() => _settingsManager.SaveNavigationVisibilityAsync(visibility), NavigationOptions);
+        await SaveNavigationAsync();
     }
+
+    private Task SaveNavigationAsync()
+    {
+        var visibility = new NavigationVisibility(CodexNavigationToggle.IsChecked == true, TrackingNavigationToggle.IsChecked == true,
+            LineupsNavigationToggle.IsChecked == true, RunInfoNavigationToggle.IsChecked == true, HistoryNavigationToggle.IsChecked == true,
+            [.. _tabs.Select(tab => PageTarget(tab).ToString())]);
+        return SavePreferenceAsync(() => _settingsManager.SaveNavigationVisibilityAsync(visibility), NavigationOptions);
+    }
+
+    private static UiScaleTarget PageTarget(TabItem tab) => (UiScaleTarget)tab.GetValue(WindowUiScale.PageTargetProperty);
 
     /// <summary>Switching tabs fades the new page in with a short upward slide.</summary>
     private void OnMainTabChanged(object sender, SelectionChangedEventArgs e)
@@ -1098,7 +1173,8 @@ public partial class SidePanelWindow : Window
         return SaveAppearanceAsync(button);
     }
 
-    internal UiScaleTarget? ActiveScaleTarget => SettingsPanel.Visibility == Visibility.Visible ? null : (UiScaleTarget)MainTabs.SelectedIndex;
+    internal UiScaleTarget? ActiveScaleTarget => SettingsPanel.Visibility == Visibility.Visible || MainTabs.SelectedItem is not TabItem tab
+        ? null : PageTarget(tab);
 
     private double EditedScale => _scaleEditorTarget is { } target ? _appearance.ScaleFor(target, _appearance.UiScale) : _appearance.UiScale;
 
@@ -1120,9 +1196,8 @@ public partial class SidePanelWindow : Window
 
     private void ApplyPageScale()
     {
-        if (!IsLoaded) return;
-        var tab = (TabItem)MainTabs.SelectedItem;
-        var ratio = _appearance.ScaleFor((UiScaleTarget)MainTabs.SelectedIndex, _appearance.UiScale) / _appearance.UiScale;
+        if (!IsLoaded || MainTabs.SelectedItem is not TabItem tab) return;
+        var ratio = _appearance.ScaleFor(PageTarget(tab), _appearance.UiScale) / _appearance.UiScale;
         if (tab.Content is ScaledViewport viewport)
         {
             if (ratio == 1) tab.Content = viewport.Detach();
@@ -1192,12 +1267,12 @@ public partial class SidePanelWindow : Window
         if (!TryApplyScaleInput())
         {
             _syncingScaleControls = true;
-            UiScaleTargetSelector.SelectedIndex = _scaleEditorTarget is { } previous ? (int)previous + 1 : 0;
+            UiScaleTargetSelector.SelectedValue = _scaleEditorTarget;
             _syncingScaleControls = false;
             return;
         }
         var saving = CommitUiScaleAsync();
-        _scaleEditorTarget = UiScaleTargetSelector.SelectedIndex == 0 ? null : (UiScaleTarget)(UiScaleTargetSelector.SelectedIndex - 1);
+        _scaleEditorTarget = (UiScaleTarget?)UiScaleTargetSelector.SelectedValue;
         SyncUiScaleControls();
         await saving;
     }
@@ -1544,19 +1619,37 @@ public partial class SidePanelWindow : Window
     }
 
     public event Action<bool>? PassiveCaptureChanged;
+    private PassiveStatus _passiveStatus = new(CaptureState.Off, 0, null, null, ViewOwnership.Unknown);
 
     public void InitPassiveCapture(bool enabled)
     {
         PassiveCaptureToggle.IsChecked = enabled;
+        ShowPassiveCaptureStatus(new(enabled ? CaptureState.Starting : CaptureState.Off, 0, null, null, ViewOwnership.Unknown));
         PassiveCaptureToggle.Click += async (_, _) =>
         {
             bool active = PassiveCaptureToggle.IsChecked == true;
+            ShowPassiveCaptureStatus(new(active ? CaptureState.Starting : CaptureState.Off, 0, null, null, ViewOwnership.Unknown));
             PassiveCaptureChanged?.Invoke(active);
             await SavePreferenceAsync(() => _settingsManager.SavePassiveCaptureEnabledAsync(active), PassiveCaptureToggle);
         };
     }
 
-    public void ShowPassiveCaptureStatus(string status) => PassiveCaptureStatus.Text = status;
+    public void ShowPassiveCaptureStatus(PassiveStatus status)
+    {
+        // The dispatcher can still have updates queued when the user switches capture off.
+        if (PassiveCaptureToggle.IsChecked != true && status.State != CaptureState.Off) return;
+        _passiveStatus = status;
+        PassiveCaptureStatus.Text = PassiveCaptureTip.Text = status.Summary;
+        if (status.State == CaptureState.Off)
+        {
+            PassiveCaptureIndicator.Visibility = Visibility.Collapsed;
+            return;
+        }
+        string brush = status.Receiving ? "CaptureConnectedLight" :
+            status.Waiting ? "CaptureWaitingLight" : "CaptureFallbackLight";
+        PassiveCaptureLight.Fill = (System.Windows.Media.Brush)FindResource(brush);
+        PassiveCaptureIndicator.Visibility = Visibility.Visible;
+    }
 
     public void InitAutomaticPurchaseTracking(bool enabled)
     {
@@ -1863,14 +1956,6 @@ public partial class SidePanelWindow : Window
         if (active == SklandView) UpdateLineupRunInfo();
     }
 
-    private void OnRunInfoSegmentChanged(object sender, SelectionChangedEventArgs e)
-    {
-        e.Handled = true;
-        if (HistoryView is null) return;
-        bool history = RunInfoSegment.SelectedIndex == 1;
-        CurrentRunInfo.Visibility = history ? Visibility.Collapsed : Visibility.Visible;
-        HistoryView.Visibility = history ? Visibility.Visible : Visibility.Collapsed;
-    }
 
     private async Task PublishLineupToSklandAsync(Lineup lineup)
     {

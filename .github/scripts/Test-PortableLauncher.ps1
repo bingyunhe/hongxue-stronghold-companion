@@ -26,7 +26,22 @@ class Probe {
 '@ | Set-Content -LiteralPath $probe -Encoding utf8BOM
     & (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe') /nologo /target:winexe /platform:x64 "/out:$app/HongxueCompanion.exe" $probe
     if ($LASTEXITCODE -ne 0) { throw '测试主程序编译失败' }
-    & (Join-Path $PSScriptRoot 'Build-PortableLauncher.ps1') -OutputPath (Join-Path $package 'HongxueCompanion.exe') -Version '1.9.4' -Commit local
+    foreach ($name in 'LICENSE','LICENSE.upstream','NOTICE') {
+        [IO.File]::WriteAllText((Join-Path $app $name), 'fixture')
+    }
+    & (Join-Path $PSScriptRoot 'Prepare-PortablePackage.ps1') -PackageDirectory $package -Version '1.9.4' -Commit local
+    $instructions = Get-Content -LiteralPath (Join-Path $package '使用说明.txt') -Raw -Encoding utf8
+    foreach ($keyword in 'v1.9.4','旁路实时监听','管理员权限','本地回环代理','绿灯','黄灯','红灯','主机驱动','路由/虚拟网卡模式','导航栏','战绩','逐回合复盘') {
+        if (!$instructions.Contains($keyword)) { throw "使用说明缺少 $keyword" }
+    }
+    $guide = Join-Path $package '问题排查指南.md'
+    if ((Get-FileHash -LiteralPath $guide).Hash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../../docs/问题排查指南.md')).Hash) {
+        throw '便携包排查指南与源文件不一致'
+    }
+    $text = Get-Content -LiteralPath $guide -Raw -Encoding utf8
+    foreach ($keyword in 'settings/settings.json','passive-capture.json','run-timelines.json','run-timeline-draft.json','PassiveCapture|Timeline','CaptureHelper','45 分钟','原始网络包') {
+        if (!$text.Contains($keyword)) { throw "排查指南缺少 $keyword" }
+    }
     $arguments = @('', '普通参数', 'with space', 'C:\trailing slash\', 'a"b', 'a\"b', 'a\\"b', '& $ [x]')
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $package 'HongxueCompanion.exe'))
     $start.WorkingDirectory = $root

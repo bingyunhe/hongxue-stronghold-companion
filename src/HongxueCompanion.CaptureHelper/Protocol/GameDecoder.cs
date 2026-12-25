@@ -9,6 +9,7 @@ namespace HongxueCompanion.CaptureHelper;
 // the local ETW probe. Only predefined game identifiers are compared as bytes.
 internal sealed class GameDecoder
 {
+    private static readonly byte[][] EffectKeys = CaptureContract.EffectKeys.Select(Encoding.ASCII.GetBytes).ToArray();
     private static readonly byte[][] Bonds = CaptureContract.Bonds.Select(Encoding.ASCII.GetBytes).ToArray();
     private static readonly byte[][] CustomKeys = DiyOperators.Entries.Select(e => Encoding.ASCII.GetBytes(e.CharId)).ToArray();
     private static readonly byte[][] Modes = CaptureContract.Modes.Select(e => Encoding.ASCII.GetBytes(e.Key)).ToArray();
@@ -25,21 +26,34 @@ internal sealed class GameDecoder
     }
 
     private byte _seat;
+    private bool _solo;
     private ViewOwnership _view;
     private int _request;
     private long _when;
     private Dictionary<int, ushort> _pieces = [];
+    private Dictionary<int, ushort> _equips = [];
+    private Dictionary<int, ImmutableArray<ushort>> _attached = [];
+    private bool _hasDeployment;
     private Dictionary<int, int> _positions = [];
     private byte? _round;
 
     internal void Reset()
     {
         _seat = 0;
+        _solo = false;
         _view = ViewOwnership.Unknown;
         _request = 0;
         _round = null;
+        ClearDeployment();
+    }
+
+    private void ClearDeployment()
+    {
+        _hasDeployment = false;
         _pieces.Clear();
         _positions.Clear();
+        _equips.Clear();
+        _attached.Clear();
     }
 
     internal CaptureEvent? Request(int id, long now)
@@ -51,8 +65,7 @@ internal sealed class GameDecoder
         _view = ViewOwnership.Unknown;
         // A move on returning to our board cannot prove that the former roster
         // still exists. Require a fresh preparation to map instance IDs again.
-        _pieces.Clear();
-        _positions.Clear();
+        ClearDeployment();
         return new(EventKind.View, Seat: _seat);
     }
 
@@ -92,15 +105,16 @@ internal sealed class GameDecoder
         if (id == 328)
         {
             byte seat = r.Seat();
-            var updates = Positions(ref r);
+            var updates = Positions(ref r, out var bonds);
             r.Finish();
             bool changed = ObserveSeat(seat, id);
             if (_seat != seat || _view != ViewOwnership.Own)
                 return changed ? new(EventKind.View, View: _view, Seat: _seat) : null;
             foreach (var (instance, position) in updates)
-                if (_pieces.ContainsKey(instance)) _positions[instance] = position;
+                if (_pieces.ContainsKey(instance) || _equips.ContainsKey(instance)) _positions[instance] = position;
             return new(EventKind.Movement, View: _view, Seat: _seat,
-                Pieces: _pieces.Count == 0 ? default : VisiblePieces());
+                Pieces: _hasDeployment ? VisiblePieces() : default, MatchBonds: bonds,
+                Equips: _hasDeployment ? StoredItems() : default);
         }
         if (id == 354)
         {
@@ -130,6 +144,7 @@ internal sealed class GameDecoder
         if (_view == ViewOwnership.Spectating) return false;
         if (_seat == 0) _seat = seat;
         _view = _seat == seat ? ViewOwnership.Own : ViewOwnership.Unknown;
+        if (_view == ViewOwnership.Unknown) ClearDeployment();
         return true;
     }
 
@@ -139,9 +154,20 @@ internal sealed class GameDecoder
         foreach (var (instance, chess) in _pieces)
         {
             if (!_positions.TryGetValue(instance, out int position)) return default;
-            result.Add(new(chess, position));
+            result.Add(new(chess, position, _attached.GetValueOrDefault(instance)));
         }
         return result.MoveToImmutable();
+    }
+
+    private ImmutableArray<StoredEquipment> StoredItems()
+    {
+        if (_equips.Count == 0) return [];
+        var result = ImmutableArray.CreateBuilder<StoredEquipment>();
+        foreach (var (instance, id) in _equips)
+            if (_positions.TryGetValue(instance, out int pos) && pos is <= 0 and >= -127)
+                result.Add(new(id, pos));
+        result.Sort((a, b) => b.Position.CompareTo(a.Position));
+        return result.ToImmutable();
     }
 
     private CaptureEvent Mine(EventKind kind, RoundState round, Player player)
@@ -149,8 +175,12 @@ internal sealed class GameDecoder
         _round = round.Round;
         _pieces = player.Pieces;
         _positions = player.Positions;
+        _hasDeployment = true;
+        _equips = player.Gear!.Stored;
+        _attached = player.Gear.Attached;
         return new(kind, View: _view, Seat: _seat, Round: round, Economy: player.Economy,
-            Pieces: VisiblePieces(), Pools: player.Pools);
+            Pieces: VisiblePieces(), Pools: player.Pools, MatchBonds: player.Bonds, Effects: player.Effects,
+            Equips: StoredItems(), Hp: player.Hp);
     }
 
     private static byte Bond(ReadOnlySpan<byte> key)
@@ -212,12 +242,12 @@ internal sealed class GameDecoder
     }
 
     private static (byte Seat, ImmutableArray<byte> Bans, ImmutableArray<DiySlot> Diy) Opening(
-        ref Reader r, out byte mode, out byte stage, out byte boss)
+        ref Reader r, out byte mode, out byte stage, out byte boss, out byte hiddenBoss)
     {
         mode = Index(r.Text(), Modes);
         stage = Index(r.Text(), Stages);
         boss = Index(r.Text(), Bosses);
-        r.Skip(); // hidden_boss_id is not the opening boss.
+        hiddenBoss = Index(r.Text(), Bosses);
         r.Take(4);
         byte receiver = r.Seat();
         var bans = ImmutableArray.CreateBuilder<byte>(r.Count(Bonds.Length));
@@ -269,7 +299,7 @@ internal sealed class GameDecoder
         for (int n = r.Count(); n > 0; n--) { r.Skip(); r.Take(4); }
     }
 
-    private static Dictionary<int, int> Positions(ref Reader r)
+    private static Dictionary<int, int> Positions(ref Reader r, out ImmutableArray<MatchBond> bonds)
     {
         var positions = new Dictionary<int, int>();
         for (int n = r.Count(512); n > 0; n--)
@@ -278,39 +308,72 @@ internal sealed class GameDecoder
             r.Take(2);
             positions[instance] = position;
         }
-        r.Rows(7);
+        var rows = ImmutableArray.CreateBuilder<MatchBond>();
+        int seen = 0;
+        for (int n = r.Count(); n > 0; n--)
+        {
+            var row = r.Take(7);
+            byte id = row[5];
+            if (id == 0 || id > Bonds.Length || row[0] > 1 || (seen & (1 << id)) != 0) continue;
+            seen |= 1 << id;
+            rows.Add(new(id, row[0] == 1, ReadUInt16BigEndian(row[1..]), row[6]));
+        }
+        bonds = rows.ToImmutable();
         return positions;
     }
 
-    private static Dictionary<int, ushort> Deployment(ref Reader r, out Dictionary<int, int> positions)
+    private sealed class EquipmentSet
+    {
+        internal readonly Dictionary<int, ushort> Stored = [];
+        internal readonly Dictionary<int, ImmutableArray<ushort>> Attached = [];
+    }
+
+    private static Dictionary<int, ushort> Deployment(ref Reader r, out Dictionary<int, int> positions,
+        out ImmutableArray<MatchBond> bonds, EquipmentSet? gear = null)
     {
         var pieces = new Dictionary<int, ushort>();
+        Dictionary<int, int>? owners = gear == null ? null : [];
         for (int n = r.Count(128); n > 0; n--)
         {
             int instance = r.Int();
-            r.Rows(4);
+            if (owners == null) r.Rows(4);
+            else for (int j = r.Count(128); j > 0; j--)
+                if (!owners.TryAdd(r.Int(), instance)) throw new InvalidDataException();
             if (!pieces.TryAdd(instance, r.Short())) throw new InvalidDataException();
             r.Take(3);
         }
-        r.Rows(6); r.Rows(6);
-        positions = Positions(ref r);
+        if (gear == null) r.Rows(6);
+        else for (int n = r.Count(128); n > 0; n--)
+        {
+            int instance = r.Int();
+            ushort id = r.Short();
+            if (!CaptureContract.IsEquipment(id)) continue;
+            if (owners!.TryGetValue(instance, out int owner))
+                gear.Attached[owner] = gear.Attached.TryGetValue(owner, out var ids) ? ids.Add(id) : [id];
+            else if (!gear.Stored.TryAdd(instance, id)) throw new InvalidDataException();
+        }
+        r.Rows(6);
+        positions = Positions(ref r, out bonds);
         return pieces;
     }
 
     private sealed record Player(byte Seat, byte Round, EconomyState Economy, Dictionary<int, ushort> Pieces,
-        Dictionary<int, int> Positions, Pools Pools);
+        Dictionary<int, int> Positions, Pools Pools, ImmutableArray<MatchBond> Bonds, ImmutableArray<MatchEffect> Effects,
+        short Hp, EquipmentSet? Gear);
 
-    private static Player Preparation(ref Reader r)
+    private static Player Preparation(ref Reader r, byte? ownSeat = null)
     {
         byte seat = r.Seat();
-        r.Take(2);
+        short hp = ReadInt16BigEndian(r.Take(2));
         byte round = r.Round();
         var shop = r.Take(7);
         var goods = ImmutableArray.CreateBuilder<ShopSlot>(r.Count(32));
         while (goods.Count < goods.Capacity)
             goods.Add(new(r.Byte(), r.Byte(), r.Short(), r.Byte() != 0));
         r.Byte();
-        var pieces = Deployment(ref r, out var positions);
+        // Foreign preparations only contribute preset counts. Skip their equipment records in place.
+        var gear = ownSeat == null || seat == ownSeat ? new EquipmentSet() : null;
+        var pieces = Deployment(ref r, out var positions, out var bonds, gear);
         var decisions = Decisions(ref r, false);
         r.Byte();
         int enemies = 0;
@@ -323,46 +386,66 @@ internal sealed class GameDecoder
         }
         r.Rows(3); r.Byte();
         for (int n = r.Count(); n > 0; n--) { r.Take(5); r.Skip(); r.Rows(4); }
-        Effects(ref r);
+        var effects = ImmutableArray.CreateBuilder<MatchEffect>();
+        for (int n = r.Count(); n > 0; n--)
+        {
+            var key = r.Text();
+            int value = r.Int();
+            if (effects.Count < 128) effects.Add(new(Index(key, EffectKeys), value));
+        }
         r.Skip(); r.Take(13);
-        return new(seat, round, new(shop[1], shop[0], shop[5], goods.MoveToImmutable()),
-            pieces, positions, new((ushort)enemies, decisions.Count, decisions.Options));
+        return new(seat, round, new(shop[1], shop[0], shop[5], shop[2], goods.MoveToImmutable()),
+            pieces, positions, new((ushort)enemies, decisions.Count, decisions.Options), bonds, effects.ToImmutable(), hp, gear);
     }
 
     private CaptureEvent Scene(ref Reader r, bool opening)
     {
-        byte mode = byte.MaxValue, stageId = byte.MaxValue, boss = byte.MaxValue;
-        var (seat, bans, diy) = opening ? Opening(ref r, out mode, out stageId, out boss) : (_seat, default(ImmutableArray<byte>), default(ImmutableArray<DiySlot>));
+        byte mode = byte.MaxValue, stageId = byte.MaxValue, boss = byte.MaxValue, hiddenBoss = byte.MaxValue;
+        var (seat, bans, diy) = opening ? Opening(ref r, out mode, out stageId, out boss, out hiddenBoss) : (_seat, default(ImmutableArray<byte>), default(ImmutableArray<DiySlot>));
         r.Byte();
         byte phase = r.Byte(), round = r.Round();
         if (CaptureContract.PhaseName(phase) == null) throw new InvalidDataException();
         r.Take(8);
         int players = r.Count(4);
         var seats = new HashSet<byte>();
+        short? runtimeHp = null;
         for (int i = 0; i < players; i++)
         {
-            if (!seats.Add(r.Seat())) throw new InvalidDataException();
-            r.Take(13);
+            byte owner = r.Seat();
+            if (!seats.Add(owner)) throw new InvalidDataException();
+            var status = r.Take(13);
+            if (owner == seat || players == 1 && seat == 0) runtimeHp = ReadInt16BigEndian(status[3..]);
         }
         int previews = r.Count();
         var preview = ImmutableArray.CreateBuilder<SpawnPreview>(Math.Min(previews, byte.MaxValue));
+        var waves = ImmutableArray.CreateBuilder<WaveForecast>();
         bool unknown = false;
         for (int n = previews; n > 0; n--)
         {
             byte type = r.Byte();
-            int enemy = Lookup(r.Text(), Enemies);
+            var key = r.Text();
+            int enemy = Lookup(key, Enemies);
             byte action = r.Byte(), count = r.Byte(), number = r.Byte();
+            if (opening && key.IsEmpty && count == 0)
+            {
+                if (number is >= 1 and <= 15 && type > 0 && type <= Training.Length && !waves.Any(w => w.Round == number))
+                    waves.Add(new(number, type));
+                continue;
+            }
             if (enemy < 0 || preview.Count == byte.MaxValue) unknown = true;
             else preview.Add(new(type, (ushort)enemy, action, count, number));
         }
         var shared = Decisions(ref r, true);
         var states = new Dictionary<byte, Player>();
+        byte ownSeat = seat == 0 && players == 1 ? seats.Single() : seat;
         for (int n = r.Count(4); n > 0; n--)
         {
-            var player = Preparation(ref r);
+            var player = Preparation(ref r, ownSeat);
             if (!states.TryAdd(player.Seat, player)) throw new InvalidDataException();
         }
-        SceneTail(ref r);
+        if (seat == 0 && players == 1 && states.Count == 1 && states.ContainsKey(seats.Single()))
+            seat = seats.Single();
+        var (hpCost, escaped) = SceneTail(ref r, seat);
         ImmutableArray<byte> training = default;
         if (opening)
         {
@@ -378,29 +461,59 @@ internal sealed class GameDecoder
             else r.Skip(size);
         }
         r.Finish();
-        if (opening) Reset();
-        if (seat == 0 && players == 1 && states.Count == 1 && states.ContainsKey(seats.Single()))
-            seat = seats.Single();
+        if (opening)
+        {
+            Reset();
+            _solo = mode != byte.MaxValue && !CaptureContract.Modes[mode].Key.StartsWith("mode_multi_", StringComparison.Ordinal);
+        }
         if (opening || _seat == 0 && seat > 0) _view = ViewOwnership.Own;
         _seat = seat;
-        if (_round != round) { _pieces.Clear(); _positions.Clear(); }
+        if (_round != round) ClearDeployment();
         _round = round;
         var kind = opening ? EventKind.Opening : EventKind.Scene;
         var stage = new RoundState(round, phase);
         CaptureEvent result = _view == ViewOwnership.Own && states.TryGetValue(seat, out var mine) && mine.Round == round
             ? Mine(kind, stage, mine)
             : new(kind, View: _view, Seat: seat, Round: stage);
+        if (_view == ViewOwnership.Own && seat != 0)
+            result = result with { Hp = result.Hp ?? runtimeHp, HpCost = hpCost, Escaped = escaped };
         if (shared.Count > 0 || previews > 0 && result.Pools == null)
             result = result with { Pools = new(result.Pools?.Enemies ?? (ushort)previews, shared.Count, shared.Options) };
-        if (phase is 7 or 8) Reset();
-        return result with { Bans = bans, Diy = diy, Mode = mode, Stage = stageId, Boss = boss, Training = training,
-            Preview = preview.ToImmutable(), UnknownEnemy = unknown };
+        var teammates = !_solo && players > 1 && result.View == ViewOwnership.Own && seat != 0
+            ? CountTeammatePresets(states.Values, seat) : ImmutableArray<PresetCount>.Empty;
+        if (phase is 7 or 8)
+        {
+            Reset();
+            result = result with { Pieces = default, Equips = default };
+        }
+        return result with { Bans = bans, Diy = diy, TeammatePresets = teammates, Mode = mode, Stage = stageId, Boss = boss, HiddenBoss = hiddenBoss, Training = training,
+            Preview = preview.ToImmutable(), UnknownEnemy = unknown, Waves = [.. waves.OrderBy(w => w.Round)] };
+    }
+
+    private static ImmutableArray<PresetCount> CountTeammatePresets(IEnumerable<Player> players, byte own)
+    {
+        // Collapse all other boards into a single ordered histogram before crossing the pipe.
+        var counts = new int[CaptureContract.PresetCountLimit];
+        foreach (var player in players)
+        {
+            if (player.Seat == own) continue;
+            foreach (ushort id in player.Pieces.Values)
+                if (id < counts.Length * 2) counts[id / 2] += (id & 1) == 0 ? 1 : 3;
+        }
+        var result = ImmutableArray.CreateBuilder<PresetCount>();
+        for (ushort i = 0; i < counts.Length; i++)
+        {
+            if (counts[i] > byte.MaxValue) throw new InvalidDataException();
+            if (counts[i] > 0) result.Add(new(i, (byte)counts[i]));
+        }
+        return result.ToImmutable();
     }
 
     private static void Spawn(ref Reader r) { r.Skip(); r.Take(5); r.Rows(4); }
 
-    private static void SceneTail(ref Reader r)
+    private static (ushort? Cost, ImmutableArray<EscapedEnemy> Escaped) SceneTail(ref Reader r, byte seat)
     {
+        Dictionary<ushort, ushort>? escaped = null;
         for (int n = r.Count(); n > 0; n--)
         {
             r.Byte(); r.Skip(); r.Take(2);
@@ -413,21 +526,38 @@ internal sealed class GameDecoder
         }
         for (int n = r.Count(); n > 0; n--)
         {
-            for (int j = r.Count(); j > 0; j--) { r.Byte(); r.Skip(); r.Take(6); }
-            for (int j = r.Count(); j > 0; j--) { r.Byte(); Deployment(ref r, out _); r.Rows(7); }
+            for (int j = r.Count(); j > 0; j--)
+            {
+                byte owner = r.Byte();
+                var key = r.Text();
+                r.Take(6);
+                if (seat == 0 || owner != seat || Lookup(key, Enemies) is not (>= 0 and var index)) continue;
+                ushort id = (ushort)index;
+                escaped ??= [];
+                if (escaped.GetValueOrDefault(id) == ushort.MaxValue) throw new InvalidDataException();
+                escaped[id] = (ushort)(escaped.GetValueOrDefault(id) + 1);
+            }
+            for (int j = r.Count(); j > 0; j--) { r.Byte(); Deployment(ref r, out _, out _); r.Rows(7); }
         }
         for (int n = r.Count(); n > 0; n--)
         {
             r.Take(7);
             for (int j = r.Count(); j > 0; j--) { r.Byte(); Spawn(ref r); }
-            for (int j = r.Count(); j > 0; j--) { r.Byte(); Deployment(ref r, out _); }
+            for (int j = r.Count(); j > 0; j--) { r.Byte(); Deployment(ref r, out _, out _); }
         }
-        r.Rows(3);
+        ushort? cost = null;
+        for (int n = r.Count(); n > 0; n--)
+        {
+            byte owner = r.Byte();
+            ushort value = r.Short();
+            if (seat != 0 && owner == seat) cost = value;
+        }
         for (int n = r.Count(); n > 0; n--)
         {
             r.Byte();
             for (int j = r.Count(); j > 0; j--) { r.Rows(1); r.Take(2); }
         }
         Effects(ref r);
+        return (cost, escaped == null ? [] : [.. escaped.OrderBy(p => p.Key).Select(p => new EscapedEnemy(p.Key, p.Value))]);
     }
 }

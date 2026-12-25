@@ -20,19 +20,39 @@ internal sealed class GameFixture
         B(seat); N(2); I(20); I(-3); Zero(2); I(21); I(0x00010003); Zero(2); N(0);
     }
 
+    internal bool Timeline { get; set; }
+    internal bool Gear { get; init; }
+    internal bool RuntimeOnly { get; init; }
+    internal (int First, int Second) OtherPieces { get; init; } = (42, 48);
+
     internal void Player(byte seat, byte money)
     {
-        B(seat); N(30); B(3, 4, money, 0, 0, 1, 2, 0);
+        B(seat); N(30); B(3, 4, money, 9, 0, 1, 2, 0);
         N(2); B(0, 3); N(42); B(1, 1, 2); N(48); B(0);
         B(1); N(2);
-        I(20); N(1); I(22); N(42); Zero(3);
-        I(21); N(0); N(48); Zero(3);
-        N(1); I(22); N(400); N(0);
-        N(3); I(20); I(0x00020005); Zero(2); I(21); I(-1); Zero(2); I(22); I(0x00020005); Zero(2);
+        I(20); N(Gear ? 2 : 1); I(22); if (Gear) I(23); N(seat == 2 ? 42 : OtherPieces.First); Zero(3);
+        I(21); N(0); N(seat == 2 ? 48 : OtherPieces.Second); Zero(3);
+        N(Gear ? 5 : 1); I(22); N(400);
+        if (Gear) { I(23); N(352); I(24); N(seat == 2 ? 313 : 325); I(25); N(427); I(26); N(428); }
         N(0);
+        N(Gear ? 5 : 3); I(20); I(0x00020005); Zero(2); I(21); I(-1); Zero(2);
+        if (Gear) { I(24); I(-2); Zero(2); I(25); I(0); Zero(2); I(26); I(-1); Zero(2); }
+        else { I(22); I(0x00020005); Zero(2); }
+        if (Timeline)
+        {
+            N(26);
+            for (byte id = 26; id > 0; id--) { B((byte)(id == 14 ? 1 : 0)); N(300 + id); N(0); B(id, seat); }
+        }
+        else N(0);
         N(1); N(2); Text(); Zero(2); Text(); Zero(2); Text(); B(0);
         N(1); Zero(4); Text(); B(7); Zero(5);
-        N(0); B(0); N(0); N(0); Text(); Zero(13);
+        N(0); B(0); N(0);
+        if (Timeline)
+        {
+            N(3); Text("allybuff_select_11"); I(339); Text("enemyeffect_16_11"); I(657); Text("discard-example"); I(123);
+        }
+        else N(0);
+        Text(); Zero(13);
     }
 
     internal void Scene(byte phase, int players = 2, bool initial = false, string? custom = null,
@@ -55,12 +75,22 @@ internal sealed class GameFixture
             }
         }
         B(255, phase, 3); Zero(8); N(players);
-        for (byte s = 1; s <= players; s++) { B(s); Zero(13); }
-        N(preview?.Length ?? 0);
+        for (byte s = 1; s <= players; s++) { B(s); Zero(3); N(18 + s); Zero(8); }
+        byte[] waves = [6, 4, 7, 1, 1, 1, 1, 7, 4, 6, 7, 6, 4, 1, 1];
+        N((preview?.Length ?? 0) + (Timeline && initial ? waves.Length : 0));
+        if (Timeline && initial)
+            for (byte i = 15; i > 0; i--) { B(waves[i - 1]); Text(""); B(0, 0, i); }
         foreach (var row in preview ?? []) { B(row.Type); Text(row.Id); B(3, 4, 5); }
-        N(0); N(players);
-        for (byte s = 1; s <= players; s++) Player(s, (byte)(s + 10));
-        Zero(14);
+        N(0); N(RuntimeOnly ? 0 : players);
+        if (!RuntimeOnly) for (byte s = 1; s <= players; s++) Player(s, (byte)(s + 10));
+        if (Gear)
+        {
+            Zero(4); N(1); N(4);
+            foreach (byte owner in new byte[] { 1, 2, 2 }) { B(owner); Text("enemy_1000_gopro_2"); Zero(6); }
+            B(2); Text(); Zero(6); N(0); N(0);
+            N(2); B(1); N(5); B(2); N(6); Zero(4);
+        }
+        else Zero(14);
         if (initial)
         {
             N(training?.Length ?? 0);
@@ -114,6 +144,53 @@ public class GameDecoderTests
         Assert.Equal(ViewOwnership.Unknown, e.View);
         Assert.Null(e.Economy);
         Assert.True(e.Pieces.IsDefault);
+        Assert.Empty(e.TeammatePresets);
+    }
+
+    [Theory]
+    [InlineData(288)]
+    [InlineData(299)]
+    [InlineData(300)]
+    [InlineData(311)]
+    [InlineData(312)]
+    public async Task ScenesOnlyShareSummedPresetCopies(int excluded)
+    {
+        var decoder = new GameDecoder();
+        var fixture = new GameFixture { OtherPieces = (287, excluded) };
+        fixture.Scene(3, players: 4, initial: true, mode: "mode_multi_normal", custom: "char_615_acspec");
+        var opening = decoder.Decode(300, fixture.Bytes, 0)!;
+        var bytes = CaptureContract.Encode(new(1, 1, 1, opening));
+        Assert.DoesNotContain("discard-example", Encoding.ASCII.GetString(bytes));
+        var state = new PassiveMatchSnapshot().Apply(await CaptureContract.ReadAsync(new MemoryStream(bytes), default));
+        Assert.Equal(new PresetCount(143, 9), Assert.Single(state.TeammatePresets));
+        Assert.Single(state.Diy);
+        var next = new GameFixture { OtherPieces = (0, 1) };
+        next.Scene(3, players: 4);
+        var scene = decoder.Decode(302, next.Bytes, 0)!;
+        bytes = CaptureContract.Encode(new(1, 2, 2, scene));
+        state = state.Apply(await CaptureContract.ReadAsync(new MemoryStream(bytes), default));
+        state = state.Apply(new(1, 3, 3, new(EventKind.Movement, View: ViewOwnership.Own, Seat: 2)));
+        Assert.Equal(new PresetCount(0, 12), Assert.Single(DualSourceFusion.Read(state, 0, 0).TeammatePresets));
+        Assert.True(state.Invalidate(false).TeammatePresets.IsDefaultOrEmpty);
+        Assert.True(state.Apply(new(1, 4, 4, scene with { Round = new(3, 7) })).TeammatePresets.IsDefaultOrEmpty);
+        var solo = new GameFixture();
+        solo.Scene(3, initial: true, mode: "mode_single_1");
+        Assert.Empty(decoder.Decode(300, solo.Bytes, 0)!.TeammatePresets);
+        Assert.Empty(decoder.Decode(302, next.Bytes, 0)!.TeammatePresets);
+    }
+
+    [Fact]
+    public async Task InvalidPresetCountsAreRejected()
+    {
+        var scene = new CaptureEvent(EventKind.Scene, View: ViewOwnership.Own, Seat: 1, Round: new(1, 3),
+            TeammatePresets: [new(1, 3)]);
+        foreach (var invalid in new[] { scene with { TeammatePresets = [new(144, 1)] },
+            scene with { TeammatePresets = [new(0, 0)] }, scene with { TeammatePresets = [new(1, 1), new(1, 2)] },
+            scene with { View = ViewOwnership.Spectating } })
+        {
+            var bytes = CaptureContract.Encode(new(1, 1, 1, invalid));
+            await Assert.ThrowsAsync<InvalidDataException>(() => CaptureContract.ReadAsync(new MemoryStream(bytes), default).AsTask());
+        }
     }
 
     [Fact]
@@ -157,6 +234,7 @@ public class GameDecoderTests
         Assert.Equal(12, own.Economy!.Money);
         Assert.Equal(4, own.Economy.Level);
         Assert.Equal(2, own.Economy.FreeRefresh);
+        Assert.Equal(9, own.Economy.UpgradeCost);
         Assert.Equal(new ShopSlot(0, 3, 42, true), own.Economy.Slots[0]);
         Assert.Equal(new Pools(7, 1, 2), own.Pools);
         Assert.Equal(2, own.Pieces.Length);
@@ -168,12 +246,68 @@ public class GameDecoderTests
         var incoming = await CaptureContract.ReadAsync(new MemoryStream(bytes), default);
         Assert.Equal(own.Pieces.ToArray(), incoming.Event.Pieces.ToArray());
         Assert.Equal(own.Economy.Slots.ToArray(), incoming.Event.Economy!.Slots.ToArray());
+        Assert.Equal(9, incoming.Event.Economy.UpgradeCost);
         Assert.Equal(own.Pools, incoming.Event.Pools);
         f = new();
         f.Move(2);
         var moved = decoder.Decode(328, f.Bytes, 20)!;
-        Assert.Equal(new Piece(42, -3), moved.Pieces[0]);
+        Assert.Equal(new Piece(42, -3, [400]), moved.Pieces[0]);
         Assert.Equal(new Piece(48, 0x10003), moved.Pieces[1]);
+    }
+
+    [Fact]
+    public async Task OwnEquipmentHealthAndEscapesRoundTripWithoutInstanceOrForeignData()
+    {
+        var decoder = new GameDecoder();
+        var state = new PassiveMatchSnapshot();
+        foreach (int id in new[] { 300, 302, 306, 354, 328 })
+        {
+            var f = new GameFixture { Gear = true };
+            if (id is 300 or 302) f.Scene(3, initial: id == 300);
+            else if (id == 328) { f.B(2); f.N(1); f.I(24); f.I(-1); f.Zero(4); }
+            else { if (id == 354) { f.Zero(6); f.B(1); } f.Player(2, 11); }
+            var e = decoder.Decode(id, f.Bytes, 0)!;
+            var bytes = CaptureContract.Encode(new(1, state.BattleSequence + 1, 1, e));
+            Assert.DoesNotContain("enemy_", Encoding.ASCII.GetString(bytes));
+            Assert.DoesNotContain("discard-example", Encoding.ASCII.GetString(bytes));
+            var frame = await CaptureContract.ReadAsync(new MemoryStream(bytes), default);
+            state = state.Apply(frame);
+            Assert.Equal(new ushort[] { 400, 352 }, state.Roster.Value[0].Equipment);
+            Assert.Equal<StoredEquipment>([new(427, 0), new(313, id == 328 ? -1 : -2)], state.Equips);
+            Assert.Equal<short?>(30, state.Hp);
+            Assert.Equal<ushort?>(6, state.HpCost);
+            var escaped = Assert.Single(state.Escaped);
+            Assert.Equal("猎狗pro", CaptureContract.Enemies[escaped.Enemy].Normal);
+            Assert.Equal(2, escaped.Count);
+        }
+        var runtime = new GameFixture { RuntimeOnly = true };
+        runtime.Scene(7);
+        var end = decoder.Decode(302, runtime.Bytes, 0)!;
+        Assert.Equal<short?>(20, end.Hp);
+        Assert.Empty(end.Escaped);
+        Assert.Null(end.HpCost);
+        Assert.True(state.Apply(new(1, 6, 2, end)).Equips.IsDefault);
+        Assert.True(state.Invalidate(false).Equips.IsDefault);
+        var ending = new GameFixture { Gear = true };
+        ending.Scene(8, initial: true);
+        var settled = decoder.Decode(300, ending.Bytes, 3)!;
+        Assert.True(settled.Equips.IsDefault);
+        Assert.True(settled.Pieces.IsDefault);
+    }
+
+    [Fact]
+    public async Task InvalidEquipmentSlotsAndEscapeIndicesAreRejected()
+    {
+        var scene = new CaptureEvent(EventKind.Scene, View: ViewOwnership.Own, Seat: 1, Round: new(1, 3));
+        foreach (var invalid in new[] { scene with { Pieces = [new(1, 0, [311])] }, scene with { Equips = [new(428, 0)] },
+            scene with { Pieces = [new(1, 0, [.. Enumerable.Repeat((ushort)312, 128)])], Equips = [new(313, 0)] },
+            scene with { Equips = [new(312, 1)] }, scene with { Escaped = [new(65535, 1)] },
+            scene with { Escaped = [new(1, 0)] }, scene with { Escaped = [new(1, 1), new(1, 2)] },
+            scene with { View = ViewOwnership.Spectating, Hp = 1 }, scene with { View = ViewOwnership.Spectating, Equips = [new(312, 0)] } })
+        {
+            var bytes = CaptureContract.Encode(new(1, 1, 1, invalid));
+            await Assert.ThrowsAsync<InvalidDataException>(() => CaptureContract.ReadAsync(new MemoryStream(bytes), default).AsTask());
+        }
     }
 
     [Theory]
@@ -191,6 +325,8 @@ public class GameDecoderTests
         Assert.Equal(ViewOwnership.Unknown, decoder.Request(355, 10)!.View);
         var other = decoder.Decode(reply, f.Bytes, 15)!;
         Assert.Equal(ViewOwnership.Spectating, other.View);
+        Assert.True(other.Equips.IsDefault);
+        Assert.Null(other.Hp);
         Assert.Null(other.Economy);
         Assert.True(other.Pieces.IsDefault);
         f = new();

@@ -184,6 +184,28 @@ public sealed class BossDetailsViewTests(WpfTestHost ui)
         toggle.IsChecked = true;
         Pump();
         Assert.True(run.HealthView.IsVisible);
+        Assert.False(run.HiddenBossExpander.IsVisible);
+        toggle.IsChecked = false;
+        var result = new EnemyResult(bishop.Name, ["特训敌人·元素"], []) { HiddenBossName = armor.Name };
+        enemy.Update(result, bishop, [new()], armor);
+        Pump();
+        Assert.True(run.HiddenBossExpander.IsVisible);
+        Assert.False(run.HiddenBossExpander.IsExpanded);
+        Assert.False(run.HiddenHealthView.IsVisible);
+        Assert.NotNull(enemy.HiddenBoss!.CurrentBossHp!.HiddenHp);
+        Assert.Equal(enemy.HiddenBoss.CurrentBossHp.HiddenHp, run.HiddenRoundHpText.Text);
+        Capture(run, "hidden");
+        run.HiddenBossExpander.IsExpanded = true;
+        Pump();
+        Assert.True(run.HiddenHealthView.IsVisible);
+        Assert.True(run.HiddenHealthView.HiddenSection.IsVisible);
+        Capture(run, "hidden-details");
+        enemy.Clear();
+        Pump();
+        Assert.False(run.HiddenBossExpander.IsVisible);
+        enemy.Update(result, bishop, [new()], armor);
+        Pump();
+        Assert.False(run.HiddenBossExpander.IsExpanded);
         host.Close();
     }, $"boss-details-{theme}-{night}");
 }

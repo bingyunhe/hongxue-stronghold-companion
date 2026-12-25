@@ -3,6 +3,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:HongxueCompanion.App.Views"
+        xmlns:models="clr-namespace:HongxueCompanion.Core.Models;assembly=HongxueCompanion.Core"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="鸿雪·卫戍助手"
         Width="310" MinWidth="280" MaxWidth="400"
@@ -15,7 +16,18 @@
         Background="{DynamicResource PanelBackgroundBrush}">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="GameStartBoolToVis" />
+        <Style x:Key="NavigationMove" TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
+            <Setter Property="DockPanel.Dock" Value="Right" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="15" />
+            <EventSetter Event="Click" Handler="OnMoveNavigation" />
+        </Style>
         <CornerRadius x:Key="StatusChipCornerRadius">11</CornerRadius>
+        <SolidColorBrush x:Key="CaptureConnectedLight" Color="#50E6A0" />
+        <SolidColorBrush x:Key="CaptureWaitingLight" Color="#FFCA50" />
+        <SolidColorBrush x:Key="CaptureFallbackLight" Color="#FF6B78" />
         <Style x:Key="UpdatePasswordBox" TargetType="PasswordBox">
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}" />
@@ -54,6 +66,14 @@
                     MouseLeftButtonDown="OnTitleBarDrag">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,2,0">
+                        <Label x:Name="PassiveCaptureIndicator" Visibility="Collapsed" Width="14" Height="28" Padding="0"
+                               HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Background="Transparent"
+                               AutomationProperties.Name="旁路监听状态" AutomationProperties.HelpText="{Binding Text, ElementName=PassiveCaptureStatus}">
+                            <Label.ToolTip>
+                                <TextBlock x:Name="PassiveCaptureTip" MaxWidth="260" TextWrapping="Wrap" />
+                            </Label.ToolTip>
+                            <Ellipse x:Name="PassiveCaptureLight" Width="8" Height="8" Stroke="#60100D1D" StrokeThickness="0.6" />
+                        </Label>
                         <ToggleButton x:Name="PinTopmostButton" Tag="{StaticResource IconPin}"
                                       IsChecked="{Binding IsChecked, ElementName=ForceTopmostToggle, Mode=TwoWay}"
                                       IsEnabled="{Binding IsEnabled, ElementName=ForceTopmostToggle}"
@@ -121,7 +141,7 @@
                         </Border>
                         <TextBlock x:Name="BrandTitleText" Text="鸿雪·卫戍助手" Foreground="{DynamicResource TitleTextBrush}"
                                    FontWeight="Bold" FontSize="12" VerticalAlignment="Center" Margin="7,0,6,0"
-                                   TextTrimming="CharacterEllipsis" ToolTip="鸿雪·卫戍助手" />
+                                   TextTrimming="CharacterEllipsis" SizeChanged="OnBrandTitleSizeChanged" ToolTip="鸿雪·卫戍助手" />
                     </DockPanel>
                 </DockPanel>
             </Border>
@@ -334,34 +354,16 @@
                             </Grid>
                         </DockPanel>
                     </TabItem>
-                    <TabItem x:Name="RunInfoTab" Header="对局信息" Tag="{StaticResource IconEnemy}">
-                        <DockPanel Background="{DynamicResource PanelBackgroundBrush}">
-                            <Border DockPanel.Dock="Top" Padding="10,10,10,0">
-                                <ListBox x:Name="RunInfoSegment" Style="{StaticResource SegmentedListBox}" HorizontalAlignment="Stretch"
-                                         SelectedIndex="0" SelectionChanged="OnRunInfoSegmentChanged">
-                                    <ListBox.ItemsPanel>
-                                        <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
-                                    </ListBox.ItemsPanel>
-                                    <ListBox.ItemContainerStyle>
-                                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
-                                            <Setter Property="MinHeight" Value="26" />
-                                            <Setter Property="FontSize" Value="12" />
-                                        </Style>
-                                    </ListBox.ItemContainerStyle>
-                                    <ListBoxItem Content="本局信息" />
-                                    <ListBoxItem Content="卫戍战绩" AutomationProperties.Name="卫戍战绩" />
-                                </ListBox>
-                            </Border>
-                            <Grid>
-                                <ScrollViewer x:Name="CurrentRunInfo" Style="{StaticResource SidePanelScrollViewer}">
-                                    <StackPanel Margin="10,10,0,4">
-                                        <views:RunBanView x:Name="RunBanView" />
-                                        <views:EnemyView x:Name="EnemyView" />
-                                    </StackPanel>
-                                </ScrollViewer>
-                                <views:SklandHistoryView x:Name="HistoryView" Visibility="Collapsed" />
-                            </Grid>
-                        </DockPanel>
+                    <TabItem x:Name="RunInfoTab" Header="对局" ToolTip="对局信息" AutomationProperties.Name="对局信息" Tag="{StaticResource IconEnemy}">
+                        <ScrollViewer x:Name="CurrentRunInfo" Style="{StaticResource SidePanelScrollViewer}">
+                            <StackPanel Margin="10,10,0,4">
+                                <views:RunBanView x:Name="RunBanView" />
+                                <views:EnemyView x:Name="EnemyView" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                    <TabItem x:Name="HistoryTab" Header="战绩" ToolTip="卫戍战绩" AutomationProperties.Name="卫戍战绩" Tag="{StaticResource IconHistory}">
+                        <views:SklandHistoryView x:Name="HistoryView" />
                     </TabItem>
                 </TabControl>
             </DockPanel>
@@ -579,6 +581,16 @@
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
                                         <DockPanel>
+                                            <CheckBox x:Name="PassiveCaptureToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
+                                                      VerticalAlignment="Center" AutomationProperties.Name="旁路实时监听（实验）" />
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock Text="旁路实时监听（实验）" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock Text="仅在本机读取游戏直连或本地回环状态，不保存网络包。融合回合、阶段、资金、商店等级、模式、首领与特训敌人、每波小怪、本席干员、禁用盟约与观战归属，断流自动回退视觉识别。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                                <TextBlock x:Name="PassiveCaptureStatus" Text="未开启" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
+                                        <DockPanel>
                                             <CheckBox x:Name="HideOverlayWithAssistantToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
                                                       VerticalAlignment="Center" AutomationProperties.Name="隐藏助手时隐藏覆盖层" />
                                             <StackPanel Margin="0,0,8,0">
@@ -639,16 +651,6 @@
                                                     <StaticResource ResourceKey="DesktopRecognitionHelp" />
                                                 </WrapPanel>
                                                 <TextBlock Text="对局中途启动助手时，在整备阶段自动打开游戏本局信息页录入禁用与盟约，完成后返回棋盘。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                            </StackPanel>
-                                        </DockPanel>
-                                        <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
-                                        <DockPanel>
-                                            <CheckBox x:Name="PassiveCaptureToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
-                                                      VerticalAlignment="Center" AutomationProperties.Name="旁路实时监听（实验）" />
-                                            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                                                <TextBlock Text="旁路实时监听（实验）" FontSize="12" FontWeight="Bold" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                                <TextBlock Text="仅在本机读取游戏直连状态，不保存网络包。融合回合、阶段、资金、商店等级、模式、首领与特训敌人、每波小怪、本席干员、禁用盟约与观战归属，断流自动回退视觉识别。" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                                <TextBlock x:Name="PassiveCaptureStatus" Text="未开启" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
                                             </StackPanel>
                                         </DockPanel>
                                     </StackPanel>
@@ -716,42 +718,64 @@
                                     </StackPanel>
                                 </Border>
 
-                                <TextBlock Text="导航栏显示" Style="{StaticResource SettingsCaption}" />
-                                <Border Style="{StaticResource SettingsCard}">
-                                    <UniformGrid x:Name="NavigationOptions" Columns="2" Margin="-6,-4">
-                                        <DockPanel Margin="6,5">
-                                            <CheckBox x:Name="CodexNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
-                                                      AutomationProperties.Name="图鉴" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
-                                            <TextBlock Text="图鉴" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <Border x:Name="NavigationOptions" Style="{StaticResource SettingsCard}" Margin="0,12,0,0">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,5">
+                                            <Button x:Name="ResetNavigation" DockPanel.Dock="Right" Style="{StaticResource SmallActionButton}" Content="恢复默认"
+                                                    AutomationProperties.Name="恢复默认导航栏" Click="OnResetNavigation" />
+                                            <TextBlock Text="导航栏" Style="{StaticResource SettingsCaption}" Margin="0" VerticalAlignment="Center" />
                                         </DockPanel>
-                                        <DockPanel Margin="6,5">
-                                            <CheckBox x:Name="TrackingNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
-                                                      AutomationProperties.Name="追踪" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
-                                            <TextBlock Text="追踪" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        </DockPanel>
-                                        <DockPanel Margin="6,5">
-                                            <CheckBox x:Name="LineupsNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
-                                                      AutomationProperties.Name="阵容" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
-                                            <TextBlock Text="阵容" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        </DockPanel>
-                                        <DockPanel Margin="6,5">
-                                            <CheckBox x:Name="RunInfoNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
-                                                      AutomationProperties.Name="对局信息" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
-                                            <TextBlock Text="对局信息" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        </DockPanel>
-                                    </UniformGrid>
+                                        <StackPanel x:Name="NavigationRows">
+                                            <DockPanel Margin="0,3">
+                                                <CheckBox x:Name="CodexNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
+                                                          AutomationProperties.Name="图鉴" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↓" Tag="1" ToolTip="下移" AutomationProperties.Name="下移图鉴" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↑" Tag="-1" ToolTip="上移" AutomationProperties.Name="上移图鉴" />
+                                                <TextBlock Text="图鉴" VerticalAlignment="Center" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            </DockPanel>
+                                            <DockPanel Margin="0,3">
+                                                <CheckBox x:Name="TrackingNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
+                                                          AutomationProperties.Name="追踪" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↓" Tag="1" ToolTip="下移" AutomationProperties.Name="下移追踪" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↑" Tag="-1" ToolTip="上移" AutomationProperties.Name="上移追踪" />
+                                                <TextBlock Text="追踪" VerticalAlignment="Center" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            </DockPanel>
+                                            <DockPanel Margin="0,3">
+                                                <CheckBox x:Name="LineupsNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
+                                                          AutomationProperties.Name="阵容" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↓" Tag="1" ToolTip="下移" AutomationProperties.Name="下移阵容" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↑" Tag="-1" ToolTip="上移" AutomationProperties.Name="上移阵容" />
+                                                <TextBlock Text="阵容" VerticalAlignment="Center" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            </DockPanel>
+                                            <DockPanel Margin="0,3">
+                                                <CheckBox x:Name="RunInfoNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
+                                                          AutomationProperties.Name="对局信息" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↓" Tag="1" ToolTip="下移" AutomationProperties.Name="下移对局信息" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↑" Tag="-1" ToolTip="上移" AutomationProperties.Name="上移对局信息" />
+                                                <TextBlock Text="对局信息" VerticalAlignment="Center" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            </DockPanel>
+                                            <DockPanel Margin="0,3">
+                                                <CheckBox x:Name="HistoryNavigationToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}" IsChecked="True"
+                                                          AutomationProperties.Name="卫戍战绩" ToolTipService.ShowOnDisabled="True" Click="OnNavigationChanged" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↓" Tag="1" ToolTip="下移" AutomationProperties.Name="下移卫戍战绩" />
+                                                <Button Style="{StaticResource NavigationMove}" Content="↑" Tag="-1" ToolTip="上移" AutomationProperties.Name="上移卫戍战绩" />
+                                                <TextBlock Text="卫戍战绩" VerticalAlignment="Center" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </StackPanel>
                                 </Border>
                                 <TextBlock Text="界面缩放" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
-                                        <ComboBox x:Name="UiScaleTargetSelector" SelectedIndex="0" SelectionChanged="OnUiScaleTargetChanged" Margin="0,0,0,8" AutomationProperties.Name="调整对象">
+                                        <ComboBox x:Name="UiScaleTargetSelector" SelectedIndex="0" SelectedValuePath="Tag" SelectionChanged="OnUiScaleTargetChanged" Margin="0,0,0,8" AutomationProperties.Name="调整对象">
                                             <ComboBoxItem Content="全局" />
-                                            <ComboBoxItem Content="图鉴" />
-                                            <ComboBoxItem Content="追踪" />
-                                            <ComboBoxItem Content="阵容" />
-                                            <ComboBoxItem Content="对局信息" />
-                                            <ComboBoxItem Content="阵容编辑" />
-                                            <ComboBoxItem Content="干员选择" />
+                                            <ComboBoxItem Content="图鉴" Tag="{x:Static models:UiScaleTarget.Codex}" />
+                                            <ComboBoxItem Content="追踪" Tag="{x:Static models:UiScaleTarget.Tracking}" />
+                                            <ComboBoxItem Content="阵容" Tag="{x:Static models:UiScaleTarget.Lineups}" />
+                                            <ComboBoxItem Content="对局信息" Tag="{x:Static models:UiScaleTarget.RunInfo}" />
+                                            <ComboBoxItem Content="战绩" Tag="{x:Static models:UiScaleTarget.History}" />
+                                            <ComboBoxItem Content="阵容编辑" Tag="{x:Static models:UiScaleTarget.LineupEditor}" />
+                                            <ComboBoxItem Content="干员选择" Tag="{x:Static models:UiScaleTarget.OperatorPicker}" />
                                         </ComboBox>
                                         <CheckBox x:Name="UiScaleFollowToggle" Content="跟随全局" Foreground="{DynamicResource TextPrimaryBrush}" Visibility="Collapsed" Margin="0,0,0,8" Click="OnUiScaleFollowChanged" />
                                         <DockPanel Margin="0,0,0,8">

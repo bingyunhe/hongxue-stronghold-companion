@@ -10,6 +10,7 @@ namespace HongxueCompanion.App.Windows;
 public partial class SidePanelWindow
 {
     public Func<Task<CustomRosterReading?>>? ReadCustomRoster { get; set; }
+    internal event Action? CustomRunChanged;
     private DeployPoolState _customRun = new();
     private bool _readingCustom;
     private bool _automaticCarryAdvice;
@@ -95,8 +96,26 @@ public partial class SidePanelWindow
         _ = SaveCustomRunAsync();
     }
 
-    public void ApplyCustomOpening(CustomRosterReading reading)
+    internal static CustomRosterReading? MergePassiveOpening(DeployPoolState run, CustomRosterReading reading)
     {
+        if (run.CustomCarryEdited) return null;
+        if (run.CarriedCustom is not { Count: > 0 } existing) return reading;
+        return reading with
+        {
+            Entries = reading.Entries.Select(entry => entry with
+            {
+                SkillId = existing.FirstOrDefault(previous => previous.Name == entry.Name)?.SkillId ?? entry.SkillId
+            }).ToList()
+        };
+    }
+
+    public void ApplyCustomOpening(CustomRosterReading reading, bool passive = false)
+    {
+        if (passive)
+        {
+            if (MergePassiveOpening(_customRun, reading) is not { } merged) return;
+            reading = merged;
+        }
         var key = reading.Page + ":" + string.Join('|', reading.Entries.Select(e => $"{e.Tier}/{e.Name}/{e.SkillId}"));
         if (reading.ConfirmedEmpty) key += "empty-confirmed";
         if (reading.Unread.Count > 0) key += ":unread";
@@ -133,6 +152,7 @@ public partial class SidePanelWindow
             op.SetRunEntry(_customRun.CarriedCustom == null ? null : entry != null, entry);
         }
         RefreshCustomViews();
+        CustomRunChanged?.Invoke();
     }
 
     private void RefreshCustomViews()

@@ -153,10 +153,19 @@ public sealed class LiveSlotCorrectionTests(WpfTestHost ui)
                 Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             }
             var bench = (UniformGrid)view.FindName("BenchRow");
-            Update(new(38, 0), new(38, -1), new(38, -9));
+            Update(new(38, 0), new(38, -1, [352]), new(38, -9));
             Assert.Equal(3, pool.CountOf("风絮"));
-            foreach (var index in new[] { 0, 1, 9 })
-                Assert.Contains("风絮", Assert.IsType<Border>(bench.Children[index]).ToolTip.ToString());
+            Assert.Equal(10, bench.Children.Count);
+            for (int col = 0; col < 10; col++)
+            {
+                var cell = Assert.IsType<Border>(bench.Children[col]);
+                if (col is 0 or 8 or 9)
+                    Assert.StartsWith($"整备区右起第{10 - col}席 · 风絮", Assert.IsType<string>(cell.ToolTip));
+                else Assert.Null(cell.Child);
+            }
+            Assert.Equal((ushort)352, Assert.Single(scanner.LiveRoster.Units.Single(u => u.Mark.Slot.Col == 8).Equipment));
+            Assert.IsType<HongxueCompanion.App.Controls.Avatar>(((Border)bench.Children[8]).Child);
+            Assert.Null(view.FindName("EquipmentRack"));
             view.ApplyRecognizedPurchases(["风絮"]);
             Assert.Equal(3, pool.CountOf("风絮"));
             Update(new Piece(39, 0x50003));

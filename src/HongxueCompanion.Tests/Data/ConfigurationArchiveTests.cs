@@ -91,6 +91,28 @@ public sealed class ConfigurationArchiveTests : IDisposable
     }
 
     [Fact]
+    public async Task NavigationImportsLegacyAndNewSettingsOverExistingPreferences()
+    {
+        var source = new SettingsManager(Profile("source", 1));
+        var destination = new SettingsManager(Profile("destination", 1));
+        await destination.SaveNavigationVisibilityAsync(new(History: false));
+        await File.WriteAllTextAsync(Path.Combine(source.PreferencesDirectory, "navigation-visibility.json"), """{"Codex":false}""");
+        foreach (bool legacy in new[] { true, false })
+        {
+            if (!legacy) await source.SaveNavigationVisibilityAsync(new(Tracking: false, Order: ["History", "Tracking", "Lineups", "RunInfo", "Codex"]));
+            var zip = Path.Combine(_root, $"navigation-{legacy}.zip");
+            ConfigurationArchive.Export(source.DirectoryPath, zip, ConfigurationScope.Software);
+            ConfigurationArchive.StageImport(destination.DirectoryPath, zip);
+            Assert.True(ConfigurationArchive.ApplyPending(destination.DirectoryPath)!.Succeeded);
+            var navigation = await destination.LoadNavigationVisibilityAsync();
+            Assert.True(navigation.History);
+            Assert.Equal(!legacy, navigation.Codex);
+            Assert.Equal(legacy, navigation.Tracking);
+            Assert.Equal(legacy ? null : "History", navigation.Order?.First());
+        }
+    }
+
+    [Fact]
     public async Task SoftwareArchiveRestoresEnemyHotkeyAndItsClearedState()
     {
         var source = new SettingsManager(Profile("source", 1));
