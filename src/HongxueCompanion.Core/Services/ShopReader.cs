@@ -10,6 +10,8 @@ internal readonly record struct ShopUpgrade(int Center, double Pitch, bool Maxed
 
 internal sealed record ShopLayout(int Width, int Height, GameShopTheme Theme, int RightmostLeft, double Pitch)
 {
+    internal static double StandardPitch(double width, double height) => Math.Min(height, width * 9 / 16) * .225;
+    internal bool Estimated { get; init; }
     // Protocol slot zero stays next to the controls, even when a bonus extends the shelf to the left.
     internal (double Left, double Width) Slot(int index) => ((RightmostLeft - index * Pitch) / Width, Pitch / Width);
     internal bool Fits(int count) => count is >= 4 and <= 6 && RightmostLeft + Pitch <= Width &&
@@ -38,7 +40,11 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
     public bool IsShopOpen { get; private set; }
     public string DiagnosticText { get; private set; } = "";
     private (double X, double Y, double Width, double Height) _controlRegion;
-    private (ShopLayout Layout, Rectangle Box, byte[] Digest)? _openButton;
+    private ShopLayout? _lockedLayout;
+    internal bool HasLockedLayout => _lockedLayout != null;
+    private ShopButton? _openButton;
+    internal ShopButton? OpenButton => _openButton;
+    private (int Width, int Height, GameShopTheme Theme, byte[] Digest)? _closedShop;
     private (double Left, double Width)[] _cardSlots = [];
     internal IReadOnlyList<(double Left, double Width)> Slots => _cardSlots;
     internal ShopUpgrade? Upgrade { get; private set; }
@@ -187,59 +193,139 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         DiagnosticText = "";
     }
 
+    // Compare to the last OCR-confirmed label, never to a moving average.
+    internal sealed class ShopButton(ShopLayout layout, Rectangle box, BmpPixels source)
+    {
+        internal ShopLayout Layout { get; } = layout;
+        internal Rectangle Box { get; } = box;
+        private readonly byte[] _gray = Sample(source, box);
+
+        private static byte[] Sample(BmpPixels pixels, Rectangle area)
+        {
+            var gray = new byte[area.Width * area.Height];
+            int i = 0;
+            for (int y = area.Top; y < area.Bottom; y++)
+                for (int x = area.Left; x < area.Right; x++)
+                    gray[i++] = (byte)pixels.Gray(x, y);
+            return gray;
+        }
+
+        internal bool Matches(BmpPixels pixels, bool cropped = false)
+        {
+            if (!cropped && (pixels.Width != Layout.Width || pixels.Height != Layout.Height)) return false;
+            var area = cropped ? new Rectangle(0, 0, pixels.Width, pixels.Height) : Box;
+            int changed = 0, error = 0, i = 0;
+            double a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+            for (int y = 0; y < Box.Height; y++)
+            {
+                int py = area.Top + (2 * y + 1) * area.Height / (2 * Box.Height);
+                for (int x = 0; x < Box.Width; x++)
+                {
+                    int px = area.Left + (2 * x + 1) * area.Width / (2 * Box.Width);
+                    int u = _gray[i++], v = pixels.Gray(px, py);
+                    int delta = Math.Abs(v - u);
+                    error += delta;
+                    if (delta > 12) changed++;
+                    if (cropped)
+                    {
+                        a += u; b += v; aa += u * u; bb += v * v; ab += u * v;
+                    }
+                }
+            }
+            int n = _gray.Length;
+            if (error <= n * 8 && changed <= n / 20) return true;
+            // The desktop renderer may resample an emulator or a wide client. A correlated
+            // glyph can defer removal until the normal scan, but cannot establish an open shop.
+            if (!cropped) return false;
+            double av = aa * n - a * a, bv = bb * n - b * b;
+            return av > 36d * n * n && bv > 36d * n * n && ab * n - a * b > .60 * Math.Sqrt(av * bv);
+        }
+    }
+
     internal async Task<ShopLayout?> LocateAsync(BmpPixels pixels, int count)
     {
         ClearRead();
         int w = pixels.Width, h = pixels.Height;
-        byte[] Digest(Rectangle box) => pixels.RegionDigest(box.Left, box.Top, box.Right, box.Bottom);
-        ShopLayout layout;
-        if (_openButton is { } cached && cached.Layout.Width == w && cached.Layout.Height == h &&
-            cached.Layout.Theme == Theme && cached.Digest.AsSpan().SequenceEqual(Digest(cached.Box)))
-            layout = cached.Layout;
-        else
+        var theme = Theme;
+        if (_lockedLayout is { } locked && (locked.Width != w || locked.Height != h ||
+            locked.Theme != theme || !locked.Fits(count))) _lockedLayout = null;
+        if (_openButton == null || _openButton.Layout.Theme != theme || !_openButton.Matches(pixels))
         {
             _openButton = null;
+            // Without a button anchor, any pixel in the search area can signal an opening.
+            var probe = ControlProbe(w, h);
+            var digest = pixels.RegionDigest(probe.Left, probe.Top, probe.Right, probe.Bottom);
+            if (_closedShop is { } closed && closed.Width == w && closed.Height == h &&
+                closed.Theme == theme && closed.Digest.AsSpan().SequenceEqual(digest)) return null;
+            _closedShop = null;
             using var stream = new MemoryStream(pixels.EncodedFrame);
             using var source = new Bitmap(stream);
-            if (await ProbeControlAsync(source) == null) return null;
-            IsShopOpen = true;
+            if (await ProbeControlAsync(source) == null)
+            {
+                _closedShop = (w, h, theme, digest);
+                return null;
+            }
+        }
+        IsShopOpen = true;
+        if (count is < 4 or > 6) return null;
+        var layout = _lockedLayout;
+        if (layout == null)
+        {
             var (lefts, pitch) = DetectSlots(pixels, w);
-            // Measured right margins vary with UI scale (about 1.95–2.14 pitches including slot zero).
-            // A missing right border shifts the candidate by a whole pitch.
-            if (lefts.Count == 0 || (w - lefts[^1]) / pitch is < 1.8 or > 2.3) return null;
-            layout = new(w, h, Theme, lefts[^1], pitch);
+            if (lefts.Count > 0 && (w - lefts[^1]) / pitch is >= 1.8 and <= 2.3)
+            {
+                var measured = new ShopLayout(w, h, theme, lefts[^1], pitch);
+                if (measured.Fits(count))
+                {
+                    layout = measured;
+                    if (lefts.Count >= 4 && (w - lefts[^1]) / pitch is >= 1.92 and <= 2.18)
+                        _lockedLayout = layout;
+                }
+            }
+            if (layout == null)
+            {
+                // The collapse label sits 1.58 pitches to the right of slot zero's left edge.
+                // Keep probing the edges on subsequent frames; an estimate must never become a lock.
+                pitch = ShopLayout.StandardPitch(w, h);
+                double center = (_controlRegion.X + _controlRegion.Width / 2) * w;
+                int left = (int)Math.Round(Math.Clamp(center - 1.58 * pitch, w - 2.3 * pitch, w - 1.8 * pitch));
+                layout = new(w, h, theme, left, pitch) { Estimated = true };
+            }
+        }
+        if (_openButton == null || _openButton.Layout != layout)
+        {
             var box = Rectangle.Intersect(new(0, 0, w, h), Rectangle.FromLTRB(
                 (int)(_controlRegion.X * w), (int)(_controlRegion.Y * h),
                 (int)Math.Ceiling((_controlRegion.X + _controlRegion.Width) * w),
                 (int)Math.Ceiling((_controlRegion.Y + _controlRegion.Height) * h)));
-            if (box.Width > 0 && box.Height > 0) _openButton = (layout, box, Digest(box));
+            if (box.Width > 0 && box.Height > 0) _openButton = new(layout, box, pixels);
         }
-        IsShopOpen = true;
-        if (!layout.Fits(count)) return null;
         _cardSlots = Enumerable.Range(0, count).Reverse().Select(layout.Slot).ToArray();
         return layout;
     }
 
+    private static Rectangle ControlProbe(int width, int height) =>
+        Rectangle.FromLTRB((int)(width * .65), height * 3 / 4, width, height);
+
     private async Task<OcrTextResult?> ProbeControlAsync(Bitmap source)
     {
         int width = source.Width, height = source.Height;
-        int probeLeft = (int)(width * .65), probeTop = height * 3 / 4;
-        int probeWidth = width - probeLeft, probeHeight = height - probeTop;
+        var box = ControlProbe(width, height);
+        int probeWidth = box.Width, probeHeight = box.Height;
         double scale = Math.Min(900d / probeWidth, 1080d / height);
         using var probe = new Bitmap(Math.Max(1, (int)Math.Round(probeWidth * scale)),
             Math.Max(1, (int)Math.Round(probeHeight * scale)));
         using (var g = Graphics.FromImage(probe))
         {
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(source, new Rectangle(Point.Empty, probe.Size),
-                new Rectangle(probeLeft, probeTop, probeWidth, probeHeight), GraphicsUnit.Pixel);
+            g.DrawImage(source, new Rectangle(Point.Empty, probe.Size), box, GraphicsUnit.Pixel);
         }
         var controls = await engine.RecognizeRegionAsync(ImageBytes.Encode(probe), 0, 0, probe.Width, probe.Height);
         var hit = controls.FirstOrDefault(t => t.Text.Contains("收起", StringComparison.Ordinal));
         DiagnosticText = $"右下角探测 {probe.Width}x{probe.Height}：" + string.Join("; ", controls.Select(t => t.Text));
         if (hit == null) return null;
-        _controlRegion = ((probeLeft + hit.Box.X * (double)probeWidth / probe.Width) / width,
-            (probeTop + hit.Box.Y * (double)probeHeight / probe.Height) / height,
+        _controlRegion = ((box.Left + hit.Box.X * (double)probeWidth / probe.Width) / width,
+            (box.Top + hit.Box.Y * (double)probeHeight / probe.Height) / height,
             hit.Box.W * (double)probeWidth / probe.Width / width,
             hit.Box.H * (double)probeHeight / probe.Height / height);
         return hit;
@@ -264,9 +350,12 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         using var stream = new MemoryStream(pixels.EncodedFrame);
         using var source = new Bitmap(stream);
         _openButton = null;
+        _closedShop = null;
         var hit = await ProbeControlAsync(source);
         if (hit == null) return Remember([]);
         int width = pixels.Width, height = pixels.Height;
+        if (_lockedLayout is { } locked && (locked.Width != width || locked.Height != height || locked.Theme != theme))
+            _lockedLayout = null;
         // Work in the original 2x name coordinates, enlarging only the control-anchored name band.
         int frameHeight = height;
         height = Math.Max(1080, height);
@@ -485,6 +574,17 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
 
     internal static (List<int> Lefts, double Pitch) DetectSlots(BmpPixels pixels, int width)
     {
+        var measured = MeasureSlots(pixels, width, continuous: false);
+        if (measured.Lefts.Count > 0 && (width - measured.Lefts[^1]) / measured.Pitch is >= 1.8 and <= 2.3)
+            return measured;
+        // Dark seams can be weaker than portrait strokes. Require consistent polarity over most of the band.
+        var seams = MeasureSlots(pixels, width, continuous: true);
+        return seams.Lefts.Count > 0 && (width - seams.Lefts[^1]) / seams.Pitch is >= 1.8 and <= 2.3
+            ? seams : measured;
+    }
+
+    private static (List<int> Lefts, double Pitch) MeasureSlots(BmpPixels pixels, int width, bool continuous)
+    {
         // Repeated vertical card edges provide the pitch at the current UI size.
         // Portrait details vary by row; a card border persists across most rows.
         var edges = new List<double>();
@@ -493,15 +593,19 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
         // A sixth card can start at 12.1% of the viewport, left of the five-card scan band.
         for (int x = Math.Max(1, (int)(pixels.Width * .08)); x < pixels.Width * .90; x++)
         {
-            int votes = 0;
+            int votes = 0, falling = 0;
             for (int y = edgeTop; y < edgeBottom; y++)
             {
                 int a = pixels.Color(x - 1, y), b = pixels.Color(x, y);
-                if (Math.Abs((a >> 16) - (b >> 16)) + Math.Abs((a >> 8 & 255) - (b >> 8 & 255))
-                    + Math.Abs((a & 255) - (b & 255)) > 70)
-                    votes++;
+                int r = (a >> 16) - (b >> 16), g = (a >> 8 & 255) - (b >> 8 & 255), blue = (a & 255) - (b & 255);
+                if (!continuous)
+                {
+                    if (Math.Abs(r) + Math.Abs(g) + Math.Abs(blue) > 70) votes++;
+                }
+                else if (r + g + blue > 30) votes++;
+                else if (r + g + blue < -30) falling++;
             }
-            if (votes <= (edgeBottom - edgeTop) * .40)
+            if (Math.Max(votes, falling) <= (edgeBottom - edgeTop) * (continuous ? .75 : .40))
                 continue;
             if (edgeStart >= 0 && x - edgeLast > pixels.Height * .014)
             {
@@ -524,12 +628,25 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
             pitch = pitches[pitches.Length / 2];
             var aligned = edges.Select(anchor => edges.Where(edge => Math.Abs((edge - anchor) / pitch
                 - Math.Round((edge - anchor) / pitch)) < .08).ToArray()).OrderByDescending(row => row.Length).First();
-            if (aligned.Length >= 4)
+            if (aligned.Length == 3 && (pixels.Width - aligned[^1]) / pitch is >= 1.8 and <= 2.3 &&
+                Math.Abs((aligned[^1] - aligned[0]) / pitch - 2) < .08)
             {
-                pitch = (aligned[^1] - aligned[0]) / Math.Round((aligned[^1] - aligned[0]) / pitch);
-                for (double left = aligned[0]; left < aligned[^1] - pitch * .5; left += pitch)
-                    cardLefts.Add((int)Math.Round(left * width / pixels.Width));
+                // Four offers can expose only the three interior seams, ending at slot zero.
+                pitch = (aligned[^1] - aligned[0]) / 2;
+                for (int i = 3; i >= 0; i--)
+                    cardLefts.Add((int)Math.Round((aligned[^1] - i * pitch) * width / pixels.Width));
             }
+            else if (aligned.Length >= 4)
+            {
+                int count = (int)Math.Round((aligned[^1] - aligned[0]) / pitch);
+                // The upgrade panel may hide one side of the leftmost seam.
+                bool interior = continuous && aligned.Length == count + 1 && count >= 4;
+                pitch = interior ? (aligned[^2] - aligned[1]) / (count - 2) : (aligned[^1] - aligned[0]) / count;
+                double first = interior ? aligned[^2] - pitch * (count - 1) : aligned[0];
+                for (int i = 0; i < count; i++)
+                    cardLefts.Add((int)Math.Round((first + i * pitch) * width / pixels.Width));
+            }
+            if (pitch <= scaleHeight * .18 || pitch >= scaleHeight * .25) return ([], 0);
             pitch *= width / (double)pixels.Width;
         }
         return (cardLefts, pitch);
@@ -674,7 +791,13 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
             if (item is ShopOffer offer)
             {
                 double center = item.OcrRegion.X + item.OcrRegion.Width / 2;
-                offer.Slot = _cardSlots.FirstOrDefault(s => center >= s.Left && center < s.Left + s.Width);
+                if (_lockedLayout is { } layout)
+                {
+                    int index = (int)Math.Ceiling((layout.RightmostLeft - center * layout.Width) / layout.Pitch);
+                    if (index is >= 0 and < 6 && layout.Slot(index).Left >= 0) offer.Slot = layout.Slot(index);
+                }
+                if (offer.Slot.Width == 0)
+                    offer.Slot = _cardSlots.FirstOrDefault(s => center >= s.Left && center < s.Left + s.Width);
                 if (Upgrade != null) offer.Theme = Theme;
             }
             occurrences.TryGetValue(item.Name, out int occurrence);

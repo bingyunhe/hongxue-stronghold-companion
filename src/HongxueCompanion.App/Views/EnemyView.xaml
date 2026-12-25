@@ -6,6 +6,13 @@
              xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
              Background="{DynamicResource PanelBackgroundBrush}">
     <UserControl.Resources>
+        <Style x:Key="ForecastEnemyLabel" TargetType="Border" BasedOn="{StaticResource RouteEnemyChip}">
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="3,2" />
+            <Setter Property="Margin" Value="0,0,3,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
         <Style x:Key="SectionBar" TargetType="Border">
             <Setter Property="Width" Value="3" />
             <Setter Property="Height" Value="12" />
@@ -32,7 +39,8 @@
                     <DataTemplate>
                         <Border Margin="0,0,5,5" Padding="6,4" CornerRadius="6" BorderThickness="1"
                                 BorderBrush="{DynamicResource LineBrush}" Background="{DynamicResource SectionBackgroundBrush}"
-                                ToolTipService.InitialShowDelay="120" ToolTip="{Binding TooltipName}">
+                                ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0"
+                                ToolTip="{Binding TooltipName}" ToolTipOpening="OnVariantOpening">
                             <DockPanel>
                                 <controls:Avatar Width="22" Height="22" Small="True" Margin="0,0,6,0"
                                                  Text="{Binding TooltipName}" Source="{Binding IconPath}" />
@@ -206,37 +214,119 @@
                       Style="{StaticResource DetailSection}" IsExpanded="True" Margin="0,3,0,4"
                       Visibility="{Binding HasForecast, Converter={StaticResource DetailsBoolToVis}}">
                 <Expander.Header>
-                    <StackPanel Orientation="Horizontal">
+                    <DockPanel>
                         <Border Style="{StaticResource SectionBar}" />
                         <TextBlock Text="整局波次预知" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock Text="{Binding Forecast.Length, StringFormat='共 {0} 回合'}" FontSize="11" Margin="8,0,0,0"
                                    VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                    </StackPanel>
+                        <TextBlock Text="{Binding ForecastSourceHint}" FontSize="10.5" Margin="4,0,0,0"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="ToolTip" Value="中途接入，未来回合按候选显示。&#x0a;开局前保持助手开启即可获取整局精确预知。" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasPlannedWaves}" Value="True">
+                                            <Setter Property="ToolTip" Value="未来回合为开局计划，悬赏等追加敌人以本回合实录为准" />
+                                        </DataTrigger>
+                                        <Trigger Property="Text" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </DockPanel>
                 </Expander.Header>
                 <Border Style="{StaticResource ItemCardBorder}" Padding="5,4" Margin="0,3,0,4">
                     <ItemsControl x:Name="ForecastList" ItemsSource="{Binding Forecast}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Border Padding="6,3" CornerRadius="5">
+                                <Border x:Name="RowSurface" Padding="5,2" MouseLeftButtonDown="OnForecastRowDown"
+                                        MouseLeftButtonUp="OnForecastRowClick" MouseLeave="OnForecastRowLeave">
                                     <Border.Style>
                                         <Style TargetType="Border">
+                                            <Setter Property="Background" Value="Transparent" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+                                            <Setter Property="BorderThickness" Value="0,0,0,0.5" />
+                                            <Setter Property="Cursor" Value="Hand" />
                                             <Style.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter Property="Background" Value="{DynamicResource NeutralTintBrush}" />
+                                                </Trigger>
+                                                <DataTrigger Binding="{Binding Enemies.Count}" Value="0">
+                                                    <Setter Property="Cursor" Value="Arrow" />
+                                                    <Setter Property="Background" Value="Transparent" />
+                                                </DataTrigger>
                                                 <DataTrigger Binding="{Binding Current}" Value="True">
+                                                    <Setter Property="CornerRadius" Value="5" />
+                                                    <Setter Property="BorderThickness" Value="0" />
                                                     <Setter Property="Background" Value="{DynamicResource AccentTintBrush}" />
                                                     <Setter Property="TextElement.FontWeight" Value="Bold" />
                                                 </DataTrigger>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding Current}" Value="True" />
+                                                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}" />
+                                                </MultiDataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Border.Style>
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right" Style="{StaticResource SmallActionButton}" Content="{Binding Action}"
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" MinHeight="22" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="29" />
+                                            <ColumnDefinition Width="30" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Category}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        <Button x:Name="RouteAction" Grid.Column="3" Style="{StaticResource SmallActionButton}" Content="{Binding Action}"
                                                 Command="{Binding DataContext.ShowRouteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding Round}" Margin="5,0,0,0" />
-                                        <TextBlock Text="{Binding Label}" Width="36" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
-                                        <TextBlock Text="{Binding Category}" Width="42" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        <TextBlock Text="{Binding Detail}" ToolTip="{Binding Groups}" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    </DockPanel>
+                                                CommandParameter="{Binding Round}" Margin="4,0,0,0" Padding="7,0" Height="22" Visibility="Collapsed" />
+                                        <Path x:Name="ForecastArrow" Grid.Column="4" Data="M2,1 L7,6 L2,11" StrokeThickness="1.6"
+                                              Stroke="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
+                                              RenderTransformOrigin="0.5,0.5" Margin="6,0,3,0" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Detail}" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="11"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" ToolTip="{Binding Groups}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Enemies.Count}" Value="0">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <Grid x:Name="EnemyPanel" Grid.Column="2" Loaded="OnForecastRowLoaded" DataContextChanged="OnForecastRowChanged" />
+                                    </Grid>
                                 </Border>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Current}" Value="True">
+                                        <Setter TargetName="RouteAction" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <Trigger SourceName="RowSurface" Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="RouteAction" Property="Visibility" Value="Visible" />
+                                    </Trigger>
+                                    <Trigger SourceName="EnemyPanel" Property="Grid.Row" Value="1">
+                                        <Setter TargetName="RouteAction" Property="Visibility" Value="Visible" />
+                                        <Setter TargetName="ForecastArrow" Property="RenderTransform">
+                                            <Setter.Value><RotateTransform Angle="90" /></Setter.Value>
+                                        </Setter>
+                                    </Trigger>
+                                    <DataTrigger Binding="{Binding Enemies.Count}" Value="0">
+                                        <Setter TargetName="ForecastArrow" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>

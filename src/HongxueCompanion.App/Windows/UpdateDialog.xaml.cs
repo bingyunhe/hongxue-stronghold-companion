@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Text.RegularExpressions;
 using HongxueCompanion.Core.Services;
@@ -10,6 +11,7 @@ public partial class UpdateDialog : Window
 {
     public event Action? DownloadRequested;
     public event Action? RestartRequested;
+    private readonly Action<string> _openAddress;
 
     public UpdateDialog(UpdateInfo updateInfo) : this(updateInfo, ReleaseNoteLinks.Open) { }
 
@@ -27,13 +29,32 @@ public partial class UpdateDialog : Window
 
         LatestVersionText.Text = updateInfo.Version;
         DownloadHintText.Text = updateInfo.DownloadSizeText;
+        _openAddress = openAddress;
+        RenderNotes(ReleaseNotesHost, updateInfo.ReleaseNotes);
+        if (updateInfo.PreviousReleases.Count > 0)
+        {
+            HistoryItems.ItemsSource = updateInfo.PreviousReleases.Take(2);
+            HistorySection.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnHistoryExpanded(object sender, RoutedEventArgs e)
+    {
+        var expander = (Expander)sender;
+        if (NotesScroll.ActualHeight > 0) NotesScroll.Height = NotesScroll.ActualHeight;
+        var body = (StackPanel)((Border)expander.Content).Child;
+        if (body.Children.Count == 0)
+            RenderNotes(body, ((PreviousRelease)expander.DataContext).ReleaseNotes);
+    }
+
+    private void RenderNotes(StackPanel host, string notes)
+    {
         // 检查更新只展示更新内容，下载使用说明留在发布页和更新日志。
-        var notes = updateInfo.ReleaseNotes;
         var nextSection = Regex.Match(notes, @"(?m)^##[ \t]+下载与使用[ \t]*\r?$");
         if (nextSection.Success)
             notes = notes[..nextSection.Index];
         notes = string.IsNullOrWhiteSpace(notes) ? "（暂无更新说明）" : notes.Trim();
-        ReleaseNoteLinks.RenderBlocks(ReleaseNotesHost, notes, openAddress,
+        ReleaseNoteLinks.RenderBlocks(host, notes, _openAddress,
             message => DownloadHintText.Text = message, fontSize: 11, lineHeight: 18);
     }
 

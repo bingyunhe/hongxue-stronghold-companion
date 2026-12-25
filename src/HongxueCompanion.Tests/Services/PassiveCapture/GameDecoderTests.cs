@@ -98,6 +98,14 @@ internal sealed class GameFixture
         }
     }
 
+    internal static byte[] Plan(params (string Id, byte Action, byte Count, byte Round)[] rows)
+    {
+        var f = new GameFixture();
+        f.N(rows.Length);
+        foreach (var row in rows) { f.B(5); f.Text(row.Id); f.B(row.Action, row.Count, row.Round); }
+        return f.Bytes;
+    }
+
     internal static byte[] Frame(int id, byte[] body)
     {
         var bytes = new byte[8 + body.Length];
@@ -110,6 +118,44 @@ internal sealed class GameFixture
 
 public class GameDecoderTests
 {
+    [Fact]
+    public async Task PlanRoundTripIsBoundedAndCarriesOnlyNumericSpawnRows()
+    {
+        var body = GameFixture.Plan([.. Enumerable.Range(0, 600).Select(i =>
+            ("enemy_1007_slime", (byte)(i % 40), (byte)2, (byte)(1 + i / 40)))]);
+        var plan = GameDecoder.DecodePlan(body);
+        Assert.Equal(600, plan.Preview.Length);
+        var bytes = CaptureContract.Encode(new(1, 1, 1, plan));
+        Assert.InRange(bytes.Length, 3600, CaptureContract.HeaderSize + CaptureContract.MaxPayload);
+        Assert.DoesNotContain("enemy_", Encoding.ASCII.GetString(bytes));
+        var copy = await CaptureContract.ReadAsync(new MemoryStream(bytes), default);
+        Assert.Equal(EventKind.Plan, copy.Event.Kind);
+        Assert.Equal(plan.Preview.ToArray(), copy.Event.Preview);
+        foreach (var invalid in new[]
+        {
+            plan with { Preview = plan.Preview.Add(plan.Preview[0]) }, plan with { Seat = 1 },
+            plan with { Round = new(1, 3) }, plan with { Hp = 1 }, plan with { HpCost = 1 },
+            plan with { Escaped = [new(0, 1)] }, plan with { Bans = [1] }, plan with { Pieces = [] },
+            plan with { Economy = new(1, 1, 1, 1, []) }, plan with { MatchBonds = [] },
+            plan with { Equips = [] }, plan with { Effects = [] }, plan with { Diy = [new(0, 1)] },
+            plan with { TeammatePresets = [new(1, 1)] }, plan with { Pools = new(1, 1, 1) }
+        }) Assert.Throws<InvalidDataException>(() => CaptureContract.Encode(new(1, 1, 1, invalid)));
+        foreach (int offset in new[] { CaptureContract.HeaderSize + 2, bytes.Length - 5, bytes.Length - 2, bytes.Length - 1 })
+        {
+            var corrupt = bytes.ToArray();
+            corrupt[offset] = offset == bytes.Length - 2 ? (byte)0 : byte.MaxValue;
+            if (offset == bytes.Length - 5) corrupt[offset + 1] = 255;
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                CaptureContract.ReadAsync(new MemoryStream(corrupt), default).AsTask());
+        }
+        Assert.Throws<InvalidDataException>(() => GameDecoder.DecodePlan(body[..^1]));
+        Assert.Throws<InvalidDataException>(() => GameDecoder.DecodePlan([.. body, 1]));
+        foreach (var (count, round) in new (byte, byte)[] { (0, 1), (2, 0), (2, 16) })
+            Assert.Throws<InvalidDataException>(() => GameDecoder.DecodePlan(GameFixture.Plan(("unknown", 1, count, round))));
+        WriteUInt16BigEndian(body, 601);
+        Assert.Throws<InvalidDataException>(() => GameDecoder.DecodePlan(body));
+    }
+
     [Fact]
     public async Task RoomUsesOnlySelectedBondsAndNeverCopiesProfile()
     {

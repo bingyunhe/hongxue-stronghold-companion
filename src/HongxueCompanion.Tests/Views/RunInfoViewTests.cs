@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -12,6 +13,7 @@ using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.ViewModels;
 using FluentAssertions;
 
@@ -20,6 +22,164 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class RunInfoViewTests(WpfTestHost ui)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ForecastRowsFollowRoundAndRememberManualToggles(bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        var model = new EnemyViewModel();
+        var view = new EnemyView { DataContext = model };
+        var window = new Window { Width = 380, Height = 760, Content = view, WindowStyle = WindowStyle.None,
+            ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Left = -20000, Top = -20000 };
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect>());
+        var snapshot = new PassiveMatchSnapshot
+        {
+            MatchGeneration = 1, Round = FieldGroup<RoundState>.Complete(new(2, 3), 1),
+            Waves = [.. Enumerable.Range(1, 15).Select(r => new WaveForecast((byte)r, (byte)(r % 5 + 1)))]
+        };
+        RoundEnemyInfo Wave(int round) => new(round, round % 3 == 0 ? ["尖端萨卡兹枯朽战车", "妖怪MKII"] : ["猎狗pro", "源石虫"])
+        {
+            Counts = new Dictionary<string, int>
+            {
+                ["尖端萨卡兹枯朽战车"] = 12, ["妖怪MKII"] = 4, ["猎狗pro"] = 6, ["源石虫"] = 10
+            }
+        };
+        snapshot = snapshot with
+        {
+            KnownRounds = snapshot.KnownRounds.Add(1, Wave(1) with { Bounties = ["遮天面包机"] }).Add(2, Wave(2)),
+            PlannedRounds = snapshot.PlannedRounds.AddRange(Enumerable.Range(3, 13).ToDictionary(i => i, Wave))
+                .SetItem(15, Wave(15) with { Leaders = ["阿利斯泰尔，帝国余晖"] })
+        };
+        var list = view.ForecastList;
+        FrameworkElement Row(int round) => (FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(round - 1);
+        Button Route(int round) => Assert.Single(Descendants<Button>(Row(round)));
+        Border Surface(int round) => Assert.Single(Descendants<Border>(Row(round)), b => b.Name == "RowSurface");
+        System.Windows.Shapes.Path Arrow(int round) =>
+            Assert.Single(Descendants<System.Windows.Shapes.Path>(Row(round)), p => p.Name == "ForecastArrow");
+        var mouseOver = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        void Hover(int round, bool value)
+        {
+            Surface(round).SetValue(mouseOver, value);
+            Pump();
+        }
+        bool Expanded(int round) => Descendants<Avatar>(Row(round)).Any();
+        Border[] Labels(int round) => Descendants<Border>(Row(round)).Where(b => b.Style == view.FindResource("ForecastEnemyLabel")).ToArray();
+        static void Click(UIElement target)
+        {
+            foreach (var ev in new[] { Mouse.MouseDownEvent, Mouse.MouseUpEvent })
+                target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = ev });
+            Pump();
+        }
+        void Refresh(PassiveMatchSnapshot next)
+        {
+            model.UpdateForecast(next, catalog);
+            Pump();
+        }
+        try
+        {
+            window.Show();
+            // Restored plans can be displayed before a scene supplies the current round.
+            Refresh(snapshot with { Round = default });
+            Assert.DoesNotContain(Enumerable.Range(1, 15), Expanded);
+            Click(Labels(2)[0]);
+            Click(Descendants<Avatar>(Row(2)).First());
+            Assert.False(Expanded(2));
+            Refresh(snapshot);
+            var hint = Assert.Single(Descendants<TextBlock>(view.ForecastExpander), t => t.Text.Contains("开局计划"));
+            Assert.Equal("· 含开局计划", hint.Text);
+            Assert.Equal("未来回合为开局计划，悬赏等追加敌人以本回合实录为准", hint.ToolTip);
+            Assert.DoesNotContain(Descendants<TextBlock>(list), t => t.Text.Contains("开局计划"));
+            Assert.Equal(15, list.Items.Count);
+            Assert.Equal([2], Enumerable.Range(1, 15).Where(Expanded));
+            Assert.True(Route(2).IsVisible);
+            Assert.Equal(90, Assert.IsType<RotateTransform>(Arrow(2).RenderTransform).Angle);
+            Surface(2).RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+                { RoutedEvent = Mouse.MouseUpEvent });
+            Assert.True(Expanded(2));
+            window.Content = null;
+            Pump();
+            window.Content = view;
+            Pump();
+            Assert.True(Expanded(2));
+            Assert.Same(view.FindResource("WarningTintBrush"), Labels(1)[^1].Background);
+            Assert.Same(view.FindResource("AccentSoftBrush"), Labels(15)[^1].Background);
+            Assert.Contains(Descendants<TextBlock>(Labels(15)[^1]), t => t.FontWeight == FontWeights.Bold);
+            foreach (int r in Enumerable.Range(1, 15).Where(r => r != 2))
+            {
+                Assert.InRange(Row(r).ActualHeight, 22, 29);
+                Assert.Equal(Visibility.Collapsed, Route(r).Visibility);
+                Assert.True(Arrow(r).IsVisible && Arrow(r).RenderTransform.Value.IsIdentity);
+                Assert.Equal(Cursors.Hand, Surface(r).Cursor);
+                var labels = Labels(r);
+                Assert.Equal(model.Forecast[r - 1].Enemies.Count, labels.Length);
+                double right = 0;
+                foreach (var label in labels)
+                {
+                    var rect = Bounds(label, list);
+                    Assert.True(rect.Width > 0 && rect.Left >= right && rect.Right <= Bounds(Arrow(r), list).Left);
+                    right = rect.Right;
+                }
+            }
+            Save(view, $"forecast-380-{night}");
+            Hover(2, true);
+            Assert.Same(view.FindResource("AccentHoverBrush"), Surface(2).Background);
+            Hover(2, false);
+            var width = Bounds((Grid)Labels(3)[0].Parent, list).Width;
+            Hover(3, true);
+            Assert.True(Route(3).IsVisible);
+            Assert.Same(view.FindResource("NeutralTintBrush"), Surface(3).Background);
+            Assert.True(Bounds((Grid)Labels(3)[0].Parent, list).Width < width);
+            Assert.True(Bounds(Labels(3)[^1], list).Right <= Bounds(Route(3), list).Left);
+            Save(view, $"forecast-hover-380-{night}");
+            var routes = new List<int>();
+            model.RouteRequested += routes.Add;
+            foreach (int r in new[] { 2, 3 })
+            {
+                var button = Route(r);
+                Click(button);
+                ((System.Windows.Automation.Provider.IInvokeProvider)new System.Windows.Automation.Peers.ButtonAutomationPeer(button)).Invoke();
+                Pump();
+                Assert.Equal(r == 2, Expanded(r));
+            }
+            Assert.Equal([2, 3], routes);
+            Hover(3, false);
+            Assert.Equal(Visibility.Collapsed, Route(3).Visibility);
+            Click(Labels(3)[0]);
+            Assert.True(Expanded(3));
+            Assert.True(Route(3).IsVisible);
+            Assert.Equal(90, Assert.IsType<RotateTransform>(Arrow(3).RenderTransform).Angle);
+            Click(Descendants<Avatar>(Row(2)).First());
+            Assert.False(Expanded(2));
+            Assert.True(Route(2).IsVisible && Arrow(2).RenderTransform.Value.IsIdentity);
+            snapshot = snapshot with { KnownRounds = snapshot.KnownRounds.SetItem(2, Wave(2) with { Bounties = ["鸭爵"] }) };
+            Refresh(snapshot);
+            Assert.False(Expanded(2));
+            Assert.True(Expanded(3));
+            Click(Descendants<TextBlock>(Row(3)).First(t => t.Text == "R3"));
+            Assert.False(Expanded(3));
+            Assert.Equal(Visibility.Collapsed, Route(3).Visibility);
+            Click(Labels(4)[0]);
+            snapshot = snapshot with { Round = FieldGroup<RoundState>.Complete(new(3, 3), 2) };
+            Refresh(snapshot);
+            Assert.True(Expanded(3));
+            Assert.True(Route(3).IsVisible);
+            Assert.Equal(90, Assert.IsType<RotateTransform>(Arrow(3).RenderTransform).Angle);
+            Assert.True(Expanded(4));
+            Refresh(snapshot with { MatchGeneration = 2 });
+            Assert.False(Expanded(4));
+            Click(Labels(4)[0]);
+            Assert.True(Expanded(4));
+            model.Clear();
+            Refresh(snapshot with { MatchGeneration = 2 });
+            Assert.False(Expanded(4));
+            Assert.True(Expanded(3));
+            Assert.Equal([2, 3], routes);
+        }
+        finally { window.Close(); }
+    }, $"ForecastRows-{night}");
+
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]

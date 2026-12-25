@@ -1639,6 +1639,38 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="RouteEnemyChip" TargetType="Border">
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="3,3,4,3" />
+        <Setter Property="Margin" Value="0,0,4,4" />
+        <Setter Property="ToolTipService.InitialShowDelay" Value="250" />
+        <Setter Property="ToolTipService.BetweenShowDelay" Value="0" />
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+    </Style>
+
+    <Style x:Key="CataloguePinBadge" TargetType="Border">
+        <Setter Property="CornerRadius" Value="4"/>
+        <Setter Property="IsHitTestVisible" Value="False"/>
+        <Setter Property="VerticalAlignment" Value="Top"/>
+        <Setter Property="TextElement.FontSize" Value="10"/>
+        <Setter Property="TextElement.FontWeight" Value="SemiBold"/>
+        <Setter Property="Padding" Value="6,1"/>
+        <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="TextElement.Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+        <Style.Triggers>
+            <Trigger Property="Tag" Value="Pinned">
+                <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
+                <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentBrush}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <Style x:Key="ReferenceDetailsFrame" TargetType="Border">
         <Setter Property="Width" Value="280"/><Setter Property="Padding" Value="13"/>
         <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}"/>

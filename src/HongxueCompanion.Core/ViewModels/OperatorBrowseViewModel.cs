@@ -472,7 +472,7 @@ public partial class OperatorBrowseViewModel : ObservableObject
         if (OnlyCurrentRun && _missingCovenants.Count > 0)
             filtered = filtered.Where(o => !CovenantBanRules.HasMissingCovenant(o, _missingCovenants));
 
-        if (SelectedAvailabilityFilter != AvailabilityFilter.All && _isBannedCheck != null)
+        if ((OnlyCurrentRun || SelectedAvailabilityFilter != AvailabilityFilter.All) && _isBannedCheck != null)
         {
             filtered = SelectedAvailabilityFilter == AvailabilityFilter.Unavailable
                 ? filtered.Where(o => _isBannedCheck(o.Name))

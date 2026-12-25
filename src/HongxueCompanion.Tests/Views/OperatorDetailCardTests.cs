@@ -84,6 +84,93 @@ public partial class ThemeAndHighlightTests
         Assert.Equal("https://game.skland.com/arknights/stronghold-guide", SklandGuideImporter.GuideHomeUrl);
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public Task OperatorCardDetailsExcludeTheActionArea(int columns) => ui.RunAsync(() =>
+    {
+        var vm = new OperatorBrowseViewModel();
+        vm.LoadOperators([new() { Name = "折光", Tier = 4, CoreCovenants = ["炎"] }]);
+        var view = new OperatorBrowseView { DataContext = vm };
+        var host = new Window { Content = view, Width = 350, Height = 520, Left = -20000, Top = -20000,
+            WindowStyle = WindowStyle.None, ShowActivated = false, ShowInTaskbar = false };
+        void Pump() => view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        static void Click(IInputElement target)
+        {
+            foreach (var ev in new[] { Mouse.MouseDownEvent, Mouse.MouseUpEvent })
+                target.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = ev });
+        }
+        try
+        {
+            host.Show();
+            Pump();
+            for (int i = 1; i < columns; i++) view.LayoutButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
+            var row = Assert.Single(Descendants<OperatorCard>(view));
+            Assert.Equal(columns, row.CatalogColumns);
+            var grid = Assert.IsType<Grid>(row.CardBorder.Child);
+            Assert.Equal(4, grid.ColumnDefinitions.Count);
+            Assert.Equal(2, grid.RowDefinitions.Count);
+            Assert.Same(grid, row.ActionButtons.Parent);
+            Assert.Same(grid, row.TrackingPortrait.Parent);
+            Assert.Equal(columns switch { 1 => 34, 2 => 26, _ => 30 }, row.TrackingPortrait.ActualHeight);
+            Assert.Equal(columns == 2 ? 1 : 2, Grid.GetRowSpan(row.TrackingPortrait));
+            Assert.Equal(columns == 2 ? 4 : 1, Grid.GetColumnSpan(row.ChipRow));
+            Assert.Equal(columns == 3 ? 2 : 3, Grid.GetColumn(row.ActionButtons));
+            Assert.Equal(columns == 3 ? 1 : 0, Grid.GetRow(row.ActionButtons));
+            if (columns == 3)
+            {
+                var middle = row.TrackingPortrait.TranslatePoint(new Point(0, 15), grid);
+                Assert.InRange(Math.Abs(middle.Y - grid.ActualHeight / 2), 0, 1);
+            }
+            Assert.IsType<HoverDetails>(row.CardBorder.ToolTip);
+            Assert.Null(row.ActionButtons.ToolTip);
+            Assert.Equal(250, ToolTipService.GetInitialShowDelay(row.CardBorder));
+            foreach (var info in new FrameworkElement[] { row.CatalogTierBadge, row.TrackingPortrait, row.NameText, row.ChipRow })
+                Assert.True(row.CardBorder.IsAncestorOf(info));
+
+            void CheckAction(Point point)
+            {
+                var hit = Assert.IsAssignableFrom<UIElement>(row.CardBorder.InputHitTest(point));
+                Assert.True(hit == row.ActionButtons || row.ActionButtons.IsAncestorOf(hit));
+                var args = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, [true], null)!;
+                args.Source = hit;
+                row.CardBorder.RaiseEvent(args);
+                Assert.True(args.Handled);
+                Assert.Null(HoverDetails.Current);
+                Click(hit);
+                Assert.Null(PinnedDetails.Current);
+                Assert.Null(HoverDetails.Current);
+            }
+            foreach (var button in new[] { row.TrackButton, row.BanButton })
+            {
+                Assert.IsType<string>(button.ToolTip);
+                var center = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), row.CardBorder);
+                CheckAction(center);
+            }
+            CheckAction(row.ActionButtons.TranslatePoint(new Point(1, 1), row.CardBorder));
+            var tip = OpenRichTip(row.CardBorder);
+            Assert.Same(row.CardBorder, tip.PlacementTarget);
+            void EnterActions() => row.ActionButtons.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0)
+                { RoutedEvent = Mouse.MouseEnterEvent });
+            EnterActions();
+            Assert.False(tip.IsOpen);
+            tip = OpenRichTip(row.CardBorder);
+            Click(row.TrackingPortrait);
+            Assert.False(tip.IsOpen);
+            EnterActions();
+            Assert.Same(row.CardBorder, PinnedDetails.Current!.Target);
+        }
+        finally
+        {
+            HoverDetails.Current?.Close();
+            PinnedDetails.Current?.Close();
+            host.Close();
+        }
+    }, $"OperatorCardDetails-{columns}");
+
+    [Theory]
     [InlineData(GameShopTheme.Closure, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     public Task OperatorDetailCardTests_TriggerDpi(GameShopTheme theme, bool night) => ui.RunAsync(() =>
@@ -148,7 +235,9 @@ public partial class ThemeAndHighlightTests
             card.Tabs.SelectedIndex = 0;
             var pin = PinnedDetails.Open(trigger, card)!;
             Pump();
-            Assert.Equal(0, card.BodyScroll.ScrollableHeight);
+            // WPF can leave a rounding residue when subtracting the viewport from the extent.
+            Assert.Equal(0, card.BodyScroll.ScrollableHeight, precision: 12);
+            Assert.Equal(Visibility.Collapsed, card.BodyScroll.ComputedVerticalScrollBarVisibility);
             if (name == "奥尔佳")
             {
                 var body = Assert.IsType<TextBlock>(card.TraitSections.Children[1]);
@@ -275,6 +364,11 @@ public partial class ThemeAndHighlightTests
                 var card = Assert.IsType<OperatorDetailCard>(tip.Content);
                 Assert.False(card.IsPinned);
                 Assert.True(card.ShowPinHint);
+                Assert.True(card.PinnedLabel.IsVisible);
+                Assert.Equal("单击固定", card.PinnedLabel.Text);
+                Assert.Same(card.FindResource("SectionBackgroundBrush"), card.PinBadge.Background);
+                Assert.Same(card.FindResource("TextSecondaryBrush"), card.PinnedLabel.Foreground);
+                Assert.False(card.CloseButton.IsVisible);
                 CheckWidth(card);
                 Assert.Equal(!((Operator)row.DataContext).IsCustom, card.TraitBand.IsVisible);
                 Assert.Equal(expected, card.SkillName.Text);
@@ -299,7 +393,7 @@ public partial class ThemeAndHighlightTests
         }
         OperatorDetailCard Pin(OperatorCard row)
         {
-            MouseClick(row.CardBorder);
+            MouseClick(row.NameText);
             Pump();
             var card = Assert.Single(PresentationSource.CurrentSources.Cast<PresentationSource>()
                 .Where(s => s.RootVisual != null).SelectMany(s => Descendants<OperatorDetailCard>(s.RootVisual)),
@@ -309,6 +403,10 @@ public partial class ThemeAndHighlightTests
             Assert.Same(panel, pinned.Owner);
             Assert.False(pinned.Topmost);
             Assert.True(card.IsPinned && card.Mode.IsVisible && card.Tabs.IsVisible);
+            Assert.True(card.PinnedLabel.IsVisible && card.CloseButton.IsVisible);
+            Assert.Equal("已固定", card.PinnedLabel.Text);
+            Assert.Same(card.FindResource("AccentSoftBrush"), card.PinBadge.Background);
+            Assert.Same(card.FindResource("AccentBrush"), card.PinnedLabel.Foreground);
             CheckWidth(card);
             Assert.Equal(3, card.Tabs.Items.Count);
             Assert.Equal(1, card.Tabs.SelectedIndex);

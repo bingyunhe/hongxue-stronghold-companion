@@ -8,6 +8,74 @@ namespace HongxueCompanion.Tests.Data;
 public class SettingsManagerTests : IDisposable
 {
     [Fact]
+    public async Task ShopMarkersDefaultAndNormalizePerStyle()
+    {
+        var settings = await _manager.LoadShopMarkersAsync();
+        Assert.Equal(ShopMarkerMode.Icon, settings.Mode);
+        Assert.Equal(ShopMarkerAnchor.NameTop, settings.Position);
+        Assert.Empty(settings.Rules);
+        Assert.Equal(ShopMarkerIcon.Check, settings.Main.Icon);
+        Assert.Equal(ShopMarkerIcon.Check, settings.Transition.Icon);
+        Assert.Equal(("#4CAF50", "必抓"), (settings.Main.Color, settings.Main.Label));
+        Assert.Equal(("#FF9800", "过渡"), (settings.Transition.Color, settings.Transition.Label));
+        await File.WriteAllTextAsync(Path.Combine(_manager.PreferencesDirectory, "shop-marker.json"),
+            """{"Mode":"Text","Main":{"Color":"#fff","Label":" "},"Transition":{"Color":"#AAGG00","Label":"不能超四个"},"Rules":[{"Label":"", "Color":"#FF112233"}]}""");
+        var loaded = await _manager.LoadShopMarkersAsync();
+        Assert.Equal(ShopMarkerMode.Text, loaded.Mode);
+        Assert.Equal(("#4CAF50", "必抓"), (loaded.Main.Color, loaded.Main.Label));
+        Assert.Equal(("#FF9800", "过渡"), (loaded.Transition.Color, loaded.Transition.Label));
+        Assert.Equal(("#4CAF50", "必抓"), (loaded.Rules[0].Color, loaded.Rules[0].Label));
+    }
+
+    [Theory]
+    [InlineData(ConfigurationScope.Software)]
+    [InlineData(ConfigurationScope.Full)]
+    [InlineData(ConfigurationScope.Lineups)]
+    public async Task ShopMarkersRoundTripOnlyWithSoftwarePreferences(ConfigurationScope scope)
+    {
+        var settings = new ShopMarkerSettings
+        {
+            Mode = ShopMarkerMode.Text, Position = ShopMarkerAnchor.CardTopRight,
+            Rules = [new() { Stage = " 自选 ", Color = "#bb00FA", Icon = ShopMarkerIcon.Diamond, Label = "备选", Enabled = false },
+                new() { BindTarget = ShopMarkerTarget.AllEquipment, Label = "装备" }]
+        };
+        settings.Transition.Enabled = false;
+        var zip = Path.Combine(_tempDir, "markers.zip");
+        var old = Path.Combine(_tempDir, "old.zip");
+        ConfigurationArchive.Export(_tempDir, old, scope);
+        await _manager.SaveShopMarkersAsync(settings);
+        (await new SettingsManager(_tempDir).LoadShopMarkersAsync()).Should().BeEquivalentTo(settings);
+        ConfigurationArchive.Export(_tempDir, zip, scope);
+        await _manager.SaveShopMarkersAsync(new());
+        ConfigurationArchive.StageImport(_tempDir, zip);
+        Assert.True(ConfigurationArchive.ApplyPending(_tempDir)!.Succeeded);
+        var restored = await _manager.LoadShopMarkersAsync();
+        if (scope == ConfigurationScope.Lineups) Assert.Empty(restored.Rules);
+        else
+        {
+            restored.Should().BeEquivalentTo(settings, o => o.WithStrictOrdering());
+            Assert.Equal("自选", restored.Rules[0].Stage);
+            ConfigurationArchive.StageImport(_tempDir, old);
+            Assert.True(ConfigurationArchive.ApplyPending(_tempDir)!.Succeeded);
+            (await _manager.LoadShopMarkersAsync()).Should().BeEquivalentTo(new ShopMarkerSettings());
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"Mode":"Unknown"}""")]
+    [InlineData("""{"Position":7}""")]
+    [InlineData("""{"Rules":[null]}""")]
+    [InlineData("""{"Rules":[{},{},{},{},{},{},{},{},{},{},{},{},{}]}""")]
+    [InlineData("""{"Rules":[{"BindTarget":"Other"}]}""")]
+    public async Task ShopMarkersRejectInvalidArchiveAndLoadSafeDefaults(string json)
+    {
+        await File.WriteAllTextAsync(Path.Combine(_manager.PreferencesDirectory, "shop-marker.json"), json);
+        Assert.Throws<System.Text.Json.JsonException>(() => ConfigurationArchive.Export(_tempDir,
+            Path.Combine(_tempDir, "invalid.zip"), ConfigurationScope.Software));
+        (await _manager.LoadShopMarkersAsync()).Should().BeEquivalentTo(new ShopMarkerSettings());
+    }
+
+    [Fact]
     public async Task AutoRecognitionDefaultsOnAndPersistsBothValues()
     {
         Assert.True(await _manager.LoadAutoRecognitionEnabledAsync());

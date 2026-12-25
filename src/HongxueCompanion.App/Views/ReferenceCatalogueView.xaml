@@ -436,25 +436,7 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </StackPanel>
-                        <Border x:Name="PinBadge" HorizontalAlignment="Right" VerticalAlignment="Top" IsHitTestVisible="False" CornerRadius="4">
-                            <Border.Style>
-                                <Style TargetType="Border">
-                                    <Setter Property="TextElement.FontSize" Value="10"/>
-                                    <Setter Property="TextElement.FontWeight" Value="SemiBold"/>
-                                    <Setter Property="Padding" Value="6,1"/>
-                                    <Setter Property="Background" Value="{DynamicResource SectionBackgroundBrush}"/>
-                                    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-                                    <Setter Property="BorderThickness" Value="1"/>
-                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-                                    <Style.Triggers>
-                                        <Trigger Property="Tag" Value="Pinned">
-                                            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
-                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
-                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentBrush}"/>
-                                        </Trigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
+                        <Border x:Name="PinBadge" HorizontalAlignment="Right" Style="{StaticResource CataloguePinBadge}">
                             <TextBlock x:Name="PinnedLabel" Text="已固定" Visibility="Collapsed"/>
                         </Border>
                     </Grid>

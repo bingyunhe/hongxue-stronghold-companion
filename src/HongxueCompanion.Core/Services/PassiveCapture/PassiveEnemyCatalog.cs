@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.Core.Services.PassiveCapture;
@@ -18,12 +20,34 @@ internal static class PassiveEnemyCatalog
         };
     }
 
+    internal static ImmutableDictionary<int, RoundEnemyInfo> Plan(CaptureEvent e, PassiveMatchSnapshot snapshot,
+        GarrisonRoundRouteStore? routes)
+    {
+        var result = ImmutableDictionary.CreateBuilder<int, RoundEnemyInfo>();
+        foreach (var group in e.Preview.GroupBy(row => row.Number))
+        {
+            int round = group.Key;
+            if ((e.IncompleteRounds & (1 << round)) != 0) continue;
+            result.Add(round, Build(round, [.. group], snapshot.PlannedRounds.GetValueOrDefault(round),
+                routes?.PossibleEnemies(snapshot.Mode, round)));
+        }
+        return result.Count == snapshot.PlannedRounds.Count &&
+            result.All(pair => ReferenceEquals(pair.Value, snapshot.PlannedRounds.GetValueOrDefault(pair.Key)))
+            ? snapshot.PlannedRounds : result.ToImmutable();
+    }
+
     internal static RoundEnemyInfo? Preview(CaptureEvent e, RoundEnemyInfo? previous, IReadOnlySet<string>? possible)
     {
         if (e.UnknownEnemy || e.Preview.IsDefaultOrEmpty || e.Round is not { Round: > 0 } stage) return null;
+        return Build(stage.Round, e.Preview, previous, possible);
+    }
+
+    private static RoundEnemyInfo Build(int round, ImmutableArray<SpawnPreview> rows,
+        RoundEnemyInfo? previous, IReadOnlySet<string>? possible)
+    {
         List<string> normal = [], leaders = [], bounties = [];
         Dictionary<string, int> counts = [];
-        foreach (var row in e.Preview)
+        foreach (var row in rows)
         {
             var entry = CaptureContract.Enemies[row.Enemy];
             // A reward may reuse a normal ID. The seasonal roster also disambiguates
@@ -39,10 +63,10 @@ internal static class PassiveEnemyCatalog
             var list = CaptureContract.Bosses.Any(b => b.Name == name) ? leaders : normal;
             if (!list.Contains(name)) list.Add(name);
         }
-        if (previous?.Round == stage.Round && previous.Names.SequenceEqual(normal) &&
+        if (previous?.Round == round && previous.Names.SequenceEqual(normal) &&
             previous.Leaders.SequenceEqual(leaders) && previous.Bounties.SequenceEqual(bounties) &&
             counts.All(pair => previous.Counts.GetValueOrDefault(pair.Key) == pair.Value)) return previous;
-        return new(stage.Round, normal.AsReadOnly())
+        return new(round, normal.AsReadOnly())
         {
             Counts = counts, Bounties = bounties.AsReadOnly(), Leaders = leaders.AsReadOnly(), FromPreview = true
         };
@@ -50,14 +74,14 @@ internal static class PassiveEnemyCatalog
         bool IsReward(SpawnPreview row, string name)
         {
             if (possible != null && !possible.Contains(name)) return true;
-            foreach (var other in e.Preview)
+            foreach (var other in rows)
             {
                 if (other.Type != row.Type) continue;
                 var known = CaptureContract.Enemies[other.Enemy];
                 if (known.Bounty == null) return false;
                 if (known.Normal == null) return true;
             }
-            if (possible != null && e.Preview.All(p => p.Type == row.Type)) return false;
+            if (possible != null && rows.All(p => p.Type == row.Type)) return false;
             return row.Type == 1;
         }
     }

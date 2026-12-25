@@ -13,6 +13,32 @@ public class TransportTests
     private static readonly Selection Active = new(CaptureState.Pc, [Live]);
 
     [Fact]
+    public void OnlyConfirmedBattleUploadsBufferPlansAndBadPlansDoNotInterruptTheStream()
+    {
+        byte[] plan = Frame(303, Plan(("enemy_1007_slime", 2, 3, 4)));
+        foreach (bool room in new[] { true, false })
+        {
+            var frames = new Frames(true, room, (_, _, _) => Assert.Fail(), () => Assert.Fail()) { Confirmed = room };
+            frames.Reset(true);
+            frames.Append(plan[..10], 0);
+            Assert.Equal(0, frames.Buffered);
+            frames.Append(plan[10..], 1);
+        }
+        var events = new List<Envelope>();
+        using var capture = new DirectCapture(() => Active, events.Add);
+        capture.Tick(0);
+        capture.Tick(250);
+        byte[] start = [.. Frame(5, plan), .. Frame(888, plan), .. Frame(303, [0, 1]), .. plan[..10]];
+        capture.Accept(new(Battle, true, 1, 2), start, 251);
+        Assert.DoesNotContain(events, e => e.Event.Kind == EventKind.Plan);
+        capture.Accept(new(Battle, true, 2 + (uint)start.Length, 0), [.. plan[10..], .. Frame(355, [])], 252);
+        Assert.DoesNotContain(events, e => e.Event.Kind == EventKind.BattleLost);
+        Assert.Single(events, e => e.Event.Kind == EventKind.View);
+        var row = Assert.Single(Assert.Single(events, e => e.Event.Kind == EventKind.Plan).Event.Preview);
+        Assert.Equal((5, 2, 3, 4), ((int)row.Type, (int)row.ActionIndex, (int)row.Count, (int)row.Number));
+    }
+
+    [Fact]
     public void DirectionRequiresCorrectTwelveByteHeartbeat()
     {
         foreach (bool up in new[] { false, true })
@@ -184,6 +210,64 @@ public class TransportTests
         fragments.Reset();
         fragments.Event(1001, 0x80000000, 1, 0, Record(packet[42..]));
         Assert.Equal(4, parts.Count);
+    }
+
+    [Fact]
+    public void ShortConflictsKeepTheConfirmedBattleAndItsPartialFrame()
+    {
+        var selection = Active;
+        var events = new List<Envelope>();
+        using var capture = new DirectCapture(() => selection, events.Add);
+        capture.Tick(0);
+        capture.Tick(250);
+        capture.Accept(new(Battle, true, 10, 2), [], 250);
+        var fixture = new GameFixture();
+        fixture.Scene(3, initial: true);
+        capture.Accept(new(Battle, false, 1, 0), Frame(300, fixture.Bytes), 251);
+        var opening = Assert.Single(events, e => e.Event.Kind == EventKind.Opening);
+        var plan = Frame(303, Plan(("enemy_1007_slime", 2, 3, 4)));
+        capture.Accept(new(Battle, true, 11, 0), plan[..10], 252);
+        Assert.DoesNotContain(events, e => e.Event.Kind == EventKind.BattleLost);
+
+        selection = new(CaptureState.Conflict, []);
+        capture.Tick(500);
+        selection = Active;
+        capture.Tick(750);
+        capture.Tick(1000);
+        selection = new(CaptureState.Conflict, []);
+        for (long now = 1250; now < 2250; now += 250) capture.Tick(now);
+        selection = Active;
+        capture.Tick(2250);
+        capture.Accept(new(Battle, true, 21, 0), plan[10..], 2251);
+
+        Assert.True(capture.HasDirectConnection);
+        Assert.DoesNotContain(events, e => e.Event.Kind == EventKind.BattleLost);
+        Assert.Equal(CaptureState.Pc, Assert.Single(events, e => e.Event.Kind == EventKind.Status).Event.Status);
+        var resumed = Assert.Single(events, e => e.Event.Kind == EventKind.Plan);
+        Assert.Equal(opening.Generation, resumed.Generation);
+        Assert.Equal(opening.Sequence + 1, resumed.Sequence);
+    }
+
+    [Fact]
+    public void ContinuousConflictLosesTheBattleOnceAt1500Milliseconds()
+    {
+        var selection = Active;
+        var events = new List<Envelope>();
+        using var capture = new DirectCapture(() => selection, events.Add);
+        capture.Tick(0);
+        capture.Tick(250);
+        selection = new(CaptureState.Conflict, []);
+        for (long now = 500; now < 1750; now += 250) capture.Tick(now);
+        capture.Tick(1900);
+        capture.Tick(1999);
+        Assert.True(capture.HasDirectConnection);
+        Assert.Equal(CaptureState.Pc, Assert.Single(events).Event.Status);
+
+        capture.Tick(2000);
+        capture.Tick(2250);
+        Assert.False(capture.HasDirectConnection);
+        Assert.Equal(2000, Assert.Single(events, e => e.Event.Kind == EventKind.BattleLost).Timestamp);
+        Assert.Equal(2000, Assert.Single(events, e => e.Event.Status == CaptureState.Conflict).Timestamp);
     }
 
     [Fact]

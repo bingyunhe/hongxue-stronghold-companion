@@ -64,7 +64,7 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </Viewbox>
-            <StackPanel x:Name="ActionButtons" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
+            <StackPanel x:Name="ActionButtons" Background="Transparent" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
                 <Border x:Name="CustomBadge" Visibility="Collapsed" VerticalAlignment="Center"
                         CornerRadius="{DynamicResource PillCornerRadius}" Padding="4,0" Margin="0,0,4,0"
                         Background="{DynamicResource NeutralTintBrush}">

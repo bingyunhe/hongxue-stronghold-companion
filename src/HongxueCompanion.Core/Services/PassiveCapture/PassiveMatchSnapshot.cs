@@ -41,7 +41,9 @@ public sealed record PassiveMatchSnapshot
     public ImmutableArray<WaveForecast> Waves { get; init; } = [];
     public ImmutableArray<MatchBond> Bonds { get; init; } = [];
     public ImmutableArray<MatchEffect> Effects { get; init; } = [];
+    public ImmutableDictionary<MatchEffect, int> EffectStartRounds { get; init; } = ImmutableDictionary<MatchEffect, int>.Empty;
     public ImmutableDictionary<int, RoundEnemyInfo> KnownRounds { get; init; } = ImmutableDictionary<int, RoundEnemyInfo>.Empty;
+    public ImmutableDictionary<int, RoundEnemyInfo> PlannedRounds { get; init; } = ImmutableDictionary<int, RoundEnemyInfo>.Empty;
     internal ImmutableArray<DiySlot> Diy { get; init; }
     internal ImmutableArray<PresetCount> TeammatePresets { get; init; }
     internal string? Mode { get; init; }
@@ -52,34 +54,59 @@ public sealed record PassiveMatchSnapshot
     internal RoundEnemyInfo? Preview { get; init; }
     internal bool MatchBans { get; init; }
 
-    internal PassiveMatchSnapshot RestoreOpening(RunTimelineDraft draft, Envelope frame, GarrisonRoundRouteStore? routes)
+    internal bool MatchesOpening(RunTimelineDraft draft) =>
+        (Mode ?? "") == draft.Mode && (MapId ?? "") == draft.MapId &&
+        (OpeningEnemies?.BossName ?? "") == draft.Boss && (OpeningEnemies?.HiddenBossName ?? "") == draft.HiddenBoss &&
+        (OpeningEnemies?.EnemyTypes ?? []).SequenceEqual(draft.Training) &&
+        draft.Bans.ToHashSet().SetEquals(Bans.Value.IsDefault ? [] : Bans.Value) &&
+        draft.Diy.ToHashSet().SetEquals(Diy) && (Waves.IsEmpty || draft.Waves.ToHashSet().SetEquals(Waves));
+
+    internal PassiveMatchSnapshot RestoreOpening(RunTimelineDraft draft, Envelope? frame, GarrisonRoundRouteStore? routes,
+        RunEffectCatalog? catalog = null)
     {
         var mode = draft.Mode.Length == 0 ? null : draft.Mode;
         var known = KnownRounds;
         foreach (var row in draft.Rounds.Where(r => r.Enemies.Length > 0))
+            if (!known.ContainsKey(row.Round)) known = known.Add(row.Round, RunEnemy.ToPreview(row.Round, row.Enemies));
+        var e = frame?.Event;
+        var preview = Preview;
+        if (Round is { Freshness: DataFreshness.Complete, Value: { Round: > 0 } stage })
         {
-            string[] Names(string kind) => [.. row.Enemies.Where(e => e.Kind == kind).Select(e => e.Name)];
-            known = known.SetItem(row.Round, new RoundEnemyInfo(row.Round, Names("常规"))
-            {
-                Leaders = Names("领袖"), Bounties = Names("悬赏"), FromPreview = true,
-                Counts = row.Enemies.GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.First().Count)
-            });
+            int round = stage.Round;
+            // A live preview takes precedence and needs the recovered mode to identify rewards.
+            preview = e != null && (!e.Preview.IsDefaultOrEmpty || e.UnknownEnemy)
+                ? PassiveEnemyCatalog.Preview(e, null, routes?.PossibleEnemies(mode, round))
+                : known.GetValueOrDefault(round);
+            known = preview == null ? known.Remove(round) : known.SetItem(round, preview);
         }
-        var e = frame.Event;
-        int round = Round.Value!.Round;
-        // A live preview takes precedence and needs the recovered mode to identify rewards.
-        var preview = !e.Preview.IsDefaultOrEmpty || e.UnknownEnemy
-            ? PassiveEnemyCatalog.Preview(e, null, routes?.PossibleEnemies(mode, round))
-            : known.GetValueOrDefault(round);
-        known = preview == null ? known.Remove(round) : known.SetItem(round, preview);
-        return this with
+        // A reconnect scene reports historical effects as well. Its provisional first-seen
+        // rounds must give way to the draft, even for separate instances of the same bounty.
+        var starts = EffectStartRounds;
+        int index = 0;
+        foreach (var row in draft.Rounds)
+            for (int i = 0; i < row.Effects.Count && index < draft.Effects.Length; i++)
+                starts = starts.SetItem(draft.Effects[index++], row.Round);
+        var restored = this with
+        {
+            EffectStartRounds = starts,
+            Effects = e?.Effects.IsDefault == true ? [.. draft.Effects] : Effects,
+            // A re-entry opening can carry the current enemies instead of the wave placeholders.
+            Waves = Waves.IsEmpty ? [.. draft.Waves] : Waves,
+            PlannedRounds = PlannedRounds.IsEmpty ? (draft.PlannedRounds ?? []).ToImmutableDictionary(
+                p => p.Round, p => RunEnemy.ToPreview(p.Round, p.Enemies)) : PlannedRounds,
+            KnownRounds = known, Preview = preview
+        };
+        // A matching re-entry may supply the round's base enemies in 300 instead of 302.
+        if (e?.Kind is EventKind.Opening or EventKind.Scene or EventKind.Preparation or EventKind.Purchase)
+            restored = restored.AddBounties(e.Kind, catalog);
+        if (e?.Kind == EventKind.Opening) return restored;
+        return restored with
         {
             Mode = mode, MapId = draft.MapId.Length == 0 ? null : draft.MapId,
             OpeningEnemies = draft.Boss == "" && draft.HiddenBoss == "" && draft.Training.Length == 0 ? null :
                 new(draft.Boss, draft.Training, []) { HiddenBossName = draft.HiddenBoss },
-            Bans = FieldGroup<ImmutableArray<string>>.Complete([.. draft.Bans], frame.Timestamp),
-            BanMode = draft.BanMode, MatchBans = true, Diy = [.. draft.Diy], Waves = [.. draft.Waves],
-            Effects = e.Effects.IsDefault ? [.. draft.Effects] : Effects, KnownRounds = known, Preview = preview
+            Bans = FieldGroup<ImmutableArray<string>>.Complete([.. draft.Bans], frame?.Timestamp ?? Environment.TickCount64),
+            BanMode = draft.BanMode, MatchBans = true, Diy = [.. draft.Diy]
         };
     }
 
@@ -92,12 +119,48 @@ public sealed record PassiveMatchSnapshot
             Equips = default, Hp = null, HpCost = null, Escaped = [],
             EnemyPool = EnemyPool.Stale(), ViewOwnership = ViewOwnership.Unknown, OwnSeat = null,
             Mode = null, MapId = null, OpeningEnemies = null, Preview = null,
-            Waves = [], Bonds = [], Effects = [], KnownRounds = KnownRounds.Clear(),
+            Waves = [], Bonds = [], Effects = [], EffectStartRounds = EffectStartRounds.Clear(),
+            KnownRounds = KnownRounds.Clear(), PlannedRounds = PlannedRounds.Clear(),
             Bans = MatchBans ? Bans.Stale() : Bans
         };
     }
 
-    internal PassiveMatchSnapshot Apply(Envelope frame, GarrisonRoundRouteStore? routes = null)
+    private PassiveMatchSnapshot AddBounties(EventKind kind, RunEffectCatalog? catalog)
+    {
+        if (catalog == null || ViewOwnership != ViewOwnership.Own || Effects.IsEmpty || Preview is not { } preview ||
+            Round is not { Freshness: DataFreshness.Complete, Value: { Round: > 0 } stage } ||
+            stage.Round != preview.Round) return this;
+        if (kind is EventKind.Preparation or EventKind.Purchase && stage.Phase is not (null or 3 or 102)) return this;
+
+        Dictionary<string, int>? required = null;
+        foreach (var effect in Effects.Distinct())
+        {
+            if (!EffectStartRounds.TryGetValue(effect, out int start) || stage.Round < start ||
+                catalog.Resolve(effect) is not { Bounty: true, BountyCount: > 0 } bounty ||
+                bounty.BountyRounds != -1 && stage.Round >= start + bounty.BountyRounds) continue;
+            required ??= new(StringComparer.Ordinal);
+            required[bounty.Name] = required.GetValueOrDefault(bounty.Name) + bounty.BountyCount;
+        }
+        if (required == null) return this;
+
+        List<string>? names = null;
+        Dictionary<string, int>? counts = null;
+        foreach (var (name, count) in required)
+        {
+            int existing = preview.Counts.GetValueOrDefault(name);
+            bool listed = preview.Bounties.Contains(name);
+            if (listed && existing >= count) continue;
+            names ??= [.. preview.Bounties];
+            counts ??= new(preview.Counts);
+            if (!listed) names.Add(name);
+            counts[name] = Math.Max(existing, count);
+        }
+        if (names == null) return this;
+        var updated = preview with { Bounties = names.AsReadOnly(), Counts = counts! };
+        return this with { Preview = updated, KnownRounds = KnownRounds.SetItem(stage.Round, updated) };
+    }
+
+    internal PassiveMatchSnapshot Apply(Envelope frame, GarrisonRoundRouteStore? routes = null, RunEffectCatalog? catalog = null)
     {
         var e = frame.Event;
         if (e.Kind == EventKind.Status) return this;
@@ -118,6 +181,12 @@ public sealed record PassiveMatchSnapshot
         }
         long at = frame.Timestamp;
         next = next with { Events = Events + 1 };
+        if (e.Kind == EventKind.Plan)
+        {
+            if (next.MatchGeneration == 0 || next.Round.Freshness != DataFreshness.Complete ||
+                next.Round.Value?.Phase is 7 or 8) return next;
+            return next with { PlannedRounds = PassiveEnemyCatalog.Plan(e, next, routes) };
+        }
         if (!e.Bans.IsDefault)
             next = next with
             {
@@ -132,7 +201,9 @@ public sealed record PassiveMatchSnapshot
             next = next with { MatchGeneration = MatchGeneration + 1, Round = default, Economy = default,
                 Roster = default, EnemyPool = default, Preview = null, TeammatePresets = default,
                 Equips = default, Hp = null, HpCost = null, Escaped = [],
-                Waves = e.Waves.IsDefault ? [] : e.Waves, Bonds = [], Effects = [], KnownRounds = KnownRounds.Clear(),
+                Waves = e.Waves.IsDefault ? [] : e.Waves, Bonds = [], Effects = [], EffectStartRounds = EffectStartRounds.Clear(),
+                KnownRounds = KnownRounds.Clear(),
+                PlannedRounds = PlannedRounds.Clear(),
                 // The helper omits the optional DIY tail for an empty opening pool.
                 Diy = e.Kind == EventKind.Opening && e.View == ViewOwnership.Own && e.Diy.IsDefault ? [] : e.Diy,
                 Mode = PassiveEnemyCatalog.Mode(e) ?? (next.BanMode != byte.MaxValue && next.Bans.Freshness == DataFreshness.Complete
@@ -148,7 +219,9 @@ public sealed record PassiveMatchSnapshot
                 round = next.Round.Value;
             next = next with { Round = FieldGroup<RoundState>.Complete(round, at) };
         }
-        if (e.Round?.Phase is 7 or 8) next = next with { Diy = default, Mode = null, MapId = null, OpeningEnemies = null, Waves = [], KnownRounds = KnownRounds.Clear() };
+        if (e.Round?.Phase is 7 or 8) next = next with { Diy = default, Mode = null, MapId = null,
+            OpeningEnemies = null, Waves = [], EffectStartRounds = EffectStartRounds.Clear(),
+            KnownRounds = KnownRounds.Clear(), PlannedRounds = PlannedRounds.Clear() };
         if (e.View == ViewOwnership.Own)
             next = next with { Hp = e.Hp ?? next.Hp, HpCost = e.HpCost ?? next.HpCost,
                 Escaped = e.Escaped.IsDefaultOrEmpty ? next.Escaped : e.Escaped };
@@ -173,7 +246,17 @@ public sealed record PassiveMatchSnapshot
                 ? e.MatchBonds.Concat(next.Bonds).DistinctBy(b => b.Id) : e.MatchBonds.AsEnumerable();
             next = next with { Bonds = [.. bonds.OrderBy(b => b.Id)] };
         }
-        if (!e.Effects.IsDefault) next = next with { Effects = e.Effects };
+        if (!e.Effects.IsDefault)
+        {
+            var starts = next.EffectStartRounds;
+            if (e.Kind is EventKind.Opening or EventKind.Scene or EventKind.Preparation or EventKind.Purchase &&
+                next.Round is { Freshness: DataFreshness.Complete, Value: { Round: > 0, Phase: not (7 or 8) } current })
+                foreach (var effect in e.Effects)
+                    if (!starts.ContainsKey(effect)) starts = starts.Add(effect, current.Round);
+            next = next with { Effects = e.Effects, EffectStartRounds = starts };
+        }
+        if (e.Kind is EventKind.Scene or EventKind.Preparation or EventKind.Purchase)
+            next = next.AddBounties(e.Kind, catalog);
         if (e.Economy != null) next = next with { Economy = FieldGroup<EconomyState>.Complete(e.Economy, at) };
         if (!e.Pieces.IsDefault) next = next with { Roster = FieldGroup<ImmutableArray<Piece>>.Complete(e.Pieces, at), Equips = e.Equips };
         else if (e.Economy != null || e.Kind == EventKind.Movement) next = next with { Roster = next.Roster.Stale(), Equips = default };

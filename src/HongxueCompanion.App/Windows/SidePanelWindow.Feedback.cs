@@ -44,9 +44,11 @@ public partial class SidePanelWindow
     private OverlaySnapshot CaptureOverlay()
     {
         using var identity = WindowsIdentity.GetCurrent();
+        var markers = ShopMarkers.Settings;
         return new(BoardOverlayToggle.IsChecked == true, PlacementOverlayToggle.IsChecked == true,
             EnemyRouteOverlayToggle.IsChecked == true, HideOverlayWithAssistantToggle.IsChecked == true,
-            new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), ReadOverlayWindow?.Invoke());
+            new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator), ReadOverlayWindow?.Invoke(),
+            markers.Mode, markers.Position, markers.Rules.Count(rule => rule.Enabled));
     }
 
     private async void OnOpenFeedback(object sender, RoutedEventArgs e)
@@ -55,8 +57,9 @@ public partial class SidePanelWindow
         try
         {
             var overlay = CaptureOverlay();
+            var store = HistoryView.TimelineStore;
             var passive = new PassiveCaptureSnapshot(PassiveCaptureToggle.IsChecked == true, _passiveStatus,
-                HistoryView.TimelineStore?.HasLocalTimeline == true);
+                store?.HasLocalTimeline == true, store?.HasLocalDraft == true, EnemyVm.PlannedRoundCount);
             var report = await Task.Run(() => FeedbackReport.Prepare(overlay, passive));
             new FeedbackWindow(report) { Owner = this }.ShowDialog();
         }

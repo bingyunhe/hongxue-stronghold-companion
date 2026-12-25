@@ -1,7 +1,7 @@
 <UserControl x:Class="HongxueCompanion.App.Views.RoundEnemyCard"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Border Style="{StaticResource ItemCardBorder}" Padding="8,6">
+    <Border Style="{StaticResource ItemCardBorder}" Padding="8">
         <StackPanel>
             <DockPanel>
                 <Button x:Name="ClearButton" DockPanel.Dock="Right" Style="{StaticResource RowIconButton}"
@@ -11,6 +11,7 @@
                 <Button x:Name="ReadButton" DockPanel.Dock="Right" Content="识别小怪"
                         Command="{Binding RequestRoundEnemyReadCommand}" Style="{StaticResource SmallActionButton}"
                         Margin="6,0,0,0" VerticalAlignment="Center" />
+                <Border Width="3" Height="14" CornerRadius="1.5" Margin="0,0,6,0" Background="{DynamicResource AccentSolidBrush}"/>
                 <TextBlock x:Name="TitleText" Text="本回合敌人" FontWeight="SemiBold" FontSize="12"
                            TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
             </DockPanel>
@@ -20,7 +21,8 @@
                        Foreground="{DynamicResource TextSecondaryBrush}" />
             <TextBlock x:Name="RangeHint" Text="多套随机怪组合并，实际仅出 1 套" Visibility="Collapsed"
                        TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource TextSecondaryBrush}" />
-            <StackPanel x:Name="RouteDetails" Visibility="Collapsed" Margin="0,3,0,0" />
+            <StackPanel x:Name="RouteDetails" Visibility="Collapsed" Margin="0,4,0,0" />
+            <WrapPanel x:Name="UnroutedEnemies"/>
         </StackPanel>
     </Border>
 </UserControl>

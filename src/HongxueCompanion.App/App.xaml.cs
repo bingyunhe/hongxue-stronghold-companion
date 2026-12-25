@@ -48,6 +48,7 @@ public partial class App : Application
     private readonly SemaphoreSlim _informationScanGate = new(1, 1);
     private List<HongxueCompanion.Core.Models.ShopItem> _lastShopItems = [];
     private List<TrackingEntry> _shopTrackingEntries = [];
+    private ShopMarkerSettings _shopMarkers = new();
 
     internal static bool CanCaptureInformation(IntPtr game, bool manualFocus, Func<IntPtr> foreground, Func<IntPtr, bool> activate) =>
         game != IntPtr.Zero && (foreground() == game || manualFocus && activate(game));
@@ -413,6 +414,19 @@ public partial class App : Application
             LoadoutIcons = loadoutIcons
         };
         sidePanel.InitNavigation(await _settingsManager.LoadNavigationVisibilityAsync());
+        _shopMarkers = await _settingsManager.LoadShopMarkersAsync();
+        sidePanel.ShopMarkers.Initialize(_shopMarkers);
+        sidePanel.ShopMarkers.Changed += async settings =>
+        {
+            _shopMarkers = settings;
+            RefreshOverlayTracking(trackingVm, scanIfEmpty: false);
+            try { await _settingsManager.SaveShopMarkersAsync(settings); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLogger.Warn("Settings", $"商店标记保存失败：{ex.Message}");
+                sidePanel.ShowToast("商店标记已生效，但保存失败");
+            }
+        };
         sidePanel.InitAutoRecognition(_ocrScanner.AutoRecognitionEnabled);
         sidePanel.InitUpdateProxy(await _settingsManager.LoadUpdateProxyAsync());
         sidePanel.InitOperatorFilterSections(await _settingsManager.LoadOperatorFilterSectionsAsync());
@@ -422,7 +436,7 @@ public partial class App : Application
         sidePanel.SetCodexTactics(tactics);
         var effects = tactics.ToDictionary(t => t.Id, t => new RunEffect(t.Name, t.Desc, false));
         foreach (var bounty in Views.CodexBounty.Load())
-            effects.Add(bounty.Id, new(bounty.Title, bounty.Text, true));
+            effects.Add(bounty.Id, RunEffect.FromBounty(bounty.Title, bounty.Text, bounty.Rounds));
         var effectCatalog = new RunEffectCatalog(effects);
         var timelineStore = new LocalRunTimelineStore(_settingsManager.DataDirectory);
         sidePanel.HistoryView.TimelineStore = timelineStore;
@@ -706,7 +720,7 @@ public partial class App : Application
             {
                 if (!_ocrScanner.AutoRecognitionEnabled && state.ShopItems.Count != 0) return;
                 Core.GameState.GameStateUpdater.UpdateShopTracking(
-                    state.ShopItems, _shopTrackingEntries);
+                    state.ShopItems, _shopTrackingEntries, _shopMarkers);
 
                 _lastShopItems = state.ShopItems;
                 int slots = state.ShopItems.Count(item => operatorNames.Contains(item.Name));
@@ -938,6 +952,13 @@ public partial class App : Application
             _ocrScanner.MarkInformationRecorded();
             Dispatcher.Invoke(() =>
             {
+                if (visualOpening is { } visual && visual.Run == _ocrScanner.RunRevision &&
+                    visual.Capture == captureService.Connection.CaptureRevision && visual.Result.BossName == result.EnemyFaction)
+                {
+                    var banned = result.CoreCovenants.Concat(result.AdditionalCovenants)
+                        .Where(c => c.IsBanned).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+                    passive.TryRestoreFromVisual(visual.Result, banned, _ocrScanner.CurrentEconomy?.Round);
+                }
                 var merged = passiveBans.MergeVisual(result, passive.Current, _ocrScanner.RunRevision,
                     captureService.Connection.CaptureRevision);
                 passiveBans.ApplyAutomatic(banVm, ReferenceEquals(merged, result)
@@ -1169,7 +1190,7 @@ public partial class App : Application
         if (_overlay is null) return;
         _shopTrackingEntries = trackingVm.ShopTrackingEntries;
         Core.GameState.GameStateUpdater.UpdateShopTracking(
-            _lastShopItems, _shopTrackingEntries);
+            _lastShopItems, _shopTrackingEntries, _shopMarkers);
         Dispatcher.Invoke(() => _overlay.UpdateShopItems(_lastShopItems));
         if (_ocrScanner?.AutoRecognitionEnabled == true && scanIfEmpty && _lastShopItems.Count == 0 && trackingVm.AllEntries.Any(e => !e.IsAcquired))
             _ = _ocrScanner!.ScanNowAsync();

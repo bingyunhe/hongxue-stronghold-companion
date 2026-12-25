@@ -95,6 +95,29 @@ public sealed class SystemDialogTests(WpfTestHost ui)
     }, nameof(SameProcessWindowsBlockCaptureButNotGameOverlay));
 
     [Fact]
+    public Task OverlayWindowReplacesTrackedMarkersImmediately() => ui.RunAsync(() =>
+    {
+        var overlay = new OverlayWindow { Width = 400, Height = 300, Left = -20000, Top = -20000, Opacity = 0 };
+        try
+        {
+            overlay.ShowForGame();
+            var canvas = overlay.OverlayCanvas;
+            var original = canvas.Children.Count;
+            for (int i = 0; i < 10; i++)
+            {
+                overlay.UpdateShopItems([new() { Id = $"slot-{i}", IsTracked = true, IsTransition = i % 2 == 0 }]);
+                Assert.Equal(original + 1, canvas.Children.Count);
+                var marker = canvas.Children[original];
+                Assert.Equal(1, marker.Opacity);
+                Assert.False(marker.HasAnimatedProperties);
+            }
+            overlay.UpdateShopItems([]);
+            Assert.Equal(original, canvas.Children.Count);
+        }
+        finally { overlay.Close(); }
+    }, nameof(OverlayWindowReplacesTrackedMarkersImmediately));
+
+    [Fact]
     public Task OverlaySnapshotTracksDrawnMarkersAndVisibility() => ui.RunAsync(() =>
     {
         var overlay = new OverlayWindow { Width = 400, Height = 300, Left = -20000, Top = -20000, Opacity = 0 };

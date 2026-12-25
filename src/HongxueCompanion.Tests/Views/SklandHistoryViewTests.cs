@@ -278,6 +278,15 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         var list = panel.EnemyView.ForecastList;
         Assert.Equal(15, list.Items.Count);
         var forecast = panel.EnemyView.ForecastExpander;
+        void HoverRow(Button action)
+        {
+            var hover = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+            var surface = Assert.IsType<Border>(((Grid)action.Parent).Parent);
+            surface.SetValue(hover, true);
+            Pump(panel);
+            Assert.True(action.IsVisible);
+        }
         Assert.True(forecast.IsExpanded);
         var header = Descendants<ToggleButton>(forecast).First();
         Assert.Contains(Descendants<TextBlock>(header), label => label.Text == "共 15 回合");
@@ -293,6 +302,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         Pump(panel);
         Assert.True(list.IsVisible);
         var button = Descendants<Button>(list).Single(b => b.DataContext is ForecastRow { Round: 10 });
+        HoverRow(button);
         button.BringIntoView();
         Capture("forecast");
         panel.CurrentRunInfo.ScrollToEnd();
@@ -359,6 +369,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         WaitFor(() => list.IsVisible && ((FrameworkElement)panel.RunInfoTab.Content).Opacity > 0.99);
         Pump(panel);
         var solo = Descendants<Button>(list).Single(b => b.DataContext is ForecastRow { Round: 3 });
+        HoverRow(solo);
         solo.BringIntoView();
         Capture("solo-forecast");
         solo.Command.Execute(solo.CommandParameter);
@@ -459,7 +470,8 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         Assert.Contains("候选", enemyCard.TitleText.Text);
         Assert.False(enemyCard.ReadButton.IsVisible || enemyCard.ClearButton.IsVisible);
         Assert.True(enemyCard.RangeHint.IsVisible);
-        var expandGate = enemyCard.RouteDetails.Children.OfType<DockPanel>().First().Children.OfType<Button>().Single();
+        var lowerGate = Assert.Single(enemyCard.RouteDetails.Children.OfType<DockPanel>(), g => g.Tag is "lower");
+        var expandGate = Assert.Single(lowerGate.Children.OfType<Button>());
         Assert.Equal("展开 ▾", expandGate.Content);
         Click(expandGate);
         Pump(panel);
@@ -468,7 +480,8 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             && ((GarrisonRoundRoute)b.Tag).Path.Lane == "lower");
         var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
             { RoutedEvent = Mouse.MouseUpEvent };
-        Descendants<Border>(chosen).First(b => b.Style == deploy.FindResource("RouteEnemyChip")).RaiseEvent(click);
+        var chip = Descendants<Border>(chosen).First(b => b.Style == deploy.FindResource("RouteEnemyChip"));
+        Assert.Single(Descendants<Avatar>(chip)).RaiseEvent(click);
         Assert.True(click.Handled);
         Assert.Same(deploy.FindResource("AccentSoftBrush"), chosen.Background);
         Assert.Contains(deploy.BoardCanvas.Children.OfType<System.Windows.Shapes.Polyline>(),
@@ -485,6 +498,65 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         Pump(panel);
         CheckIcons(deploy.BoardCanvas, 0);
         CheckIcons(deploy.BenchRow, 0);
+
+        model.CurrentMode = "规程等级16";
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect>());
+        var start = new PassiveMatchSnapshot
+        {
+            Mode = model.CurrentMode, Round = FieldGroup<RoundState>.Complete(new(1, 3), 1),
+            Waves = [new(3, 2), new(4, 2), new(5, 5)]
+        };
+        model.UpdateForecast(start, catalog);
+        deploy.PreviewRound(3);
+        Assert.Contains("候选", deploy.RoundRouteStatus.Text);
+        model.UpdateForecast(start with { PlannedRounds = start.PlannedRounds
+            .Add(3, new(3, ["“萨科塔之翼”", "妖怪MKII"]) { Counts = new Dictionary<string, int> { ["“萨科塔之翼”"] = 5, ["妖怪MKII"] = 4 } })
+            .Add(4, new(4, ["“萨科塔之翼”", "妖怪MKII", "法术大师A1"]))
+            .Add(5, new(5, ["尖端萨卡兹枯朽战车"]) { Counts = new Dictionary<string, int> { ["尖端萨卡兹枯朽战车"] = 12 } })
+        }, catalog);
+        Pump(panel);
+        Assert.Equal("R3 预览", deploy.RouteRoundLabel.Text);
+        Assert.DoesNotContain("候选", deploy.RoundRouteStatus.Text);
+        Assert.Contains("飞行路线", deploy.RoundRouteStatus.Text);
+        Click(deploy.ReturnRound);
+        panel.Width = 280;
+        panel.MainTabs.SelectedItem = panel.RunInfoTab;
+        Pump(panel);
+        var runPage = (FrameworkElement)panel.RunInfoTab.Content;
+        WaitFor(() => list.IsVisible && runPage.Opacity == 1 && runPage.RenderTransform.Value.OffsetY == 0);
+        list.BringIntoView();
+        Capture("solo-planned");
+        var detail = Assert.Single(Descendants<TextBlock>(list), t => t.Text == "尖端萨卡兹枯朽战车");
+        AssertWithin(root, detail);
+        AssertWithin(root, Assert.Single(Descendants<TextBlock>(list), t => t.Text == "×12"));
+        Assert.DoesNotContain(Descendants<TextBlock>(list), t => t.Text.Contains("开局计划"));
+        var hint = Assert.Single(Descendants<TextBlock>(header), t => t.Text == "· 含开局计划" && t.IsVisible);
+        Assert.Same(hint.FindResource("TextSecondaryBrush"), hint.Foreground);
+        Assert.Equal("未来回合为开局计划，悬赏等追加敌人以本回合实录为准", Assert.IsType<string>(hint.ToolTip));
+        var preview = Descendants<Button>(list).Single(b => b.DataContext is ForecastRow { Round: 3 });
+        HoverRow(preview);
+        AssertWithin(root, preview);
+        preview.Command.Execute(preview.CommandParameter);
+        WaitForMap();
+        Assert.Equal("R3 预览", deploy.RouteRoundLabel.Text);
+        Click(deploy.NextRound);
+        Assert.Equal("R4 预览", deploy.RouteRoundLabel.Text);
+        Assert.Contains(Descendants<TextBlock>(enemyCard.RouteDetails), t => t.Text.Contains("法术大师A1"));
+        Click(deploy.ReturnRound);
+        Assert.Equal("R1 当前", deploy.RouteRoundLabel.Text);
+        Assert.True(enemyCard.ReadButton.IsVisible);
+        var bossScene = new RoundEnemyInfo(15, ["联合政府军犬pro", "“裂管之音”/“断弦之音”", "假想敌：再生"]);
+        model.Clear();
+        deploy.SetRoundRouteContext(hud with { Round = 15, Mode = model.CurrentMode }, bossScene);
+        model.UpdateForecast(start with
+        {
+            OpeningEnemies = new("假想敌：械", [], []) { HiddenBossName = "假想敌：管" },
+            Round = FieldGroup<RoundState>.Complete(new(15, 3), 2),
+            KnownRounds = start.KnownRounds.Add(15, bossScene),
+            PlannedRounds = start.PlannedRounds.Add(15, bossScene)
+        }, catalog);
+        Assert.Equal("R15 当前", deploy.RouteRoundLabel.Text);
+        Assert.Contains("关卡", deploy.RoundRouteStatus.Text);
 
         void CheckMap(string name)
         {

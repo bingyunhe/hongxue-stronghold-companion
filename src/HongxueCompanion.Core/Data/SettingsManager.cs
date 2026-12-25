@@ -23,6 +23,13 @@ public sealed record NavigationVisibility(bool Codex = true, bool Tracking = tru
 public class SettingsManager
 {
     private const string OperatorFilterSectionsFile = "operator-filter-sections.json";
+    internal const string ShopMarkerFile = "shop-marker.json";
+    private static readonly JsonSerializerOptions MarkerJsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) }
+    };
     public string DirectoryPath { get; }
     public string DataDirectory => Path.Combine(DirectoryPath, "data");
     public string PreferencesDirectory => Path.Combine(DirectoryPath, "settings");
@@ -106,6 +113,37 @@ public class SettingsManager
         var proxy = ParseUpdateProxy(proxyText);
         await SavePreferenceAsync("update-proxy.json", JsonSerializer.Serialize(proxy?.OriginalString ?? ""));
         return proxy;
+    }
+
+    internal static ShopMarkerSettings ParseShopMarkers(ReadOnlySpan<byte> json)
+    {
+        var markers = JsonSerializer.Deserialize<ShopMarkerSettings>(json, MarkerJsonOptions)
+            ?? throw new JsonException("商店标记设置为空");
+        markers.Normalize();
+        return markers;
+    }
+
+    public async Task<ShopMarkerSettings> LoadShopMarkersAsync()
+    {
+        try
+        {
+            return ParseShopMarkers(await File.ReadAllBytesAsync(Path.Combine(PreferencesDirectory, ShopMarkerFile)));
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            AppLogger.Warn("Settings", $"商店标记设置读取失败：{ex.Message}");
+            return new();
+        }
+    }
+
+    public Task SaveShopMarkersAsync(ShopMarkerSettings settings)
+    {
+        settings.Normalize();
+        return SavePreferenceAsync(ShopMarkerFile, JsonSerializer.Serialize(settings, MarkerJsonOptions));
     }
 
     public async Task<OperatorFilterSections> LoadOperatorFilterSectionsAsync()

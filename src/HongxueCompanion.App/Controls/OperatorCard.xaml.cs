@@ -115,6 +115,11 @@ public partial class OperatorCard : UserControl
     public OperatorCard()
     {
         InitializeComponent();
+        ActionButtons.MouseEnter += (_, _) =>
+        {
+            _pinOnRelease = false;
+            if (HoverDetails.Current?.PlacementTarget == CardBorder) HoverDetails.Current.Close();
+        };
         CardBorder.MouseLeftButtonDown += OnBodyDown;
         CardBorder.MouseLeftButtonUp += (_, _) =>
         {
@@ -130,6 +135,8 @@ public partial class OperatorCard : UserControl
     private void OnDetailsOpening(object sender, ToolTipEventArgs e)
     {
         e.Handled = true;
+        if (ActionButtons.IsMouseOver || e.OriginalSource is Visual source &&
+            (source == ActionButtons || ActionButtons.IsAncestorOf(source))) return;
         if (PinnedDetails.Current == null && CardBorder.IsVisible && DataContext is Operator op)
             ((HoverDetails)CardBorder.ToolTip).Open(CardBorder, CreateDetail(op, false));
     }
@@ -152,7 +159,7 @@ public partial class OperatorCard : UserControl
         _pinOnRelease = false;
         for (var node = e.OriginalSource as DependencyObject; node != null && node != CardBorder;
              node = node is FrameworkContentElement content ? content.Parent : VisualTreeHelper.GetParent(node))
-            if (node is ButtonBase) return;
+            if (node == ActionButtons || node is ButtonBase) return;
         _pinOnRelease = e.ClickCount == 1;
     }
 

@@ -47,6 +47,30 @@ public class LoopbackTests
         return ip;
     }
 
+    [Fact]
+    public void PlanCannotIdentifyLoopbackAndOnlyVerifiedBattleDecodesSegments()
+    {
+        byte[] plan = Frame(303, Plan(("enemy_1007_slime", 2, 3, 4)));
+        var probe = new LoopbackProbe();
+        Assert.False(probe.Accept(true, plan.Length - 8, 303));
+        Assert.Null(probe.Room);
+        var reader = new Reader();
+        var events = new List<Envelope>();
+        using var capture = new DirectCapture(() => TcpOwners.Select([new(Battle, Pc)]), events.Add, _ => reader);
+        byte[] first = [.. Frame(5, []), .. plan];
+        reader.Packets.Enqueue(Ip(Battle, true, first, 0));
+        reader.Packets.Enqueue(Ip(Battle, false, Open(), 0));
+        capture.Tick(0);
+        capture.Tick(50);
+        Assert.Single(events, e => e.Event.Kind == EventKind.Opening);
+        Assert.DoesNotContain(events, e => e.Event.Kind == EventKind.Plan);
+        reader.Packets.Enqueue(Ip(Battle, true, plan[..11], (uint)first.Length));
+        reader.Packets.Enqueue(Ip(Battle, true, plan[11..], (uint)first.Length + 11));
+        capture.Tick(100);
+        Assert.Single(events, e => e.Event.Kind == EventKind.Plan);
+        Assert.DoesNotContain(events, e => e.Event.Kind == EventKind.BattleLost);
+    }
+
     private static byte[] Open()
     {
         var f = new GameFixture();

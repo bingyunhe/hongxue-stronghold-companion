@@ -195,6 +195,7 @@ public sealed class ConfigurationArchiveTests : IDisposable
     [InlineData("update-proxy.json", "\"ftp://localhost\"")]
     [InlineData("data/skland-history.json", "{}")]
     [InlineData("settings/startup-information.json", "123")]
+    [InlineData("settings/shop-marker.json", """{"Rules":[{"Icon":"Unknown"}]}""")]
     [InlineData("data/custom-operators.json", "[{\"Name\":\"a\",\"Tier\":3}]")]
     [InlineData("tracking.json", "{\"Entries\":null}")]
     [InlineData("custom-operators.json", "[null]")]

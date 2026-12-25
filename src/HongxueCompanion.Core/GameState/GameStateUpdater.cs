@@ -4,19 +4,21 @@ namespace HongxueCompanion.Core.GameState;
 
 public static class GameStateUpdater
 {
-    public static void UpdateShopTracking(List<ShopItem> shopItems, List<TrackingEntry> tracked)
+    public static void UpdateShopTracking(List<ShopItem> shopItems, List<TrackingEntry> tracked, ShopMarkerSettings? markers = null)
     {
-        // Acquired entries stay in the list but are no longer looked for in the shop.
-        var trackedNames = new HashSet<string>(tracked.Where(t => !t.IsAcquired).Select(t => t.Name));
-        var finalNames = new HashSet<string>(tracked.Where(t => !t.IsAcquired && t.Role == TrackingRole.Final).Select(t => t.Name));
+        markers ??= ShopMarkerSettings.Defaults;
+        // ShopTrackingEntries already projects the selected stages (including the all-stage view).
+        var active = tracked.Where(t => !t.IsAcquired && t.IsStageActive && !t.IsExpired).ToLookup(t => t.Name);
         foreach (var item in shopItems)
         {
-            item.IsTracked = trackedNames.Contains(item.Name);
-            item.IsTransition = item.IsTracked && !finalNames.Contains(item.Name);
+            var entries = active[item.Name];
+            item.IsTracked = active.Contains(item.Name);
+            item.IsTransition = item.IsTracked && !entries.Any(e => e.Role == TrackingRole.Final);
+            item.Marker = item.IsTracked ? markers.Resolve(entries, item.IsTransition) : default;
         }
 
         AppLogger.Info("ShopScan",
-            $"UpdateShopTracking: trackedNames=[{string.Join(", ", trackedNames)}] " +
+            $"UpdateShopTracking: trackedNames=[{string.Join(", ", active.Select(g => g.Key))}] " +
             $"shopItems=[{string.Join(", ", shopItems.Select(i => $"{i.Name}→tracked={i.IsTracked}{(i.IsTransition ? "(过渡)" : "")}"))}]");
     }
 

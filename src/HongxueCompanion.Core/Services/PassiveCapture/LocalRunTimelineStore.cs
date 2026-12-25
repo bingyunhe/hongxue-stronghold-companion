@@ -4,11 +4,19 @@ using System.Text.Json;
 
 namespace HongxueCompanion.Core.Services.PassiveCapture;
 
+internal sealed record PlannedRoundDraft(int Round, RunEnemy[] Enemies);
+
 internal sealed record RunTimelineDraft(DateTimeOffset Start, DateTimeOffset UpdatedAt, string Mode,
     string MapId, string Boss, string HiddenBoss, string[] Training, string[] Bans, byte BanMode,
-    DiySlot[] Diy, WaveForecast[] Waves, RunRound[] Rounds, MatchEffect[] Effects)
+    DiySlot[] Diy, WaveForecast[] Waves, RunRound[] Rounds, MatchEffect[] Effects, PlannedRoundDraft[]? PlannedRounds = null)
 {
-    internal bool Expired(DateTimeOffset now) => now - UpdatedAt > TimeSpan.FromMinutes(45);
+    internal bool Expired(DateTimeOffset now)
+    {
+        bool solo = CaptureContract.Modes.Any(m => m.Name == Mode &&
+            (m.Key.StartsWith("mode_single_", StringComparison.Ordinal) ||
+             m.Key.StartsWith("mode_training_", StringComparison.Ordinal)));
+        return now - UpdatedAt > (solo ? TimeSpan.FromDays(7) : TimeSpan.FromMinutes(10));
+    }
 
     internal bool Valid()
     {
@@ -21,6 +29,21 @@ internal sealed record RunTimelineDraft(DateTimeOffset Start, DateTimeOffset Upd
             Diy.DistinctBy(d => d.Slot).Count() != Diy.Length) return false;
         if (Waves is not { Length: <= 15 } || Waves.Any(w => w.Round is < 1 or > 15 || w.Type == 0 || w.Type > CaptureContract.Training.Length) ||
             Waves.DistinctBy(w => w.Round).Count() != Waves.Length) return false;
+        if (PlannedRounds is { } plans)
+        {
+            int remaining = CaptureContract.PlanLimit;
+            HashSet<int> seen = [];
+            foreach (var plan in plans)
+            {
+                if (plan?.Round is not (>= 1 and <= 15) || !seen.Add(plan.Round) ||
+                    plan.Enemies is not { Length: > 0 } || plan.Enemies.Length > remaining) return false;
+                remaining -= plan.Enemies.Length;
+                // One name may combine several byte-sized spawn batches.
+                if (plan.Enemies.Any(e => e == null || string.IsNullOrWhiteSpace(e.Name) ||
+                    e.Kind is not ("常规" or "领袖" or "悬赏") ||
+                    e.Count is <= 0 or > CaptureContract.PlanLimit * byte.MaxValue)) return false;
+            }
+        }
         if (Effects == null || Effects.Any(e => e.Index != byte.MaxValue && e.Index >= CaptureContract.EffectKeys.Length) ||
             Rounds is not { Length: <= 15 }) return false;
         for (int i = 0; i < Rounds.Length; i++)
@@ -46,6 +69,7 @@ public sealed class LocalRunTimelineStore(string directory)
     private readonly string path = Path.GetFullPath(Path.Combine(directory, "run-timelines.json"));
     private readonly string draftPath = Path.GetFullPath(Path.Combine(directory, "run-timeline-draft.json"));
     public bool HasLocalTimeline => File.Exists(path);
+    public bool HasLocalDraft => File.Exists(draftPath);
 
     public RunTimeline[] Read()
     {

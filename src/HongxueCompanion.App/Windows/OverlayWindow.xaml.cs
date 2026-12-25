@@ -15,16 +15,14 @@ namespace HongxueCompanion.App.Windows;
 
 public partial class OverlayWindow : Window
 {
-    private const double MarkerSize = 27;
     private const double BanMarkerSize = 30;
 
     // Persistent marker elements keyed by ShopItem.Id.
     // Using Id (not Name) lets multiple cards with the same operator name each
     // have their own independent marker.
-    private readonly Dictionary<string, FrameworkElement> _markerPool = [];
+    private readonly Dictionary<string, ShopMarkerBadge> _markerPool = [];
     private int _greenMarkerCount;
     private IReadOnlyList<ShopItem> _shopItems = [];
-    private (double Width, double Height) _markerViewport;
 
     // Ban-screen avatar markers keyed by operator name.
     private readonly List<FrameworkElement> _banMarkerPool = [];
@@ -478,17 +476,12 @@ public partial class OverlayWindow : Window
 
     /// <summary>
     /// Synchronises the overlay with the current shop state.
-    /// New tracked items fade in; existing ones are repositioned without
-    /// recreation; items no longer tracked fade out and are released.
+    /// Replace changed badges immediately and reuse unchanged ones across scans.
     /// </summary>
     public void UpdateShopItems(IReadOnlyList<ShopItem> shopItems)
     {
         _shopItems = shopItems;
-        var sameViewport = _markerViewport == (ActualWidth, ActualHeight);
-        _markerViewport = (ActualWidth, ActualHeight);
-        var nowTracked = shopItems
-            .Where(s => s.IsTracked)
-            .ToDictionary(s => s.Id);
+        var nowTracked = shopItems.Where(s => s.IsTracked && s.Marker.Visible).ToDictionary(s => s.Id);
         _greenMarkerCount = nowTracked.Values.Count(item => !item.IsTransition);
 
         AppLogger.Info("Overlay",
@@ -496,40 +489,26 @@ public partial class OverlayWindow : Window
             $"overlay={ActualWidth:F0}x{ActualHeight:F0} " +
             $"items=[{string.Join(", ", shopItems.Select(i => $"{i.Name}(tracked={i.IsTracked},region=({i.OcrRegion.X:F3},{i.OcrRegion.Y:F3},{i.OcrRegion.Width:F3},{i.OcrRegion.Height:F3}))"))}]");
 
-        // Fade out markers whose card slots are no longer present
-        var toRemove = _markerPool.Keys.Except(nowTracked.Keys).ToList();
-        if (toRemove.Count > 0)
-            AppLogger.Info("Overlay", $"Fading out {toRemove.Count} marker(s): [{string.Join(", ", toRemove)}]");
-        foreach (var id in toRemove)
-            FadeOutAndRemove(id);
+        foreach (var id in _markerPool.Keys.Except(nowTracked.Keys).ToArray())
+        {
+            OverlayCanvas.Children.Remove(_markerPool[id]);
+            _markerPool.Remove(id);
+        }
 
         // Add new markers or reposition existing ones
         foreach (var item in nowTracked.Values)
         {
-            var (mx, my) = WindowGeometry.ShopMarkerPosition(item.OcrRegion, ActualWidth, ActualHeight, MarkerSize);
-
-            if (_markerPool.TryGetValue(item.Id, out var existing))
+            if (!_markerPool.TryGetValue(item.Id, out var badge) || badge.Marker != item.Marker)
             {
-                SetMarkerColor(existing, item.IsTransition);
-                if (sameViewport && Math.Abs(Canvas.GetLeft(existing) - mx) < 6 && Math.Abs(Canvas.GetTop(existing) - my) < 6) continue;
-                Canvas.SetLeft(existing, mx);
-                Canvas.SetTop(existing, my);
-                AppLogger.Info("Overlay", $"Repositioned marker '{item.Id}' to ({mx:F1},{my:F1})");
+                if (badge != null) OverlayCanvas.Children.Remove(badge);
+                badge = new ShopMarkerBadge(item.Marker);
+                OverlayCanvas.Children.Add(badge);
+                _markerPool[item.Id] = badge;
             }
-            else
-            {
-                var marker = CreateMarker();
-                SetMarkerColor(marker, item.IsTransition);
-                marker.Opacity = 0;
-                Canvas.SetLeft(marker, mx);
-                Canvas.SetTop(marker, my);
-                OverlayCanvas.Children.Add(marker);
-                _markerPool[item.Id] = marker;
-
-                AppLogger.Info("Overlay", $"Added new marker '{item.Id}' at ({mx:F1},{my:F1})");
-                marker.BeginAnimation(OpacityProperty,
-                    new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(250)));
-            }
+            var (x, y) = WindowGeometry.ShopMarkerPosition(item, item.Marker.Position,
+                ActualWidth, ActualHeight, badge.Width, badge.Height);
+            if (Canvas.GetLeft(badge) != x) Canvas.SetLeft(badge, x);
+            if (Canvas.GetTop(badge) != y) Canvas.SetTop(badge, y);
         }
 
         if (ShowDebugCardBorders)
@@ -621,65 +600,7 @@ public partial class OverlayWindow : Window
         return grid;
     }
 
-    private void FadeOutAndRemove(string id)
-    {
-        var el = _markerPool[id];
-        _markerPool.Remove(id);
-
-        var anim = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(250));
-        anim.Completed += (_, _) =>
-        {
-            OverlayCanvas.Children.Remove(el);
-        };
-        el.BeginAnimation(OpacityProperty, anim);
-    }
-
-    private static readonly SolidColorBrush FinalMarkerBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x4C, 0xAF, 0x50)));
-    private static readonly SolidColorBrush TransitionMarkerBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0x98, 0x00)));
-
     private static SolidColorBrush Freeze(SolidColorBrush brush) { brush.Freeze(); return brush; }
-
-    /// <summary>Green = 成型阵容 (final) operator, orange = 过渡 (transition) operator of an imported route.</summary>
-    private static void SetMarkerColor(FrameworkElement marker, bool transition)
-    {
-        if (marker is Panel panel && panel.Children.OfType<Ellipse>().FirstOrDefault() is { } ellipse)
-            ellipse.Fill = transition ? TransitionMarkerBrush : FinalMarkerBrush;
-    }
-
-    private static Grid CreateMarker()
-    {
-        var grid = new Grid
-        {
-            Width = MarkerSize,
-            Height = MarkerSize
-        };
-
-        var ellipse = new Ellipse
-        {
-            Fill = new SolidColorBrush(Color.FromRgb(0x4C, 0xAF, 0x50)),
-            Effect = new System.Windows.Media.Effects.DropShadowEffect
-            {
-                Color = Colors.Black,
-                BlurRadius = 6,
-                ShadowDepth = 2,
-                Opacity = 0.4
-            }
-        };
-
-        var star = new TextBlock
-        {
-            Text = "\u2605",   // ?
-            Foreground = Brushes.White,
-            FontSize = 15,
-            FontWeight = FontWeights.Bold,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-
-        grid.Children.Add(ellipse);
-        grid.Children.Add(star);
-        return grid;
-    }
 
     // ?? Ban instruction overlay ???????????????????????????????????????????????
 

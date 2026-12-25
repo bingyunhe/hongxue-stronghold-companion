@@ -10,7 +10,7 @@ internal static class ProfileLayout
         "enemy-route-overlay.json", "game-connection.json", "game-start.json", "game-theme.json", "game-theme-auto.json",
         "guide-hotkey.json", "guide-window.json", "light-theme.json", "multiple-lineups.json", "operator-filter-sections.json",
         "purchase-recognition-speed.json", "recognition-hotkey.json", "side-panel-position.json", "skipped_version.txt",
-        "startup-information.json", "terminal-level.json", "update-proxy.json"
+        "startup-information.json", "terminal-level.json", "update-proxy.json", SettingsManager.ShopMarkerFile
     };
 
     internal static string? ArchivePath(string name, ConfigurationScope scope)

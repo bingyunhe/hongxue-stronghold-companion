@@ -35,6 +35,8 @@ public class MirrorChyanUpdateTests
         info.Should().NotBeNull();
         info!.TagName.Should().Be("v99.1.0");
         info.FromMirrorChyan.Should().Be(fromMirror);
+        var local = UpdateHistory.Load(Path.Combine(AppContext.BaseDirectory, "data", "update-history.json"));
+        info.PreviousReleases.Select(r => r.TagName).Should().Equal(local.Take(2).Select(r => r.Version));
         handler.Requests[0].Query.Should().Contain("os=win&arch=x64").And.NotContain("cdk=").And.Contain("current_version=v1.9.4");
         handler.Requests.Select(x => x.Host).Should()
             .Equal(fromMirror ? ["mirrorchyan.com"] : ["mirrorchyan.com", "api.github.com"]);
@@ -354,6 +356,33 @@ public class MirrorChyanUpdateTests
             (await store.LoadAsync()).Should().BeNull();
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GitHubListUsesOneRequestAndFillsOnlyMissingStableHistory(bool fullHistory)
+    {
+        object[] list =
+        [
+            new { tag_name = "v1.15.0", draft = true },
+            new { tag_name = "v1.14.0", prerelease = true },
+            new { tag_name = "v1.13.1", body = "最新", assets = new[] { new { name = "test-win-x64.zip", browser_download_url = "https://example.test/package" } } },
+            new { tag_name = "v1.13.0", body = "线上说明", published_at = "2026-12-25T06:00:00Z" },
+            new { tag_name = "v1.12.9", body = fullHistory ? "前两版" : "" }
+        ];
+        var handler = new Feed(uri => uri.Host == "mirrorchyan.com" ? new(HttpStatusCode.BadGateway)
+            : new() { Content = JsonContent.Create(list) });
+        using var http = new HttpClient(handler);
+        var info = (await new UpdateService(http, new Version(1, 9, 4)).CheckForUpdateAsync())!;
+        Assert.EndsWith("/releases?per_page=5", Assert.Single(handler.Requests, r => r.Host == "api.github.com").PathAndQuery);
+        Assert.Equal("v1.13.1", info.TagName);
+        Assert.Equal(2, info.PreviousReleases.Count);
+        Assert.Equal(new PreviousRelease("v1.13.0", DateOnly.FromDateTime(DateTimeOffset.Parse("2026-12-25T06:00:00Z").LocalDateTime), "线上说明"),
+            info.PreviousReleases[0]);
+        var older = UpdateHistory.Load(Path.Combine(AppContext.BaseDirectory, "data", "update-history.json"))
+            .First(r => UpdateService.TryParseVersion(r.Version) < new Version(1, 13, 0));
+        Assert.Equal(fullHistory ? "前两版" : older.Content, info.PreviousReleases[1].ReleaseNotes);
     }
 
     private static HttpResponseMessage Mirror(string tag, string? address = null, string? hash = null, string type = "full",

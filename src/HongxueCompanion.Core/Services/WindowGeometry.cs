@@ -87,10 +87,42 @@ public static class WindowGeometry
 
     public static (double X, double Y) ShopMarkerPosition(
         (double X, double Y, double Width, double Height) region, double widthDip, double heightDip, double markerSizeDip)
+        => ShopMarkerPosition(new ShopItem { OcrRegion = region }, ShopMarkerAnchor.NameTop,
+            widthDip, heightDip, markerSizeDip, markerSizeDip);
+
+    public static (double X, double Y) ShopMarkerPosition(ShopItem item, ShopMarkerAnchor position,
+        double widthDip, double heightDip, double markerWidth, double markerHeight)
     {
-        var x = (region.X + region.Width) * widthDip - markerSizeDip;
-        var y = region.Y * heightDip - markerSizeDip - 2;
-        return (Math.Clamp(x, 0, Math.Max(0, widthDip - markerSizeDip)),
-            Math.Clamp(y, 0, Math.Max(0, heightDip - markerSizeDip)));
+        var region = item.OcrRegion;
+        double x, y;
+        if (position == ShopMarkerAnchor.NameTop)
+        {
+            x = (region.X + region.Width) * widthDip - markerWidth;
+            y = region.Y * heightDip - markerHeight - 2;
+        }
+        else
+        {
+            double left, pitch;
+            if (item is ShopOffer { Slot.Width: > 0 } offer)
+            {
+                left = offer.Slot.Left * widthDip;
+                pitch = offer.Slot.Width * widthDip;
+            }
+            else
+            {
+                pitch = ShopLayout.StandardPitch(widthDip, heightDip);
+                left = region.X * widthDip - .18 * pitch;
+            }
+            // Clear the raised price tab without depending on the OCR glyph height.
+            y = heightDip - 1.27 * pitch - markerHeight - 2;
+            x = position switch
+            {
+                ShopMarkerAnchor.CardTopLeft => left,
+                ShopMarkerAnchor.CardTopRight => left + pitch - markerWidth,
+                _ => left + (pitch - markerWidth) / 2
+            };
+        }
+        return (Math.Clamp(x, 0, Math.Max(0, widthDip - markerWidth)),
+            Math.Clamp(y, 0, Math.Max(0, heightDip - markerHeight)));
     }
 }

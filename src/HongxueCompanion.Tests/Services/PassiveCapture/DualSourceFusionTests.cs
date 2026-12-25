@@ -31,7 +31,7 @@ public class DualSourceFusionTests
     [InlineData(4, 6, 3)]
     [InlineData(5, 5, 3)]
     [InlineData(6, 6, 3)]
-    public void ShelfUsesFixedSlotsAndSkipsEquipment(byte level, int count, byte phase)
+    public void ShelfUsesFixedSlotsAndCountsOnlyOperators(byte level, int count, byte phase)
     {
         var own = Own(phase, level) with
         {
@@ -43,15 +43,36 @@ public class DualSourceFusionTests
         var layout = new ShopLayout(1920, 1080, GameShopTheme.Terminal, 1448, 243);
         Assert.Equal(count, fusion.ShopSize);
         var cards = fusion.ShopItems(layout)!;
-        Assert.Equal(["Misery(卫戍协议)", "风絮"], cards.Select(c => c.Name));
-        Assert.Equal([5, 2], cards.Select(c => c.Price));
+        Assert.Equal(["Misery(卫戍协议)", "炎国短刀", "风絮"], cards.Select(c => c.Name));
+        Assert.Equal([5, 3, 2], cards.Select(c => c.Price));
+        Assert.Equal(2, fusion.OperatorSlots);
         Assert.Equal(count switch { 4 => .374, 5 => .248, _ => .121 }, Assert.IsType<ShopOffer>(cards[0]).Slot.Left, .001);
-        Assert.Equal(.754, Assert.IsType<ShopOffer>(cards[1]).Slot.Left, .001);
+        Assert.Equal(layout.Slot(2), Assert.IsType<ShopOffer>(cards[1]).Slot);
+        Assert.Equal(.754, Assert.IsType<ShopOffer>(cards[2]).Slot.Left, .001);
         Assert.Null(fusion.ShopItems(layout with { RightmostLeft = 550 }));
         Assert.Null(fusion.ShopItems(layout with { RightmostLeft = 1800 }));
         Assert.Equal(level switch { 1 => 4, 6 => 6, _ => 5 }, DualSourceFusion.Read(Own(phase, level), 0, 0).ShopSize);
         Assert.Null(DualSourceFusion.Read(own with { Diy = default }, 0, 0).ShopItems(layout));
         Assert.Null(DualSourceFusion.Read(own with { Economy = own.Economy.Stale() }, 0, 0).ShopItems(layout));
+    }
+
+    [Fact]
+    public void EquipmentUsesItsOwnSlotAndUnknownIdsStayEmpty()
+    {
+        var fusion = DualSourceFusion.Read(Own(level: 1) with
+        {
+            Economy = FieldGroup<EconomyState>.Complete(new(19, 1, 0, 5,
+                [new(3, 1, 350, false), new(2, 1, 65535, false), new(1, 2, 116, false), new(0, 2, 168, false)]), 2)
+        }, 0, 0);
+        var layout = new ShopLayout(1280, 720, GameShopTheme.Terminal, 934, 162);
+        var cards = fusion.ShopItems(layout)!;
+        Assert.Equal(["源石溶剂", "慕斯", "摆渡人"], cards.Select(c => c.Name));
+        Assert.Equal(2, fusion.OperatorSlots);
+        Assert.Equal(layout.Slot(3), Assert.IsType<ShopOffer>(cards[0]).Slot);
+        Assert.Equal(layout.Slot(1), Assert.IsType<ShopOffer>(cards[1]).Slot);
+        Core.GameState.GameStateUpdater.UpdateShopTracking(cards, [new() { Name = "源石溶剂", Type = TrackingType.Equipment }]);
+        Assert.True(cards[0].Marker.Visible);
+        Assert.False(cards[1].IsTracked);
     }
 
     [Theory]

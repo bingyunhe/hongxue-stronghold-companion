@@ -145,6 +145,26 @@ public class OperatorBrowseViewModelTests
     }
 
     [Fact]
+    public void OnlyCurrentRunHidesBansInAllButKeepsTheUnavailableList()
+    {
+        var vm = new OperatorBrowseViewModel();
+        vm.LoadOperators(TestOperators);
+        vm.SetAvailableCovenants(["炎", "拉特兰", "谢拉格"]);
+        vm.SetBanChecker(name => name == "角峰");
+        Assert.Equal(3, vm.MatchedCount);
+
+        vm.OnlyCurrentRun = true;
+        Assert.Equal(AvailabilityFilter.All, vm.SelectedAvailabilityFilter);
+        Assert.Equal(["隐现", "惊蛰"], vm.FilteredOperators.Select(o => o.Name));
+        vm.SelectedAvailabilityFilter = AvailabilityFilter.Unavailable;
+        Assert.Equal("角峰", Assert.Single(vm.FilteredOperators).Name);
+        vm.SelectedAvailabilityFilter = AvailabilityFilter.All;
+        Assert.Equal(2, vm.MatchedCount);
+        vm.OnlyCurrentRun = false;
+        Assert.Equal(3, vm.MatchedCount);
+    }
+
+    [Fact]
     public void ClearHighlights_PreservesSelectedFiltersAndBanFiltering()
     {
         var vm = new OperatorBrowseViewModel();

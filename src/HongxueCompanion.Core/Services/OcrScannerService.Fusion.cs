@@ -1,3 +1,5 @@
+using System.Drawing;
+using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.Models;
 
@@ -7,6 +9,9 @@ public partial class OcrScannerService
 {
     private PassiveMatchSnapshot? _passiveSnapshot;
     private volatile ShopLayout? _passiveShop;
+    private string? _shopLayoutSource;
+
+    private bool _shopWakePending;
     private long? _endedGeneration;
     private CustomRosterReading? _passiveCustomOpening;
     public CustomRosterReading? PassiveCustomOpening { get { lock (_runLock) return Fusion.Diy.IsDefault ? null : _passiveCustomOpening; } }
@@ -61,6 +66,13 @@ public partial class OcrScannerService
                 !before.Diy.AsSpan().SequenceEqual(next.Diy.AsSpan()))
                 custom = _passiveCustomOpening = next.CustomOpening();
             shopChanged = UpdatePassiveShop(before, next);
+            if (_passiveShop == null && next.ShopSize > 0 &&
+                (before.MatchGeneration != next.MatchGeneration || before.Round != next.Round ||
+                 before.ShopSize != next.ShopSize || !before.Economy!.Slots.AsSpan().SequenceEqual(next.Economy!.Slots.AsSpan())))
+            {
+                _shopWakePending = true;
+                TryWakeShop();
+            }
             mapChanged = before.MapId != next.MapId;
             if (mapChanged)
             {
@@ -72,6 +84,11 @@ public partial class OcrScannerService
                 if (ManualMap == null && _board.Current?.Map.Id != ConfirmedMap?.Id) _board.Reset();
             }
             previewChanged = before.Preview != next.Preview;
+            if (before.Preview != null && next.Preview == null)
+            {
+                _checkedFrame = null;
+                _nextRoundEnemyProbe = default;
+            }
             opening = before.OpeningEnemies != next.OpeningEnemies ? next.OpeningEnemies : null;
             current = next.Merge(_economy.Current);
             changed = before.Merge(_economy.Current) != current ||
@@ -81,6 +98,8 @@ public partial class OcrScannerService
             if (levelChanged) _gameState.TerminalLevel = level;
             ownership = UpdatePassiveRoster(before, next);
             bool battleChanged = before.Battle != next.Battle;
+            if (mapChanged || battleChanged || before.MatchGeneration != next.MatchGeneration || next.ShopSize == 0)
+                _staticBoard = null;
             if (battleChanged || before.HasCompleteEconomy && !next.HasCompleteEconomy)
             {
                 _checkedFrame = null;
@@ -94,15 +113,16 @@ public partial class OcrScannerService
                 _purchaseShopOpen = false;
                 _bufferedPanel = null;
             }
-            if (before.Roster.IsDefault != next.Roster.IsDefault || battleChanged)
+            bool sourceChanged = before.Roster.IsDefault != next.Roster.IsDefault || battleChanged;
+            if (sourceChanged)
             {
                 _purchases.Reset("roster-source-changed");
                 _purchaseEconomy = null;
                 _namedShelf = null;
                 _sampleChangingShelf = false;
                 _liveState?.CancelShelfConfirmation();
-                UpdateScanInterval();
             }
+            if (sourceChanged || (before.Preview == null) != (next.Preview == null)) UpdateScanInterval();
             fieldChanged = ownership != null || !before.Roster.IsDefault && next.Roster.IsDefault ||
                 before.View != next.View && _fieldObservations.Length > 0;
             if (next.View == ViewOwnership.Spectating && before.View != next.View)
@@ -126,11 +146,130 @@ public partial class OcrScannerService
     private bool SetPassiveShop(ShopLayout? layout, List<ShopItem> items)
     {
         _passiveShop = layout;
+        if (!_disposed) _shopCloseTimer.Enabled = layout != null && CanWatchShop;
         _stabilizer.Reset();
         if (items.Count == _gameState.ShopItems.Count && items.Zip(_gameState.ShopItems).All(p =>
             p.First.Id == p.Second.Id && p.First.Price == p.Second.Price && p.First.OcrRegion == p.Second.OcrRegion)) return false;
         _gameState.ShopItems = items;
         return true;
+    }
+
+    // Called under _runLock. Only an active scanner with a fresh, own preparation shelf may capture.
+    private bool CanWatchShop => !_disposed && AutoRecognitionEnabled && _scanTimer.Enabled && !_runEnded &&
+        !_pauseBanScreenDetection && !_banScreenActive && Fusion.ShopSize > 0;
+
+    private void TryWakeShop()
+    {
+        if (!_shopWakePending) return;
+        if (!CanWatchShop || _passiveShop != null || _manualField != 0)
+        {
+            _shopWakePending = false;
+            return;
+        }
+        // A running scan may locate this shelf itself. Coalesce intervening changes until it exits.
+        if (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0) return;
+        _shopWakePending = false;
+        _ = Task.Run(LocateNewShelfAsync);
+    }
+
+    private async Task LocateNewShelfAsync()
+    {
+        try
+        {
+            GameConnectionService? connection;
+            DualSourceFusion observed;
+            int run;
+            long revision;
+            var dialog = DesktopDialogEpoch;
+            lock (_runLock)
+            {
+                if (!CanWatchShop || _passiveShop != null || _manualField != 0) return;
+                connection = _getConnection?.Invoke();
+                if (connection is { IsAdb: false } && (dialog & 1) != 0) return;
+                run = _runRevision;
+                revision = CaptureRevision;
+                observed = Fusion;
+            }
+            var (bytes, _) = CaptureForScan();
+            if (bytes == null || !IsCurrentCapture(connection, revision) ||
+                connection is { IsAdb: false } && dialog != DesktopDialogEpoch) return;
+            if (BmpPixels.TryRead(ImageBytes.ToBmp(bytes)) is { } pixels)
+                await ReadPassiveShopAsync(pixels, run, revision, observed);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.RecognitionFailure("OcrScanner", "locate-shop", ex.ToString());
+        }
+        finally
+        {
+            lock (_runLock)
+            {
+                Interlocked.Exchange(ref _scanning, 0);
+                TryWakeShop();
+            }
+        }
+    }
+
+    private void ProbeShopClose()
+    {
+        ShopReader.ShopButton button;
+        GameConnectionService? connection;
+        long revision;
+        int run;
+        lock (_runLock)
+        {
+            if (!CanWatchShop || _passiveShop == null || _capturingShop || _scanning != 0 || _manualField != 0 ||
+                _shopReader.OpenButton is not { } anchor || anchor.Layout != _passiveShop) return;
+            button = anchor;
+            connection = _getConnection?.Invoke();
+            revision = CaptureRevision;
+            run = _runRevision;
+            _capturingShop = true;
+        }
+        try
+        {
+            if (connection == null)
+            {
+                // An injected BMP source has no desktop viewport. Read only the confirmed rectangle.
+                if (_captureScreen() is not { } bytes || BmpPixels.TryRead(bytes) is not { } frame || button.Matches(frame)) return;
+            }
+            else if (VisibleShopButton(connection, button) != false) return;
+            lock (_runLock)
+            {
+                if (!CanWatchShop || _runRevision != run || !IsCurrentCapture(connection, revision) ||
+                    _scanning != 0 || _manualField != 0 || !ReferenceEquals(button, _shopReader.OpenButton) ||
+                    _passiveShop != button.Layout || !SetPassiveShop(null, [])) return;
+            }
+            GameStateUpdated?.Invoke(_gameState);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.RecognitionFailure("OcrScanner", "shop-button", ex.ToString());
+        }
+        finally { lock (_runLock) _capturingShop = false; }
+    }
+
+    // Both PC and emulator overlays use this viewport. Never request an ADB screencap on the fast timer.
+    private static bool? VisibleShopButton(GameConnectionService connection, ShopReader.ShopButton button)
+    {
+        var game = connection.FindGameWindow();
+        if (game == IntPtr.Zero || User32.GetForegroundWindow() != game ||
+            connection.GetViewport(game) is not { Width: > 0, Height: > 0 } view) return null;
+        var box = button.Box;
+        double sx = (double)view.Width / button.Layout.Width, sy = (double)view.Height / button.Layout.Height;
+        var area = Rectangle.FromLTRB(view.Left + (int)Math.Round(box.Left * sx), view.Top + (int)Math.Round(box.Top * sy),
+            view.Left + (int)Math.Round(box.Right * sx), view.Top + (int)Math.Round(box.Bottom * sy));
+        if (area.Width < 1 || area.Height < 1 || User32.GetAncestor(User32.WindowFromPoint(new()
+            { X = area.Left + area.Width / 2, Y = area.Top + area.Height / 2 }), 2) != game) return null;
+        using var crop = new Bitmap(area.Width, area.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        try
+        {
+            using var g = Graphics.FromImage(crop);
+            g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+        }
+        catch (System.ComponentModel.Win32Exception) { return null; }
+        if (User32.GetForegroundWindow() != game || !view.Equals(connection.GetViewport(game))) return null;
+        return button.Matches(BmpPixels.TryRead(ImageBytes.Encode(crop))!, cropped: true);
     }
 
     private bool UpdatePassiveShop(DualSourceFusion before, DualSourceFusion next)
@@ -156,11 +295,20 @@ public partial class OcrScannerService
         GameStateUpdated?.Invoke(_gameState);
     }
 
-    private async Task<List<ShopItem>?> ReadPassiveShopAsync(BmpPixels pixels, int run, long capture)
+    private void LogShopLayout(string source)
+    {
+        if (_shopLayoutSource == source) return;
+        _shopLayoutSource = source;
+        AppLogger.Info("ShopLayout", $"source={source}");
+    }
+
+    private async Task<List<ShopItem>?> ReadPassiveShopAsync(BmpPixels pixels, int run, long capture,
+        DualSourceFusion? captured = null)
     {
         DualSourceFusion observed;
-        lock (_runLock) observed = Fusion;
+        lock (_runLock) observed = captured ?? Fusion;
         if (observed.ShopSize == 0) return null;
+        var theme = _shopReader.Theme;
         var layout = await _shopReader.LocateAsync(pixels, observed.ShopSize);
         bool changed;
         List<ShopItem>? items;
@@ -169,11 +317,14 @@ public partial class OcrScannerService
             var current = Fusion;
             if (_disposed || !AutoRecognitionEnabled || _pauseBanScreenDetection || _banScreenActive ||
                 _runRevision != run || capture != CaptureRevision || current.MatchGeneration != observed.MatchGeneration ||
-                current.Round?.Round != observed.Round?.Round || current.ShopSize == 0) return null;
-            items = layout != null ? current.ShopItems(layout) : _shopReader.IsShopOpen ? null : [];
+                current.Round?.Round != observed.Round?.Round || current.ShopSize == 0 || _shopReader.Theme != theme) return null;
+            // A closed shelf is authoritative. Missing edges on an open shelf use the button estimate.
+            items = layout != null ? current.ShopItems(layout) : [];
             changed = items != null ? SetPassiveShop(layout, items) :
                 _passiveShop != null && SetPassiveShop(null, []);
         }
+        if (items != null && layout != null)
+            LogShopLayout(layout.Estimated ? "passive-anchor" : _shopReader.HasLockedLayout ? "passive-locked" : "passive-measured");
         if (changed) GameStateUpdated?.Invoke(_gameState);
         return items;
     }

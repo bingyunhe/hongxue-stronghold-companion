@@ -29,28 +29,34 @@ public sealed class UpdateHistoryViewTests(WpfTestHost ui)
         var appearance = new SidebarAppearance(); WindowUiScale.Initialize(appearance);
         ThemeManager.Apply(theme, night);
         var entries = UpdateHistory.Load(Path.Combine(AppContext.BaseDirectory, "data", "update-history.json"));
-        entries.Should().HaveCount(36); entries[0].Version.Should().Be("v1.13.1"); entries[^1].Version.Should().Be("v1.0.0");
-        entries.Single(entry => entry.Version == "v1.9.4").Content.Should().Contain("HongxueCompanion.exe").And.Contain("反馈与诊断").And.Contain("新增").And.Contain("修复").And.Contain("修改");
-        entries.Single(entry => entry.Version == "v1.9.3").Content.Should().Contain("单阶段支持最大15人");
-        entries[0].Content.Should().Contain("## 下载与使用").And.Contain("HongxueCompanion.CaptureHelper.exe")
+        entries.Should().NotBeEmpty();
+        entries[^1].Version.Should().Be("v1.0.0");
+        var latest = entries[0].Content;
+        latest.Should().Contain("## 下载与使用").And.Contain("HongxueCompanion.exe");
+        var invite = latest.IndexOf("https://qm.qq.com/q/x5Z2uPdJRK", StringComparison.Ordinal);
+        invite.Should().BeGreaterThanOrEqualTo(0);
+        latest.IndexOf("https://mirrorchyan.com/zh/projects?rid=hongxue-stronghold-companion", StringComparison.Ordinal)
+            .Should().BeGreaterThan(invite);
+        Version? previous = null;
+        foreach (var entry in entries)
+        {
+            entry.Version.Should().MatchRegex(@"^v\d+\.\d+\.\d+$");
+            var version = Version.Parse(entry.Version[1..]);
+            if (previous != null) Assert.True(previous > version, $"Expected {previous} before a strictly older version, got {version}");
+            previous = version;
+            if (version >= new Version(1, 10, 1))
+                entry.Content.Should().Contain("## 下载与使用").And.Contain("增量更新");
+            else
+                entry.Content.Should().NotContain("## 下载");
+        }
+        string Content(string version) => entries.Single(entry => entry.Version == version).Content;
+        Content("v1.13.1").Should().Contain("HongxueCompanion.CaptureHelper.exe")
             .And.Contain("免装系统 .NET 运行时即可正常运行")
             .And.Contain("v1.12.3、v1.12.4、v1.13.0 用户可在助手内直接检查并自动增量更新");
-        entries[1].Version.Should().Be("v1.13.0");
-        entries[1].Content.Should().Contain("## 下载与使用").And.Contain("旁路实时监听").And.Contain("逐回合复盘")
+        Content("v1.13.0").Should().Contain("旁路实时监听").And.Contain("逐回合复盘")
             .And.Contain("v1.12.2、v1.12.3、v1.12.4 用户可在助手内直接检查并自动增量更新；如手动下载完整包覆盖旧目录，请先完全退出旧版助手（包括托盘中的实例）。");
-        entries[2].Version.Should().Be("v1.12.4");
-        entries[2].Content.Should().Contain("## 下载与使用")
-            .And.Contain("v1.12.1、v1.12.2、v1.12.3 用户可在助手内直接检查并自动增量更新；如手动下载完整包覆盖旧目录，请先完全退出旧版助手（包括托盘中的实例）。");
-        entries[3].Content.Should().Contain("## 下载与使用").And.Contain("v1.12.1、v1.12.2 用户可在助手内检查更新，支持增量更新");
-        entries[4].Content.Should().Contain("## 下载与使用").And.Contain("v1.12.1 用户可在助手内检查更新，支持增量更新");
-        entries[5].Content.Should().Contain("## 下载与使用").And.Contain("v1.12.0 用户可在助手内检查更新，支持增量更新");
-        entries[6].Content.Should().Contain("## 下载与使用").And.Contain("v1.11.0 用户可在助手内检查更新，支持增量更新");
-        entries[7].Content.Should().Contain("## 下载与使用").And.Contain("v1.10.5 用户可在助手内检查更新，支持增量更新");
-        entries[8].Content.Should().Contain("## 下载与使用").And.Contain("v1.10.4 用户可在助手内检查更新，支持增量更新");
-        entries[9].Content.Should().Contain("## 下载与使用").And.Contain("v1.10.3 用户可在助手内检查更新，支持增量更新");
-        entries[10].Content.Should().Contain("## 下载与使用").And.Contain("v1.10.2 用户可在助手内检查更新（支持增量更新）");
-        entries[11].Content.Should().Contain("v1.10.1 用户可在助手内检查更新（支持增量更新）");
-        entries.Skip(12).Should().OnlyContain(entry => !entry.Content.Contains("## 下载"));
+        Content("v1.9.4").Should().Contain("HongxueCompanion.exe").And.Contain("反馈与诊断").And.Contain("新增").And.Contain("修复").And.Contain("修改");
+        Content("v1.9.3").Should().Contain("单阶段支持最大15人");
         var directory = Path.Combine(TestOutput.Directory, "update-history"); Directory.CreateDirectory(directory);
         var window = new UpdateHistoryWindow(entries) { Height = 600, Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
         try
