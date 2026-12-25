@@ -468,6 +468,60 @@ public class PassiveScannerTests(ShopReaderFixture fixture, Xunit.Abstractions.I
         Assert.Equal(reset ? 0 : 1, purchases);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThemeDiscardClearsExistingShelfAndRewakesOnlyWhileWatching(bool watching)
+    {
+        using var screen = new Bitmap(1920, 1080);
+        var image = ImageBytes.Encode(screen);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shop = EmptyOcr();
+        int probes = 0;
+        shop.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270)).Returns(async () =>
+        {
+            if (++probes == 2)
+            {
+                entered.SetResult();
+                await release.Task;
+            }
+            return [new OcrTextResult("收起", (510, 165, 55, 30))];
+        });
+        var reader = new ShopReader(shop.Object, fixture.Names);
+        var state = new Core.GameState.GameState();
+        using var scanner = new OcrScannerService(() => image, new GarrisonOcrStrategy(), reader, EmptyOcr().Object,
+            state, fixture.Names, intervalMs: 60000);
+        scanner.ApplyPassiveSnapshot(Shelf(1, new ShopSlot(0, 1, 38, false)));
+        await scanner.ScanAsync(true);
+        Assert.Equal(GameShopTheme.Terminal, Assert.IsType<ShopOffer>(Assert.Single(state.ShopItems)).Theme);
+
+        bool? pendingAtClear = null;
+        scanner.GameStateUpdated += game =>
+        {
+            if (game.ShopItems.Count == 0)
+                pendingAtClear = (bool)typeof(OcrScannerService).GetField("_shopWakePending",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(scanner)!;
+            else if (game.ShopItems[0] is ShopOffer { Theme: GameShopTheme.Closure }) restored.TrySetResult();
+        };
+        reader.Theme = GameShopTheme.Ursus;
+        var scan = scanner.ScanAsync(true);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (watching) scanner.Start();
+            reader.Theme = GameShopTheme.Closure;
+        }
+        finally { release.TrySetResult(); }
+        await scan;
+        Assert.Equal(watching, pendingAtClear);
+        if (watching) await restored.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        else Assert.Empty(state.ShopItems);
+        Assert.Equal(watching, OcrScannerServiceTests.TimerEnabled(scanner, "_shopCloseTimer"));
+        Assert.Equal(watching ? 3 : 2, shop.Invocations.Count);
+    }
+
     [Fact]
     public async Task DelayedShopLocationReacquiresNewThemeWithoutWaitingForNextTick()
     {
