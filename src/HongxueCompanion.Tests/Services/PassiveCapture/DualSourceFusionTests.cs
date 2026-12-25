@@ -1,4 +1,5 @@
 using HongxueCompanion.Core.Data;
+using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.GameModes.GarrisonProtocol;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
@@ -11,17 +12,134 @@ namespace HongxueCompanion.Tests.Services.PassiveCapture;
 public class DualSourceFusionTests
 {
     private static readonly ShopEconomy Visual = new(8, 15, 7, false, "绝境模拟", true);
-    private static PassiveMatchSnapshot Own(byte? phase = 3, byte level = 4) => new()
+    private static PassiveMatchSnapshot Own(byte? phase = 3, byte level = 4, byte cost = 12) => new()
     {
         ViewOwnership = ViewOwnership.Own, MatchGeneration = 1, BattleStreamGeneration = 2, BattleSequence = 1,
         Round = FieldGroup<RoundState>.Complete(new(9, phase), 30),
-        Economy = FieldGroup<EconomyState>.Complete(new(21, level, 2, []), 30)
+        Economy = FieldGroup<EconomyState>.Complete(new(21, level, 2, cost, []), 30)
     };
 
     private static OcrScannerService Scanner()
     {
         var ocr = Mock.Of<IOcrEngine>();
         return new(() => null, new GarrisonOcrStrategy(), new ShopReader(ocr, []), ocr, new(), []);
+    }
+
+    [Theory]
+    [InlineData(1, 4, 3)]
+    [InlineData(2, 5, 102)]
+    [InlineData(4, 6, 3)]
+    [InlineData(5, 5, 3)]
+    [InlineData(6, 6, 3)]
+    public void ShelfUsesFixedSlotsAndSkipsEquipment(byte level, int count, byte phase)
+    {
+        var own = Own(phase, level) with
+        {
+            Diy = [new(11, 1)],
+            Economy = FieldGroup<EconomyState>.Complete(new(21, level, 0, 5,
+                [new((byte)(count - 1), 5, 311, false), new(2, 3, 312, false), new(0, 2, 38, true)]), 2)
+        };
+        var fusion = DualSourceFusion.Read(own, 0, 0);
+        var layout = new ShopLayout(1920, 1080, GameShopTheme.Terminal, 1448, 243);
+        Assert.Equal(count, fusion.ShopSize);
+        var cards = fusion.ShopItems(layout)!;
+        Assert.Equal(["Misery(卫戍协议)", "风絮"], cards.Select(c => c.Name));
+        Assert.Equal([5, 2], cards.Select(c => c.Price));
+        Assert.Equal(count switch { 4 => .374, 5 => .248, _ => .121 }, Assert.IsType<ShopOffer>(cards[0]).Slot.Left, .001);
+        Assert.Equal(.754, Assert.IsType<ShopOffer>(cards[1]).Slot.Left, .001);
+        Assert.Null(fusion.ShopItems(layout with { RightmostLeft = 550 }));
+        Assert.Null(fusion.ShopItems(layout with { RightmostLeft = 1800 }));
+        Assert.Equal(level switch { 1 => 4, 6 => 6, _ => 5 }, DualSourceFusion.Read(Own(phase, level), 0, 0).ShopSize);
+        Assert.Null(DualSourceFusion.Read(own with { Diy = default }, 0, 0).ShopItems(layout));
+        Assert.Null(DualSourceFusion.Read(own with { Economy = own.Economy.Stale() }, 0, 0).ShopItems(layout));
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8)]
+    public void OnlyOwnActiveMatchEndsOnceAndTheNextOpeningResumes(byte phase)
+    {
+        using var scanner = Scanner();
+        var ended = Own(phase) with { BattleSequence = 2 };
+        scanner.ApplyPassiveSnapshot(ended);
+        Assert.False(scanner.RunEnded);
+        scanner.ApplyPassiveSnapshot(Own());
+        scanner.ApplyPassiveSnapshot(ended with { ViewOwnership = ViewOwnership.Spectating });
+        Assert.False(scanner.RunEnded);
+        scanner.ApplyPassiveSnapshot(Own());
+        int clears = 0;
+        scanner.GameStateUpdated += state => { Assert.Empty(state.ShopItems); clears++; };
+        scanner.ApplyPassiveSnapshot(ended);
+        Assert.True(scanner.RunEnded);
+        Assert.Equal(1, scanner.RunRevision);
+        scanner.ApplyPassiveSnapshot(ended);
+        scanner.ApplyPassiveSnapshot(Own(8) with { RunRevision = 1, MatchGeneration = 2 });
+        Assert.True(scanner.RunEnded);
+        Assert.Equal(1, clears);
+        var opening = Own(102) with { RunRevision = 1, MatchGeneration = 3, Mode = "规程等级12", Diy = [] };
+        scanner.ApplyPassiveSnapshot(opening);
+        scanner.ApplyPassiveSnapshot(ended with { RunRevision = 1 });
+        Assert.False(scanner.RunEnded);
+        Assert.Equal(12, scanner.RegulationLevel);
+        scanner.ApplyPassiveSnapshot(ended with { RunRevision = 1, MatchGeneration = 3 });
+        Assert.Equal(2, scanner.RunRevision);
+        Assert.Equal(2, clears);
+    }
+
+    [Fact]
+    public void RegulationFollowsEachKnownSingleModeWithoutDuplicateEvents()
+    {
+        using var scanner = Scanner();
+        var changes = new List<int?>();
+        scanner.RegulationLevelChanged += () => changes.Add(scanner.RegulationLevel);
+        for (int i = 1; i <= 20; i++)
+        {
+            var mode = CaptureContract.Modes.Single(m => m.Key == $"mode_single_{i}");
+            var own = Own() with { Mode = mode.Name };
+            scanner.ApplyPassiveSnapshot(own);
+            scanner.ApplyPassiveSnapshot(own with { Events = 100 });
+            Assert.Equal(i, scanner.RegulationLevel);
+            Assert.Equal(i, changes.Count);
+        }
+        foreach (string mode in new[] { "标准模拟", "极速模拟", "规程等级0", "规程等级21", "规程等级1A" })
+        {
+            scanner.ApplyPassiveSnapshot(Own() with { Mode = mode });
+            Assert.Null(scanner.RegulationLevel);
+        }
+        Assert.Equal(21, changes.Count);
+    }
+
+    [Fact]
+    public async Task OpeningRoundTripDistinguishesMissingAndEmptyAndPreservesCorrections()
+    {
+        using var scanner = Scanner();
+        var readings = new List<CustomRosterReading>();
+        scanner.CustomOpeningRead += (reading, _, _) => readings.Add(reading);
+        var opening = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Seat: 1,
+            Round: new(1, 3), Diy: [new(11, 1), new(0, 7)]);
+        async Task<Envelope> Frame(CaptureEvent e, long seq) => await CaptureContract.ReadAsync(
+            new MemoryStream(CaptureContract.Encode(new(1, seq, 30, e))), default);
+        var snapshot = new PassiveMatchSnapshot().Apply(await Frame(opening, 1));
+        scanner.ApplyPassiveSnapshot(snapshot);
+        scanner.ApplyPassiveSnapshot(snapshot with { Events = 10 });
+        var read = Assert.Single(readings);
+        Assert.Equal(CustomRosterPage.Prepared, read.Page);
+        Assert.Equal([new CustomRosterEntry("丰川祥子", 5, Slot: 0), new("Misery(卫戍协议)", 6, Slot: 5)], read.Entries);
+        var run = new DeployPoolState { CarriedCustom = [new("丰川祥子", 5, "skill"), new("令", 6, "other")] };
+        var merged = SidePanelWindow.MergePassiveOpening(run, read)!;
+        Assert.Equal("skill", merged.Entries[0].SkillId);
+        Assert.Null(merged.Entries[1].SkillId);
+        scanner.ApplyPassiveSnapshot(snapshot.Invalidate(false));
+        Assert.Null(scanner.PassiveCustomOpening);
+        Assert.Single(readings);
+        scanner.ApplyPassiveSnapshot(snapshot.Apply(await Frame(opening with { Diy = [] }, 2)));
+        Assert.Equal(2, readings.Count);
+        Assert.True(readings[1].ConfirmedEmpty);
+        Assert.Empty(readings[1].Entries);
+        run.CustomCarryEdited = true;
+        Assert.Null(SidePanelWindow.MergePassiveOpening(run, readings[1]));
+        Assert.Null(SidePanelWindow.MergePassiveOpening(run, read));
+        Assert.Equal(2, run.CarriedCustom.Count);
     }
 
     private static void Observe(OcrScannerService scanner, ShopEconomy visual, int level)
@@ -38,13 +156,36 @@ public class DualSourceFusionTests
     [InlineData(5, false)] [InlineData(6, false)] [InlineData(7, false)] [InlineData(8, false)]
     [InlineData(9, false)] [InlineData(100, false)] [InlineData(101, false)] [InlineData(102, true)]
     [InlineData(103, false)] [InlineData(104, false)]
-    public void AllCalibratedPhasesPreserveVisualOnlyFields(byte phase, bool preparation)
+    public void CalibratedPhasesUsePassiveUpgradeExceptWhileLoading(byte phase, bool preparation)
     {
-        var fusion = DualSourceFusion.Read(Own(phase), 0, 0);
-        Assert.Equal(Visual with { Round = 9, Money = 21, IsPreparation = preparation }, fusion.Merge(Visual));
+        var fusion = DualSourceFusion.Read(Own(phase, cost: phase == 1 ? (byte)0 : (byte)12), 0, 0);
+        Assert.Equal(phase != 1, fusion.HasCompleteEconomy);
+        Assert.Equal(Visual with { Round = 9, Money = 21, UpgradeCost = phase == 1 ? 7 : 12,
+            IsPreparation = preparation }, fusion.Merge(Visual));
         var maxed = new ShopEconomy(1, 3, null, true, "规程等级1", !preparation);
-        Assert.Equal(maxed with { Round = 9, Money = 21, IsPreparation = preparation }, fusion.Merge(maxed));
+        Assert.Equal(maxed with { Round = 9, Money = 21, UpgradeCost = phase == 1 ? null : 12,
+            UpgradeMaxed = phase == 1, IsPreparation = preparation }, fusion.Merge(maxed));
         Assert.Equal(4, fusion.Level);
+    }
+
+    [Theory]
+    [InlineData((byte)1, 1, 0, null, false)]
+    [InlineData((byte)3, 1, 0, 0, false)]
+    [InlineData((byte)3, 2, 8, 8, false)]
+    [InlineData(null, 3, 11, 11, false)]
+    [InlineData((byte)102, 5, 13, 13, false)]
+    [InlineData((byte)3, 6, 13, null, true)]
+    [InlineData((byte)1, 6, 0, null, true)]
+    [InlineData((byte)3, 7, 12, null, true)]
+    public void PassiveUpgradeDoesNotRequireVisualEvidence(byte? phase, byte level, byte cost, int? expected, bool maxed)
+    {
+        var snapshot = Own(phase, level, cost);
+        var fusion = DualSourceFusion.Read(snapshot, 0, 0);
+        var hud = fusion.Merge(null)!;
+        Assert.Equal(expected, hud.UpgradeCost);
+        Assert.Equal(maxed, hud.UpgradeMaxed);
+        Assert.Equal(expected.HasValue || maxed, fusion.HasCompleteEconomy);
+        Assert.Same(Visual, DualSourceFusion.Read(snapshot with { ViewOwnership = ViewOwnership.Spectating }, 0, 0).Merge(Visual));
     }
 
     [Fact]
@@ -79,7 +220,7 @@ public class DualSourceFusionTests
         Observe(scanner, Visual, 2);
         var snapshot = Own(4) with { RunRevision = run };
         scanner.ApplyPassiveSnapshot(snapshot);
-        Assert.Equal(Visual with { Round = 9, Money = 21, IsPreparation = false }, scanner.CurrentEconomy);
+        Assert.Equal(Visual with { Round = 9, Money = 21, UpgradeCost = 12, IsPreparation = false }, scanner.CurrentEconomy);
         int published = updates.Count;
         var latest = Visual with { Money = 6 };
         Observe(scanner, latest, 3);

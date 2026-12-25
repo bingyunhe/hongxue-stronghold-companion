@@ -8,6 +8,7 @@ using System.Text.Json;
 using HongxueCompanion.Core;
 using HongxueCompanion.Core.GameModes.GarrisonProtocol;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using FluentAssertions;
 using Moq;
 
@@ -49,6 +50,68 @@ public sealed class FeedbackReportTests : IDisposable
         reader.ReadToEnd().Should().Contain(report.Environment).And.NotContain(@"C:\Users\private");
         FeedbackReport.Prepare(overlay with { IsAdministrator = true, Window = null }).Environment
             .Should().Contain("助手权限：管理员").And.Contain("窗口：未创建");
+    }
+
+    [Fact]
+    public void PassiveCaptureIsOptionalAndUsesOnlyTheCurrentStatusAndFilePresence()
+    {
+        Assert.DoesNotContain("旁路监听状态", FeedbackReport.Prepare().Environment);
+        var store = new LocalRunTimelineStore(_directory);
+        Assert.False(store.HasLocalTimeline);
+        var off = new PassiveCaptureSnapshot(false, new(CaptureState.Off, 0, null, null, ViewOwnership.Unknown), store.HasLocalTimeline);
+        FeedbackReport.Prepare(passive: off).Environment.Should().Contain("旁路监听状态：关（Off）")
+            .And.Contain("摘要：未开启").And.Contain("回合：未知，阶段：未知").And.Contain("本地复盘文件：无");
+
+        File.WriteAllText(Path.Combine(_directory, "run-timelines.json"), "timeline-content-marker");
+        Assert.True(store.HasLocalTimeline);
+        var status = new PassiveStatus(CaptureState.LoopbackPc, 17, 4, 3, ViewOwnership.Own);
+        var report = FeedbackReport.Prepare(passive: new(true, status, store.HasLocalTimeline));
+        report.Environment.Should().Contain("旁路监听状态：开（LoopbackPc）").And.Contain(status.Summary)
+            .And.Contain("事件数：17，回合：4，阶段：3，视角：Own，本地复盘文件：有");
+        Assert.Contains(report.Environment, report.PreviewSummary("其他", "", ""));
+        var path = Path.Combine(_directory, "passive.zip");
+        report.Export(path, "其他", "", "", false);
+        using var zip = ZipFile.OpenRead(path);
+        var entry = Assert.Single(zip.Entries);
+        Assert.Equal("反馈说明.txt", entry.FullName);
+        using var reader = new StreamReader(entry.Open());
+        reader.ReadToEnd().Should().Contain(report.Environment).And.NotContain("timeline-content-marker").And.NotContain(_directory);
+    }
+
+    [Fact]
+    public void SamplePreviewAndBatchExportKeepSanitizedPassiveAndTimelineLogs()
+    {
+        var now = DateTimeOffset.Now;
+        FieldFeedback.Save(_directory, Guid.NewGuid(), new(2, "棋盘", "测试", now, [new(now, "选中", [1])]));
+        var sample = Assert.Single(FieldFeedback.LoadGames(_directory));
+        File.AppendAllLines(AppLogger.LogFilePath!,
+        [
+            "[PassiveCapture] backend=ETW state=Pc",
+            @"[Timeline] 读取失败 C:\Users\hidden-marker\run-timelines.json",
+            "[PassiveCapture] Authorization: Bearer hidden-marker",
+            "[Timeline] uid=hidden-marker",
+            "[PassiveCapture] cred: hidden-marker",
+            "[Other] unrelated-marker",
+            "[DeployOwnership] 其他对局"
+        ]);
+        var status = new PassiveStatus(CaptureState.Pc, 0, null, null, ViewOwnership.Unknown) { DataTimedOut = true };
+        var report = FeedbackReport.Prepare(passive: new(true, status, false)) with { Selected = sample };
+        void Check(string text)
+        {
+            text.Should().Contain(status.Summary).And.Contain("[PassiveCapture] backend=ETW state=Pc")
+                .And.Contain("[Timeline] 读取失败 <本地路径>").And.Contain("[PassiveCapture] Authorization: <已隐藏>")
+                .And.NotContain("hidden-marker").And.NotContain("unrelated-marker");
+        }
+        Check(report.Preview("其他", "", ""));
+        Check(report.PreviewSummary("其他", "", ""));
+        var path = Path.Combine(_directory, "batch.zip");
+        report.Export(path, "其他", "", "", false, sample.GameRecords);
+        using var zip = ZipFile.OpenRead(path);
+        Assert.Equal(["反馈说明.txt", "recognition.json"], zip.Entries.Select(e => e.Name));
+        using var reader = new StreamReader(zip.GetEntry("反馈说明.txt")!.Open());
+        var exported = reader.ReadToEnd();
+        Check(exported);
+        Assert.DoesNotContain("[DeployOwnership]", exported);
     }
 
     [Fact]

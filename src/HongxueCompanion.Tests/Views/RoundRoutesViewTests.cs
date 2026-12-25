@@ -497,7 +497,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         host.Show();
         var hud = new ShopEconomy(9, 0, 0, false, "规程等级13", true);
         var card = (RoundEnemyCard)deploy.FindName("RoundEnemyPanel");
-        var details = (StackPanel)deploy.FindName("RouteDetails");
+        var details = card.RouteDetails;
         var canvas = (Canvas)deploy.FindName("BoardCanvas");
         foreach (bool flying in new[] { false, true })
         {
@@ -506,11 +506,28 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             card.DataContext = new EnemyViewModel { RoundEnemies = roster };
             deploy.SetRoundRouteContext(hud, roster);
             host.UpdateLayout();
+            Assert.True(details.IsVisible);
+            Assert.Equal("本回合敌人 · 第 9 回合", card.TitleText.Text);
+            Assert.False(card.SummaryText.IsVisible);
+            Assert.True(card.ReadButton.IsVisible && card.ClearButton.IsVisible);
             int phases = flying ? 3 : 2;
             var headers = details.Children.OfType<TextBlock>().Select(t => t.Text).ToArray();
             Assert.Contains(flying ? "上口 · 12 只" : "上口 · 6 只", headers);
             Assert.Contains(flying ? "下口 · 7 只" : "下口 · 14 只", headers);
             if (!flying) Assert.Contains("悬赏 未收录悬赏（额外敌人，关卡数据未标明出怪口）", headers);
+            Assert.Empty(details.Children.OfType<DockPanel>());
+            foreach (var row in details.Children.OfType<Border>())
+            {
+                var route = Assert.IsType<GarrisonRoundRoute>(row.Tag);
+                var chips = Assert.IsType<WrapPanel>(row.Child).Children.OfType<Border>().ToArray();
+                Assert.Equal(route.Enemies.Count, chips.Length);
+                Assert.All(chips, chip =>
+                {
+                    Assert.True(chip.IsVisible);
+                    Assert.Same(deploy.FindResource("RouteEnemyChip"), chip.Style);
+                    Assert.Contains(" ×", Assert.IsType<TextBlock>(chip.Child).Text);
+                });
+            }
             var arrow = Assert.Single(canvas.Children.OfType<System.Windows.Shapes.Polygon>());
             for (int i = 0; i < phases; i++)
             {
@@ -683,8 +700,12 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             Assert.True(clearBounds.Right <= card.ActualWidth + 1);
             var header = (Border)deploy.FindName("MapHeaderCard");
             var modes = (ListBox)deploy.FindName("ModeList");
-            Assert.True(header.TranslatePoint(new Point(0, header.ActualHeight), deploy).Y <= card.TranslatePoint(new Point(), deploy).Y);
-            Assert.True(card.TranslatePoint(new Point(0, card.ActualHeight), deploy).Y <= modes.TranslatePoint(new Point(), deploy).Y);
+            Assert.True(header.TranslatePoint(new Point(0, header.ActualHeight), deploy).Y <= modes.TranslatePoint(new Point(), deploy).Y);
+            Assert.True(modes.TranslatePoint(new Point(0, modes.ActualHeight), deploy).Y <= deploy.BoardCard.TranslatePoint(new Point(), deploy).Y);
+            Assert.True(deploy.BoardCard.TranslatePoint(new Point(0, deploy.BoardCard.ActualHeight), deploy).Y <= card.TranslatePoint(new Point(), deploy).Y);
+            Assert.True(text.IsVisible);
+            card.BringIntoView();
+            window.UpdateLayout();
             var size = new Rect(deploy.RenderSize);
             var drawing = new DrawingVisual();
             using (var dc = drawing.RenderOpen())
@@ -706,6 +727,15 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         Assert.True(button.IsEnabled);
         Assert.Equal(1, clicks);
         Assert.Equal(1, clears);
+        deploy.SetRoundRouteContext(new(3, 0, 0, false, "规程等级7", true), new(3, ["源石虫"]));
+        deploy.PreviewRound(4);
+        window.UpdateLayout();
+        Assert.True(card.PreviewFallback.IsVisible);
+        Assert.Equal("暂无该回合的敌人名单", card.PreviewFallback.Text);
+        Assert.False(text.IsVisible);
+        deploy.PreviewRound(3);
+        window.UpdateLayout();
+        Assert.True(text.IsVisible && button.IsVisible);
         window.Close();
     }
 
@@ -740,12 +770,19 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         Assert.All(Lines(), line => Assert.True(line.Candidate));
         Save("pending");
 
-        deploy.SetRoundRouteContext(hud, new RoundEnemyInfo(1, ["误读"]));
+        var mismatch = new RoundEnemyInfo(1, ["误读"]);
+        deploy.RoundEnemyPanel.DataContext = new EnemyViewModel { RoundEnemies = mismatch };
+        deploy.SetRoundRouteContext(hud, mismatch);
+        host.UpdateLayout();
+        Assert.True(deploy.RoundEnemyPanel.SummaryText.IsVisible);
+        Assert.Contains("误读", deploy.RoundEnemyPanel.SummaryText.Text);
+        Assert.False(deploy.RoundEnemyPanel.RouteDetails.IsVisible);
         Assert.Contains("名单未匹配", status.Text);
         Assert.NotEmpty(Lines());
         Assert.All(canvas.Children.OfType<Polyline>(), line => Assert.NotEmpty(line.StrokeDashArray));
         Save("unmatched");
 
+        deploy.RoundEnemyPanel.DataContext = new EnemyViewModel { RoundEnemies = roster };
         deploy.SetRoundRouteContext(hud, roster with { IsPartial = true });
         Assert.False(Assert.Single(Lines()).Candidate);
         Assert.Contains("按怪组推算，名单待补全", status.Text);
@@ -775,7 +812,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
 
         var express = hud with { Round = 9, Mode = "极速模拟" };
         var wave = new RoundEnemyInfo(9, ["深池侦察队长", "山海众秘使"]);
-        var details = (StackPanel)deploy.FindName("RouteDetails");
+        var details = deploy.RoundEnemyPanel.RouteDetails;
         deploy.SetRoundRouteContext(express, wave);
         Assert.Equal("战区 · 25 只", Assert.Single(details.Children.OfType<TextBlock>()).Text);
         var bossLine = Assert.Single(canvas.Children.OfType<Polyline>(), line =>
@@ -789,7 +826,11 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         deploy.SetRoundRouteContext(express, wave with { Leaders = ["矩兽"] });
         Assert.All(Lines(), line => Assert.False(line.Candidate));
         deploy.SetRoundRouteContext(express, new RoundEnemyInfo(9, ["山海众秘使"]) { Leaders = ["矩兽"] });
-        Assert.Contains("候选", Assert.Single(details.Children.OfType<TextBlock>()).Text);
+        var stageHeader = Assert.Single(details.Children.OfType<DockPanel>());
+        var title = Assert.IsType<TextBlock>(Assert.Single(stageHeader.Children.OfType<Viewbox>()).Child);
+        Assert.Contains("候选", title.Text);
+        Assert.Equal("展开 ▾", Assert.Single(stageHeader.Children.OfType<Button>()).Content);
+        Assert.All(details.Children.OfType<Border>(), r => Assert.Equal(Visibility.Collapsed, r.Visibility));
         Assert.All(canvas.Children.OfType<Polyline>(), line => Assert.NotEmpty(line.StrokeDashArray));
 
         deploy.SetRoundRouteContext(hud with { Round = 14 }, null);

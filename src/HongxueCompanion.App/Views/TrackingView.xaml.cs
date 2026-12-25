@@ -51,6 +51,7 @@ public partial class TrackingView : UserControl
 
     private void OnOperatorDetailsOpening(object sender, ToolTipEventArgs e)
     {
+        if (e.OriginalSource is FrameworkElement { Name: "PoolBadge" }) return;
         e.Handled = true;
         var target = (FrameworkElement)sender;
         if (target.DataContext is TrackedCell { Operator: { } op })
@@ -83,7 +84,7 @@ public partial class TrackingView : UserControl
         if (_vm?.StageTargetsUpdating == true) return;
         if (e.PropertyName is nameof(TrackingViewModel.TrackedOperators) or nameof(TrackingViewModel.TrackedEquipment))
             HookCollections();
-        else if (e.PropertyName is nameof(TrackingViewModel.TerminalLevel) or nameof(TrackingViewModel.TerminalLevelText)
+        else if (e.PropertyName is nameof(TrackingViewModel.ShopPool) or nameof(TrackingViewModel.TerminalLevel) or nameof(TrackingViewModel.TerminalLevelText)
                  or nameof(TrackingViewModel.OperatorProgress) or nameof(TrackingViewModel.Economy) or nameof(TrackingViewModel.SelectedStageChoice) or nameof(TrackingViewModel.ShowAllStages) or nameof(TrackingViewModel.DisplayEquipment))
             RefreshSummary();
         else if (e.PropertyName is nameof(TrackingViewModel.UpgradeReminder) or nameof(TrackingViewModel.UpgradeReminderSources)
@@ -115,6 +116,8 @@ public partial class TrackingView : UserControl
         if (_summaryDirty) return;
 
         var db = OperatorDatabase;
+        PoolSummary.Text = _vm?.ShopPoolSummary;
+        PoolSummary.Visibility = _vm?.ShopPool == null ? Visibility.Collapsed : Visibility.Visible;
         bool AvailableThisRun(TrackingEntry entry) => db.GetValueOrDefault(entry.Name) is not { IsCustom: true, CarriedThisRun: false };
         var currentOperators = _vm?.TrackedOperators.Where(e => e.IsStageActive && AvailableThisRun(e)).ToList() ?? [];
         var operators = _vm?.DisplayOperators.Where(AvailableThisRun).ToList() ?? [];
@@ -148,7 +151,7 @@ public partial class TrackingView : UserControl
         var rules = EquipmentRules;
         var cells = operators.Where(e => !e.IsExpired && Match(e)).Select(e =>
         {
-            var cell = TrackedCell.From(e, db.GetValueOrDefault(e.Name), overview ? null : rules);
+            var cell = TrackedCell.From(e, db.GetValueOrDefault(e.Name), overview ? null : rules, _vm?.ShopPool);
             if (overview)
             {
                 var labels = e.Origins.Count > 0 ? e.Origins.Select(o => o.Stages.Length > 0 ? o.Stages
@@ -162,7 +165,7 @@ public partial class TrackingView : UserControl
         TrackedCovenantChips.ToolTip = stages ? "当前阶段干员带来的盟约人数，包含已完成干员与计划装备" : "目标成型阵容干员带来的盟约人数，包含已完成干员与计划转职，不计过渡干员";
         TrackedCovenantTitle.Text = stages ? "目标盟约 · 当前阶段干员合计" : "目标盟约 · 成型阵容干员合计";
         Fill(TransitionSection, TransitionCells, TransitionCount, cells.Where(c => !stages && !overview && c.Kind == TrackedCellKind.Transition).ToList());
-        var past = operators.Where(e => e.IsExpired).Select(e => TrackedCell.From(e, db.GetValueOrDefault(e.Name), rules) with { Progress = "已过期" }).ToList();
+        var past = operators.Where(e => e.IsExpired).Select(e => TrackedCell.From(e, db.GetValueOrDefault(e.Name), rules, _vm?.ShopPool) with { Progress = "已过期" }).ToList();
         Fill(PastSection, PastCells, PastCount, past);
         var empty = cells.Count + equipmentShown.Count == 0 && (filter != 2 || past.Count == 0);
         EmptyState.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
@@ -280,7 +283,9 @@ public partial class TrackingView : UserControl
     }
 
     public void SetEquipment(IReadOnlyList<Equipment> equipment)
-        => SetValue(EquipmentDatabaseProperty, equipment.ToDictionary(e => e.Name));
+    {
+        SetValue(EquipmentDatabaseProperty, equipment.ToDictionary(e => e.Name));
+    }
 
     private void OnTrackedEquipmentToggled(object sender, RoutedEventArgs e)
     {
@@ -390,6 +395,8 @@ public sealed record TrackedCell(string Name, TrackedCellKind Kind, string Sub, 
     /// <summary>Marked 已获取: kept on the list, no longer starred in the shop.</summary>
     public bool IsAcquired { get; init; }
     public string Progress { get; init; } = "";
+    public ShopPoolOdds? Odds { get; init; }
+    public string? PoolLabel { get; init; }
     public string Stage { get; init; } = "";
     public string Initial => Name.Length > 0 ? Name[..1] : "";
     public string IconPath => Operator?.IconPath ?? "";
@@ -399,7 +406,7 @@ public sealed record TrackedCell(string Name, TrackedCellKind Kind, string Sub, 
     public string TransformedCovenant => string.Join("、",
         Transformations.Select(t => t.Covenant).Append(LegacyCovenant).Where(c => c.Length > 0).Distinct());
 
-    public static TrackedCell From(TrackingEntry entry, Operator? op, LineupEquipmentService? rules)
+    public static TrackedCell From(TrackingEntry entry, Operator? op, LineupEquipmentService? rules, ShopPool? pool = null)
     {
         var kind = entry.IsExpired ? TrackedCellKind.Past
             : entry.IsTransition ? TrackedCellKind.Transition : TrackedCellKind.Final;
@@ -411,6 +418,8 @@ public sealed record TrackedCell(string Name, TrackedCellKind Kind, string Sub, 
         var stage = entry.Stages.Length > 0 ? entry.Stages : entry.IsTransition ? "过渡" : "成型阵容";
         var sub = entry.IsElite ? "目标精锐" : "目标获取";
         if (cell.HasTransform) sub += $" · 转职 {cell.TransformedCovenant}";
-        return cell with { Stage = stage, Sub = sub, IsAcquired = entry.IsAcquired };
+        var odds = pool?.Odds.GetValueOrDefault(entry.Name);
+        return cell with { Stage = stage, Sub = sub, IsAcquired = entry.IsAcquired, Odds = odds,
+            PoolLabel = pool == null ? null : odds?.Badge ?? "本局未入池" };
     }
 }

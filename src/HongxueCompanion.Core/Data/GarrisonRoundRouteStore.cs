@@ -74,6 +74,23 @@ public sealed class GarrisonRoundRouteStore
         return mode.StartsWith("规程等级", StringComparison.Ordinal) && round is >= 1 and <= 13 ? round : 0;
     }
 
+    public int LastRound(string? mode, bool includeHidden = true)
+    {
+        if (mode is null || !_data.Modes.TryGetValue(mode, out var rules)) return 0;
+        return !includeHidden && rules.BossRounds is { Count: > 1 } bosses ? bosses.Min() : rules.Rounds.Keys.Max();
+    }
+
+    private static bool MatchesForecast(Group group, IReadOnlySet<string> keys, string? boss) =>
+        keys.Contains(group.Key) && (string.IsNullOrEmpty(boss) || group.Units.ContainsKey(boss));
+
+    internal string[] ForecastGroups(string mode, int round, IReadOnlySet<string> keys, string? boss)
+    {
+        var rules = _data.Modes[mode];
+        return rules.Rounds[round].SelectMany(id => _data.Levels[id].Groups)
+            .Where(g => !rules.Inactive.Contains(g.Key) && MatchesForecast(g, keys, boss))
+            .Select(g => string.Join("、", g.Units.Keys)).Distinct().ToArray();
+    }
+
     internal IReadOnlySet<string>? PossibleEnemies(string? mode, int round)
     {
         if (mode is null || !_data.Modes.TryGetValue(mode, out var rules) || !rules.Rounds.TryGetValue(round, out var ids))
@@ -100,7 +117,7 @@ public sealed class GarrisonRoundRouteStore
     }
 
     public GarrisonRoundRouteMatch Find(string map, string? mode, int round, IReadOnlyList<string> roster, bool rosterComplete = true,
-        BoardSide? side = null)
+        BoardSide? side = null, IReadOnlySet<string>? forecastKeys = null, string? forecastBoss = null)
     {
         if (mode is null || !_data.Modes.TryGetValue(mode, out var rules) || !rules.Maps.Contains(map)
             || !rules.Rounds.TryGetValue(round, out var levels)) return new(GarrisonRouteStatus.Uncovered, []);
@@ -110,10 +127,12 @@ public sealed class GarrisonRoundRouteStore
             levels = levels.Select(id => id.EndsWith("_s", StringComparison.Ordinal) && _data.Levels.ContainsKey(id[..^2])
                 ? id[..^2] : id).ToArray();
         var names = roster.ToHashSet(StringComparer.Ordinal);
-        var matches = names.Count == 0 ? [] : (from id in levels
+        bool forecast = names.Count == 0 && forecastKeys is { Count: > 0 };
+        var matches = names.Count == 0 && !forecast ? [] : (from id in levels
                        let level = _data.Levels[id]
                        from candidate in level.Groups
                        where !rules.Inactive.Contains(candidate.Key) && names.All(candidate.Units.ContainsKey)
+                           && (!forecast || MatchesForecast(candidate, forecastKeys!, forecastBoss))
                        select (Id: id, Board: level.Maps[map], Group: candidate)).ToList();
         if (matches.Count == 0)
         {
@@ -122,7 +141,7 @@ public sealed class GarrisonRoundRouteStore
             var boards = levels.Select(id => _data.Levels[id].Maps[map]).ToArray();
             var paths = boards.SelectMany(board => board.Routes.Values).Distinct()
                 .Select(shape => new GarrisonRoundRoute(_data.Paths[shape], true, [])).ToArray();
-            return new(names.Count == 0 ? GarrisonRouteStatus.WaitingForEnemies : GarrisonRouteStatus.Unmatched,
+            return new(names.Count == 0 && !forecast ? GarrisonRouteStatus.WaitingForEnemies : GarrisonRouteStatus.Unmatched,
                 paths, boards.FirstOrDefault()?.Grid is int baseGrid ? _data.Grids[baseGrid] : null);
         }
         bool exact = matches.Any(m => m.Group.Units.Count == names.Count);
@@ -157,12 +176,12 @@ public sealed class GarrisonRoundRouteStore
         // A boss preview may omit a fixed spawn. Different random keys can
         // still describe the same level with identical spawns on every route.
         var first = matches[0];
-        bool rosterMismatch = rosterComplete && !exact &&
+        bool rosterMismatch = !forecast && rosterComplete && !exact &&
             (rules.BossRounds?.Contains(round) != true || matches.Skip(1).Any(m =>
                 m.Id != first.Id || !SameSpawns(first.Group, m.Group)));
         var lines = sources.Select(kv => new GarrisonRoundRoute(_data.Paths[kv.Key],
             rosterMismatch || occurrences[kv.Key] != matches.Count || _data.Paths[kv.Key].Approx,
-            kv.Value.Select(s => s.Key with { Candidate = s.Value != matches.Count || rosterMismatch })
+            kv.Value.Select(s => s.Key with { Candidate = forecast || s.Value != matches.Count || rosterMismatch })
                 .OrderBy(s => s.Enemy).ThenBy(s => s.Level).ThenBy(s => s.Route).ToArray())
             {
                 Enemies = kv.Value.Keys.Select(s => s.Enemy).Distinct().ToDictionary(name => name,
@@ -170,7 +189,7 @@ public sealed class GarrisonRoundRouteStore
                 Overlaps = sources.Keys.Any(other => other != kv.Key && SharesSegment(_data.Paths[kv.Key], _data.Paths[other]))
             }).OrderBy(l => l.Path.Lane == "upper" ? 0 : 1).ThenBy(l => l.Path.Flying)
               .ThenBy(l => l.Sources.Min(s => int.Parse(s.Route.Split('/')[1]))).ToArray();
-        return new(lines.Any(l => l.Candidate) ? GarrisonRouteStatus.Candidates : GarrisonRouteStatus.Confirmed,
+        return new(forecast || lines.Any(l => l.Candidate) ? GarrisonRouteStatus.Candidates : GarrisonRouteStatus.Confirmed,
             lines, matches[0].Board.Grid is int grid ? _data.Grids[grid] : null)
         {
             GateTotals = gateTotals.SelectMany(g => g.Keys).Distinct().ToDictionary(g => g, g => Range(gateTotals, g)),

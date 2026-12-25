@@ -9,6 +9,9 @@ public partial class EnemyView : UserControl
 {
     private readonly HashSet<string> _collapsedTypes = [];
 
+    private void OnHiddenBossChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        ((Expander)sender).IsExpanded = false;
+
     private void OnTypeLoaded(object sender, RoutedEventArgs e)
     {
         if (sender is Expander { DataContext: EnemyTypeEntry type } section)

@@ -11,6 +11,7 @@ using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.ViewModels;
 using FluentAssertions;
 
@@ -19,6 +20,76 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class TrackingWorkflowViewTests(WpfTestHost ui)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ShoppingPoolBadgesFollowMatchAndTheme(bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var operators = Task.Run(data.LoadOperatorsAsync).GetAwaiter().GetResult();
+        var vm = new TrackingViewModel { DetectedTerminalLevel = 6 };
+        foreach (string name in new[] { "引星棘刺", "缪尔赛思", "折光" }) vm.AddTracking(name, TrackingType.Operator);
+        var view = new TrackingView { DataContext = vm };
+        view.SetOperators(operators);
+        var host = new Window { Content = view, Width = 376, Height = 600, WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
+        var state = new PassiveMatchSnapshot().Apply(new(1, 1, 1, new(EventKind.Opening, Seat: 1, View: ViewOwnership.Own,
+            Round: new(8, 3), Pieces: [], TeammatePresets: [new(18, 9), new(137, 8)])));
+        var bans = new BanViewModel();
+        TextBlock[] Render(string label)
+        {
+            vm.UpdateShopPool(operators, bans, state, 0, 0, false, 0);
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            view.UpdateLayout();
+            Save(view, $"shop-pool-Closure-{night}-{label}");
+            return Descendants<TextBlock>(view).Where(t => t.IsVisible && t.Name == "PoolBadge").ToArray();
+        }
+        try
+        {
+            host.Show();
+            vm.Economy = new(8, 17, null, true, "险境模拟", true);
+            var badges = Render("active");
+            Assert.True(view.PoolSummary.IsVisible);
+            Assert.Equal(3, badges.Length);
+            var last = Assert.Single(badges, b => b.Text.StartsWith("剩 1/10"));
+            Assert.Contains("至少出 1 张", Assert.IsType<string>(last.ToolTip));
+            Assert.Contains("队友占用随场景同步", (string)last.ToolTip);
+            var empty = Assert.Single(badges, b => b.Text == "已空 · 0%");
+            foreach (var badge in badges)
+            {
+                Assert.Same(view.FindResource(badge == last || badge == empty ? "WarningTextBrush" : "AccentBrush"), badge.Foreground);
+                var end = badge.TranslatePoint(new Point(badge.ActualWidth, badge.ActualHeight), view);
+                Assert.True(end.X <= view.ActualWidth && end.Y <= view.ActualHeight);
+                var text = new TextBlock { Text = badge.Text, FontSize = badge.FontSize, FontWeight = badge.FontWeight,
+                    FontFamily = badge.FontFamily, Padding = badge.Padding };
+                text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                Assert.True(badge.ActualWidth >= text.DesiredSize.Width - 1);
+            }
+            var tip = new ToolTip { Content = last.ToolTip, Style = (Style)view.FindResource(typeof(ToolTip)) };
+            tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            tip.Arrange(new Rect(tip.DesiredSize));
+            Save(tip, $"shop-pool-Closure-{night}-tooltip");
+            host.Width = 280;
+            bans.ToggleBan("缪尔赛思");
+            var narrow = Render("narrow");
+            Assert.Single(narrow, b => b.Text == "本局未入池");
+            foreach (var badge in narrow)
+            {
+                var end = badge.TranslatePoint(new Point(badge.ActualWidth, badge.ActualHeight), view);
+                Assert.True(end.X <= view.ActualWidth && end.Y <= view.ActualHeight);
+            }
+            host.Width = 376;
+            bans.ClearBans();
+            vm.ManualTerminalLevel = 5;
+            Assert.Equal(2, Render("locked").Count(b => b.Text == "6级解锁"));
+            vm.Economy = null;
+            Assert.Empty(Render("inactive"));
+            Assert.False(view.PoolSummary.IsVisible);
+        }
+        finally { host.Close(); ThemeManager.Apply(GameShopTheme.Terminal, true); }
+    }, $"{nameof(ShoppingPoolBadgesFollowMatchAndTheme)}-{night}");
+
     [Fact]
     public Task ShoppingNameLeavesRoomForPendingTierAndHidesUnknownTier() => ui.RunAsync(() =>
     {

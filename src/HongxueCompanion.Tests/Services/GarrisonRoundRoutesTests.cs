@@ -9,6 +9,18 @@ public sealed class GarrisonRoundRoutesTests
 {
     internal static string DataDirectory => Path.Combine(AppContext.BaseDirectory, "TestData", "Regulation");
 
+    [Fact]
+    public async Task EmptyKeyIsAnOrdinaryForecastAndRecordedRosterTakesPrecedence()
+    {
+        var store = (await GarrisonRoundRouteStore.LoadAsync(DataDirectory))!;
+        var ordinary = new HashSet<string> { "" };
+        var match = store.Find("desert_crates", "入门协议", 3, [], forecastKeys: ordinary);
+        Assert.Equal(GarrisonRouteStatus.Candidates, match.Status);
+        Assert.Contains(match.Routes, r => r.Enemies.ContainsKey("幽灵组长") && r.Path.Segments.Length > 0);
+        var recorded = store.Find("palace", "规程等级16", 1, ["源石虫", "普通囚犯"], forecastKeys: ordinary);
+        Assert.Equal(GarrisonRouteStatus.Confirmed, recorded.Status);
+    }
+
     [Theory]
     [InlineData("规程等级7", 6, 6)]
     [InlineData("规程等级7", 14, 14)]

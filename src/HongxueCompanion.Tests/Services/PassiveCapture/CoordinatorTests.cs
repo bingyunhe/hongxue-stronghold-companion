@@ -9,9 +9,169 @@ namespace HongxueCompanion.Tests.Services.PassiveCapture;
 public class CoordinatorTests
 {
     private static readonly CaptureEvent Own = new(EventKind.Scene, View: ViewOwnership.Own, Seat: 1,
-        Round: new(4, 3), Economy: new(6, 2, 1, [new(0, 2, 5, false)]),
+        Round: new(4, 3), Economy: new(6, 2, 1, 8, [new(0, 2, 5, false)]),
         Pieces: [new(42, -2)], Pools: new(3, 2, 7));
     private static readonly CaptureEvent Room = new(EventKind.Bans, Bans: [0, 1]);
+    private static readonly CaptureEvent Opening = Own with
+    {
+        Kind = EventKind.Opening, Round = new(1, 3), Mode = 2, Stage = 1, Boss = 10, HiddenBoss = 8,
+        Training = [1, 3], Bans = [0, 1], Diy = [new(0, 9)], Waves = [new(1, 2), new(2, 4)],
+        Preview = [new(1, 0, 0, 3, 1)], Effects = [new(1, 4)], MatchBonds = [new(14, true, 5, 2)]
+    };
+
+    private static async Task Listen(LocalRunTimelineStore store,
+        Action<PassiveCaptureCoordinator, Action<CaptureEvent>> script)
+    {
+        var ready = new TaskCompletionSource<Action<Envelope>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var capture = new PassiveCaptureCoordinator(() => (1, 2), (emit, token) =>
+        {
+            var done = new TaskCompletionSource<CaptureState>(TaskCreationOptions.RunContinuationsAsynchronously);
+            token.Register(() => done.TrySetResult(CaptureState.Off));
+            ready.SetResult(emit);
+            return done.Task;
+        }, store) { Timeline = new(new(new Dictionary<string, RunEffect>())) };
+        capture.Start();
+        var send = await ready.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        long sequence = 0;
+        script(capture, e => send(new(1, ++sequence, sequence * 2000, e)));
+    }
+
+    [Theory]
+    [InlineData(302, 7)]
+    [InlineData(306, 8)]
+    [InlineData(354, 7)]
+    [InlineData(328, 8)]
+    public async Task RestartRestoresOnlyOnFreshOwnRoundAndPromotesOnce(int kind, byte end)
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        await Listen(store, (_, emit) =>
+        {
+            emit(Opening);
+            Assert.False(Assert.Single(store.ReadDraft()!.Rounds).Locked);
+            emit(Own with { Round = new(1, 4) });
+            Assert.True(Assert.Single(store.ReadDraft()!.Rounds).Locked);
+            emit(Own with { Round = new(2, 3) });
+            emit(Own with { Kind = EventKind.Purchase, Round = new(2, null), Economy = Own.Economy! with { Money = 4 } });
+            Assert.Single(store.ReadDraft()!.Rounds);
+        });
+        var stopped = store.ReadDraft()!;
+        Assert.Equal(2, stopped.Rounds[1].Spend);
+        Assert.Empty(store.Read());
+        await Listen(store, (capture, emit) =>
+        {
+            if (kind == 328)
+            {
+                emit(new(EventKind.Movement, View: ViewOwnership.Own, Seat: 1));
+                Assert.Null(capture.Current.Mode);
+                emit(new(EventKind.Scene, View: ViewOwnership.Spectating, Round: new(2, 3)));
+                Assert.Null(capture.Current.OpeningEnemies);
+                Assert.True(capture.Current.Diy.IsDefault);
+                emit(new(EventKind.Scene, View: ViewOwnership.Unknown, Round: new(2, 3)));
+                Assert.Null(capture.Current.Mode);
+            }
+            emit(Own with { Kind = (EventKind)kind, Round = kind switch
+            {
+                328 => null, 302 => new(2, 3), _ => new(2, null)
+            }, Economy = kind == 328 ? null : Own.Economy });
+            var current = capture.Current;
+            var fusion = DualSourceFusion.Read(current, 1, 2);
+            Assert.Equal("险境模拟", fusion.Mode);
+            Assert.Equal("desert_cactus", fusion.MapId);
+            Assert.Equal("假想敌：茧", fusion.OpeningEnemies!.BossName);
+            Assert.Equal("假想敌：管", fusion.OpeningEnemies.HiddenBossName);
+            Assert.Equal(["特训敌人·飞行", "特训敌人·元素"], fusion.OpeningEnemies.EnemyTypes);
+            Assert.True(PassiveBanSync.IsCurrent(current, 1, 2));
+            Assert.Equal<string>(["yanShip", "sargonShip"], current.Bans.Value);
+            Assert.Equal(2, current.BanMode);
+            Assert.Equal("令", PassiveChessCatalog.Resolve(288, fusion.Diy)?.OperatorName);
+            Assert.Equal<WaveForecast>(Opening.Waves, current.Waves);
+            Assert.Equal<MatchEffect>(Opening.Effects, current.Effects);
+            Assert.Equal(3, current.KnownRounds[1].Counts["简饲源石虫"]);
+            emit(Own with { Round = new(2, 6), Pieces = [new(288, 0x40006)],
+                Effects = [new(1, 4), new(2, 3)], MatchBonds = [new(14, true, 9, 2)] });
+            Assert.True(store.ReadDraft()!.Rounds[1].Locked);
+            emit(Own with { Round = new(2, end) });
+            Assert.Null(store.ReadDraft());
+            Assert.Null(capture.Current.Mode);
+        });
+        Assert.Null(store.ReadDraft());
+        var run = Assert.Single(store.Read());
+        Assert.Equal(stopped.Start, run.Start);
+        Assert.Equal((stopped.Mode, stopped.Boss, stopped.HiddenBoss), (run.Mode, run.Boss, run.HiddenBoss));
+        Assert.All(run.Rounds, r => { Assert.True(r.Locked); Assert.Single(r.Effects); });
+        Assert.Equal(4, Assert.Single(run.Rounds[1].Bonds).Delta);
+        Assert.Equal("令", Assert.Single(run.Rounds[1].Units).Name);
+        Assert.Equal((0, 2), (run.Gain, run.Spend));
+    }
+
+    [Fact]
+    public async Task FailedPromotionPreservesTheLastCheckpointAndReportsFailure()
+    {
+        var folder = Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N"));
+        var store = new LocalRunTimelineStore(folder);
+        await Listen(store, (capture, emit) =>
+        {
+            bool failed = false;
+            capture.RunSaveFailed += () => failed = true;
+            capture.RunCompleted += _ => Assert.Fail("Uncommitted timeline");
+            emit(Opening);
+            emit(Own with { Round = new(1, 4) });
+            File.WriteAllText(Path.Combine(folder, "run-timelines.json"), "{");
+            emit(Own with { Round = new(1, 7) });
+            Assert.True(failed);
+        });
+        Assert.True(Assert.Single(store.ReadDraft()!.Rounds).Locked);
+        Assert.Equal("{", File.ReadAllText(Path.Combine(folder, "run-timelines.json")));
+    }
+
+    [Theory]
+    [InlineData("rollback")]
+    [InlineData("new")]
+    [InlineData("spectator")]
+    [InlineData("expired")]
+    [InlineData("equal")]
+    public async Task PendingDraftIsBoundToOneMatch(string scenario)
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        await Listen(store, (_, emit) =>
+        {
+            emit(Opening);
+            emit(Own with { Round = new(4, 4) });
+        });
+        var draft = store.ReadDraft()!;
+        if (scenario == "expired")
+            store.SaveDraft(draft with { Start = draft.Start.AddHours(-1), UpdatedAt = draft.UpdatedAt.AddMinutes(-46) });
+        await Listen(store, (capture, emit) =>
+        {
+            switch (scenario)
+            {
+                case "new":
+                    emit(Opening with { Mode = 1, Boss = 0, Effects = [], Waves = [] });
+                    Assert.Equal("标准模拟", capture.Current.Mode);
+                    Assert.Empty(Assert.Single(store.ReadDraft()!.Rounds).Effects);
+                    Assert.Empty(store.ReadDraft()!.Waves);
+                    return;
+                case "equal":
+                    emit(Own);
+                    Assert.Equal(draft.Mode, capture.Current.Mode);
+                    emit(Own with { Round = new(4, 7) });
+                    Assert.Single(store.Read());
+                    return;
+                case "spectator":
+                    emit(new(EventKind.Scene, View: ViewOwnership.Spectating, Round: new(5, 4)));
+                    Assert.Null(capture.Current.Mode);
+                    emit(new(EventKind.Scene, View: ViewOwnership.Spectating, Round: new(5, 7)));
+                    break;
+                case "rollback":
+                    emit(Own with { Round = new(3, 3) });
+                    break;
+            }
+            Assert.Null(store.ReadDraft());
+            emit(Own);
+            Assert.Null(capture.Current.Mode);
+            Assert.Empty(store.Read());
+        });
+    }
 
     [Fact]
     public async Task RealLocalPipeChecksBothEndsAndReadsSplitHeader()
@@ -43,6 +203,7 @@ public class CoordinatorTests
         var frame = await read;
         Assert.Equal((9L, 4L, 17L), (frame.Generation, frame.Sequence, frame.Timestamp));
         Assert.Equal(Own.Round, frame.Event.Round);
+        Assert.Equal(8, frame.Event.Economy!.UpgradeCost);
     }
 
     [Fact]
@@ -118,6 +279,109 @@ public class CoordinatorTests
         Assert.Equal(DataFreshness.Stale, view.Apply(new(2, 3, 50, new(EventKind.BattleLost))).Bans.Freshness);
     }
 
+    private sealed class FirstEventClock : TimeProvider
+    {
+        public List<Action> Deadlines { get; } = [];
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Assert.Equal(TimeSpan.FromSeconds(10), dueTime);
+            Assert.Equal(Timeout.InfiniteTimeSpan, period);
+            // Allow an already queued callback to run even after disposal.
+            Deadlines.Add(() => callback(state));
+            return base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    [Theory]
+    [InlineData(CaptureState.Pc)]
+    [InlineData(CaptureState.Emulator)]
+    [InlineData(CaptureState.LoopbackPc)]
+    [InlineData(CaptureState.LoopbackEmulator)]
+    public async Task FirstDecodedEventIsRequiredPerConnection(CaptureState target)
+    {
+        var clock = new FirstEventClock();
+        var ready = new TaskCompletionSource<Action<Envelope>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var capture = new PassiveCaptureCoordinator(() => (1, 2), (emit, token) =>
+        {
+            var done = new TaskCompletionSource<CaptureState>(TaskCreationOptions.RunContinuationsAsynchronously);
+            token.Register(() => done.TrySetResult(CaptureState.Off));
+            ready.SetResult(emit);
+            return done.Task;
+        }, clock: clock);
+        var updates = new List<PassiveStatus>();
+        capture.StatusChanged += updates.Add;
+        capture.Start();
+        var send = await ready.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        long sequence = 0;
+        void State(CaptureState state) => send(new(1, ++sequence, 0, new(EventKind.Status, state)));
+        Assert.Equal(CaptureState.Starting, Assert.Single(updates).State);
+        State(CaptureState.Waiting);
+        Assert.True(updates[^1].Waiting);
+        Assert.Empty(clock.Deadlines);
+
+        State(target);
+        Assert.True(updates[^1].Waiting);
+        Assert.Equal("已检测到连接 · 等待明文数据包", updates[^1].Summary);
+        State(target);
+        send(new(1, 1, 1, new(EventKind.BattleLost)));
+        send(new(1, 3, 2, Own)); // gap
+        Assert.Equal(0, updates[^1].Events);
+        Assert.Single(clock.Deadlines)();
+        Assert.False(updates[^1].Waiting);
+        Assert.False(updates[^1].Receiving);
+        Assert.Equal("沿用视觉识别 · 已检测到连接但未收到明文数据（若开启加速器，请切换为路由/虚拟网卡模式，如雷神模式 3）", updates[^1].Summary);
+        send(new(1, 4, 3, Own));
+        Assert.True(updates[^1].Receiving);
+        Assert.False(updates[^1].DataTimedOut);
+        Assert.Equal(1, updates[^1].Events);
+
+        State(CaptureState.Waiting);
+        State(target);
+        Assert.Equal(1, capture.Current.Events);
+        Assert.Equal(0, updates[^1].Events);
+        Assert.True(updates[^1].Waiting);
+        send(new(1, 4, 4, Own)); // stale
+        Assert.False(updates[^1].Receiving);
+        State(CaptureState.Waiting);
+        State(target);
+        Assert.Equal(3, clock.Deadlines.Count);
+        clock.Deadlines[1]();
+        Assert.True(updates[^1].Waiting);
+        send(new(2, 1, 5, Room));
+        clock.Deadlines[2]();
+        Assert.True(updates[^1].Receiving);
+        Assert.Equal(1, updates[^1].Events);
+        State(CaptureState.Waiting);
+        State(target);
+        capture.Stop();
+        clock.Deadlines[3]();
+        Assert.Equal(CaptureState.Off, updates[^1].State);
+    }
+
+    [Fact]
+    public async Task LoopbackConflictInvalidatesBothChannelsWithoutWaitingForAnotherBusinessFrame()
+    {
+        var done = new TaskCompletionSource<PassiveMatchSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var capture = new PassiveCaptureCoordinator(() => (1, 2), (emit, _) =>
+        {
+            emit(new(1, 1, 1, new(EventKind.Status, CaptureState.LoopbackPc)));
+            emit(new(1, 1, 2, Room));
+            emit(new(2, 1, 3, Own));
+            emit(new(1, 2, 4, new(EventKind.Status, CaptureState.Conflict)));
+            return Task.FromResult(CaptureState.Off);
+        });
+        capture.StatusChanged += status =>
+        {
+            if (status.State == CaptureState.Conflict) done.TrySetResult(capture.Current);
+        };
+        capture.Start();
+        var stale = await done.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(DataFreshness.Stale, stale.Roster.Freshness);
+        Assert.Equal(DataFreshness.Stale, stale.Bans.Freshness);
+        Assert.Equal(ViewOwnership.Unknown, stale.ViewOwnership);
+    }
+
     [Fact]
     public async Task PermissionFailureDoesNotRestartOrAlterOcrRevisions()
     {
@@ -167,11 +431,11 @@ public class CoordinatorTests
     }
 
     [Fact]
-    public async Task SettingsDefaultToOffAndPersistBothEdges()
+    public async Task SettingsDefaultToOnAndPersistBothEdges()
     {
         var folder = Path.Combine(TestOutput.Directory, "passive-" + Guid.NewGuid().ToString("N"));
         var settings = new SettingsManager(folder);
-        Assert.False(await settings.LoadPassiveCaptureEnabledAsync());
+        Assert.True(await settings.LoadPassiveCaptureEnabledAsync());
         await settings.SavePassiveCaptureEnabledAsync(true);
         Assert.True(await new SettingsManager(folder).LoadPassiveCaptureEnabledAsync());
         await settings.SavePassiveCaptureEnabledAsync(false);

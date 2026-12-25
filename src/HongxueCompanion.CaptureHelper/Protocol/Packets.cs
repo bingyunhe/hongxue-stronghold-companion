@@ -7,7 +7,12 @@ internal readonly record struct Flow(uint Local, ushort LocalPort, uint Remote, 
     public static bool Target(int p) => p is >= 6000 and <= 6009 or >= 6100 and <= 6109;
     public static bool Loopback(uint address) => address >> 24 == 127;
     public bool Room => ServerPort < 6100;
-    public bool Adb => LocalPort is 5037 or 5555 or 16384 || ServerPort is 5037 or 5555 or 16384;
+    public bool IsLoopback => Loopback(Local) && Loopback(Remote);
+    public bool Adb => LocalPort is 5037 or 5555 or 16384 || ServerPort is 5037 or 5555 or 16384
+        || IsLoopback && (OtherAdbPort(LocalPort) || OtherAdbPort(ServerPort));
+    private static bool OtherAdbPort(ushort port) => port is 7555 or 21503
+        || port is >= 5557 and <= 5585 && port % 2 == 1
+        || port is >= 16416 and <= 17376 && port % 32 == 0;
 }
 
 readonly record struct Segment(Flow Flow, bool Outbound, uint Seq, byte Flags)
@@ -59,19 +64,31 @@ static class Packet
         }
         else if ((medium & Tunnel) == 0) return false;
 
+        return ParseTcp(data, partial, null, deliver, out remaining);
+    }
+
+    internal static bool ParseLoopback(ReadOnlySpan<byte> data, Func<Flow, bool> owned, Deliver deliver) =>
+        ParseTcp(data, false, owned, deliver, out _);
+
+    private static bool ParseTcp(ReadOnlySpan<byte> data, bool partial, Func<Flow, bool>? owned, Deliver deliver, out int remaining)
+    {
+        remaining = 0;
         if (data.Length < 40 || data[0] >> 4 != 4 || data[9] != 6 || (ReadUInt16BigEndian(data[6..]) & 0x3fff) != 0) return false;
         int ihl = (data[0] & 15) * 4, total = ReadUInt16BigEndian(data[2..]);
         if (ihl < 20 || total < ihl + 20 || !partial && total > data.Length) return false;
         uint src = ReadUInt32BigEndian(data[12..]), dst = ReadUInt32BigEndian(data[16..]);
-        if (Flow.Loopback(src) || Flow.Loopback(dst)) return false;
+        if (Flow.Loopback(src) != (owned != null) || Flow.Loopback(dst) != (owned != null)) return false;
         if (ihl + 20 > data.Length) return false;
         var tcp = data[ihl..Math.Min(total, data.Length)];
         ushort from = ReadUInt16BigEndian(tcp), to = ReadUInt16BigEndian(tcp[2..]);
         int offset = (tcp[12] >> 4) * 4;
-        if (offset < 20 || offset > tcp.Length || Flow.Target(from) == Flow.Target(to)) return false;
-        bool outbound = Flow.Target(to);
-        var flow = outbound ? new Flow(src, from, dst, to) : new Flow(dst, to, src, from);
-        if (flow.Adb) return false;
+        if (offset < 20 || offset > tcp.Length) return false;
+        var forward = new Flow(src, from, dst, to);
+        var reverse = new Flow(dst, to, src, from);
+        if (forward.Adb) return false;
+        bool outbound = owned?.Invoke(forward) ?? Flow.Target(to);
+        if (outbound == (owned?.Invoke(reverse) ?? Flow.Target(from))) return false;
+        var flow = outbound ? forward : reverse;
         remaining = Math.Max(0, total - data.Length);
         deliver(new(flow, outbound, ReadUInt32BigEndian(tcp[4..]), tcp[13]), tcp[offset..]);
         return true;

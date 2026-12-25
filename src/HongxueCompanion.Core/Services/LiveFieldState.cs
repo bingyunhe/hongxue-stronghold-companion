@@ -1,4 +1,5 @@
 using HongxueCompanion.Core.Models;
+using HongxueCompanion.Core.Services.PassiveCapture;
 
 namespace HongxueCompanion.Core.Services;
 
@@ -6,6 +7,7 @@ public sealed record LiveUnit(FieldMark Mark, long Id, string? Name, string? Pur
 {
     public bool IsElite { get; internal init; }
     public bool Passive { get; internal init; }
+    public IReadOnlyList<ushort> Equipment { get; internal init; } = [];
     public bool NeedsReview { get; internal init; }
     internal bool FromPair { get; init; }
     internal string? RepeatedSprite { get; init; }
@@ -19,6 +21,7 @@ public sealed record LiveUnit(FieldMark Mark, long Id, string? Name, string? Pur
 public sealed record LiveRoster(string? Map, int? Round, IReadOnlyList<LiveUnit> Units)
 {
     public IReadOnlyList<string> Bought { get; init; } = [];
+    public IReadOnlyList<StoredEquipment> Equips { get; internal init; } = [];
     public FieldObservation[] Observations { get; init; } = [];
     public IReadOnlyList<FieldMemoryLocation> Unlocated { get; init; } = [];
 }

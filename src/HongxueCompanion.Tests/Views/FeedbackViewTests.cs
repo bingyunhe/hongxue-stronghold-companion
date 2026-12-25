@@ -12,6 +12,7 @@ using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Views;
@@ -384,6 +385,9 @@ internal static class FeedbackViewTests
             {
                 var button = (Button)panel.FindName("FeedbackButton");
                 button.IsDescendantOf(about).Should().BeTrue();
+                panel.InitPassiveCapture(true);
+                var passive = new PassiveStatus(CaptureState.Pc, 0, null, null, ViewOwnership.Unknown) { DataTimedOut = true };
+                panel.ShowPassiveCaptureStatus(passive);
                 Exception? error = null;
                 var closed = false;
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
@@ -401,6 +405,7 @@ internal static class FeedbackViewTests
                         ((Button)panel.FindName("FeedbackButton")).IsEnabled.Should().BeFalse();
                         feedback.FeedbackTabs.SelectedIndex = 2;
                         feedback.PreviewBox.Text.Should().Contain("覆盖层状态").And.Contain("游戏失焦").And.Contain("敌人路线条数：2");
+                        feedback.PreviewBox.Text.Should().Contain("旁路监听状态：开（Pc）").And.Contain(passive.Summary);
                     }
                     catch (Exception ex) { error = ex; }
                     finally { feedback.Close(); closed = true; }

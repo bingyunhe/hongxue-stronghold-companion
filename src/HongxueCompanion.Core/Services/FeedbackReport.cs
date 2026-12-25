@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using HongxueCompanion.Core.Services.PassiveCapture;
 
 namespace HongxueCompanion.Core.Services;
 
@@ -28,6 +29,14 @@ public sealed record OverlaySnapshot(bool Board, bool Plan, bool Routes, bool Hi
     }
 }
 
+public sealed record PassiveCaptureSnapshot(bool Enabled, PassiveStatus Status, bool HasLocalTimeline)
+{
+    internal string Format() =>
+        $"旁路监听状态：{(Enabled ? "开" : "关")}（{Status.State}）\n摘要：{Status.Summary}\n" +
+        $"事件数：{Status.Events}，回合：{Status.Round?.ToString() ?? "未知"}，阶段：{Status.Phase?.ToString() ?? "未知"}，" +
+        $"视角：{Status.View}，本地复盘文件：{(HasLocalTimeline ? "有" : "无")}";
+}
+
 public sealed record FeedbackReport(string Environment, string Logs, RecognitionSnapshot? Recognition)
 {
     public RecognitionSample[] Samples { get; init; } = [];
@@ -42,13 +51,14 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
         Volatile.Write(ref _latestConnectionFailure, message);
     }
 
-    public static FeedbackReport Prepare(OverlaySnapshot? overlay = null)
+    public static FeedbackReport Prepare(OverlaySnapshot? overlay = null, PassiveCaptureSnapshot? passive = null)
     {
         RecognitionSample[] samples = [..FieldFeedback.LoadGames(), ..RecognitionDiagnostics.Samples.Freeze()];
         var snapshot = RecognitionDiagnostics.Latest;
         var version = Assembly.GetEntryAssembly()!.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         var details = $"程序版本：{version}\n系统：{RuntimeInformation.OSDescription}\n架构：{RuntimeInformation.ProcessArchitecture}\n运行时：{RuntimeInformation.FrameworkDescription}\n生成时间：{DateTimeOffset.Now:O}";
         if (overlay is not null) details += "\n\n" + overlay.Format();
+        if (passive is not null) details += "\n\n" + passive.Format();
         var logs = "本次运行未找到可读取的日志。";
         var logPath = AppLogger.LogFilePath;
         if (logPath is not null)
@@ -137,8 +147,13 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
     }
 
     private static bool IsRecognitionLog(ReadOnlySpan<char> line) =>
+        IsSharedLog(line) || line.Contains("[DeployOwnership]", StringComparison.Ordinal);
+
+    // Batch exports keep ownership history in each selected game's own ledger.
+    private static bool IsSharedLog(ReadOnlySpan<char> line) =>
         line.Contains("[LiveField]", StringComparison.Ordinal) || line.Contains("[RoundEnemy]", StringComparison.Ordinal) ||
-        line.Contains("[ShopPurchase]", StringComparison.Ordinal) || line.Contains("[DeployOwnership]", StringComparison.Ordinal);
+        line.Contains("[ShopPurchase]", StringComparison.Ordinal) || line.Contains("[PassiveCapture]", StringComparison.Ordinal) ||
+        line.Contains("[Timeline]", StringComparison.Ordinal);
 
     private static IEnumerable<ReadOnlyMemory<char>> NewestLogLines(string logs)
     {
@@ -177,8 +192,7 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
                     using var zip = new ZipArchive(output, ZipArchiveMode.Create);
                     using (var writer = new StreamWriter(zip.CreateEntry("反馈说明.txt").Open(), Encoding.UTF8))
                         writer.Write($"{Sanitize(category)}\n{Sanitize(description)}\n{Sanitize(steps)}\n{Environment}\n{ConnectionFailure}\n" +
-                                     string.Join("\n",Logs.Split('\n').Where(line => line.Contains("[LiveField]") || line.Contains("[RoundEnemy]") ||
-                                         line.Contains("[ShopPurchase]")).TakeLast(120)));
+                                     string.Join("\n", Logs.Split('\n').Where(line => IsSharedLog(line)).TakeLast(120)));
                     foreach (var game in records.Select(r => r.Game).OfType<Guid>().Distinct())
                     {
                         var history = Logs.Split('\n').Where(line => line.Contains("[DeployOwnership]") && line.Contains(game.ToString("N"))).ToArray();

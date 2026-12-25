@@ -146,10 +146,10 @@ internal static class PageScaleDialogViewTests
             input.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(input), 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
             Wait(() => slider.IsEnabled);
         }
-        void Set(int target, int percent)
+        void Set(UiScaleTarget? target, int percent)
         {
             Settings(true);
-            selector.SelectedIndex = target;
+            selector.SelectedValue = target;
             Pump();
             Wait(() => slider.IsEnabled);
             Enter(percent.ToString());
@@ -194,11 +194,11 @@ internal static class PageScaleDialogViewTests
         }
         try
         {
-            Set(0, 125);
+            Set(null, 125);
             ((ScrollViewer)input.Template.FindName("PART_ContentHost", input)).ActualWidth.Should().BeGreaterThan(28, "the complete percentage must remain readable");
             appearance.UiScale.Should().Be(1.25);
             side.Width.Should().BeApproximately(387.5, 1);
-            Set(2, 83);
+            Set(UiScaleTarget.Tracking, 83);
             appearance.ScaleOverrides[UiScaleTarget.Tracking].Should().Be(0.83);
             var dropdown = (Popup)selector.Template.FindName("PART_Popup", selector);
             var dropdownRoot = (FrameworkElement)dropdown.Child;
@@ -231,26 +231,29 @@ internal static class PageScaleDialogViewTests
             input.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, 0, input, selector) { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
             Wait(() => slider.IsEnabled);
             appearance.ScaleOverrides[UiScaleTarget.Tracking].Should().Be(0.83);
-            Set(1, 91);
-            Set(3, 110);
-            Set(4, 140);
-            Set(5, 120);
+            Set(UiScaleTarget.Codex, 91);
+            Set(UiScaleTarget.Lineups, 110);
+            Set(UiScaleTarget.RunInfo, 140);
+            Set(UiScaleTarget.LineupEditor, 120);
+            Set(UiScaleTarget.History, 115);
+            appearance.ScaleOverrides[UiScaleTarget.History].Should().Be(1.15);
+            side.InitNavigation(new(Order: ["History", "Lineups", "RunInfo", "Tracking", "Codex"]));
             Settings(false);
             var contentWatch = Stopwatch.StartNew();
-            for (int page = 0; page < 4; page++)
+            foreach (var (tab, target) in new[] { (side.CodexTab, UiScaleTarget.Codex), (side.TrackingTab, UiScaleTarget.Tracking),
+                         (side.LineupsTab, UiScaleTarget.Lineups), (side.RunInfoTab, UiScaleTarget.RunInfo), (side.HistoryTab, UiScaleTarget.History) })
             {
-                mainTabs.SelectedIndex = page;
+                mainTabs.SelectedItem = tab;
                 Pump();
-                var tab = (TabItem)mainTabs.SelectedItem;
                 tab.Content.Should().BeOfType<ScaledViewport>();
                 var viewport = (ScaledViewport)tab.Content;
-                viewport.ContentScale.Should().BeApproximately(appearance.ScaleFor((UiScaleTarget)page, appearance.UiScale) / appearance.UiScale, 0.0001);
+                viewport.ContentScale.Should().BeApproximately(appearance.ScaleFor(target, appearance.UiScale) / appearance.UiScale, 0.0001);
                 ((FrameworkElement)viewport.Content).Height.Should().BeGreaterThan(0).And.BeLessThan(3000);
                 side.Width.Should().BeApproximately(width, 1, "switching page does not resize the outer frame");
-                Save((FrameworkElement)VisualTreeHelper.GetParent((DependencyObject)side.Content), $"main-{page}-{theme}-{night}");
+                Save((FrameworkElement)VisualTreeHelper.GetParent((DependencyObject)side.Content), $"main-{target}-{theme}-{night}");
             }
-            evidence["four-page-switch-ms-including-png"] = contentWatch.Elapsed.TotalMilliseconds;
-            mainTabs.SelectedIndex = 1;
+            evidence["five-page-switch-ms-including-png"] = contentWatch.Elapsed.TotalMilliseconds;
+            mainTabs.SelectedItem = side.TrackingTab;
             Pump();
             var editorVm = new LineupEditorViewModel(new Lineup { Name = "缩放验证" }, operators, [], calculator);
             var editor = new LineupEditorWindow(editorVm, []) { Owner = side };
@@ -323,10 +326,10 @@ internal static class PageScaleDialogViewTests
             custom.Close();
             editor.WindowState = WindowState.Minimized;
             Pump();
-            Set(5, 130);
+            Set(UiScaleTarget.LineupEditor, 130);
             editor.WindowState = WindowState.Normal;
             Wait(() => ((ScaledViewport)((Border)editor.Content).Child).ContentScale == 1.3);
-            Set(6, 105);
+            Set(UiScaleTarget.OperatorPicker, 105);
             Settings(false);
             var overridden = new OperatorPickerWindow(operators, "", new HashSet<string>()) { Owner = editor };
             Show(overridden, "operator-override", 1.05);
@@ -359,16 +362,17 @@ internal static class PageScaleDialogViewTests
             more.IsSubmenuOpen = false;
             menu.IsOpen = false;
             Settings(true);
-            selector.SelectedIndex = 2;
+            selector.SelectedValue = UiScaleTarget.Tracking;
             Pump();
             ((Button)side.FindName("ResetUiScaleButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Wait(() => slider.IsEnabled);
             appearance.ScaleOverrides.Should().NotContainKey(UiScaleTarget.Tracking);
             ((CheckBox)side.FindName("UiScaleFollowToggle")).IsChecked.Should().BeTrue();
-            ((TabItem)mainTabs.Items[1]).Content.Should().NotBeOfType<ScaledViewport>();
+            side.TrackingTab.Content.Should().NotBeOfType<ScaledViewport>();
             var loaded = Await(settings.LoadSidebarAppearanceAsync());
             loaded.UiScale.Should().Be(1.25);
             loaded.ScaleOverrides[UiScaleTarget.OperatorPicker].Should().Be(1.05);
+            loaded.ScaleOverrides[UiScaleTarget.History].Should().Be(1.15);
             loaded.ScaleOverrides.Should().NotContainKey(UiScaleTarget.Tracking);
             var output = Path.Combine(TestOutput.Directory, "page-dialog-scales");
             Directory.CreateDirectory(output);

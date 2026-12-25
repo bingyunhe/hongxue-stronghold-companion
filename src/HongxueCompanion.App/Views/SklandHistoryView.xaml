@@ -108,6 +108,10 @@
             <Style.Triggers><DataTrigger Binding="{Binding Record.Success}" Value="True">
                 <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
                 <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsOfficial}" Value="False">
+                <Setter Property="Background" Value="{DynamicResource AccentTintBrush}"/>
+                <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentBrush}"/>
             </DataTrigger></Style.Triggers>
         </Style>
         <Style x:Key="ResultStripe" TargetType="Border">
@@ -118,6 +122,9 @@
             <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
             <Style.Triggers><DataTrigger Binding="{Binding Record.Success}" Value="True">
                 <Setter Property="Background" Value="{DynamicResource AccentSolidBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding IsOfficial}" Value="False">
+                <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
             </DataTrigger></Style.Triggers>
         </Style>
         <Style x:Key="LightAction" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
@@ -942,7 +949,7 @@
                                     </DataTrigger></DataTemplate.Triggers>
                                 </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
                             <DockPanel Margin="0,4,0,0">
-                                <Button DockPanel.Dock="Right" Content="{Binding Star}" AutomationProperties.Name="{Binding FavoriteLabel}"
+                                <Button DockPanel.Dock="Right" Visibility="{Binding IsOfficial, Converter={StaticResource HistoryVisibility}}" Content="{Binding Star}" AutomationProperties.Name="{Binding FavoriteLabel}"
                                         ToolTip="{Binding FavoriteLabel}" Click="OnFavorite" FontSize="17" Padding="4,0" MinWidth="24">
                                     <Button.Style><Style TargetType="Button" BasedOn="{StaticResource LightAction}">
                                         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
@@ -1002,7 +1009,7 @@
                             <TextBlock Text="{Binding Result}"/>
                         </Border>
                     </DockPanel>
-                    <Border DockPanel.Dock="Bottom" Margin="0,4,8,0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,7,0,0">
+                    <Border DockPanel.Dock="Bottom" Visibility="{Binding IsOfficial, Converter={StaticResource HistoryVisibility}}" Margin="0,4,8,0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,7,0,0">
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <Button Content="导入到我的阵容" Style="{StaticResource DialogPrimaryButton}" FontSize="11.5" Padding="6,0" Click="OnImport"/>
@@ -1010,8 +1017,19 @@
                             <Button Grid.Column="2" Content="{Binding FavoriteLabel}" Style="{StaticResource HistoryAction}" Height="30" Margin="0" Click="OnFavorite"/>
                         </Grid>
                     </Border>
+                    <ListBox x:Name="DetailTabs" DockPanel.Dock="Top" Margin="0,0,8,6" Visibility="Collapsed"
+                             Template="{Binding Template, ElementName=SectionTabs}" ItemsPanel="{StaticResource OneRow}"
+                             ItemContainerStyle="{StaticResource SectionTab}" SelectionChanged="OnDetailTabChanged"
+                             AutomationProperties.Name="战绩详情">
+                        <ListBoxItem Content="战绩总览"/>
+                        <ListBoxItem x:Name="ReplayTab"/>
+                    </ListBox>
                     <ScrollViewer x:Name="DetailsScroll" Style="{StaticResource SidePanelScrollViewer}">
                         <StackPanel>
+                            <StackPanel x:Name="TimelinePanel" Margin="0,0,8,0" Visibility="Collapsed"/>
+                            <StackPanel x:Name="OverviewPanel">
+                                <StackPanel x:Name="LocalOverview" Margin="0,0,8,0"/>
+                                <StackPanel Visibility="{Binding IsOfficial, Converter={StaticResource HistoryVisibility}}">
                             <Border Style="{StaticResource HistoryCard}" Padding="0">
                                 <Grid>
                                     <Border Style="{StaticResource ResultStripe}"/>
@@ -1114,6 +1132,8 @@
                                     </Style></TextBlock.Style>
                                 </TextBlock>
                             </StackPanel></Border>
+                                </StackPanel>
+                            </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>

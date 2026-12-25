@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -25,12 +27,16 @@ internal sealed class RouteClock
 
     internal RouteClock()
     {
-        _timer.Tick += (_, _) =>
-        {
-            Step++;
-            _phase.Restart();
-            Changed?.Invoke();
-        };
+        _timer.Tick += (_, _) => Select(Step + 1);
+    }
+
+    internal void Select(int step)
+    {
+        Step = step;
+        _timer.Stop();
+        _phase.Restart();
+        _timer.Start();
+        Changed?.Invoke();
     }
 
     internal void Listen(Action draw)
@@ -69,6 +75,9 @@ internal sealed class RouteClock
 public partial class DeployView
 {
     private RouteClock _routeClock = new();
+    private readonly RouteClock _previewClock = new();
+    private RouteClock PlaybackClock => _previewRound.HasValue ? _previewClock : _routeClock;
+    private readonly HashSet<string> _expandedGates = [];
     private Dictionary<string, GarrisonRoundRoute[]> _bountyRoutes = [];
     internal BoardRoutes? CurrentBoardRoutes { get; private set; }
     internal event Action? BoardRoutesChanged;
@@ -99,7 +108,7 @@ public partial class DeployView
         _recognizedBossMap == map?.Id ? _recognizedBossSide ?? BoardSide.Left : BoardSide.Left;
 
     private BossView BossViewFor(GarrisonMap map) => SoloBoss ? BossView.Left :
-        _bossViewOverride ?? (RecognizedBossSideFor(map) == BoardSide.Right ? BossView.Right : BossView.Left);
+        (_previewRound.HasValue ? _previewBossView : _bossViewOverride) ?? (RecognizedBossSideFor(map) == BoardSide.Right ? BossView.Right : BossView.Left);
 
     private BoardSide BossSideFor(GarrisonMap map, BossView view) => view switch
     {
@@ -111,26 +120,61 @@ public partial class DeployView
     private void OnToggleBossSide(object sender, RoutedEventArgs e)
     {
         if (SoloBoss || DisplayMap is not { } map) return;
-        _bossViewOverride = BossViewFor(map) switch
+        var view = BossViewFor(map) switch
         {
             BossView.Left => BossView.Right,
             BossView.Right => BossView.Full,
             _ => BossView.Left
         };
+        if (_previewRound.HasValue)
+        {
+            _previewBossView = view;
+            DrawBoard();
+            return;
+        }
+        _bossViewOverride = view;
         _routeMap = null;
         _lastPos.Clear();
         DrawBoard();
     }
 
-    private void DrawStageGrid(Canvas canvas, string[] grid, Brush raised, Brush line, int firstCol, int endCol)
+    internal static BoardCell StageOrigin(string? mode) => mode == "入门协议" ? new(3, 13) : new(1, 1);
+
+    // Only the final moving segment on six-row stages enters a defense gate.
+    internal static IReadOnlyList<BoardCell> ConnectStageExit(IReadOnlyList<BoardCell> route, GarrisonMap map, BoardCell origin, int columns)
+    {
+        if (route[^1] is not { Row: 5 } exit || exit.Col != 1 && exit.Col != columns - 2) return route;
+        var gate = map.AllCells().Single(tile => tile.Type == BoardCellType.Defense).Cell;
+        int col = origin.Col + gate.Col;
+        if (exit.Col != 1) col = columns - 1 - col;
+        return [.. route.Take(route.Count - 1), new BoardCell(col, origin.Row + gate.Row)];
+    }
+
+    internal static Rectangle TerrainTile(FrameworkElement view, BoardCellType type, double size, bool stage)
+    {
+        var rect = new Rectangle { Width = size - 2, Height = size - 2, RadiusX = 3, RadiusY = 3 };
+        Brush BrushFor(string key) => (Brush)view.FindResource(key);
+        switch (type)
+        {
+            case BoardCellType.Ground: rect.Fill = BrushFor("SectionBackgroundBrush"); break;
+            case BoardCellType.Special: rect.Fill = BrushFor("AccentSoftBrush"); rect.Stroke = BrushFor("AccentBorderBrush"); rect.StrokeDashArray = [2, 2]; break;
+            case BoardCellType.High: rect.Fill = HighBrush; break;
+            case BoardCellType.Defense: rect.Stroke = stage ? BossDefenseBrush : DefenseBrush; rect.StrokeThickness = 2; break;
+            case BoardCellType.Spawn: rect.Stroke = BrushFor("DangerBrush"); rect.StrokeThickness = 2; break;
+            default: rect.Fill = BrushFor("LineBrush"); rect.Opacity = 0.25; break;
+        }
+        return rect;
+    }
+
+    internal static void DrawStageGrid(Canvas canvas, string[] grid, Brush raised, Brush line, int firstCol, int endCol, double size)
     {
         for (int row = 0; row < grid.Length; row++)
         for (int col = firstCol; col < endCol; col++)
         {
-            var tile = new Rectangle { Width = S - 2, Height = S - 2, RadiusX = 2, RadiusY = 2,
+            var tile = new Rectangle { Width = size - 2, Height = size - 2, RadiusX = 2, RadiusY = 2,
                 Fill = grid[row][col] == '.' ? raised : line, IsHitTestVisible = false };
-            Canvas.SetLeft(tile, StageX(col) + 1);
-            Canvas.SetTop(tile, row * S + 1);
+            Canvas.SetLeft(tile, (col - firstCol) * size + 1);
+            Canvas.SetTop(tile, row * size + 1);
             canvas.Children.Add(tile);
         }
     }
@@ -179,6 +223,7 @@ public partial class DeployView
 
     private void BuildRouteDetails(GarrisonRoundRouteMatch match, Dictionary<string, GarrisonRoundRoute[]> bountyRoutes)
     {
+        var details = RoundEnemyPanel.RouteDetails;
         var canvas = match.Grid is null || _bossColumns > 0 ? BoardCanvas : StageRoutesCanvas;
         var lines = canvas.Children.OfType<Polyline>().ToLookup(p => p.Tag, ReferenceEqualityComparer.Instance);
         var phases = new Dictionary<GarrisonRoundPath, int>();
@@ -186,31 +231,56 @@ public partial class DeployView
         {
             var label = gate.Key switch { "upper" => "上口", "lower" => "下口", _ => "战区" };
             var total = match.GateTotals[gate.Key];
-            var heading = new TextBlock { Text = $"{label} · {total} 只" + (match.RosterMismatch || total.Min != total.Max ? "（候选）" : ""),
-                FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 2) };
-            heading.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-            RouteDetails.Children.Add(heading);
+            int kinds = gate.SelectMany(r => r.Enemies.Keys).Distinct().Count();
+            bool foldable = kinds > 4 && match.Status == GarrisonRouteStatus.Candidates;
+            var heading = new TextBlock { Text = $"{label} · {total} 只", VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 2, 0, 2) };
+            var rows = new List<Border>();
+            if (foldable)
+            {
+                heading.Text += $"（{kinds} 种候选）";
+                var header = new DockPanel { Tag = gate.Key, Margin = new Thickness(0, 2, 0, 2) };
+                var toggle = new Button { Style = (Style)FindResource("SmallActionButton"), Height = 22,
+                    Padding = new Thickness(6, 0, 6, 0), Content = _expandedGates.Contains(gate.Key) ? "收起 ▴" : "展开 ▾" };
+                DockPanel.SetDock(toggle, Dock.Right);
+                header.Children.Add(toggle);
+                header.Children.Add(new Viewbox { Child = heading, StretchDirection = StretchDirection.DownOnly,
+                    HorizontalAlignment = HorizontalAlignment.Left });
+                details.Children.Add(header);
+                toggle.Click += (_, _) =>
+                {
+                    bool expand = _expandedGates.Add(gate.Key);
+                    if (!expand) _expandedGates.Remove(gate.Key);
+                    toggle.Content = expand ? "收起 ▴" : "展开 ▾";
+                    foreach (var row in rows) row.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+                };
+            }
+            else
+            {
+                if (match.RosterMismatch || total.Min != total.Max) heading.Text += "（候选）";
+                heading.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+                details.Children.Add(heading);
+            }
             int number = 0;
             foreach (var route in gate)
             {
                 number++;
                 var items = new WrapPanel();
                 if (gate.Count() > 1 || route.Path.Flying)
-                    AddItem((route.Path.Flying ? "航线 " : "路线 ") + number, "TextSecondaryBrush");
-                foreach (var (name, count) in route.Enemies)
-                    AddItem($"{name} ×{count}", "TextPrimaryBrush");
-                var row = new Border { Child = items, CornerRadius = new CornerRadius(3), Padding = new Thickness(4, 2, 2, 2),
-                    Margin = new Thickness(0, 0, 0, 2), Tag = route };
-                RouteDetails.Children.Add(row);
-                AddPlayback(row, route);
-
-                void AddItem(string value, string color)
                 {
-                    var text = new TextBlock { Text = value, FontSize = 11.5, TextWrapping = TextWrapping.Wrap,
-                        Margin = new Thickness(0, 0, 7, 0) };
-                    text.SetResourceReference(TextBlock.ForegroundProperty, color);
-                    items.Children.Add(text);
+                    var caption = new TextBlock { Text = (route.Path.Flying ? "航线 " : "路线 ") + number,
+                        FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 3) };
+                    caption.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+                    items.Children.Add(caption);
                 }
+                foreach (var (name, count) in route.Enemies)
+                    items.Children.Add(RouteEnemyChip(name, count));
+                var row = new Border { Child = items, CornerRadius = new CornerRadius(6), Padding = new Thickness(3, 3, 0, 0),
+                    Margin = new Thickness(0, 0, 0, 2), Tag = route };
+                if (foldable && !_expandedGates.Contains(gate.Key)) row.Visibility = Visibility.Collapsed;
+                rows.Add(row);
+                details.Children.Add(row);
+                AddPlayback(row, route);
             }
         }
         foreach (var (name, paths) in bountyRoutes)
@@ -218,14 +288,14 @@ public partial class DeployView
             var heading = new TextBlock { Text = paths.Length == 0 ? $"悬赏 {name}（额外敌人，关卡数据未标明出怪口）" : $"悬赏 {name}",
                 TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 2, 0, 4) };
             heading.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-            RouteDetails.Children.Add(heading);
+            details.Children.Add(heading);
             for (int i = 0; i < paths.Length; i++)
             {
                 var route = paths[i];
                 var label = new TextBlock { Text = $"{(route.Path.Lane == "upper" ? "上口" : "下口")} · 候选{(route.Path.Flying ? "航线" : "路线")} {i + 1}", FontSize = 11.5 };
                 label.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
                 var row = new Border { Child = label, Padding = new Thickness(4, 2, 2, 2), Tag = route };
-                RouteDetails.Children.Add(row);
+                details.Children.Add(row);
                 AddPlayback(row, route);
             }
         }
@@ -234,6 +304,13 @@ public partial class DeployView
         {
             var strokes = lines[route].Where(s => s.Points.Count > 1).ToArray();
             if (strokes.Length == 0) return;
+            row.Cursor = Cursors.Hand;
+            row.ToolTip = "点击查看对应路线";
+            row.MouseLeftButtonUp += (_, e) =>
+            {
+                PlaybackClock.Select(phases[route.Path]);
+                e.Handled = true;
+            };
             if (phases.TryGetValue(route.Path, out int phase))
             {
                 _routeRows[phase].Rows.Add(row);
@@ -258,22 +335,29 @@ public partial class DeployView
 
     private void UpdateRoutePlayback()
     {
+        // A preview must not seek the real round's in-game overlay.
+        (_previewRound.HasValue ? _routeClock : _previewClock).Stop(ShowRoutePhase);
         if (!BoardCard.IsVisible || _routeRows.Count == 0)
         {
-            _routeClock.Stop(ShowRoutePhase);
+            PlaybackClock.Stop(ShowRoutePhase);
             _routeArrowTransform.BeginAnimation(MatrixTransform.MatrixProperty, null);
             _routeArrow.Visibility = _routeGate.Visibility = Visibility.Hidden;
             RoutePhaseNumber.Visibility = Visibility.Collapsed;
             return;
         }
-        _routeClock.Listen(ShowRoutePhase);
+        PlaybackClock.Listen(ShowRoutePhase);
     }
 
     private void ShowRoutePhase()
     {
-        int index = _routeClock.Step % _routeRows.Count;
-        RoutePhaseNumber.Text = $"{index + 1} / {_routeRows.Count}";
+        int index = PlaybackClock.Step % _routeRows.Count;
+        var phase = $"{index + 1} / {_routeRows.Count}";
+        RoutePhaseNumber.Text = _previewRound.HasValue ? $"路线 {phase}" : phase;
         RoutePhaseNumber.Visibility = Visibility.Visible;
+        var activeRoute = (GarrisonRoundRoute)_routeRows[index].Rows[0].Tag;
+        foreach (var header in RoundEnemyPanel.RouteDetails.Children.OfType<DockPanel>())
+            header.SetResourceReference(TextElement.ForegroundProperty,
+                activeRoute.Enemies.Count > 0 && Equals(header.Tag, activeRoute.Path.Lane) ? "AccentBrush" : "TextPrimaryBrush");
         for (int i = 0; i < _routeRows.Count; i++)
         {
             var (rows, lines, geometry) = _routeRows[i];
@@ -291,7 +375,7 @@ public partial class DeployView
             Canvas.SetLeft(_routeGate, start.X - _routeGate.Width / 2);
             Canvas.SetTop(_routeGate, start.Y - _routeGate.Height / 2);
             _routeArrow.Visibility = _routeGate.Visibility = Visibility.Visible;
-            _routeClock.Animate(_routeArrowTransform, geometry);
+            PlaybackClock.Animate(_routeArrowTransform, geometry);
         }
     }
 }

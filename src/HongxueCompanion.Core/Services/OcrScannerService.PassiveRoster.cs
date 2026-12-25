@@ -34,13 +34,14 @@ public partial class OcrScannerService
 
         int round = next.Round?.Round ?? _economy.Current?.Round ?? 0;
         if (!first && next.Diy == before.Diy && round == _passiveRoster?.Round && PassiveMap == _passiveRoster.Map &&
-            next.Roster.AsSpan().SequenceEqual(before.Roster.AsSpan())) return null;
+            next.Roster.AsSpan().SequenceEqual(before.Roster.AsSpan()) &&
+            next.Equips.AsSpan().SequenceEqual(before.Equips.AsSpan())) return null;
 
         // A correction belongs to the observed occupant (or gap) until the slot changes.
         foreach (var slot in _passiveEdits.Keys.ToArray())
         {
-            if (before.Roster.Where(p => PassiveChessCatalog.Slot(p) == slot)
-                .SequenceEqual(next.Roster.Where(p => PassiveChessCatalog.Slot(p) == slot))) continue;
+            if (before.Roster.Where(p => PassiveChessCatalog.Slot(p) == slot).Select(p => p.ChessId)
+                .SequenceEqual(next.Roster.Where(p => PassiveChessCatalog.Slot(p) == slot).Select(p => p.ChessId))) continue;
             _passiveEdits.Remove(slot);
         }
 
@@ -61,10 +62,11 @@ public partial class OcrScannerService
                 uncertain.Add(slot);
                 continue;
             }
-            units.Add(PassiveUnit(slot, op.OperatorName, op.IsElite, false));
+            units.Add(PassiveUnit(slot, op.OperatorName, op.IsElite, false) with { Equipment = piece.Equipment.AsSpan().ToArray() });
         }
         foreach (var edit in _passiveEdits.Values)
-            if (edit != null) units.Add(edit);
+            if (edit != null) units.Add(edit with { Equipment = next.Roster.FirstOrDefault(p =>
+                PassiveChessCatalog.Slot(p) == edit.Mark.Slot).Equipment.AsSpan().ToArray() });
         return SetPassiveRoster(units, round, [.. uncertain]) with { FirstPassive = first };
     }
 
@@ -83,7 +85,7 @@ public partial class OcrScannerService
             Passive = true, PersonalBoard = true, PersonalRoster = true, UncertainSlots = uncertain,
             RunRevision = _runRevision, Connection = _getConnection?.Invoke(), CaptureRevision = CaptureRevision
         };
-        _passiveRoster = new(map, round, units) { Observations = [frame] };
+        _passiveRoster = new(map, round, units) { Observations = [frame], Equips = Fusion.Equips.AsSpan().ToArray() };
         return new(frame, units) { Sequence = ++_ownershipSequence };
     }
 
@@ -111,7 +113,8 @@ public partial class OcrScannerService
             if (displayed != null && !ReferenceEquals(frame, displayed) ||
                 !ReferenceEquals(roster.Units.FirstOrDefault(u => u.Mark.Slot == slot), target)) return false;
             var units = roster.Units.Where(u => u.Mark.Slot != slot).ToList();
-            var edit = name == null ? null : PassiveUnit(slot, name, target?.Name == name && target.IsElite, true);
+            var edit = name == null ? null : PassiveUnit(slot, name, target?.Name == name && target.IsElite, true)
+                with { Equipment = target?.Equipment ?? [] };
             _passiveEdits[slot] = edit;
             if (edit != null) units.Add(edit);
             ownership = SetPassiveRoster(units, frame.Round, [.. frame.UncertainSlots.Where(s => s != slot)])

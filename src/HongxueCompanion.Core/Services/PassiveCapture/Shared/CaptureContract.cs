@@ -7,15 +7,20 @@ public enum ViewOwnership : byte { Unknown, Own, Spectating }
 public enum CaptureState : byte
 {
     Off, Starting, Waiting, Pc, Emulator, Proxy, Conflict, Permission, Unavailable,
-    IdentityFailed, JobFailed, Interrupted, Busy, CleanupFailed
+    IdentityFailed, JobFailed, Interrupted, Busy, CleanupFailed, LoopbackPc, LoopbackEmulator
 }
 
 public enum FieldSide : byte { Left, Right }
 public sealed record RoundState(byte Round, byte? Phase, FieldSide? Side = null);
 public readonly record struct ShopSlot(byte Slot, byte Price, ushort ChessId, bool Frozen);
-public sealed record EconomyState(byte Money, byte Level, byte FreeRefresh, ImmutableArray<ShopSlot> Slots);
-public readonly record struct Piece(ushort ChessId, int Position)
+public sealed record EconomyState(byte Money, byte Level, byte FreeRefresh, byte UpgradeCost, ImmutableArray<ShopSlot> Slots);
+public readonly record struct StoredEquipment(ushort EquipId, int Position);
+public readonly record struct EscapedEnemy(ushort Enemy, ushort Count);
+public readonly record struct Piece(ushort ChessId, int Position, ImmutableArray<ushort> Equipment = default)
 {
+    public bool Equals(Piece other) => ChessId == other.ChessId && Position == other.Position
+        && Equipment.AsSpan().SequenceEqual(other.Equipment.AsSpan());
+    public override int GetHashCode() => HashCode.Combine(ChessId, Position);
     public bool Bench => Position <= 0;
     public int? BenchIndex => Bench ? -Position : null;
     public int? Row => Bench ? null : Position >> 16;
@@ -29,6 +34,15 @@ internal enum EventKind : ushort
     Movement = 328, Purchase = 354, Bans = 802
 }
 
+public readonly record struct WaveForecast(byte Round, byte Type)
+{
+    public string Category => Type > 0 && Type <= CaptureContract.Training.Length
+        ? CaptureContract.Training[Type - 1].Name : "未知波次";
+}
+public readonly partial record struct MatchBond(byte Id, bool Active, ushort Layers, byte Count);
+public readonly record struct MatchEffect(byte Index, int Value);
+internal readonly record struct PresetCount(ushort PresetIndex, byte Copies);
+
 internal readonly record struct SpawnPreview(byte Type, ushort Enemy, byte ActionIndex, byte Count, byte Number);
 
 internal sealed record CaptureEvent(EventKind Kind, CaptureState Status = CaptureState.Off,
@@ -36,7 +50,11 @@ internal sealed record CaptureEvent(EventKind Kind, CaptureState Status = Captur
     EconomyState? Economy = null, ImmutableArray<Piece> Pieces = default,
     ImmutableArray<byte> Bans = default, Pools? Pools = null, ImmutableArray<DiySlot> Diy = default,
     byte Mode = byte.MaxValue, byte Boss = byte.MaxValue, ImmutableArray<byte> Training = default,
-    ImmutableArray<SpawnPreview> Preview = default, bool UnknownEnemy = false, byte Stage = byte.MaxValue)
+    ImmutableArray<SpawnPreview> Preview = default, bool UnknownEnemy = false, byte Stage = byte.MaxValue,
+    byte HiddenBoss = byte.MaxValue, ImmutableArray<WaveForecast> Waves = default,
+    ImmutableArray<MatchBond> MatchBonds = default, ImmutableArray<MatchEffect> Effects = default,
+    ImmutableArray<PresetCount> TeammatePresets = default, ImmutableArray<StoredEquipment> Equips = default,
+    short? Hp = null, ushort? HpCost = null, ImmutableArray<EscapedEnemy> Escaped = default)
 {
     internal bool Room => Kind is EventKind.Bans or EventKind.RoomLost;
 }
@@ -49,6 +67,9 @@ internal static partial class CaptureContract
 {
     internal const byte Start = 1, Stop = 2;
     internal const int HeaderSize = 32, MaxPayload = 4096;
+    internal const int PresetCountLimit = 144;
+    internal const ushort FirstEquipment = 312, LastEquipment = 427;
+    internal static bool IsEquipment(ushort id) => id is >= FirstEquipment and <= LastEquipment;
     internal const string Prefix = "HongxueCompanion.Capture.";
     internal const string Helper = "HongxueCompanion.CaptureHelper.exe";
     internal static readonly (string Key, string MapId)[] Stages =
@@ -96,6 +117,7 @@ internal static partial class CaptureContract
             w.Write(economy.Money);
             w.Write(economy.Level);
             w.Write(economy.FreeRefresh);
+            w.Write(economy.UpgradeCost);
             foreach (var slot in economy.Slots)
             {
                 w.Write(slot.Slot);
@@ -109,7 +131,25 @@ internal static partial class CaptureContract
         else
         {
             w.Write(checked((byte)e.Pieces.Length));
-            foreach (var piece in e.Pieces) { w.Write(piece.ChessId); w.Write(piece.Position); }
+            foreach (var piece in e.Pieces)
+            {
+                w.Write(piece.ChessId);
+                w.Write(piece.Position);
+                w.Write(checked((byte)piece.Equipment.AsSpan().Length));
+                foreach (var id in piece.Equipment.AsSpan()) w.Write(id);
+            }
+        }
+        w.Write(e.Equips.IsDefault ? byte.MaxValue : checked((byte)e.Equips.Length));
+        foreach (var item in e.Equips.AsSpan()) { w.Write(item.EquipId); w.Write(item.Position); }
+        w.Write(e.Hp.HasValue);
+        if (e.Hp is short hp) w.Write(hp);
+        w.Write(e.HpCost.HasValue);
+        if (e.HpCost is ushort cost) w.Write(cost);
+        w.Write(checked((ushort)e.Escaped.AsSpan().Length));
+        foreach (var escaped in e.Escaped.AsSpan())
+        {
+            w.Write(escaped.Enemy);
+            w.Write(escaped.Count);
         }
         if (e.Bans.IsDefault) w.Write(byte.MaxValue);
         else { w.Write(checked((byte)e.Bans.Length)); w.Write(e.Bans.AsSpan()); }
@@ -120,8 +160,11 @@ internal static partial class CaptureContract
         {
             w.Write(e.Stage);
             w.Write(e.Boss);
+            w.Write(e.HiddenBoss);
             w.Write(checked((byte)e.Training.AsSpan().Length));
             w.Write(e.Training.AsSpan());
+            w.Write(checked((byte)e.Waves.AsSpan().Length));
+            foreach (var wave in e.Waves.AsSpan()) { w.Write(wave.Round); w.Write(wave.Type); }
         }
         if (e.Kind is EventKind.Opening or EventKind.Scene)
         {
@@ -135,6 +178,18 @@ internal static partial class CaptureContract
                 w.Write(row.Count);
                 w.Write(row.Number);
             }
+            w.Write(checked((byte)e.TeammatePresets.AsSpan().Length));
+            foreach (var item in e.TeammatePresets.AsSpan()) { w.Write(item.PresetIndex); w.Write(item.Copies); }
+        }
+        if (e.Kind is EventKind.Opening or EventKind.Scene or EventKind.Preparation or EventKind.Purchase or EventKind.Movement)
+        {
+            w.Write(e.MatchBonds.IsDefault ? byte.MaxValue : checked((byte)e.MatchBonds.Length));
+            foreach (var bond in e.MatchBonds.AsSpan())
+            {
+                w.Write(bond.Id); w.Write(bond.Active); w.Write(bond.Layers); w.Write(bond.Count);
+            }
+            w.Write(e.Effects.IsDefault ? byte.MaxValue : checked((byte)e.Effects.Length));
+            foreach (var effect in e.Effects.AsSpan()) { w.Write(effect.Index); w.Write(effect.Value); }
         }
         if (!e.Diy.IsDefaultOrEmpty)
         {
@@ -173,20 +228,59 @@ internal static partial class CaptureContract
         if (goods != 255)
         {
             if (goods > 32) throw new InvalidDataException();
-            byte money = r.ReadByte(), level = r.ReadByte(), free = r.ReadByte();
+            byte money = r.ReadByte(), level = r.ReadByte(), free = r.ReadByte(), upgradeCost = r.ReadByte();
             var slots = ImmutableArray.CreateBuilder<ShopSlot>(goods);
             for (int i = 0; i < goods; i++)
                 slots.Add(new(r.ReadByte(), r.ReadByte(), r.ReadUInt16(), Flag()));
-            economy = new(money, level, free, slots.MoveToImmutable());
+            economy = new(money, level, free, upgradeCost, slots.MoveToImmutable());
         }
         ImmutableArray<Piece> pieces = default;
+        int equipmentCount = 0;
         int count = r.ReadByte();
         if (count != 255)
         {
             if (count > 128) throw new InvalidDataException();
             var list = ImmutableArray.CreateBuilder<Piece>(count);
-            for (int i = 0; i < count; i++) list.Add(new(r.ReadUInt16(), r.ReadInt32()));
+            for (int i = 0; i < count; i++)
+            {
+                ushort chess = r.ReadUInt16();
+                int position = r.ReadInt32();
+                int attached = r.ReadByte();
+                equipmentCount += attached;
+                if (equipmentCount > 128) throw new InvalidDataException();
+                var ids = ImmutableArray.CreateBuilder<ushort>(attached);
+                for (int j = 0; j < attached; j++) ids.Add(ReadEquipment());
+                list.Add(new(chess, position, ids.MoveToImmutable()));
+            }
             pieces = list.MoveToImmutable();
+        }
+        ImmutableArray<StoredEquipment> equips = default;
+        int stored = r.ReadByte();
+        if (stored != byte.MaxValue)
+        {
+            if (equipmentCount + stored > 128) throw new InvalidDataException();
+            var items = ImmutableArray.CreateBuilder<StoredEquipment>(stored);
+            for (int i = 0; i < stored; i++)
+            {
+                ushort id = ReadEquipment();
+                int position = r.ReadInt32();
+                if (position is > 0 or < -127) throw new InvalidDataException();
+                items.Add(new(id, position));
+            }
+            equips = items.MoveToImmutable();
+        }
+        short? hp = Flag() ? r.ReadInt16() : null;
+        ushort? cost = Flag() ? r.ReadUInt16() : null;
+        int leaks = r.ReadUInt16();
+        if (leaks > Enemies.Length || (leaks > 0 || cost.HasValue) && kind is not (EventKind.Scene or EventKind.Opening)
+            || hp.HasValue && kind is not (EventKind.Opening or EventKind.Scene or EventKind.Preparation or EventKind.Purchase))
+            throw new InvalidDataException();
+        var escaped = ImmutableArray.CreateBuilder<EscapedEnemy>(leaks);
+        for (int i = 0; i < leaks; i++)
+        {
+            ushort index = r.ReadUInt16(), total = r.ReadUInt16();
+            if (index >= Enemies.Length || total == 0 || i > 0 && index <= escaped[i - 1].Enemy) throw new InvalidDataException();
+            escaped.Add(new(index, total));
         }
         int bansCount = r.ReadByte();
         ImmutableArray<byte> bans = default;
@@ -199,14 +293,17 @@ internal static partial class CaptureContract
         Pools? pools = Flag() ? new(r.ReadUInt16(), r.ReadUInt16(), r.ReadUInt16()) : null;
         byte mode = kind is EventKind.Bans or EventKind.Opening ? r.ReadByte() : byte.MaxValue;
         if (mode != byte.MaxValue && mode >= Modes.Length) throw new InvalidDataException();
-        byte stage = byte.MaxValue, boss = byte.MaxValue;
+        byte stage = byte.MaxValue, boss = byte.MaxValue, hiddenBoss = byte.MaxValue;
+        ImmutableArray<WaveForecast> waves = default;
         ImmutableArray<byte> training = default;
         if (kind == EventKind.Opening)
         {
             stage = r.ReadByte();
             boss = r.ReadByte();
+            hiddenBoss = r.ReadByte();
             int size = r.ReadByte();
             if (stage != byte.MaxValue && stage >= Stages.Length || boss != byte.MaxValue && boss >= Bosses.Length ||
+                hiddenBoss != byte.MaxValue && hiddenBoss >= Bosses.Length ||
                 size > 3) throw new InvalidDataException();
             if (size > 0)
             {
@@ -214,8 +311,22 @@ internal static partial class CaptureContract
                 if (training.Any(i => i >= Training.Length) || training.Distinct().Count() != size)
                     throw new InvalidDataException();
             }
+            int total = r.ReadByte();
+            if (total > 15) throw new InvalidDataException();
+            var forecasts = ImmutableArray.CreateBuilder<WaveForecast>(total);
+            int seen = 0;
+            for (int i = 0; i < total; i++)
+            {
+                byte wave = r.ReadByte(), type = r.ReadByte();
+                if (wave is < 1 or > 15 || (seen & (1 << wave)) != 0 || type == 0 || type > Training.Length)
+                    throw new InvalidDataException();
+                seen |= 1 << wave;
+                forecasts.Add(new(wave, type));
+            }
+            waves = forecasts.MoveToImmutable();
         }
         ImmutableArray<SpawnPreview> preview = default;
+        ImmutableArray<PresetCount> teammates = default;
         bool unknown = false;
         if (kind is EventKind.Opening or EventKind.Scene)
         {
@@ -230,6 +341,51 @@ internal static partial class CaptureContract
                 rows.Add(new(type, enemy, r.ReadByte(), r.ReadByte(), r.ReadByte()));
             }
             preview = rows.MoveToImmutable();
+            size = r.ReadByte();
+            if (size > PresetCountLimit) throw new InvalidDataException();
+            var counts = ImmutableArray.CreateBuilder<PresetCount>(size);
+            for (int i = 0; i < size; i++)
+            {
+                ushort index = r.ReadUInt16();
+                byte copies = r.ReadByte();
+                if (index >= PresetCountLimit || copies == 0 || i > 0 && index <= counts[i - 1].PresetIndex)
+                    throw new InvalidDataException();
+                counts.Add(new(index, copies));
+            }
+            teammates = counts.MoveToImmutable();
+        }
+        ImmutableArray<MatchBond> bonds = default;
+        ImmutableArray<MatchEffect> effects = default;
+        if (kind is EventKind.Opening or EventKind.Scene or EventKind.Preparation or EventKind.Purchase or EventKind.Movement)
+        {
+            int size = r.ReadByte();
+            if (size != byte.MaxValue)
+            {
+                if (size > Bonds.Length) throw new InvalidDataException();
+                var entries = ImmutableArray.CreateBuilder<MatchBond>(size);
+                int seen = 0;
+                for (int i = 0; i < size; i++)
+                {
+                    byte id = r.ReadByte();
+                    if (id == 0 || id > Bonds.Length || (seen & (1 << id)) != 0) throw new InvalidDataException();
+                    seen |= 1 << id;
+                    entries.Add(new(id, Flag(), r.ReadUInt16(), r.ReadByte()));
+                }
+                bonds = entries.MoveToImmutable();
+            }
+            size = r.ReadByte();
+            if (size != byte.MaxValue)
+            {
+                if (size > 128 || kind == EventKind.Movement) throw new InvalidDataException();
+                var entries = ImmutableArray.CreateBuilder<MatchEffect>(size);
+                for (int i = 0; i < size; i++)
+                {
+                    byte index = r.ReadByte();
+                    if (index != byte.MaxValue && index >= EffectKeys.Length) throw new InvalidDataException();
+                    entries.Add(new(index, r.ReadInt32()));
+                }
+                effects = entries.MoveToImmutable();
+            }
         }
         ImmutableArray<DiySlot> diy = default;
         if (kind == EventKind.Opening && r.BaseStream.Position < length)
@@ -249,7 +405,8 @@ internal static partial class CaptureContract
             }
             diy = slots.MoveToImmutable();
         }
-        bool personal = economy != null || !pieces.IsDefault || !diy.IsDefault;
+        bool personal = economy != null || !pieces.IsDefault || !diy.IsDefault || !bonds.IsDefault || !effects.IsDefault
+            || !teammates.IsDefaultOrEmpty || !equips.IsDefault || hp.HasValue || cost.HasValue || leaks > 0;
         bool valid = kind switch
         {
             EventKind.Status => status != CaptureState.Off,
@@ -266,7 +423,14 @@ internal static partial class CaptureContract
             (personal || round != null || pools != null))
             throw new InvalidDataException();
         return new(gen, sequence, time, new(kind, status, view, seat, round, economy, pieces, bans, pools, diy,
-            mode, boss, training, preview, unknown, stage));
+            mode, boss, training, preview, unknown, stage, hiddenBoss, waves, bonds, effects, teammates,
+            equips, hp, cost, escaped.MoveToImmutable()));
+
+        ushort ReadEquipment()
+        {
+            ushort id = r.ReadUInt16();
+            return IsEquipment(id) ? id : throw new InvalidDataException();
+        }
 
         bool Flag() => r.ReadByte() switch { 0 => false, 1 => true, _ => throw new InvalidDataException() };
     }

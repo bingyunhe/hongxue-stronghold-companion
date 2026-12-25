@@ -46,7 +46,7 @@ internal static class Program
         {
             SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait
         });
-        var capture = new DirectCapture(TcpOwners.Read, frame =>
+        using var capture = new DirectCapture(TcpOwners.Read, frame =>
         {
             // Never block ProcessTrace on the UI. A saturated client loses this
             // generation, not a silent subset of its events.

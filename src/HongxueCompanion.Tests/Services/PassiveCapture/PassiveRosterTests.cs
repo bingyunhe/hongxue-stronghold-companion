@@ -27,6 +27,33 @@ public class PassiveRosterTests
     }
 
     [Fact]
+    public async Task EquipmentTableAndLiveInventoryUseOnlyActivePersonalSnapshot()
+    {
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var (items, _) = await store.LoadEquipmentAsync();
+        var names = items.ToDictionary(i => i.Name);
+        for (ushort id = 312; id <= 427; id++)
+        {
+            var (name, _) = PassiveEquipmentCatalog.Resolve(id);
+            var item = names[name];
+            Assert.True(File.Exists(Path.Combine(AppContext.BaseDirectory, "data", item.IconPath)));
+            Assert.NotEmpty(PassiveEquipmentCatalog.Effect(id, item));
+        }
+        Assert.Equal(("维式重锤", false), PassiveEquipmentCatalog.Resolve(313));
+        Assert.Equal(("维式重锤", true), PassiveEquipmentCatalog.Resolve(352));
+        using var scanner = Scanner();
+        var state = Own(new Piece(38, 0, [352, 313])) with { Equips = [new(321, 0)] };
+        scanner.ApplyPassiveSnapshot(state);
+        Assert.Equal(new ushort[] { 352, 313 }, Assert.Single(scanner.LiveRoster.Units).Equipment);
+        Assert.Equal(321, Assert.Single(scanner.LiveRoster.Equips).EquipId);
+        scanner.ApplyPassiveSnapshot(state with { Equips = [new(313, -1)] });
+        Assert.Equal(313, Assert.Single(scanner.LiveRoster.Equips).EquipId);
+        scanner.ApplyPassiveSnapshot(state with { ViewOwnership = ViewOwnership.Spectating });
+        Assert.Empty(scanner.LiveRoster.Equips);
+        Assert.Empty(scanner.LiveRoster.Units);
+    }
+
+    [Fact]
     public void TenBenchSeatsAndAllDeploymentCells()
     {
         for (int i = 0; i < 10; i++)
@@ -35,8 +62,8 @@ public class PassiveRosterTests
             Assert.True(piece.Bench);
             Assert.Equal(i, piece.BenchIndex);
             Assert.Null(piece.Row);
-            Assert.Equal(new FieldSlot(i, -1), PassiveChessCatalog.Slot(piece));
-            Assert.Equal($"整备区右起第{10 - i}席", PassiveChessCatalog.Slot(piece).ToString());
+            Assert.Equal(new FieldSlot(9 - i, -1), PassiveChessCatalog.Slot(piece));
+            Assert.Equal($"整备区右起第{i + 1}席", PassiveChessCatalog.Slot(piece).ToString());
         }
         for (int r = 2; r <= 5; r++)
             for (int c = 3; c <= 9; c++)
@@ -106,7 +133,7 @@ public class PassiveRosterTests
         Assert.True(unit.IsElite);
         Assert.Equal(new FieldSlot(0, 0), unit.Mark.Slot);
         scanner.ApplyPassiveSnapshot(Own(new Piece((ushort)(id + 1), -9)));
-        Assert.Equal(new FieldSlot(9, -1), Assert.Single(scanner.LiveRoster.Units).Mark.Slot);
+        Assert.Equal(new FieldSlot(0, -1), Assert.Single(scanner.LiveRoster.Units).Mark.Slot);
         scanner.ApplyPassiveSnapshot(Own());
         Assert.Empty(scanner.LiveRoster.Units);
         Assert.False(pool.IsOwned(name));
@@ -124,9 +151,9 @@ public class PassiveRosterTests
         scanner.ApplyPassiveSnapshot(Own(new(38, 0), new(288, -1), new(400, -2), new(220, -11)));
         var original = scanner.LiveRoster;
         Assert.Single(original.Units);
-        Assert.True(scanner.PlaceMissedUnit(original, new(1, -1), "拜松"));
+        Assert.True(scanner.PlaceMissedUnit(original, new(8, -1), "拜松"));
         Assert.Equal(1, pool.CountOf("拜松"));
-        Assert.False(scanner.PlaceMissedUnit(original, new(2, -1), "拜松"));
+        Assert.False(scanner.PlaceMissedUnit(original, new(7, -1), "拜松"));
         owner.SetManualCount("风絮", 2);
         pool.SetElite("风絮", true);
         scanner.ApplyPassiveSnapshot(Own(new(38, 0x20009), new(288, -1)));

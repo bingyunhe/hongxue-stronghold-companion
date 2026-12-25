@@ -39,6 +39,9 @@ public partial class DeployView : UserControl
     private GarrisonBoardData? _board;
     private GarrisonRoundRouteStore? _roundRouteStore;
     private int? _routeRound;
+    private int? _previewRound;
+    private BossView? _previewBossView;
+    private ForecastRow[] _forecasts = [];
     private string? _routeMode, _routeMap;
     private RoundEnemyInfo? _routeEnemies;
     private GarrisonRoundRouteMatch? _routeMatch;
@@ -111,6 +114,8 @@ public partial class DeployView : UserControl
         _recognized = null;
         _routeEnemies = null;
         _routeRound = null;
+        _previewRound = null;
+        _forecasts = [];
         _routeMode = null;
         _automaticMap = null;
         _recognizedBossSide = null;
@@ -206,6 +211,34 @@ public partial class DeployView : UserControl
         }
     }
 
+    private int LastRouteRound => _forecasts.Length > 0 ? _forecasts.Length :
+        _roundRouteStore?.LastRound(_routeMode) is > 0 and var last ? last : 15;
+
+    internal void SetForecast(ForecastRow[] rows)
+    {
+        bool previewing = _previewRound.HasValue;
+        _forecasts = rows;
+        if (rows.Length == 0 || _previewRound > LastRouteRound) _previewRound = null;
+        if (previewing && !_previewRound.HasValue) _expandedGates.Clear();
+        if (_ready && _shownPage == Page.Main && previewing) DrawBoard();
+        else NextRound.IsEnabled = _routeRound < LastRouteRound;
+    }
+
+    internal void PreviewRound(int number)
+    {
+        if (number < 1 || number > LastRouteRound || _routeRound == null) return;
+        if (number != (_previewRound ?? _routeRound)) _expandedGates.Clear();
+        _previewBossView = null;
+        _previewRound = number == _routeRound ? null : number;
+        if (_ready) DrawBoard();
+    }
+
+    private void OnRoundStep(object sender, RoutedEventArgs e)
+    {
+        if (_routeRound is not int current) return;
+        PreviewRound(sender == ReturnRound ? current : (_previewRound ?? current) + (sender == NextRound ? 1 : -1));
+    }
+
     public void SetRoundRouteContext(ShopEconomy? economy, RoundEnemyInfo? enemies)
     {
         var round = economy?.Round;
@@ -218,6 +251,8 @@ public partial class DeployView : UserControl
         var previousMap = CurrentMap;
         if (_routeRound != round || _routeMode != mode)
         {
+            _expandedGates.Clear();
+            _previewRound = null;
             _bossViewOverride = null;
             bool bossRound = IsBossRound(mode, round);
             if (!bossRound) _recognizedBossSide = null;
@@ -263,6 +298,7 @@ public partial class DeployView : UserControl
 
     private void OnMapChanged()
     {
+        _expandedGates.Clear();
         _planCts?.Cancel();
         _bossViewOverride = null;
         _routeMap = null;
@@ -576,17 +612,43 @@ public partial class DeployView : UserControl
     {
         _routeArrowTransform.BeginAnimation(MatrixTransform.MatrixProperty, null);
         _routeRows.Clear();
-        RouteDetails.Children.Clear();
+        RoundEnemyPanel.RouteDetails.Children.Clear();
         BoardCanvas.Children.Clear();
         StageRoutesCanvas.Children.Clear();
         StageRoutesBox.Visibility = Visibility.Collapsed;
         BossSideButton.Visibility = Visibility.Collapsed;
-        Grid.SetRow(RouteDetails, 0);
         _bossColumns = _bossColOffset = 0;
         RoundRouteStatus.ToolTip = null;
         RefreshBoardRoutes();
-        if (DisplayMap is not { } map) return;
-        BoardTitleText.Text = ShowingLive ? "实况棋盘" : "推荐站位";
+        if (DisplayMap is not { } map)
+        {
+            UpdateRoutePlayback();
+            return;
+        }
+        var displayRound = _previewRound ?? _routeRound;
+        RoundSteps.Visibility = displayRound.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        RouteRoundLabel.Text = $"R{displayRound} {(_previewRound.HasValue ? "预览" : "当前")}";
+        ReturnRound.Visibility = _previewRound.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        PreviousRound.IsEnabled = displayRound > 1;
+        NextRound.IsEnabled = displayRound < LastRouteRound;
+        var wave = _previewRound is int number ? _forecasts.ElementAtOrDefault(number - 1) : null;
+        var displayEnemies = _previewRound.HasValue ? wave?.Recorded : _routeEnemies;
+        var displayMatch = _routeMatch;
+        var displayBounties = _bountyRoutes;
+        var category = wave is { Category: not "候选" } ? wave.Category : "";
+        if (_previewRound is int previewNumber && _roundRouteStore != null)
+        {
+            map = _roundRouteStore.BossMapFor(_board?.Find(map.Id) ?? map, _routeMode, previewNumber);
+            displayMatch = _roundRouteStore.Find(map.Id, _routeMode, previewNumber, displayEnemies?.RouteNames ?? [],
+                displayEnemies != null, IsBossRound(_routeMode, previewNumber) ? BossSideFor(map, BossViewFor(map)) : null,
+                wave?.Keys, wave?.Boss);
+            displayBounties = (displayEnemies?.Bounties ?? []).ToDictionary(name => name,
+                name => _roundRouteStore.FindBountyPaths(map.Id, _routeMode, previewNumber, name,
+                    displayEnemies!.BountyLanes.GetValueOrDefault(name)));
+        }
+        BoardCanvas.IsHitTestVisible = !_previewRound.HasValue;
+        BoardStatusText.Visibility = _previewRound.HasValue ? Visibility.Collapsed : Visibility.Visible;
+        BoardTitleText.Text = _previewRound.HasValue ? "路线预览" : ShowingLive ? "实况棋盘" : "推荐站位";
         BoardHelpText.Text = ShowingLive
             ? "左键棋盘或整备区格子，可复核/更换干员，或补录漏识干员。\n右键干员可复核、更换、标为空格、出售，或忽略（召唤物/非干员）。"
             : "左键点击干员可查看攻击范围与详情，拖动可调整站位。\n右键模拟地图或整备区的干员，可以出售干员；右键模拟地图也可标记推荐站位有误。";
@@ -613,7 +675,7 @@ public partial class DeployView : UserControl
         var raised = (Brush)FindResource("SectionBackgroundBrush");
         var line = (Brush)FindResource("LineBrush");
         var bossView = BossViewFor(map);
-        var bossGrid = IsBossRound(_routeMode, _routeRound) ? _routeMatch?.Grid : null;
+        var bossGrid = IsBossRound(_routeMode, displayRound) ? displayMatch?.Grid : null;
         BoardCanvas.ClipToBounds = bossGrid is not null;
         BoardBox.StretchDirection = bossGrid is null ? StretchDirection.Both : StretchDirection.DownOnly;
         if (bossGrid is not null)
@@ -623,7 +685,7 @@ public partial class DeployView : UserControl
             _bossColOffset = bossView == BossView.Right ? _bossColumns / 2 : 0;
             _bossColEnd = bossView == BossView.Left ? _bossColumns / 2 + 1 : _bossColumns;
             // Both origins map local A1 to the first deployment row of the stage.
-            _bossPlanOrigin = _routeMode == "入门协议" ? new(3, 13) : new(1, 1);
+            _bossPlanOrigin = StageOrigin(_routeMode);
             BoardCanvas.Width = (_bossColEnd - _bossColOffset) * S;
             BoardCanvas.Height = bossGrid.Length * S;
             BossSideButton.Visibility = SoloBoss ? Visibility.Collapsed : Visibility.Visible;
@@ -633,8 +695,7 @@ public partial class DeployView : UserControl
                 BossView.Right => "右侧战区 ⇄",
                 _ => "全场战区 ⇄"
             };
-            Grid.SetRow(RouteDetails, 3);
-            DrawStageGrid(BoardCanvas, bossGrid, raised, line, _bossColOffset, _bossColEnd);
+            DrawStageGrid(BoardCanvas, bossGrid, raised, line, _bossColOffset, _bossColEnd, S);
         }
         else
         {
@@ -652,16 +713,7 @@ public partial class DeployView : UserControl
         {
             if (!Visible(cell)) continue;
             if (_bossColumns > 0 && !GarrisonMap.CanDeploy(type, false) && type != BoardCellType.Defense) continue;
-            var rect = new Rectangle { Width = S - 2, Height = S - 2, RadiusX = 3, RadiusY = 3 };
-            switch (type)
-            {
-                case BoardCellType.Ground: rect.Fill = raised; break;
-                case BoardCellType.Special: rect.Fill = accentSoft; rect.Stroke = accentBorder; rect.StrokeDashArray = [2, 2]; break;
-                case BoardCellType.High: rect.Fill = HighBrush; break;
-                case BoardCellType.Defense: rect.Stroke = _bossColumns > 0 ? BossDefenseBrush : DefenseBrush; rect.StrokeThickness = 2; break;
-                case BoardCellType.Spawn: rect.Stroke = (Brush)FindResource("DangerBrush"); rect.StrokeThickness = 2; break;
-                default: rect.Fill = line; rect.Opacity = 0.25; break;
-            }
+            var rect = TerrainTile(this, type, S, _bossColumns > 0);
             if (ShowingLive && GarrisonMap.CanDeploy(type, false))
             {
                 var slot = new FieldSlot(cell.Col, cell.Row);
@@ -687,11 +739,11 @@ public partial class DeployView : UserControl
         }
 
         HashSet<BoardCell>? bossGates = _bossColumns > 0 ? [] : null;
-        if (_routeRound is int roundNumber)
+        if (displayRound is int roundNumber)
         {
-            var detail = _routeMatch?.Status switch
+            var detail = displayMatch?.Status switch
             {
-                GarrisonRouteStatus.Confirmed => string.Join("、", _routeMatch.Routes.Select(route =>
+                GarrisonRouteStatus.Confirmed => string.Join("、", displayMatch.Routes.Select(route =>
                     (route.Path.Lane switch { "lower" => "下路", "upper" => "上路", _ => "关卡" }) + (route.Path.Flying ? "飞行" : "地面")).Distinct()) + "路线",
                 GarrisonRouteStatus.Candidates => "实线为确定路线，虚线为候选路线",
                 GarrisonRouteStatus.WaitingForEnemies => "基础路线（虚线）· 等待敌人名单",
@@ -700,28 +752,31 @@ public partial class DeployView : UserControl
                 GarrisonRouteStatus.Uncovered => "该地图、难度或回合缺少路线数据",
                 _ => "本回合路线数据不足",
             };
-            if (_routeEnemies?.IsPartial == true && _routeMatch is { Status: GarrisonRouteStatus.Confirmed })
+            if (displayEnemies?.IsPartial == true && displayMatch is { Status: GarrisonRouteStatus.Confirmed })
                 detail += "（按怪组推算，名单待补全）";
-            RoundRouteStatus.Text = $"第 {roundNumber} 回合 · {detail}";
-            if (_routeMatch is not null)
+            RoundRouteStatus.Text = _previewRound.HasValue
+                ? $"{(category.Length == 0 ? "" : category + " · ")}{(displayEnemies == null && displayMatch?.Status == GarrisonRouteStatus.Candidates ? "候选出怪与路线" : detail)}"
+                : $"第 {roundNumber} 回合 · {detail}";
+            RoundRouteStatus.ToolTip = RoundRouteStatus.Text;
+            if (displayMatch is not null)
             {
-                if (_bossColumns == 0 && _routeMatch.Grid is { } grid)
+                if (_bossColumns == 0 && displayMatch.Grid is { } grid)
                 {
                     StageRoutesBox.Visibility = Visibility.Visible;
                     StageRoutesCanvas.Width = grid[0].Length * S;
                     StageRoutesCanvas.Height = grid.Length * S;
-                    DrawStageGrid(StageRoutesCanvas, grid, raised, line, 0, grid[0].Length);
+                    DrawStageGrid(StageRoutesCanvas, grid, raised, line, 0, grid[0].Length, S);
                 }
-                foreach (var route in _routeMatch.Routes.OrderByDescending(r => r.Candidate))
+                foreach (var route in displayMatch.Routes.OrderByDescending(r => r.Candidate))
                     foreach (var segment in route.Path.Segments)
                         DrawRoute(segment, (Brush)FindResource(route.Path.Flying ? "AccentBrush" : "DangerBrush"), 2.6,
                             route.Candidate ? [3, 2] : null, route);
-                foreach (var route in _bountyRoutes.Values.SelectMany(routes => routes))
+                foreach (var route in displayBounties.Values.SelectMany(routes => routes))
                     foreach (var segment in route.Path.Segments)
                         DrawRoute(segment, (Brush)FindResource("AccentBrush"), 2.6, [3, 2], route);
-                BuildRouteDetails(_routeMatch, _bountyRoutes);
-                if (_routeMatch.Routes.Any(r => r.Sources.Count > 0))
-                    RoundRouteStatus.ToolTip = string.Join("\n", _routeMatch.Routes.SelectMany(r => r.Sources).Distinct()
+                BuildRouteDetails(displayMatch, displayBounties);
+                if (!_previewRound.HasValue && displayMatch.Routes.Any(r => r.Sources.Count > 0))
+                    RoundRouteStatus.ToolTip = detail + "\n" + string.Join("\n", displayMatch.Routes.SelectMany(r => r.Sources).Distinct()
                         .GroupBy(s => (s.Enemy, s.Level, s.Candidate)).Select(g =>
                             $"{(g.Key.Candidate ? "候选 · " : "")}{g.Key.Enemy} · {g.Key.Level.Replace("level_act3autochess_", "")} · {string.Join("、", g.Select(s => s.Route))}"));
             }
@@ -732,24 +787,17 @@ public partial class DeployView : UserControl
             for (int k = 0; k < map.Routes.Count; k++)
                 DrawRoute(map.Routes[k], (Brush)FindResource("DangerBrush"), k == map.Routes.Count - 1 ? 2.6 : 1.4, [3, 2], null);
         }
+        RoundEnemyPanel.ShowRound(displayRound, _previewRound.HasValue, category, displayMatch, displayEnemies);
         UpdateRoutePlayback();
 
         void DrawRoute(IReadOnlyList<BoardCell> route, Brush brush, double thickness, DoubleCollection? dash, GarrisonRoundRoute? match)
         {
             if (route.Count == 0) return;
-            bool stage = match is not null && _routeMatch?.Grid is not null;
+            bool stage = match is not null && displayMatch?.Grid is not null;
             var canvas = stage && _bossColumns == 0 ? StageRoutesCanvas : BoardCanvas;
             bool stationary = route.All(c => c == route[0]);
-            // The six-row stage data uses the lower exits. Only the last segment
-            // enters the defense gate; earlier segments can end at a teleport.
-            if (bossGrid is { Length: 6 } && !stationary && ReferenceEquals(route, match?.Path.Segments[^1]) &&
-                route[^1] is { Row: 5 } exit && (exit.Col == 1 || exit.Col == _bossColumns - 2))
-            {
-                var gate = map.AllCells().Single(tile => tile.Type == BoardCellType.Defense).Cell;
-                int col = _bossPlanOrigin.Col + gate.Col;
-                if (exit.Col != 1) col = _bossColumns - 1 - col;
-                route = [.. route.Take(route.Count - 1), new BoardCell(col, _bossPlanOrigin.Row + gate.Row)];
-            }
+            if (bossGrid is { Length: 6 } && !stationary && ReferenceEquals(route, match?.Path.Segments[^1]))
+                route = ConnectStageExit(route, map, _bossPlanOrigin, _bossColumns);
             IEnumerable<Point[]> segments = _bossColumns > 0 ? BossRouteSegments(route) :
                 [route.Select(c => new Point((stage ? c.Col * S : CellX(c.Col)) + S / 2,
                     (stage ? c.Row * S : CellY(c.Row)) + S / 2)).ToArray()];
@@ -775,6 +823,8 @@ public partial class DeployView : UserControl
                 });
             }
         }
+
+        if (_previewRound.HasValue) return;
 
         // Selected operator: where it can go, its range, and where the planner had it.
         if (_selected is { } sel && _working.TryGetValue(sel, out var sv) && _planner is not null)
@@ -988,15 +1038,10 @@ public partial class DeployView : UserControl
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
 
-    private Border Pill(string text, string background, string border, string foreground) => new()
+    private Border RouteEnemyChip(string name, SpawnCount count) => new()
     {
-        CornerRadius = (CornerRadius)FindResource("PillCornerRadius"),
-        Background = (Brush)FindResource(background),
-        BorderBrush = (Brush)FindResource(border),
-        BorderThickness = new Thickness(1),
-        Padding = new Thickness(6, 1, 6, 1),
-        Margin = new Thickness(0, 0, 4, 4),
-        Child = Text(text, 10, foreground),
+        Style = (Style)FindResource("RouteEnemyChip"),
+        Child = new TextBlock { Text = $"{name} ×{count}", FontSize = 11, TextWrapping = TextWrapping.Wrap }
     };
 
     private void RefreshBench()

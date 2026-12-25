@@ -6,10 +6,18 @@ using HongxueCompanion.Core.Services;
 
 namespace HongxueCompanion.Core.Data;
 
-public sealed record NavigationVisibility(bool Codex = true, bool Tracking = true, bool Lineups = true, bool RunInfo = true)
+public sealed record NavigationVisibility(bool Codex = true, bool Tracking = true, bool Lineups = true, bool RunInfo = true,
+    bool History = true, string[]? Order = null)
 {
-    internal NavigationVisibility EnsureVisible() =>
-        Codex || Tracking || Lineups || RunInfo ? this : this with { Codex = true };
+    public static IReadOnlyList<string> DefaultOrder { get; } =
+        [nameof(Codex), nameof(Tracking), nameof(Lineups), nameof(RunInfo), nameof(History)];
+
+    internal NavigationVisibility Normalize()
+    {
+        var visible = Codex || Tracking || Lineups || RunInfo || History ? this : this with { Codex = true };
+        return Order != null && (Order.Length != DefaultOrder.Count || !Order.ToHashSet().SetEquals(DefaultOrder))
+            ? visible with { Order = null } : visible;
+    }
 }
 
 public class SettingsManager
@@ -378,9 +386,14 @@ public class SettingsManager
     {
         try
         {
-            var json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "navigation-visibility.json"));
+            string json;
+            try { json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "settings.json")); }
+            catch (FileNotFoundException)
+            {
+                json = await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "navigation-visibility.json"));
+            }
             return (JsonSerializer.Deserialize<NavigationVisibility>(json, JsonOptions)
-                ?? throw new JsonException("导航栏设置为空")).EnsureVisible();
+                ?? throw new JsonException("导航栏设置为空")).Normalize();
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(); }
         catch (JsonException)
@@ -391,7 +404,7 @@ public class SettingsManager
     }
 
     public Task SaveNavigationVisibilityAsync(NavigationVisibility visibility) =>
-        SavePreferenceAsync("navigation-visibility.json", JsonSerializer.Serialize(visibility.EnsureVisible(), JsonOptions));
+        SavePreferenceAsync("settings.json", JsonSerializer.Serialize(visibility.Normalize(), JsonOptions));
 
     public async Task<bool> LoadPassiveCaptureEnabledAsync()
     {
@@ -399,7 +412,7 @@ public class SettingsManager
         {
             return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "passive-capture.json")));
         }
-        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return true; }
         catch (JsonException)
         {
             AppLogger.Warn("Settings", "旁路监听设置无效，恢复关闭");

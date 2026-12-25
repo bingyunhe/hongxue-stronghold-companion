@@ -1,15 +1,163 @@
 // Modified for ASP Assistant Regulation on 2026-11-13; see NOTICE.
 using System.Collections.ObjectModel;
 using System.Linq;
+using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace HongxueCompanion.Core.ViewModels;
 
+public sealed record ForecastRow(int Round, string Category, string Detail, bool Current)
+{
+    public RoundEnemyInfo? Recorded { get; init; }
+    public IReadOnlySet<string>? Keys { get; init; }
+    public string? Boss { get; init; }
+    public string? Groups { get; init; }
+    public string Label => $"R{Round}";
+    public string Action => Current ? "路线" : "预看";
+}
+
 public partial class EnemyViewModel : BossHealthViewModel
 {
+    public EnemyViewModel()
+    {
+        PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(CurrentMode)) return;
+            if (HiddenBoss != null) HiddenBoss.CurrentMode = CurrentMode;
+            UpdateWaves();
+        };
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHiddenBoss))]
+    private BossHealthViewModel? _hiddenBoss;
+
+    public bool HasHiddenBoss => HiddenBoss != null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasForecast))]
+    private ForecastRow[] _forecast = [];
+    public bool HasForecast => Forecast.Length > 0;
+
+    [ObservableProperty]
+    private string _activeBonds = "暂无激活盟约";
+    [ObservableProperty]
+    private RunEffect[] _runEffects = [];
+    public event Action<int>? RouteRequested;
+
+    [RelayCommand]
+    private void ShowRoute(int round) => RouteRequested?.Invoke(round);
+
+    private PassiveMatchSnapshot? _displayedForecast;
+    private EnemyResult? _opening;
+    private GarrisonRoundRouteStore? _routes;
+    private EnemyTypeDataService? _types;
+    private int? _currentRound;
+    private readonly Dictionary<int, RoundEnemyInfo> _visualRounds = [];
+
+    public void ConfigureForecast(GarrisonRoundRouteStore? routes, EnemyTypeDataService types)
+    {
+        _routes = routes;
+        _types = types;
+    }
+
+    public void UpdateRound(int? round, RoundEnemyInfo? enemies)
+    {
+        if (_currentRound == round && ReferenceEquals(RoundEnemies, enemies)) return;
+        _currentRound = round;
+        RoundEnemies = enemies;
+        if (round is int number)
+        {
+            if (enemies is { FromPreview: false, HasCompleteList: true } && enemies.Round == number)
+                _visualRounds[number] = enemies;
+            else if (enemies is null) _visualRounds.Remove(number);
+        }
+        UpdateWaves();
+    }
+
+    public void UpdateForecast(PassiveMatchSnapshot snapshot, RunEffectCatalog catalog)
+    {
+        var previous = _displayedForecast;
+        _displayedForecast = snapshot;
+        if (previous == null || previous.Waves != snapshot.Waves || previous.Round.Value?.Round != snapshot.Round.Value?.Round ||
+            previous.KnownRounds != snapshot.KnownRounds || previous.Mode != snapshot.Mode ||
+            previous.OpeningEnemies != snapshot.OpeningEnemies || snapshot.Round.Value?.Phase is 7 or 8)
+            UpdateWaves();
+        if (previous != null && snapshot.Bonds.SequenceEqual(previous.Bonds) && snapshot.Effects.SequenceEqual(previous.Effects)) return;
+        var active = snapshot.Bonds.Where(b => b.Active).Select(b => $"{b.Name}  {b.Count} 人 · {b.Layers} 层");
+        ActiveBonds = string.Join("    ", active.DefaultIfEmpty("暂无激活盟约"));
+        var effects = snapshot.Effects.OrderBy(e => e.Index).Select(catalog.Resolve).ToArray();
+        if (!RunEffects.SequenceEqual(effects)) RunEffects = effects;
+    }
+
+    private void UpdateWaves()
+    {
+        var snapshot = _displayedForecast;
+        var waves = snapshot?.Waves ?? [];
+        var current = snapshot?.Round.Freshness == DataFreshness.Complete ? snapshot.Round.Value?.Round : _currentRound;
+        var opening = _opening ?? snapshot?.OpeningEnemies;
+        var mode = snapshot?.Mode ?? CurrentMode;
+        var modeLast = _routes?.LastRound(mode, opening?.HiddenBossName.Length > 0 || current == 15) ?? 0;
+        var last = waves.IsEmpty ? modeLast : waves.Max(w => (int)w.Round);
+        if (snapshot?.Round.Value?.Phase is 7 or 8 || last == 0 ||
+            waves.IsEmpty && opening is not { BossName.Length: > 0, EnemyTypes.Count: > 0 })
+        {
+            if (HasForecast) Forecast = [];
+            return;
+        }
+
+        var pool = (opening?.EnemyTypes ?? []).Select(t => _types?.LookupByTypeName(t.Split('·').Last()))
+            .OfType<EnemyTypeEntry>().Distinct().ToArray();
+        var poolKeys = Keys(pool);
+        poolKeys.Add("");
+        var categories = string.Join("、", pool.Select(t => t.TypeName));
+        var rows = new ForecastRow[last];
+        for (int round = 1; round <= last; round++)
+        {
+            var wave = waves.FirstOrDefault(w => w.Round == round);
+            var recorded = snapshot?.KnownRounds.GetValueOrDefault(round) ?? _visualRounds.GetValueOrDefault(round);
+            if (recorded != null)
+            {
+                var names = recorded.RouteNames.Concat(recorded.Bounties).Select(name =>
+                    recorded.Counts.GetValueOrDefault(name) is > 0 and var count ? $"{name} ×{count}" : name);
+                var label = wave.Round != 0 ? wave.Category : round == current ? "当前" : "实录";
+                rows[round - 1] = new(round, label, string.Join("、", names), round == current)
+                    { Recorded = recorded };
+                continue;
+            }
+            var boss = _routes?.PlacementWaveRound(mode, round) switch
+            {
+                14 => opening?.BossName,
+                15 => opening?.HiddenBossName,
+                _ => null
+            };
+            if (wave.Round != 0)
+            {
+                var keys = _types?.LookupByTypeName(wave.Category) is { } type ? Keys([type]) : [];
+                if (wave.Type == 1 || keys.Count == 0) keys.Add("");
+                rows[round - 1] = new(round, wave.Category, boss ?? "", round == current) { Keys = keys, Boss = boss };
+                continue;
+            }
+            if (round < current || mode == null || _routes == null || round > modeLast)
+            {
+                rows[round - 1] = new(round, "未录", "暂无实录", false);
+                continue;
+            }
+            var groups = _routes.ForecastGroups(mode, round, poolKeys, boss);
+            var summary = string.IsNullOrEmpty(boss) ? categories : boss + " · " + categories;
+            rows[round - 1] = new(round, "候选", groups.Length == 0 ? "暂无匹配怪组" : $"{summary} · {groups.Length} 组", round == current)
+                { Keys = poolKeys, Boss = boss, Groups = string.Join("\n", groups) };
+        }
+        Forecast = rows;
+
+        static HashSet<string> Keys(IEnumerable<EnemyTypeEntry> types) => types
+            .SelectMany(t => t.FirstHalfVariants.Concat(t.SecondHalfVariants)).Select(v => v.SpecialEnemyId).ToHashSet();
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RoundEnemySummary))]
     [NotifyCanExecuteChangedFor(nameof(RequestRoundEnemyReadCommand))]
@@ -88,10 +236,22 @@ public partial class EnemyViewModel : BossHealthViewModel
     /// <summary>Clears all enemy info before a new recognition run.</summary>
     public void Clear()
     {
+        _displayedForecast = null;
+        _visualRounds.Clear();
+        _opening = null;
+        Forecast = [];
+        ActiveBonds = "暂无激活盟约";
+        RunEffects = [];
+        ClearEnemies();
+    }
+
+    private void ClearEnemies()
+    {
         HasRecordedResult = false;
         BossName           = "";
         EnemyTypes.Clear();
         SetBoss(null);
+        HiddenBoss = null;
         EnemyTypeDetails.Clear();
         UnmatchedEntries.Clear();
         RawTexts.Clear();
@@ -118,15 +278,17 @@ public partial class EnemyViewModel : BossHealthViewModel
     public void Update(
         EnemyResult result,
         BossInfo? bossInfo,
-        IReadOnlyList<EnemyTypeEntry?> typeEntries)
+        IReadOnlyList<EnemyTypeEntry?> typeEntries,
+        BossInfo? hiddenBossInfo = null)
     {
-        if (result.BossName.Length == 0 && result.EnemyTypes.Count == 0
+        if (result.BossName.Length == 0 && result.HiddenBossName.Length == 0 && result.EnemyTypes.Count == 0
             || HasRecordedResult && (result.BossName.Length == 0 || result.EnemyTypes.Count == 0))
         {
             RecognitionFailed("本次敌人信息未完整读出，请保持本局信息页可见后重试。");
             return;
         }
-        Clear();
+        ClearEnemies();
+        _opening = result;
         BossName = result.BossName;
         RawTexts = new ObservableCollection<string>(result.RawTexts);
 
@@ -135,6 +297,11 @@ public partial class EnemyViewModel : BossHealthViewModel
 
         if (result.RegulationLevel is { } detectedLevel) RegulationLevel = detectedLevel;
         SetBoss(bossInfo ?? new BossInfo { Name = BossName.Length > 0 ? BossName : "等待识别首领…" });
+        if (result.HiddenBossName.Length > 0)
+        {
+            HiddenBoss = new BossHealthViewModel { CurrentMode = CurrentMode };
+            HiddenBoss.SetBoss(hiddenBossInfo ?? new BossInfo { Name = result.HiddenBossName });
+        }
 
         // Enemy type cards
         for (int i = 0; i < typeEntries.Count; i++)
@@ -157,6 +324,7 @@ public partial class EnemyViewModel : BossHealthViewModel
             : $"识别完成：{BossName}，{EnemyTypes.Count} 类特训敌人。";
         IsRecognizing = false;
         HasRecordedResult = true;
+        UpdateWaves();
     }
 
     public static string FormatDamageTypes(IReadOnlyList<string>? types)
@@ -179,6 +347,8 @@ public partial class EnemyViewModel : BossHealthViewModel
 /// <summary>One cell of the boss HP table.</summary>
 public sealed record BossHpCell(string Label, string Name, string Hp, string? HiddenHp, bool IsCurrent = false)
 {
+    public string HiddenRoundHp => HiddenHp ?? Hp;
+
     public static BossHpCell From(BossHpLevel level) => new(ShortLabel(level.Name), level.Name,
         FormatHp(level.Hp), level.HiddenHp is { } hidden ? FormatHp(hidden) : null);
 

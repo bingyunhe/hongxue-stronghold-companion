@@ -20,6 +20,7 @@ using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.ViewModels;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Tests.Services;
 using static HongxueCompanion.Tests.Views.UiVisualAssertions;
 using CultureInfo = System.Globalization.CultureInfo;
@@ -78,6 +79,558 @@ public partial class ThemeAndHighlightTests
 [Collection("WPF")]
 public sealed class SklandHistoryViewTests(WpfTestHost ui)
 {
+    [Fact]
+    public void TimelineMergesOnlyAdjacentActionsWithTheSameTarget()
+    {
+        RunAction[] actions = [new("买入", "摆渡人", -2), new("买入", "摆渡人", -2), new("买入", "角峰", -3),
+            new("卖出", "角峰", 1), new("买入", "摆渡人", -2), new("换位", "", 0), new("换位", "", 0)];
+        Assert.Equal([(new RunAction("买入", "摆渡人", -4), 2), (actions[2], 1), (actions[3], 1), (actions[4], 1), (actions[5], 2)],
+            SklandHistoryView.MergeActions(actions));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task RunTimelinePages(bool night) => ui.RunAsync(() =>
+    {
+        using var fixture = new SidebarFixture(timelineGear: true);
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        var panel = fixture.Panel;
+        panel.Width = 376;
+        panel.Height = Math.Min(600, SystemParameters.WorkArea.Height);
+        var root = (FrameworkElement)panel.Content;
+        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "timeline"));
+        void Capture(string name)
+        {
+            Pump(panel);
+            Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{name}.png"));
+        }
+        var view = panel.HistoryView;
+        var source = GarrisonRoundRoutesTests.DataDirectory;
+        var board = view.Boards = Task.Run(() => GarrisonBoardStore.LoadAsync(source)).GetAwaiter().GetResult();
+        var routes = view.Routes = Task.Run(() => GarrisonRoundRouteStore.LoadAsync(source)).GetAwaiter().GetResult();
+        var store = view.TimelineStore = new LocalRunTimelineStore(fixture.DirectoryPath);
+        var now = DateTimeOffset.Now;
+        var initial = new RunRound
+        {
+            Round = 1, Locked = true, MapId = "palace", Category = "常规", ActiveMs = 12000, Operations = 6,
+            Actions = [new("获取", "", 18), new("升级", "", -1), new("升级", "", -1), new("买入", "角峰", -3),
+                new("买入", "角峰", -3), new("换位", "", 0), new("换位", "", 0)],
+            Enemies = [new("源石虫", "常规", 5), new("普通囚犯", "常规", 2)],
+            Bonds = [new("坚守", true, 2, 1, 1, false)],
+            Level = 2, Upgraded = true, Balance = 10, PaidRefreshes = 0, FreeRefreshes = 0,
+            StartHp = 0, Hp = 26, Units = [new("角峰", false, 2, 2), new("角峰", false, 4, 1)]
+        };
+        var sample = new RunRound
+        {
+            Round = 2, Locked = true, MapId = "palace", Category = "飞行",
+            ActiveMs = 15000, Operations = 6,
+            Actions = [new("获取", "", 24), new("买入", "角峰", -3), new("卖出", "角峰", 1), new("刷新", "", -18)],
+            Enemies = [new("妖怪", "常规", 2), new("心虚设计师", "悬赏", 1)],
+            Bonds = [new("坚守", true, 2, 9, 9, false)], Effects = [new("自愈", "我方单位每次受到伤害时回复50点生命值", false)],
+            Level = 4, Upgraded = true, Balance = 18, PaidRefreshes = 2, FreeRefreshes = 1,
+            StartHp = 26, Hp = 20, HpCost = 6, Escaped = [new("妖怪", "漏怪", 2)],
+            Stored = [313, 402], GearChanges = [new("获得", 313), new("合成精锐", 352), new("穿戴", 352, "角峰")],
+            Units = [new("角峰", true, 3, 1) { Equipment = [352, 321] }, new("角峰", false, 9, -1) { Equipment = [313] }]
+        };
+        var run = new RunTimeline(Guid.NewGuid(), now.AddMinutes(-20), now, "规程等级16", "假想敌：铳", "假想敌：管",
+            [initial, sample, .. Enumerable.Range(3, 13).Select(n => new RunRound { Round = n, Locked = true, Boss = n >= 14,
+                MapId = "palace", Enemies = n == 14 ? [new("假想敌：铳", "领袖", 1)] : [],
+                Level = n >= 8 ? 6 : 5, Upgraded = n is 3 or 8, Hp = 20, StartHp = 20, Balance = 6,
+                Units = sample.Units, Bonds = [new("乌萨斯", true, 3, 22, 2, true)] })])
+            { Bans = ["炎", "萨尔贡", "迅捷"], Diy = ["令", "伊内丝"] };
+        store.Save(run);
+        fixture.OpenHistory();
+        WaitFor(() => ((FrameworkElement)panel.HistoryTab.Content).Opacity > 0.99);
+        Capture("local");
+        var match = MatchCards(view).First();
+        Assert.Contains(Descendants<TextBlock>(match), x => x.Text == "本地记录");
+        Click(match);
+        Capture("folded");
+        Assert.True(view.DetailTabs.IsVisible);
+        Assert.Equal(1, view.DetailTabs.SelectedIndex);
+        Assert.Equal("逐回合复盘 (15)", view.ReplayTab.Content);
+        Assert.False(view.OverviewPanel.IsVisible);
+        var cards = view.TimelinePanel.Children.OfType<Expander>().ToArray();
+        Assert.Equal(15, cards.Length);
+        Assert.All(cards, c => Assert.Null(c.Content));
+        var labels = Descendants<TextBlock>(view.TimelinePanel).ToArray();
+        var metrics = Descendants<UniformGrid>(view.TimelinePanel).Single(g => g.Columns == 3 && g.Rows == 2);
+        Assert.Equal(6, metrics.Children.Count);
+        Assert.Contains(labels, l => l.Text == "总掉血 6");
+        Assert.Contains(labels, l => l.Text == "R8 达最高本");
+        Assert.Contains(labels, l => l.Text == "生命 26");
+        Assert.DoesNotContain(labels, l => l.Text.Contains("+26"));
+        var env = Assert.Single(labels, l => l.Text.StartsWith("开局环境"));
+        Assert.Contains("迅捷", Assert.IsType<TextBlock>(env.ToolTip).Text);
+        Assert.Contains("令、伊内丝", ((TextBlock)env.ToolTip).Text);
+        Assert.Contains(labels, l => l.Text.StartsWith("升本 Lv.4"));
+        Assert.Same(view.FindResource("DangerBrush"), Assert.Single(labels, l => l.Text == "生命 20（-6）").Foreground);
+        cards[0].IsExpanded = true;
+        Capture("expanded");
+        void CaptureCard(Expander card, string name)
+        {
+            Pump(panel);
+            Save(Render(card, panel.Background, useLayoutBounds: true),
+                Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{name}.png"));
+        }
+        CaptureCard(cards[0], "round1");
+        Assert.Equal(2, Descendants<Avatar>(cards[0]).Count());
+        var terrain = Descendants<System.Windows.Shapes.Rectangle>(cards[0]).Where(t => t.Tag is BoardCellType).ToArray();
+        Assert.Equal(36, terrain.Length);
+        Assert.Single(terrain, t => t.Tag is BoardCellType.Defense);
+        Assert.Equal(2, terrain.Count(t => t.Tag is BoardCellType.Spawn));
+        Assert.Contains(terrain, t => t.Tag is BoardCellType.High);
+        Assert.Contains(terrain, t => t.Tag is BoardCellType.Ground);
+        Assert.NotEmpty(Descendants<System.Windows.Shapes.Polyline>(cards[0]));
+        Assert.NotEmpty(Descendants<System.Windows.Shapes.Polygon>(cards[0]));
+        var texts = Descendants<TextBlock>(cards[0]).Select(l => l.Text).ToArray();
+        foreach (string text in new[] { "A", "D", "2", "10", "升级 ×2 (-2)", "买入 角峰 ×2 (-6)", "换位 ×2", "整备席空" })
+            Assert.Contains(text, texts);
+        Assert.DoesNotContain(texts, t => t.Contains("付费 0 次"));
+        Assert.Empty(Descendants<UniformGrid>(cards[0]));
+        cards[0].IsExpanded = false;
+        cards[1].IsExpanded = true;
+        CaptureCard(cards[1], "damage");
+        var replayBench = Assert.Single(Descendants<UniformGrid>(cards[1]));
+        Assert.Equal(10, replayBench.Children.Count);
+        Assert.Single(Descendants<Avatar>(replayBench.Children[9]));
+        Assert.Empty(Descendants<Avatar>(replayBench.Children[0]));
+        Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text.Contains("妖怪 ×2") && l.Text.Contains("漏怪"));
+        Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text == "虚线为候选路线");
+        Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text == "★");
+        Assert.Contains(Descendants<System.Windows.Shapes.Polyline>(cards[1]), line => line.Stroke == view.FindResource("AccentBrush"));
+        Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text == "刷店 3 次 · 付费 2 次 · 免费 1 次");
+        Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text.Contains("维式重锤 → 角峰"));
+        var rack = Descendants<WrapPanel>(cards[1]).Single(p => p.Children.OfType<StackPanel>().Any(b => b.Tag is ushort));
+        rack.BringIntoView();
+        Capture("position");
+        CheckIcons(cards[1], 5);
+        AssertWithin(root, rack);
+        cards[13].IsExpanded = true;
+        CaptureCard(cards[13], "boss-board");
+        Assert.True(Descendants<Canvas>(cards[13]).Single().Width > Descendants<Canvas>(cards[0]).Single().Width);
+        view.DetailTabs.SelectedIndex = 0;
+        Pump(panel);
+        Assert.True(view.LocalOverview.IsVisible);
+        Assert.False(view.TimelinePanel.IsVisible);
+        Click(view.BackButton);
+        var official = fixture.Cache.Read("fixture").Single(r => r.Id == "solo");
+        store.Save(run with { Id = Guid.NewGuid(), Start = official.StartTime!.Value, End = official.EndTime!.Value,
+            Mode = "规程等级3", Boss = "“萨米的意志”", Diy = [] });
+        view.RefreshLocalRuns();
+        Pump(panel);
+        Assert.Equal(3, view.Cards.Items.Count);
+        Click(MatchCards(view).Skip(1).First());
+        Capture("overview");
+        Assert.True(view.DetailTabs.IsVisible);
+        Assert.Equal(0, view.DetailTabs.SelectedIndex);
+        Assert.True(view.OverviewPanel.IsVisible);
+        Assert.False(view.TimelinePanel.IsVisible);
+        view.DetailTabs.SelectedIndex = 1;
+        Capture("linked");
+        Assert.True(view.TimelinePanel.IsVisible);
+        Assert.False(view.OverviewPanel.IsVisible);
+        Assert.DoesNotContain(Descendants<TextBlock>(view.TimelinePanel), l => l.Text.Contains("自选 0 人"));
+        var final = view.TimelinePanel.Children.OfType<Expander>().Last();
+        final.IsExpanded = true;
+        Pump(panel);
+        var settlement = Descendants<TextBlock>(final).Single(x => x.Text.Contains("森空岛结算 30 层"));
+        settlement.BringIntoView();
+        Capture("merged");
+        AssertWithin(root, settlement);
+        Click(view.BackButton);
+        Click(MatchCards(view).Last());
+        Pump(panel);
+        Assert.False(view.DetailTabs.IsVisible);
+        Assert.True(view.OverviewPanel.IsVisible);
+        Assert.False(view.TimelinePanel.IsVisible);
+        Click(view.BackButton);
+
+        var types = new EnemyTypeDataService();
+        Complete(Task.Run(() => types.LoadAsync(source)));
+        var deploy = panel.TrackingView.DeployPage;
+        var ops = Task.Run(() => new JsonDataStore(source).LoadOperatorsAsync()).GetAwaiter().GetResult();
+        deploy.Initialize(ops.ToDictionary(o => o.Name), [], board, panel.TrackingVm,
+            new SettingsManager(fixture.DirectoryPath), new DeployPoolState { ManualMap = "desert_cactus" }, false, routes);
+        var snap = new PassiveMatchSnapshot
+        {
+            Round = FieldGroup<RoundState>.Complete(new(9, 3), 1),
+            Waves = [.. new byte[] { 6, 4, 7, 1, 1, 1, 1, 7, 4, 6, 7, 6, 4, 1, 1 }
+                .Select((type, i) => new WaveForecast((byte)(i + 1), type))],
+            Bonds = [new(1, true, 109, 5), new(14, true, 9, 2)], Effects = [new(0, 10), new(255, 20)]
+        };
+        var roster = new RoundEnemyInfo(9, ["源石虫", "普通囚犯"]);
+        snap = snap with { KnownRounds = snap.KnownRounds.Add(9, roster) };
+        var hud = new ShopEconomy(9, 5, 3, false, "险境模拟", true);
+        deploy.SetRoundRouteContext(hud, roster);
+        panel.MainTabs.SelectedItem = panel.RunInfoTab;
+        var model = panel.EnemyVm;
+        model.ConfigureForecast(routes, types);
+        model.CurrentMode = hud.Mode;
+        var bosses = new BossDataService();
+        Complete(Task.Run(() => bosses.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data"))));
+        model.Update(new("假想敌：茧", ["特训敌人·元素"], []) { HiddenBossName = "假想敌：管" },
+            bosses.Lookup("假想敌：茧"), [types.LookupByTypeName("元素")], bosses.Lookup("假想敌：管"));
+        model.UpdateForecast(snap, new(new Dictionary<string, RunEffect> { [CaptureContract.EffectKeys[0]] = sample.Effects[0] }));
+        Pump(panel);
+        Assert.False(panel.EnemyView.HiddenBossExpander.IsExpanded);
+        var list = panel.EnemyView.ForecastList;
+        Assert.Equal(15, list.Items.Count);
+        var forecast = panel.EnemyView.ForecastExpander;
+        Assert.True(forecast.IsExpanded);
+        var header = Descendants<ToggleButton>(forecast).First();
+        Assert.Contains(Descendants<TextBlock>(header), label => label.Text == "共 15 回合");
+        var fold = (System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(header);
+        fold.Toggle();
+        Pump(panel);
+        panel.CurrentRunInfo.ScrollToVerticalOffset(panel.CurrentRunInfo.VerticalOffset +
+            header.TranslatePoint(new Point(), panel.CurrentRunInfo).Y - 80);
+        Capture("forecast-collapsed");
+        Assert.False(list.IsVisible);
+        Assert.InRange(forecast.ActualHeight, 16, 34);
+        fold.Toggle();
+        Pump(panel);
+        Assert.True(list.IsVisible);
+        var button = Descendants<Button>(list).Single(b => b.DataContext is ForecastRow { Round: 10 });
+        button.BringIntoView();
+        Capture("forecast");
+        panel.CurrentRunInfo.ScrollToEnd();
+        Capture("effects");
+        Assert.Contains(Descendants<TextBlock>(panel.EnemyView), t => t.Text == "未知局内增益");
+        button.Command.Execute(button.CommandParameter);
+        WaitForMap();
+        deploy.BoardCard.BringIntoView();
+        Capture("routes");
+        Assert.Equal("R10 预览", deploy.RouteRoundLabel.Text);
+        Assert.Contains("隐匿", deploy.RoundRouteStatus.Text);
+        Assert.True(deploy.ReturnRound.IsVisible);
+        Assert.NotEmpty(deploy.RoundEnemyPanel.RouteDetails.Children.OfType<Border>());
+        Assert.False(deploy.BoardStatusText.IsVisible);
+        Assert.StartsWith("路线 ", deploy.RoutePhaseNumber.Text);
+        Assert.True(deploy.RoutePhaseNumber.TranslatePoint(new Point(0, deploy.RoutePhaseNumber.ActualHeight), deploy.BoardCard).Y
+            <= deploy.ReturnRound.TranslatePoint(new Point(), deploy.BoardCard).Y);
+        var gates = deploy.RoundEnemyPanel.RouteDetails.Children.OfType<DockPanel>().ToArray();
+        Assert.Equal(2, gates.Length);
+        Assert.All(gates, g => Assert.InRange(g.ActualHeight, 20, 26));
+        var upper = Assert.Single(gates, g => g.Tag is "upper");
+        var lower = Assert.Single(gates, g => g.Tag is "lower");
+        var expandUpper = Assert.Single(upper.Children.OfType<Button>());
+        Assert.Equal("展开 ▾", expandUpper.Content);
+        Assert.All(deploy.RoundEnemyPanel.RouteDetails.Children.OfType<Border>(), row => Assert.False(row.IsVisible));
+        var boardTop = deploy.BoardBox.TranslatePoint(new Point(), deploy.BoardCard).Y;
+        Click(expandUpper);
+        Capture("routes-upper");
+        Assert.Equal("收起 ▴", expandUpper.Content);
+        Assert.Equal(boardTop, deploy.BoardBox.TranslatePoint(new Point(), deploy.BoardCard).Y, 1);
+        Assert.All(deploy.RoundEnemyPanel.RouteDetails.Children.OfType<Border>(), row =>
+            Assert.Equal(((GarrisonRoundRoute)row.Tag).Path.Lane == "upper", row.IsVisible));
+        Assert.Equal("展开 ▾", Assert.Single(lower.Children.OfType<Button>()).Content);
+        Click(expandUpper);
+        Pump(panel);
+        Assert.All(deploy.RoundEnemyPanel.RouteDetails.Children.OfType<Border>(), row => Assert.False(row.IsVisible));
+        Click(deploy.PreviousRound);
+        Assert.Equal("R9 当前", deploy.RouteRoundLabel.Text);
+        Assert.False(deploy.ReturnRound.IsVisible);
+        Assert.Equal(Visibility.Visible, deploy.BoardStatusText.Visibility);
+        Click(deploy.NextRound);
+        Click(deploy.ReturnRound);
+        Assert.Equal("R9 当前", deploy.RouteRoundLabel.Text);
+        deploy.PreviewRound(14);
+        Assert.Contains("", model.Forecast[13].Keys!);
+        Assert.Contains("候选", deploy.RoundRouteStatus.Text);
+        Capture("boss-route");
+        var stage = Assert.Single(deploy.RoundEnemyPanel.RouteDetails.Children.OfType<DockPanel>());
+        Assert.Equal("stage", stage.Tag);
+        Click(Assert.Single(stage.Children.OfType<Button>()));
+        Capture("boss-route-expanded");
+        Assert.Contains(Descendants<TextBlock>(deploy.RoundEnemyPanel.RouteDetails), t => t.IsVisible && t.Text.Contains("假想敌：茧"));
+        deploy.SetRoundRouteContext(hud with { Round = 10 }, null);
+        Assert.Equal("R10 当前", deploy.RouteRoundLabel.Text);
+        Capture("current");
+        panel.MainTabs.SelectedItem = panel.RunInfoTab;
+        model.Clear();
+        model.CurrentMode = "规程等级16";
+        var first = new RoundEnemyInfo(1, ["源石虫", "妖怪"]);
+        deploy.SetRoundRouteContext(hud with { Round = 1, Mode = model.CurrentMode }, first);
+        model.UpdateRound(1, first);
+        model.Update(new("盐风主教昆图斯", ["特训敌人·飞行", "特训敌人·元素"], []) { HiddenBossName = "假想敌：械" },
+            bosses.Lookup("盐风主教昆图斯"), [types.LookupByTypeName("飞行"), types.LookupByTypeName("元素")], bosses.Lookup("假想敌：械"));
+        WaitFor(() => list.IsVisible && ((FrameworkElement)panel.RunInfoTab.Content).Opacity > 0.99);
+        Pump(panel);
+        var solo = Descendants<Button>(list).Single(b => b.DataContext is ForecastRow { Round: 3 });
+        solo.BringIntoView();
+        Capture("solo-forecast");
+        solo.Command.Execute(solo.CommandParameter);
+        WaitForMap();
+        deploy.BoardCard.BringIntoView();
+        Capture("solo-routes");
+        Assert.Equal("R3 预览", deploy.RouteRoundLabel.Text);
+        Assert.Contains("候选", deploy.RoundRouteStatus.Text);
+        var soloGate = Assert.Single(deploy.RoundEnemyPanel.RouteDetails.Children.OfType<DockPanel>());
+        var summary = Assert.Single(Descendants<TextBlock>(soloGate), t => t.Text.Contains("下口"));
+        Assert.Contains("8 种候选", summary.Text);
+        Assert.Same(deploy.FindResource("AccentBrush"), summary.Foreground);
+        var toggle = Assert.Single(soloGate.Children.OfType<Button>());
+        Assert.Equal("展开 ▾", toggle.Content);
+        Click(toggle);
+        Capture("solo-routes-expanded");
+        var chips = Descendants<Border>(deploy.RoundEnemyPanel.RouteDetails).Where(b => b.Style == deploy.FindResource("RouteEnemyChip")).ToArray();
+        Assert.Equal(8, chips.Length);
+        Assert.All(chips, chip =>
+        {
+            Assert.True(chip.IsVisible);
+            AssertWithin(root, chip);
+            Assert.Equal(new Thickness(1), chip.BorderThickness);
+            Assert.True(chip.CornerRadius.TopLeft > 0 && chip.Padding.Left > 0);
+        });
+        Assert.Contains(Descendants<TextBlock>(deploy.RoundEnemyPanel.RouteDetails), t => t.IsVisible && t.Text.Contains("妖怪MKII"));
+        var active = Assert.Single(deploy.RoundEnemyPanel.RouteDetails.Children.OfType<Border>(), r => r.Background != null);
+        Assert.True(active.IsVisible);
+        Assert.Same(deploy.FindResource("AccentSoftBrush"), active.Background);
+        Click(toggle);
+        Pump(panel);
+        Assert.All(chips, chip => Assert.False(chip.IsVisible));
+        Assert.DoesNotContain(Descendants<TextBlock>(deploy.RoundEnemyPanel.RouteDetails), t => t.Text.Contains("隐形弩手"));
+        Assert.Contains(deploy.BoardCanvas.Children.OfType<System.Windows.Shapes.Polyline>(), p => p.StrokeDashArray?.Count > 0);
+        var soloForecast = model.Forecast;
+        deploy.PreviewRound(8);
+        panel.Width = 280;
+        Pump(panel);
+        deploy.BoardCard.BringIntoView();
+        Pump(panel);
+        var narrow = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight),
+            96, 96, PixelFormats.Pbgra32);
+        narrow.Render(root);
+        Save(narrow, Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-routes-narrow.png"));
+        var narrowGates = deploy.RoundEnemyPanel.RouteDetails.Children.OfType<DockPanel>().ToArray();
+        Assert.Equal(2, narrowGates.Length);
+        foreach (var gate in narrowGates)
+        {
+            var caption = Assert.Single(Descendants<TextBlock>(gate), t => t.Text.Contains("种候选"));
+            Assert.Contains("21 种候选", caption.Text);
+            var expand = Assert.Single(gate.Children.OfType<Button>());
+            AssertWithin(root, expand);
+            Assert.True(caption.TranslatePoint(new Point(caption.ActualWidth, 0), gate).X <= expand.TranslatePoint(new Point(), gate).X + .5);
+        }
+        panel.Width = 376;
+        model.CurrentMode = "极速模拟";
+        Click(deploy.MapChoices.Children.OfType<Button>().Single(b => b.Tag is "desert_crates"));
+        deploy.SetRoundRouteContext(hud with { Round = 1, Mode = model.CurrentMode }, first);
+        deploy.PreviewRound(9);
+        Assert.Equal("R9 预览", deploy.RouteRoundLabel.Text);
+        Assert.False(deploy.NextRound.IsEnabled);
+        Assert.Contains("候选", deploy.RoundRouteStatus.Text);
+        deploy.PreviewRound(10);
+        Assert.Equal("R9 预览", deploy.RouteRoundLabel.Text);
+        Click(deploy.ReturnRound);
+        Assert.Equal("R1 当前", deploy.RouteRoundLabel.Text);
+
+        deploy.ModeList.SelectedIndex = 0;
+        Click(deploy.MapChoices.Children.OfType<Button>().Single(b => b.Tag is "desert_cactus"));
+        var matched = new RoundEnemyInfo(1, ["源石虫", "普通囚犯"]);
+        deploy.SetRoundRouteContext(hud with { Round = 1, Mode = "规程等级16" }, matched);
+        deploy.SetForecast(soloForecast);
+        model.RoundEnemies = matched;
+        deploy.ShowLiveRoster(new("desert_cactus", 1, [
+            new LiveUnit(new(new(3, 1), 2, default, [], null), 1, "角峰", null, true, false)
+                { Passive = true, Equipment = [352, 321], IsElite = true },
+            new LiveUnit(new(new(7, -1), 2, default, [], null), 2, "角峰", null, true, false)
+                { Passive = true, Equipment = [313] }
+        ]) { Equips = [new(313, 0), new(402, -1)] });
+        Pump(panel);
+        deploy.Scroller.ScrollToTop();
+        Pump(panel);
+        var origin = deploy.BoardCanvas.TranslatePoint(new Point(), root);
+        var boardSize = deploy.BoardCanvas.RenderSize;
+        var enemyCard = deploy.RoundEnemyPanel;
+        Assert.Equal("本回合敌人 · 第 1 回合", enemyCard.TitleText.Text);
+        Assert.True(enemyCard.ReadButton.IsVisible && enemyCard.ClearButton.IsVisible);
+        Assert.False(enemyCard.RangeHint.IsVisible);
+        Assert.Null(deploy.FindName("EquipmentRack"));
+        Assert.Equal(10, deploy.BenchRow.Children.Count);
+        Assert.Single(Descendants<Avatar>(deploy.BoardCanvas));
+        Assert.Single(Descendants<Avatar>(deploy.BenchRow));
+        CheckIcons(deploy.BoardCard, 0);
+        CheckMap("map-current");
+        deploy.PreviewRound(7);
+        CheckMap("map-r7-folded");
+        Assert.StartsWith("第 7 回合预览敌人", enemyCard.TitleText.Text);
+        Assert.Contains("候选", enemyCard.TitleText.Text);
+        Assert.False(enemyCard.ReadButton.IsVisible || enemyCard.ClearButton.IsVisible);
+        Assert.True(enemyCard.RangeHint.IsVisible);
+        var expandGate = enemyCard.RouteDetails.Children.OfType<DockPanel>().First().Children.OfType<Button>().Single();
+        Assert.Equal("展开 ▾", expandGate.Content);
+        Click(expandGate);
+        Pump(panel);
+        Assert.Equal("收起 ▴", expandGate.Content);
+        var chosen = enemyCard.RouteDetails.Children.OfType<Border>().First(b => b.IsVisible && b.Background == null
+            && ((GarrisonRoundRoute)b.Tag).Path.Lane == "lower");
+        var click = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = Mouse.MouseUpEvent };
+        Descendants<Border>(chosen).First(b => b.Style == deploy.FindResource("RouteEnemyChip")).RaiseEvent(click);
+        Assert.True(click.Handled);
+        Assert.Same(deploy.FindResource("AccentSoftBrush"), chosen.Background);
+        Assert.Contains(deploy.BoardCanvas.Children.OfType<System.Windows.Shapes.Polyline>(),
+            line => ReferenceEquals(line.Tag, chosen.Tag) && line.Opacity == 1);
+        CheckMap("map-r7-expanded");
+        Click(deploy.NextRound);
+        CheckMap("map-r8-preview");
+        Assert.StartsWith("第 8 回合预览敌人", enemyCard.TitleText.Text);
+        Click(deploy.ReturnRound);
+        Pump(panel);
+        Assert.Equal(origin, deploy.BoardCanvas.TranslatePoint(new Point(), root));
+        Assert.True(enemyCard.ReadButton.IsVisible);
+        deploy.ShowLiveRoster(new("desert_cactus", 1, []));
+        Pump(panel);
+        CheckIcons(deploy.BoardCanvas, 0);
+        CheckIcons(deploy.BenchRow, 0);
+
+        void CheckMap(string name)
+        {
+            Pump(panel);
+            Assert.Equal(origin, deploy.BoardCanvas.TranslatePoint(new Point(), root));
+            Assert.Equal(boardSize, deploy.BoardCanvas.RenderSize);
+            Assert.Equal(deploy.MapContent.Children.IndexOf(deploy.BoardCard) + 1, deploy.MapContent.Children.IndexOf(enemyCard));
+            Assert.True(enemyCard.RouteDetails.IsVisible);
+            Assert.NotEmpty(enemyCard.RouteDetails.Children.OfType<Border>());
+            Assert.False(enemyCard.SummaryText.IsVisible || enemyCard.PreviewFallback.IsVisible);
+            Assert.False(deploy.BoardCard.IsAncestorOf(enemyCard.RouteDetails));
+            Assert.True(enemyCard.IsAncestorOf(enemyCard.RouteDetails));
+            CheckIcons(deploy.BoardCard, 0);
+            Save(Render(deploy.MapContent, panel.Background, useLayoutBounds: true),
+                Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{name}.png"));
+        }
+
+        void CheckIcons(FrameworkElement parent, int count)
+        {
+            var icons = Descendants<StackPanel>(parent).Where(p => p.Tag is ushort).ToArray();
+            Assert.Equal(count, icons.Length);
+            foreach (var icon in icons)
+            {
+                var border = Assert.IsType<Border>(icon.Children[0]);
+                Assert.NotNull(Assert.IsType<Image>(border.Child).Source);
+                var text = Assert.IsType<TextBlock>(icon.ToolTip).Text;
+                Assert.Contains("阶\n", text);
+                if ((ushort)icon.Tag != 352) continue;
+                Assert.Same(parent.FindResource("EliteBrush"), border.BorderBrush);
+                Assert.Contains("精锐", text);
+                Assert.Contains("攻击力+25%", text);
+            }
+        }
+
+        void WaitForMap()
+        {
+            Pump(panel);
+            WaitFor(() => deploy.BoardCard.IsVisible && panel.TrackingView.Opacity > 0.99 && deploy.Opacity > 0.99);
+        }
+    }, $"{nameof(RunTimelinePages)}-{night}");
+
+    [Theory]
+    [InlineData(false, 280)]
+    [InlineData(true, 280)]
+    [InlineData(false, 400)]
+    [InlineData(true, 400)]
+    public Task NavigationPages(bool night, int width) => ui.RunAsync(() =>
+    {
+        using var fixture = new SidebarFixture();
+        var panel = fixture.Panel;
+        panel.Width = width;
+        panel.Height = Math.Min(680, SystemParameters.WorkArea.Height);
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "navigation-pages"));
+        void Capture(string page)
+        {
+            Complete(Task.Delay(300));
+            Pump(panel);
+            var root = (FrameworkElement)panel.Content;
+            Assert.InRange(root.ActualWidth, width - 2, width + 2);
+            Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{width}-{page}.png"));
+        }
+        Button Move(CheckBox toggle, string arrow) =>
+            ((DockPanel)toggle.Parent).Children.OfType<Button>().Single(b => Equals(b.Content, arrow));
+        void Saved() { WaitFor(() => panel.NavigationOptions.IsEnabled); Pump(panel); }
+        var tabs = panel.MainTabs;
+        var original = new[] { panel.CodexTab, panel.TrackingTab, panel.LineupsTab, panel.RunInfoTab, panel.HistoryTab };
+        Assert.Equal(original, tabs.Items.Cast<TabItem>());
+        Assert.Equal(["图鉴", "追踪", "阵容", "对局", "战绩"], original.Select(t => (string)t.Header));
+        Assert.Equal("卫戍战绩", panel.HistoryTab.ToolTip);
+        Assert.Equal("对局信息", panel.RunInfoTab.ToolTip);
+        Assert.Null(panel.FindName("RunInfoSegment"));
+        tabs.SelectedItem = panel.RunInfoTab;
+        var data = GarrisonRoundRoutesTests.DataDirectory;
+        var bosses = new BossDataService();
+        var types = new EnemyTypeDataService();
+        Complete(Task.Run(() => Task.WhenAll(bosses.LoadAsync(data), types.LoadAsync(data))));
+        panel.EnemyVm.ConfigureForecast(Task.Run(() => GarrisonRoundRouteStore.LoadAsync(data)).GetAwaiter().GetResult(), types);
+        panel.EnemyVm.CurrentMode = "险境模拟";
+        panel.EnemyVm.Update(new("假想敌：茧", ["特训敌人·元素"], []) { HiddenBossName = "假想敌：管" },
+            bosses.Lookup("假想敌：茧"), [types.LookupByTypeName("元素")], bosses.Lookup("假想敌：管"));
+        panel.EnemyVm.UpdateForecast(new PassiveMatchSnapshot
+        {
+            Mode = "险境模拟", MapId = "desert_cactus",
+            Round = FieldGroup<RoundState>.Complete(new(4, 3), 1),
+            Waves = [.. new byte[] { 6, 4, 7, 1, 1, 1, 1, 7, 4, 6, 7, 6, 4, 1, 1 }
+                .Select((type, i) => new WaveForecast((byte)(i + 1), type))]
+        }, new(new Dictionary<string, RunEffect>()));
+        Capture("run");
+        Assert.True(panel.RunBanView.IsVisible && panel.EnemyView.IsVisible);
+        Assert.False(panel.HistoryView.IsVisible);
+        fixture.OpenHistory();
+        Capture("history");
+        Assert.True(panel.HistoryView.IsVisible);
+        Assert.Same(panel.HistoryView, panel.HistoryTab.Content);
+        Assert.False(panel.CurrentRunInfo.IsVisible);
+        panel.SettingsPanel.Visibility = Visibility.Visible;
+        panel.SettingsCategoryList.SelectedIndex = 1;
+        Pump(panel);
+        panel.NavigationOptions.BringIntoView();
+        Capture("settings");
+        Assert.False(Move(panel.CodexNavigationToggle, "↑").IsEnabled);
+        Assert.False(Move(panel.HistoryNavigationToggle, "↓").IsEnabled);
+        Assert.All(panel.NavigationRows.Children.Cast<DockPanel>(), row =>
+        {
+            Assert.True(row.IsVisible);
+            Assert.True(row.ActualWidth >= row.DesiredSize.Width);
+        });
+        for (int i = 0; i < 4; i++)
+        {
+            Click(Move(panel.HistoryNavigationToggle, "↑"));
+            Saved();
+            Assert.Same(panel.HistoryTab, tabs.SelectedItem);
+        }
+        Click(Move(panel.CodexNavigationToggle, "↓"));
+        Saved();
+        Assert.Equal([panel.HistoryTab, panel.TrackingTab, panel.CodexTab, panel.LineupsTab, panel.RunInfoTab], tabs.Items.Cast<TabItem>());
+        panel.SettingsPanel.Visibility = Visibility.Collapsed;
+        Capture("reordered");
+        Assert.Equal(UiScaleTarget.History, panel.ActiveScaleTarget);
+        Assert.True(panel.HistoryTab.TranslatePoint(new Point(), tabs).X < panel.TrackingTab.TranslatePoint(new Point(), tabs).X);
+        panel.HistoryNavigationToggle.IsChecked = false;
+        panel.HistoryNavigationToggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Saved();
+        Assert.Same(panel.TrackingTab, tabs.SelectedItem);
+        var settings = new SettingsManager(fixture.DirectoryPath);
+        var stored = settings.LoadNavigationVisibilityAsync();
+        Complete(stored);
+        Assert.False(stored.Result.History);
+        Assert.NotNull(stored.Result.Order);
+        Assert.Equal(["History", "Tracking", "Codex", "Lineups", "RunInfo"], stored.Result.Order);
+        panel.InitNavigation(new());
+        panel.InitNavigation(stored.Result);
+        Assert.Same(panel.HistoryTab, tabs.Items[0]);
+        Assert.Equal(Visibility.Collapsed, panel.HistoryTab.Visibility);
+        Click(panel.ResetNavigation);
+        Saved();
+        Assert.Equal(original, tabs.Items.Cast<TabItem>());
+        Assert.All(original, tab => Assert.Equal(Visibility.Visible, tab.Visibility));
+        Assert.Same(panel.TrackingTab, tabs.SelectedItem);
+        var restored = settings.LoadNavigationVisibilityAsync();
+        Complete(restored);
+        Assert.True(restored.Result.History);
+        Assert.Equal(NavigationVisibility.DefaultOrder, restored.Result.Order);
+    }, $"NavigationPages-{night}-{width}");
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -111,7 +664,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             toggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             WaitFor(() => panel.NavigationOptions.IsEnabled);
             Pump(panel);
-            Assert.Equal(4, panel.MainTabs.Items.Count);
+            Assert.Equal(5, panel.MainTabs.Items.Count);
             var visible = panel.MainTabs.Items.Cast<TabItem>().Where(tab => tab.Visibility == Visibility.Visible).ToArray();
             Assert.Equal(remaining, visible.Length);
             var strip = (UniformGrid)panel.MainTabs.Template.FindName("HeaderPanel", panel.MainTabs);
@@ -146,8 +699,9 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         Assert.Equal(saved, children.Select(toggle => toggle.IsChecked));
 
         panel.SettingsCategoryList.SelectedIndex = 1;
-        HideTab(panel.TrackingNavigationToggle, 3);
+        HideTab(panel.TrackingNavigationToggle, 4);
         Assert.Same(panel.CodexTab, panel.MainTabs.SelectedItem);
+        HideTab(panel.HistoryNavigationToggle, 3);
         Capture("navigation");
         panel.SettingsPanel.Visibility = Visibility.Collapsed;
         Capture("three-tabs");
@@ -158,7 +712,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         panel.NavigateAfterGameStart();
         Assert.Same(panel.CodexTab, panel.MainTabs.SelectedItem);
         HideTab(panel.CodexNavigationToggle, 1);
-        Assert.Equal(3, panel.MainTabs.SelectedIndex);
+        Assert.Same(panel.RunInfoTab, panel.MainTabs.SelectedItem);
         Assert.False(panel.RunInfoNavigationToggle.IsEnabled);
         Assert.Equal("至少保留一个导航栏位", panel.RunInfoNavigationToggle.ToolTip);
     }, $"RecognitionAndNavigationSettings-{night}");
@@ -222,7 +776,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         fixture.Cache.SaveGarrison("role:987654321", new(previous, [rows[0] with { Id = "other", SeasonId = "act1" }]), profile);
         fixture.Cache.SaveGarrison("role:987654321", new(career, rows), profile);
         fixture.OpenHistory();
-        WaitFor(() => ((FrameworkElement)panel.RunInfoTab.Content).Opacity >= 0.999);
+        WaitFor(() => ((FrameworkElement)panel.HistoryTab.Content).Opacity >= 0.999);
         view.SectionTabs.SelectedIndex = 0;
         Pump(panel);
         Assert.Equal("近 14 周 · 126 局", view.ActivityPeriod.Text);
@@ -583,7 +1137,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         }
 
         fixture.OpenHistory();
-        WaitFor(() => ((FrameworkElement)panel.RunInfoTab.Content).Opacity >= 0.999);
+        WaitFor(() => ((FrameworkElement)panel.HistoryTab.Content).Opacity >= 0.999);
         view.SectionTabs.SelectedIndex = 0;
         var season = Capture("season");
         VerifyContrast(contrasts, "nickname", season, view.Nickname, root, view.Nickname.Foreground, new Point(-2, 1));
@@ -828,7 +1382,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         var view = fixture.Panel.HistoryView;
         WaitFor(() => view.AccountAction.IsEnabled);
         Assert.StartsWith("更新于 ", view.Updated.Text);
-        fixture.Panel.RunInfoSegment.SelectedIndex = 0;
+        fixture.Panel.MainTabs.SelectedItem = fixture.Panel.RunInfoTab;
         fixture.OpenHistory();
         Assert.Equal(expected, fixture.HistoryRequests);
         Click(view.AccountAction);
@@ -893,7 +1447,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         using var http = fixture.SetDirect(Task.CompletedTask);
         fixture.OpenHistory();
         WaitFor(() => view.AccountAction.IsEnabled && view.Status.Text.Contains("同步完成"));
-        WaitFor(() => ((FrameworkElement)panel.RunInfoTab.Content).Opacity >= 0.999);
+        WaitFor(() => ((FrameworkElement)panel.HistoryTab.Content).Opacity >= 0.999);
         view.SectionTabs.SelectedIndex = 0;
         Pump(panel);
         var root = (FrameworkElement)panel.Content;
@@ -1022,7 +1576,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         using var http = fixture.SetDirect(Task.CompletedTask);
         fixture.OpenHistory();
         WaitFor(() => view.AccountAction.IsEnabled && view.SyncBadge.Visibility == Visibility.Visible);
-        WaitFor(() => ((FrameworkElement)panel.RunInfoTab.Content).Opacity >= 0.999);
+        WaitFor(() => ((FrameworkElement)panel.HistoryTab.Content).Opacity >= 0.999);
         view.SectionTabs.SelectedIndex = 0;
         Pump(panel);
         var root = (FrameworkElement)panel.Content;
@@ -1139,15 +1693,14 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         {
             panel.Width = width;
             panel.MainTabs.SelectedItem = panel.RunInfoTab;
-            panel.RunInfoSegment.SelectedIndex = 0;
             WaitFor(() => ((FrameworkElement)panel.RunInfoTab.Content).Opacity >= 0.999);
             Pump(panel);
             Assert.True(panel.RunBanView.IsVisible);
             Assert.True(panel.EnemyView.IsVisible);
             Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-current.png"));
 
-            panel.RunInfoSegment.SelectedIndex = 1;
-            WaitFor(() => view.Cards.Items.Count == 12);
+            panel.MainTabs.SelectedItem = panel.HistoryTab;
+            WaitFor(() => view.Cards.Items.Count == 12 && ((FrameworkElement)panel.HistoryTab.Content).Opacity >= 0.999);
             Pump(panel);
             Assert.False(panel.RunBanView.IsVisible);
             Assert.False(panel.EnemyView.IsVisible);
@@ -1409,9 +1962,9 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Assert.Equal(recordOffset, scroller.VerticalOffset);
             scroller.ScrollToTop();
             Pump(panel);
-            panel.RunInfoSegment.SelectedIndex = 0;
+            panel.MainTabs.SelectedItem = panel.RunInfoTab;
             Assert.False(view.DetailsCard.IsVisible);
-            panel.RunInfoSegment.SelectedIndex = 1;
+            panel.MainTabs.SelectedItem = panel.HistoryTab;
             Pump(panel);
 
         }
@@ -1513,7 +2066,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         Assert.Contains("测试博士", fixture.Panel.SklandView.Account.ToolTip.ToString());
         Assert.Empty(fixture.Panel.SklandView.Cards.Items);
         var view = fixture.Panel.HistoryView;
-        fixture.Panel.RunInfoSegment.SelectedIndex = 0;
+        fixture.Panel.MainTabs.SelectedItem = fixture.Panel.RunInfoTab;
         fixture.OpenHistory();
         Assert.Equal(1, fixture.HistoryRequests);
         Click(view.AccountAction);
@@ -1839,6 +2392,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("skland-history-ui-");
         public SidePanelWindow Panel { get; }
         public SklandHistoryCache Cache { get; }
+        public string DirectoryPath => folder.FullName;
         public int HistoryRequests { get; private set; }
         public int Submissions { get; private set; }
         public int GuideRequests { get; private set; }
@@ -1848,7 +2402,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         private readonly bool nestedResources;
 
         public SidebarFixture(string soloDifficulty = "FUNNY", int extraMatches = 0, bool nestedResources = false,
-            bool includeCustom = false, Strategy[]? strategies = null)
+            bool includeCustom = false, Strategy[]? strategies = null, bool timelineGear = false)
         {
             this.nestedResources = nestedResources;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -1873,7 +2427,8 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             operatorVm.LoadOperators(operators.ToList());
             Panel = new SidePanelWindow(operatorVm, new EquipmentBrowseViewModel(), new TrackingViewModel(), new GameStateViewModel(),
                 new BanViewModel(), new EnemyViewModel(), lineups, new LineupShareService(calculator.EquipmentRules, Path.Combine(folder.FullName, "share")),
-                operators, [new() { Name = "人事部文档", Tier = 4, IconPath = "icons/equipment/人事部文档.png" }],
+                operators, timelineGear ? Task.Run(() => new JsonDataStore(directory).LoadEquipmentAsync()).GetAwaiter().GetResult().Equipment
+                    : [new() { Name = "人事部文档", Tier = 4, IconPath = "icons/equipment/人事部文档.png" }],
                 strategies ?? [new() { Id = "core", Name = "众志合一", IconPath = "icons/strategies/band_amiya.png" },
                  new() { Id = "band_copy", Name = "幻画为真", IconPath = "icons/strategies/band_copy.png" },
                  new() { Id = "band_bonus", Name = "二重奏", IconPath = "icons/strategies/band_bonus.png" }],
@@ -1999,8 +2554,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
 
         public void OpenHistory()
         {
-            Panel.MainTabs.SelectedItem = Panel.RunInfoTab;
-            Panel.RunInfoSegment.SelectedIndex = 1;
+            Panel.MainTabs.SelectedItem = Panel.HistoryTab;
             Panel.HistoryView.SectionTabs.SelectedIndex = 1;
             WaitFor(() => Panel.HistoryView.Cards.Items.Count > 0);
             Pump(Panel);
@@ -2051,14 +2605,22 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         }
     }
 
-    private static RenderTargetBitmap Render(FrameworkElement root, Brush? background, BitmapSource? popup = null, Point origin = default)
+    private static RenderTargetBitmap Render(FrameworkElement root, Brush? background, BitmapSource? popup = null,
+        Point origin = default, bool useLayoutBounds = false)
     {
         var drawing = new DrawingVisual();
         var bounds = new Rect(root.RenderSize);
         using (var context = drawing.RenderOpen())
         {
             context.DrawRectangle(background, null, bounds);
-            context.DrawRectangle(new VisualBrush(root), null, bounds);
+            // Preserve the map's layout coordinates when expanding a gate changes the content height.
+            var brush = new VisualBrush(root);
+            if (useLayoutBounds)
+            {
+                brush.ViewboxUnits = BrushMappingMode.Absolute;
+                brush.Viewbox = new Rect((Point)VisualTreeHelper.GetOffset(root), root.RenderSize);
+            }
+            context.DrawRectangle(brush, null, bounds);
             if (popup != null) context.DrawImage(popup, new Rect(origin, new Size(popup.Width, popup.Height)));
         }
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 96, 96, PixelFormats.Pbgra32);

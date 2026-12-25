@@ -197,7 +197,7 @@ public sealed class GameRouteOverlayTests(WpfTestHost ui)
         var gate = Assert.Single(routes.Children.OfType<Polygon>(), p => p.Fill == null);
         var transform = Assert.IsType<MatrixTransform>(arrow.RenderTransform);
         Assert.True(transform.HasAnimatedProperties);
-        var details = (StackPanel)deploy.FindName("RouteDetails");
+        var details = deploy.RoundEnemyPanel.RouteDetails;
         for (int step = 0; step < 2; step++)
         {
             if (step > 0)
