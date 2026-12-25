@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <!-- Version is overridden by CI via -p:Version=x.y.z during release builds -->
-    <Version>1.13.0</Version>
+    <Version>1.13.1</Version>
     <AssemblyTitle>Hongxue Stronghold Companion</AssemblyTitle>
     <Product>Hongxue Stronghold Companion</Product>
     <!-- Custom entry point with OS version guard (Program.cs); overrides WPF auto-generated Main -->
@@ -74,11 +74,11 @@
   <Target Name="IncludeCaptureHelper" BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems;ComputeFilesToPublish"
           Condition="'$(DesignTimeBuild)' != 'true'">
     <MSBuild Projects="..\HongxueCompanion.CaptureHelper\HongxueCompanion.CaptureHelper.csproj"
-             Targets="CaptureArtifacts" Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=false">
+             Targets="CaptureArtifacts" Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;SelfContained=$([MSBuild]::ValueOrDefault('$(SelfContained)', 'false'))">
       <Output TaskParameter="TargetOutputs" ItemName="_CaptureFile" />
     </MSBuild>
     <ItemGroup>
-      <Content Include="@(_CaptureFile)" Link="capture-helper\%(Filename)%(Extension)"
+      <Content Include="@(_CaptureFile)" Link="%(Filename)%(Extension)"
                CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>

@@ -15,7 +15,10 @@ internal static class Program
         {
             _ = EtwCapture.HasPktMonStream();
             var frame = new Envelope(1, 1, 0, new(EventKind.Status, CaptureState.Waiting));
-            return await CaptureContract.ReadAsync(new MemoryStream(CaptureContract.Encode(frame)), default) == frame ? 0 : 1;
+            byte[] encoded = CaptureContract.Encode(frame);
+            var decoded = await CaptureContract.ReadAsync(new MemoryStream(encoded), default);
+            // Compare the wire data because decoded immutable arrays have different backing storage.
+            return encoded.AsSpan().SequenceEqual(CaptureContract.Encode(decoded)) ? 0 : 1;
         }
         if (args.Length != 3 || !PipePeer.IsLocalName(args[0]) ||
             !int.TryParse(args[1], out int pid) || !long.TryParse(args[2], out long created)) return 2;
@@ -24,7 +27,7 @@ internal static class Program
             using var parent = Process.GetProcessById(pid);
             using var pipe = PipePeer.Connect(args[0]);
             using var timeout = new CancellationTokenSource(5000);
-            string expected = Path.Combine(AppContext.BaseDirectory, "..", "HongxueCompanion.exe");
+            string expected = Path.Combine(AppContext.BaseDirectory, "HongxueCompanion.exe");
             if (!PipePeer.IsExpected(pipe, parent, created, expected)) return (int)CaptureState.IdentityFailed;
             byte[] command = new byte[1];
             await pipe.ReadExactlyAsync(command, timeout.Token);
