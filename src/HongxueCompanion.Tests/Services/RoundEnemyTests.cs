@@ -130,10 +130,13 @@ public sealed partial class RoundEnemyTests
         using var scanner = new OcrScannerService(() => ++captures == 1 ? bytes : null,
             new GarrisonOcrStrategy(), new ShopReader(ocr.Object, []), ocr.Object, new(), [])
         {
-            AutoRecognitionEnabled = false, EconomyReader = new(ocr.Object), RoundEnemyReader = new(ocr.Object),
+            AutoRecognitionEnabled = false, ShowPlacementOverlay = true, EconomyReader = new(ocr.Object), RoundEnemyReader = new(ocr.Object),
             CaptureTick = () => Environment.TickCount64 + (timeout ? 16000 : 0)
         };
+        var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scanner.PlacementOverlayPauseChanged += () => { if (!scanner.PlacementOverlayPaused) resumed.TrySetResult(); };
         Assert.Null(await scanner.RequestRoundEnemyReadAsync());
+        await resumed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(SpinWait.SpinUntil(() => !OcrScannerServiceTests.TimerEnabled(scanner, "_scanTimer"), 5000));
         Assert.False(scanner.CurrentRoundEnemies!.IsReading);
         Assert.Contains(timeout ? "超时" : "未取得游戏画面", scanner.CurrentRoundEnemies.Hint);
@@ -2667,6 +2670,61 @@ public sealed partial class RoundEnemyTests
         Assert.Empty(scanner.LiveRoster.Units);
         Assert.Equal(2, reads);
         Assert.Equal(0, clicks);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BattleCancelsManualReadingAndRejectsLatePanelOcr(bool automatic)
+    {
+        using var panel = new Bitmap(1280, 720);
+        using (var g = Graphics.FromImage(panel))
+        {
+            g.FillRectangle(Brushes.White, 795, 80, 40, 12);
+            g.FillRectangle(Brushes.White, 862, 122, 46, 19);
+        }
+        var image = ImageBytes.Encode(panel);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ocr = new OversizedNameOcr { WaitForRead = async () => { entered.TrySetResult(); await release.Task; } };
+        using var connection = new GameConnectionService();
+        var hud = new OversizedNameOcr();
+        int clicks = 0, captures = 0, changes = 0;
+        using var scanner = new OcrScannerService(() => { captures++; return image; }, new GarrisonOcrStrategy(),
+            new ShopReader(hud, []), hud, new(), [], intervalMs: 60000, getConnection: () => connection)
+        {
+            AutoRecognitionEnabled = automatic, ShowPlacementOverlay = true,
+            RoundEnemyReader = new(ocr), EconomyReader = new(hud),
+            SendCapturedClick = (_, _, _, _) => { clicks++; return ClickResult.Sent; }
+        };
+        var prep = new PassiveMatchSnapshot
+        {
+            RunRevision = scanner.RunRevision, CaptureRevision = connection.CaptureRevision, MatchGeneration = 1,
+            ViewOwnership = ViewOwnership.Own, Round = FieldGroup<RoundState>.Complete(new(2, 3), 1)
+        };
+        scanner.ApplyPassiveSnapshot(prep);
+        var pauses = new List<bool>();
+        scanner.PlacementOverlayPauseChanged += () => pauses.Add(scanner.PlacementOverlayPaused);
+        scanner.RoundEnemiesChanged += () => changes++;
+        Assert.Null(scanner.RequestRoundEnemyRead());
+        var read = scanner.ScanAsync(true);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            scanner.ApplyPassiveSnapshot(prep with { Round = FieldGroup<RoundState>.Complete(new(2, 4), 2) });
+        }
+        finally { release.TrySetResult(); }
+        await read;
+        await scanner.ScanAsync(true);
+        Assert.Equal([true, false], pauses);
+        Assert.Equal(2, changes);
+        Assert.False(scanner.CurrentRoundEnemies!.IsReading);
+        Assert.Contains("已进入战斗", scanner.CurrentRoundEnemies.Hint);
+        Assert.Empty(scanner.CurrentRoundEnemies.Names);
+        Assert.Equal(1, ocr.Reads);
+        Assert.Equal(0, clicks);
+        Assert.Equal(1, captures);
+        Assert.NotNull(scanner.RequestRoundEnemyRead());
     }
 
     [Theory]

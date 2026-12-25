@@ -42,7 +42,7 @@ public partial class OcrScannerService
         if (_runEnded && snapshot != null) ResetEconomy(snapshot);
         ShopEconomy? current;
         bool changed, fieldChanged, levelChanged, previewChanged, mapChanged;
-        bool regulationChanged, shopChanged;
+        bool regulationChanged, shopChanged, resumeOverlay = false, stoppedReading = false;
         CustomRosterReading? custom = null;
         EnemyResult? opening;
         FieldOwnership? ownership;
@@ -112,6 +112,14 @@ public partial class OcrScannerService
                 _nextWindowBoardRead = 0;
                 _purchaseShopOpen = false;
                 _bufferedPanel = null;
+                if (next.Battle && (_roundEnemyState.ManualPending || _roundEnemyState.AwaitingPanel ||
+                    _roundEnemyState.ReturnWatch != null || _placementOverlayPaused))
+                {
+                    _roundEnemyState.StopReading("已进入战斗，已结束小怪识别。");
+                    stoppedReading = true;
+                    resumeOverlay = _placementOverlayPaused;
+                    _placementOverlayPaused = false;
+                }
             }
             bool sourceChanged = before.Roster.IsDefault != next.Roster.IsDefault || battleChanged;
             if (sourceChanged)
@@ -137,7 +145,8 @@ public partial class OcrScannerService
         if (mapChanged) BoardChanged?.Invoke(CurrentBoard);
         if (changed) EconomyChanged?.Invoke(current);
         if (opening != null) OpeningEnemiesDetected?.Invoke(opening);
-        if (previewChanged) RoundEnemiesChanged?.Invoke();
+        if (previewChanged || stoppedReading) RoundEnemiesChanged?.Invoke();
+        if (resumeOverlay) PlacementOverlayPauseChanged?.Invoke();
         if (levelChanged) TerminalLevelChanged?.Invoke(level);
         if (fieldChanged) PublishField(ownership);
     }
@@ -194,7 +203,7 @@ public partial class OcrScannerService
             if (bytes == null || !IsCurrentCapture(connection, revision) ||
                 connection is { IsAdb: false } && dialog != DesktopDialogEpoch) return;
             if (BmpPixels.TryRead(ImageBytes.ToBmp(bytes)) is { } pixels)
-                await ReadPassiveShopAsync(pixels, run, revision, observed);
+                await ReadPassiveShopAsync(pixels, connection, run, revision, observed);
         }
         catch (Exception ex)
         {
@@ -302,12 +311,13 @@ public partial class OcrScannerService
         AppLogger.Info("ShopLayout", $"source={source}");
     }
 
-    private async Task<List<ShopItem>?> ReadPassiveShopAsync(BmpPixels pixels, int run, long capture,
-        DualSourceFusion? captured = null)
+    private enum PassiveShopStatus { Fallback, Handled, Discard }
+    private readonly record struct PassiveShopResult(PassiveShopStatus Status, List<ShopItem>? Items = null);
+
+    private async Task<PassiveShopResult> ReadPassiveShopAsync(BmpPixels pixels, GameConnectionService? connection,
+        int run, long capture, DualSourceFusion observed)
     {
-        DualSourceFusion observed;
-        lock (_runLock) observed = captured ?? Fusion;
-        if (observed.ShopSize == 0) return null;
+        if (observed.ShopSize == 0) return new(PassiveShopStatus.Fallback);
         var theme = _shopReader.Theme;
         var layout = await _shopReader.LocateAsync(pixels, observed.ShopSize);
         bool changed;
@@ -315,9 +325,18 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             var current = Fusion;
-            if (_disposed || !AutoRecognitionEnabled || _pauseBanScreenDetection || _banScreenActive ||
-                _runRevision != run || capture != CaptureRevision || current.MatchGeneration != observed.MatchGeneration ||
-                current.Round?.Round != observed.Round?.Round || current.ShopSize == 0 || _shopReader.Theme != theme) return null;
+            if (_disposed || _runEnded || !AutoRecognitionEnabled || _pauseBanScreenDetection || _banScreenActive ||
+                _runRevision != run || !IsCurrentCapture(connection, capture)) return new(PassiveShopStatus.Discard);
+            if (_shopReader.Theme != theme)
+            {
+                if (CanWatchShop) _shopWakePending = true;
+                return new(PassiveShopStatus.Discard);
+            }
+            if (current.View == ViewOwnership.Unknown) return new(PassiveShopStatus.Fallback);
+            if (current.View != ViewOwnership.Own || current.MatchGeneration != observed.MatchGeneration ||
+                current.Round?.Phase is not (3 or 102) || current.Round.Round != observed.Round!.Round)
+                return new(PassiveShopStatus.Discard);
+            if (current.ShopSize == 0) return new(PassiveShopStatus.Fallback);
             // A closed shelf is authoritative. Missing edges on an open shelf use the button estimate.
             items = layout != null ? current.ShopItems(layout) : [];
             changed = items != null ? SetPassiveShop(layout, items) :
@@ -326,7 +345,7 @@ public partial class OcrScannerService
         if (items != null && layout != null)
             LogShopLayout(layout.Estimated ? "passive-anchor" : _shopReader.HasLockedLayout ? "passive-locked" : "passive-measured");
         if (changed) GameStateUpdated?.Invoke(_gameState);
-        return items;
+        return items == null ? new(PassiveShopStatus.Fallback) : new(PassiveShopStatus.Handled, items);
     }
 
     public void RefreshPassiveContext()
@@ -344,10 +363,22 @@ public partial class OcrScannerService
         int confirmed;
         lock (_runLock)
         {
-            if (!_terminalTracker.Observe(level) || Fusion.Level != null) return;
-            confirmed = _terminalTracker.Level!.Value;
-            _gameState.TerminalLevel = confirmed;
+            if (!TryConfirmTerminalLevel(level, out confirmed)) return;
         }
+        PublishTerminalLevel(confirmed);
+    }
+
+    private bool TryConfirmTerminalLevel(int? level, out int confirmed)
+    {
+        confirmed = 0;
+        if (!_terminalTracker.Observe(level) || Fusion.Level != null) return false;
+        confirmed = _terminalTracker.Level!.Value;
+        _gameState.TerminalLevel = confirmed;
+        return true;
+    }
+
+    private void PublishTerminalLevel(int confirmed)
+    {
         AppLogger.Info("Terminal", $"Terminal level {confirmed}");
         TerminalLevelChanged?.Invoke(confirmed);
     }
