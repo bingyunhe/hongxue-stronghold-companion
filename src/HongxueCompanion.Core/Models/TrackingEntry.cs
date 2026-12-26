@@ -80,6 +80,10 @@ public class TrackingEntry
     [JsonPropertyName("isElite")]
     public bool IsElite { get; set; }
 
+    [JsonPropertyName("alwaysTrack")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AlwaysTrack { get; set; }
+
     [JsonPropertyName("isAcquired")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsAcquired { get; set; }

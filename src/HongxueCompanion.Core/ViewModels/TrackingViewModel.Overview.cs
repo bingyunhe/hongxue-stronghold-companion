@@ -21,8 +21,8 @@ public partial class TrackingViewModel
         ? TrackedOperators.Select(e =>
         {
             var item = e.Origins.Count > 0 ? MergeOrigins(e, e.Origins, true) : Copy(e, false);
-            item.IsAcquired = _deployPool is null ? e.IsAcquired && (!item.IsElite || e.IsElite)
-                : item.IsElite ? _deployPool.IsElite(item.Name) : _deployPool.IsOwned(item.Name);
+            item.IsAcquired = _deployPool is null ? !item.AlwaysTrack && e.IsAcquired && (!item.IsElite || e.IsElite)
+                : MeetsOperatorTarget(item);
             return item;
         }).ToList() : TrackedOperators.Where(e => e.IsStageActive).ToList();
 

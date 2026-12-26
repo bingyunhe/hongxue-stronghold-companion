@@ -538,6 +538,59 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task DuplicatePickerAndAlwaysTrackAtMinimumWidth(bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        Operator[] operators = [new() { Name = "角峰", Tier = 2 }, new() { Name = "Pith", RequiredStrategyId = PlannerStrategies.PithId }];
+        var calculator = new CovenantCalculator(operators, [], new Dictionary<string, string>());
+        var vm = new LineupEditorViewModel(new Lineup { Name = "同名", Slots = [new() { OperatorName = "角峰" }] }, operators, [], calculator);
+        var editor = new LineupEditorWindow(vm, []) { Width = 760, Height = 600 };
+        Run(editor, false, () =>
+        {
+            var toggle = editor.AllowDuplicateOperatorsToggle;
+            Assert.False(toggle.IsChecked);
+            Assert.False(editor.PickerContext(1).AllowDuplicate);
+            Assert.True(toggle.IsVisible && toggle.ActualWidth > 0);
+            Assert.True(toggle.TranslatePoint(new Point(toggle.ActualWidth, 0), editor.TargetCovenantPanel).X <= editor.TargetCovenantPanel.ActualWidth);
+            Assert.True(editor.FillTargetsButton.TranslatePoint(new Point(editor.FillTargetsButton.ActualWidth, 0), toggle).X <= 0);
+            toggle.IsChecked = true;
+            var context = editor.PickerContext(1);
+            Assert.True(context.AllowDuplicate);
+            Assert.Contains("角峰", context.InLineup);
+            var picker = new OperatorPickerWindow(operators, "", new HashSet<string>(), context) { Width = 800, Height = 600 };
+            Run(picker, true, () =>
+            {
+                ListBoxItem Row(Operator op) => Assert.IsType<ListBoxItem>(picker.OperatorsList.ItemContainerGenerator.ContainerFromItem(op));
+                Assert.False(Row(operators[1]).IsEnabled);
+                var row = Row(operators[0]);
+                Assert.True(row.IsEnabled);
+                Assert.Contains(Descendants<TextBlock>(row), t => t.IsVisible && t.Text == "已在阵容");
+                OperatorPickerTests.RaiseMouse(row, Mouse.PreviewMouseDownEvent);
+                OperatorPickerTests.RaiseMouse(row, Mouse.MouseUpEvent);
+            });
+            Assert.Equal("角峰", picker.Result);
+            vm.SetSlotOperator(1, picker.Result!);
+            var check = Assert.Single(Descendants<CheckBox>(editor.SlotsHost), c => Equals(c.Content, "持续追踪"));
+            check.IsChecked = true;
+            Pump();
+            Assert.True(vm.Slots[0].AlwaysTrack);
+            var card = (Border)editor.SlotsHost.Items[0];
+            var menu = Assert.Single(card.ContextMenu.Items.OfType<MenuItem>(), item => Equals(item.Header, "持续追踪"));
+            Assert.True(menu.IsChecked);
+            Save(editor, $"duplicate-Closure-{night}-760");
+            editor.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        });
+        var reopened = new LineupEditorViewModel(editor.Result!, operators, [], calculator);
+        Assert.Equal([true, false], reopened.ToLineup().Slots.Select(s => s.AlwaysTrack));
+        Assert.True(reopened.CopySlotToPhase(0, LineupPhase.前期));
+        Assert.True(Assert.Single(reopened.ToLineup().EarlySlots).AlwaysTrack);
+        reopened.SetSlotOperator(0, "蓝毒");
+        Assert.False(reopened.Slots[0].AlwaysTrack);
+    }, $"{nameof(DuplicatePickerAndAlwaysTrackAtMinimumWidth)}-{night}");
+
     internal static void Run(Window dialog, bool wide, Action action)
     {
         dialog.ShowActivated = false; dialog.ShowInTaskbar = false; dialog.Opacity = 0;

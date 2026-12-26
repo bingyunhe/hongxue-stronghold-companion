@@ -8,6 +8,60 @@ namespace HongxueCompanion.Tests.ViewModels;
 public class AcquiredTrackingTests
 {
     [Theory]
+    [InlineData(false, false, false, "待获取")]
+    [InlineData(false, true, false, "已完成")]
+    [InlineData(true, true, false, "待精锐")]
+    [InlineData(true, true, true, "已完成")]
+    public void AlwaysTrackIgnoresOwnershipUntilDisabled(bool targetElite, bool owned, bool elite, string progress)
+    {
+        var pool = new DeployPoolState();
+        pool.SetOwned("角峰", owned);
+        pool.SetElite("角峰", elite);
+        var vm = new TrackingViewModel();
+        vm.SetDeployPool(pool);
+        vm.TrackLineup(new Lineup { Slots = [new() { OperatorName = "角峰", IsElite = targetElite }] });
+        var changes = new List<bool>();
+        vm.SourcesChanged += changes.Add;
+        vm.ToggleAlwaysTrack("角峰");
+        Assert.Equal([false], changes);
+        vm.SyncDeployPool();
+        vm.SetOperatorAcquired("角峰", true);
+        var shop = new List<ShopItem> { new() { Name = "角峰" } };
+        foreach (var overview in new[] { false, true })
+        {
+            vm.ShowAllStages = overview;
+            var entry = Assert.Single(vm.DisplayOperators);
+            Assert.False(entry.IsAcquired);
+            Assert.Equal("持续追踪", vm.OperatorProgress(entry));
+            GameStateUpdater.UpdateShopTracking(shop, vm.ShopTrackingEntries);
+            Assert.True(shop[0].IsTracked);
+        }
+        vm.SetAlwaysTrack("角峰", false);
+        var restored = Assert.Single(vm.TrackedOperators);
+        Assert.Equal(progress, vm.OperatorProgress(restored));
+        Assert.Equal(progress == "已完成", restored.IsAcquired);
+        GameStateUpdater.UpdateShopTracking(shop, vm.ShopTrackingEntries);
+        Assert.Equal(!restored.IsAcquired, shop[0].IsTracked);
+    }
+
+    [Fact]
+    public void AlwaysTrackOverridesStaleCompletionButRespectsStageAndExpiry()
+    {
+        var entry = new TrackingEntry { Name = "角峰", AlwaysTrack = true, IsAcquired = true };
+        var item = new ShopItem { Name = entry.Name };
+        GameStateUpdater.UpdateShopTracking([item], [entry]);
+        Assert.True(item.IsTracked);
+        entry.IsStageActive = false;
+        GameStateUpdater.UpdateShopTracking([item], [entry]);
+        Assert.False(item.IsTracked);
+        entry.IsStageActive = true;
+        entry.IsExpired = true;
+        GameStateUpdater.UpdateShopTracking([item], [entry]);
+        Assert.False(item.IsTracked);
+        Assert.Equal("已过期", new TrackingViewModel().OperatorProgress(entry));
+    }
+
+    [Theory]
     [InlineData(false, false, false, false)]
     [InlineData(false, true, false, true)]
     [InlineData(false, true, true, true)]

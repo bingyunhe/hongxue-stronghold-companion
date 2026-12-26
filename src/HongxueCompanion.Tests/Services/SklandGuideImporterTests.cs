@@ -21,6 +21,16 @@ public class SklandGuideImporterTests
         return ((await store.LoadOperatorsAsync()).ToList(), (await store.LoadStrategiesAsync()).ToList());
     }
 
+    [Fact]
+    public async Task OfficialGuideStillRejectsDuplicateOperatorsWithinOneStage()
+    {
+        var json = JsonNode.Parse(Fixture)!;
+        var members = json["data"]!["guide"]!["guide"]!["tabs"]![0]!["recChars"]!.AsArray();
+        members[1] = members[0]!.DeepClone();
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => ImportFixtureAsync(json));
+        Assert.Contains("重复干员", error.Message);
+    }
+
     private static async Task<Lineup> ImportFixtureAsync(JsonNode json)
     {
         var (operators, strategies) = await CatalogAsync();

@@ -8,7 +8,7 @@ public static class GameStateUpdater
     {
         markers ??= ShopMarkerSettings.Defaults;
         // ShopTrackingEntries already projects the selected stages (including the all-stage view).
-        var active = tracked.Where(t => !t.IsAcquired && t.IsStageActive && !t.IsExpired).ToLookup(t => t.Name);
+        var active = tracked.Where(t => (!t.IsAcquired || t.AlwaysTrack) && t.IsStageActive && !t.IsExpired).ToLookup(t => t.Name);
         foreach (var item in shopItems)
         {
             var entries = active[item.Name];

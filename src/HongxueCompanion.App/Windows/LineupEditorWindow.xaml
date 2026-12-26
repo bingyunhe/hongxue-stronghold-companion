@@ -499,6 +499,9 @@
                             CornerRadius="{DynamicResource CardCornerRadius}" Background="{DynamicResource SectionBackgroundBrush}"
                             BorderBrush="{DynamicResource LineBrush}">
                         <DockPanel>
+                            <CheckBox x:Name="AllowDuplicateOperatorsToggle" DockPanel.Dock="Right" VerticalAlignment="Top"
+                                      Content="允许重复干员" FontSize="11" Margin="8,4,4,4"
+                                      ToolTip="开启后允许在同一阶段添加多名相同干员（同名干员不重复计入盟约人数）" />
                             <Button x:Name="FillTargetsButton" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="6,0,0,4"
                                     Content="按成型阵容填写" Style="{StaticResource EditorLinkButton}" Click="OnFillTargets"
                                     ToolTip="用成型阵容现在激活的盟约（够人数的记作 Ⅱ）替换目标" />

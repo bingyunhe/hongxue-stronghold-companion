@@ -44,6 +44,10 @@ public class LineupSlot
     [JsonPropertyName("isElite")]
     public bool IsElite { get; set; }
 
+    [JsonPropertyName("alwaysTrack")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AlwaysTrack { get; set; }
+
     /// <summary>普通干员最多 2 件；暴躁铁皮普通 4 件、精锐 6 件。</summary>
     [JsonPropertyName("equipments")]
     public List<string> Equipments { get; set; } = [];
@@ -100,7 +104,7 @@ public class Lineup
         if (TargetCovenants is null || TargetCovenants.Any(c => c is null || string.IsNullOrWhiteSpace(c.Name)))
             throw new InvalidDataException("目标盟约列表无效。");
         SklandGuide?.Validate();
-        if (EditorStages is { } stages) SklandGuideStage.ValidateAll(stages);
+        if (EditorStages is { } stages) SklandGuideStage.ValidateAll(stages, allowDuplicateOperators: true);
     }
 
     [JsonPropertyName("id")]

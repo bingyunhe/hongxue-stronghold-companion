@@ -65,6 +65,8 @@ public partial class TrackingViewModel : ObservableObject
         merged.IsManual = origins.Any(o => o.LineupId.Length == 0);
         merged.Role = preferred.Role;
         merged.IsElite = origins.Any(o => o.IsElite);
+        merged.AlwaysTrack = origins.Any(o => o.AlwaysTrack) || entry.AlwaysTrack;
+        if (merged.AlwaysTrack) merged.IsAcquired = false;
         if (_deployPool is null && merged.IsElite && !entry.IsElite) merged.IsAcquired = false;
         merged.TransformedCovenant = preferred.TransformedCovenant;
         merged.Equipments = origins.SelectMany(o => o.Equipments).Distinct().ToList();
@@ -256,7 +258,7 @@ public partial class TrackingViewModel : ObservableObject
     {
         Name = e.Name, Type = e.Type, TransformedCovenant = e.TransformedCovenant, Equipments = [.. e.Equipments],
         CandidateEquipments = [.. e.CandidateEquipments.Select(c => c.Clone())], EquipmentKind = e.EquipmentKind,
-        IsElite = e.IsElite, IsManual = e.IsManual, Role = e.Role, Stages = e.Stages, ExpiresAt = e.ExpiresAt, IsExpired = expired,
+        IsElite = e.IsElite, AlwaysTrack = e.AlwaysTrack, IsManual = e.IsManual, Role = e.Role, Stages = e.Stages, ExpiresAt = e.ExpiresAt, IsExpired = expired,
         IsAcquired = e.IsAcquired, IsStageActive = e.IsStageActive, Origins = [.. e.Origins]
     };
 
@@ -305,7 +307,7 @@ public partial class TrackingViewModel : ObservableObject
 
     private void SetLineupTargets(Lineup lineup, bool preserveCompletion)
     {
-        var oldEntries = TrackedOperators.ToDictionary(e => e.Name);
+        var oldEntries = TrackedOperators.DistinctBy(e => e.Name).ToDictionary(e => e.Name);
         var previousSource = _trackedLineups.FirstOrDefault(l => l.Id == lineup.Id);
         var stageSlots = LineupStages(lineup);
         RemoveLineupOrigins(origin => origin.LineupId == lineup.Id);
@@ -333,7 +335,8 @@ public partial class TrackingViewModel : ObservableObject
             foreach (var (slot, stage) in group)
                 origins.Add(new TrackingOrigin { LineupId = lineup.Id, StageId = stage.Id,
                     Role = stage.IsFinal ? TrackingRole.Final : TrackingRole.Transition, Stages = stage.IsFinal ? "" : stage.Name,
-                    IsElite = slot.IsElite, TransformedCovenant = slot.TransformedCovenant, Equipments = [.. slot.Equipments],
+                    IsElite = slot.IsElite, AlwaysTrack = slot.AlwaysTrack,
+                    TransformedCovenant = slot.TransformedCovenant, Equipments = [.. slot.Equipments],
                     CandidateEquipments = slot.CandidateEquipments.Where(c => !slot.Equipments.Contains(c.Name)).Select(c => c.Clone()).ToList() });
             var merged = MergeOrigins(entry, origins);
             if (existing is null) TrackedOperators.Add(merged);
@@ -439,12 +442,33 @@ public partial class TrackingViewModel : ObservableObject
         if (!existing.IsAcquired && (type != TrackingType.Equipment || existing.IsManual)) return;
         // Tracked again (or an automatic equipment entry tracked by hand): keep 成型阵容 / 过渡 and the stages.
         var again = Copy(existing, existing.IsExpired);
-        again.IsAcquired = type == TrackingType.Operator && _deployPool is not null
-            && (existing.IsElite ? _deployPool.IsElite(name) : _deployPool.IsOwned(name));
+        again.IsAcquired = type == TrackingType.Operator && MeetsOperatorTarget(existing);
         again.IsManual = true;
         if (type == TrackingType.Equipment) _purchasedEquipment.Remove(name);
         entries[entries.IndexOf(existing)] = again;
         if (type == TrackingType.Operator) RefreshEquipmentRequirements();
+    }
+
+    private bool MeetsOperatorTarget(TrackingEntry entry) => !entry.AlwaysTrack && _deployPool is not null
+        && (entry.IsElite ? _deployPool.IsElite(entry.Name) : _deployPool.IsOwned(entry.Name));
+
+    public void ToggleAlwaysTrack(string name)
+    {
+        var entry = DisplayOperators.FirstOrDefault(e => e.Name == name);
+        if (entry is not null) SetAlwaysTrack(name, !entry.AlwaysTrack);
+    }
+
+    public void SetAlwaysTrack(string name, bool alwaysTrack)
+    {
+        var entry = TrackedOperators.FirstOrDefault(e => e.Name == name);
+        if (entry is null || (entry.AlwaysTrack == alwaysTrack && entry.Origins.All(o => o.AlwaysTrack == alwaysTrack))) return;
+
+        var updated = Copy(entry, entry.IsExpired);
+        updated.AlwaysTrack = alwaysTrack;
+        updated.Origins = entry.Origins.Select(o => o with { AlwaysTrack = alwaysTrack }).ToList();
+        updated.IsAcquired = MeetsOperatorTarget(updated);
+        TrackedOperators[TrackedOperators.IndexOf(entry)] = updated;
+        SourcesChanged?.Invoke(false);
     }
 
     public void SetOperatorAcquired(string name, bool acquired)
@@ -460,14 +484,15 @@ public partial class TrackingViewModel : ObservableObject
         SyncDeployPool();
     }
 
-    public string OperatorProgress(TrackingEntry entry) => entry.IsExpired ? "已过期" : entry.IsAcquired ? "已完成"
+    public string OperatorProgress(TrackingEntry entry) => entry.IsExpired ? "已过期"
+        : entry.AlwaysTrack ? "持续追踪" : entry.IsAcquired ? "已完成"
         : entry.IsElite && _deployPool?.IsOwned(entry.Name) == true ? "待精锐" : "待获取";
 
     public void SyncDeployPool()
     {
         if (_deployPool is null) return;
         foreach (var entry in TrackedOperators.ToList())
-            SetOperatorAcquired(entry.Name, entry.IsElite ? _deployPool.IsElite(entry.Name) : _deployPool.IsOwned(entry.Name));
+            SetOperatorAcquired(entry.Name, MeetsOperatorTarget(entry));
         OnPropertyChanged(nameof(OperatorProgress));
     }
 
@@ -485,14 +510,14 @@ public partial class TrackingViewModel : ObservableObject
         if (entry.IsAcquired)
         {
             var resumed = Copy(entry, entry.IsExpired);
-            resumed.IsAcquired = entry.Type == TrackingType.Operator && _deployPool is not null
-                && (entry.IsElite ? _deployPool.IsElite(name) : _deployPool.IsOwned(name));
+            resumed.IsAcquired = entry.Type == TrackingType.Operator && MeetsOperatorTarget(entry);
             if (entry.Type == TrackingType.Equipment) { resumed.IsManual = true; _purchasedEquipment.Remove(name); }
             entries[entries.IndexOf(entry)] = resumed;
             if (entry.Type == TrackingType.Operator) RefreshEquipmentRequirements();
             else SourcesChanged?.Invoke(false);
             return;
         }
+        if (entry.AlwaysTrack) return;
         var acquired = Copy(entry, entry.IsExpired);
         acquired.IsAcquired = true;
         if (entry.Type == TrackingType.Equipment) _purchasedEquipment.Add(name);
@@ -683,7 +708,10 @@ public partial class TrackingViewModel : ObservableObject
         {
             entry.Stages = RouteStageNames.Normalize(entry.Stages);
             if (entry.Type == TrackingType.Operator)
+            {
+                if (entry.AlwaysTrack) entry.IsAcquired = false;
                 TrackedOperators.Add(entry);
+            }
             else
                 TrackedEquipment.Add(entry);
         }

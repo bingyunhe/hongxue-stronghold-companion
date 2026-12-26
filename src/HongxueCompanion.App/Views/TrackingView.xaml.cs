@@ -258,6 +258,11 @@ public partial class TrackingView : UserControl
         section.Visibility = cells.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private void OnCellToggleAlwaysTrack(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: TrackedCell cell }) _vm?.SetAlwaysTrack(cell.Name, !cell.AlwaysTrack);
+    }
+
     private void OnCellRemove(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is TrackedCell cell) RemoveTrackingRequested?.Invoke(cell.Name);
@@ -394,6 +399,7 @@ public sealed record TrackedCell(string Name, TrackedCellKind Kind, string Sub, 
 {
     /// <summary>Marked 已获取: kept on the list, no longer starred in the shop.</summary>
     public bool IsAcquired { get; init; }
+    public bool AlwaysTrack { get; init; }
     public string Progress { get; init; } = "";
     public ShopPoolOdds? Odds { get; init; }
     public string? PoolLabel { get; init; }
@@ -419,7 +425,7 @@ public sealed record TrackedCell(string Name, TrackedCellKind Kind, string Sub, 
         var sub = entry.IsElite ? "目标精锐" : "目标获取";
         if (cell.HasTransform) sub += $" · 转职 {cell.TransformedCovenant}";
         var odds = pool?.Odds.GetValueOrDefault(entry.Name);
-        return cell with { Stage = stage, Sub = sub, IsAcquired = entry.IsAcquired, Odds = odds,
+        return cell with { Stage = stage, Sub = sub, IsAcquired = entry.IsAcquired, AlwaysTrack = entry.AlwaysTrack, Odds = odds,
             PoolLabel = pool == null ? null : odds?.Badge ?? "本局未入池" };
     }
 }

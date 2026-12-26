@@ -85,7 +85,7 @@
                     <StackPanel Grid.Column="1" Margin="8,5,2,5" VerticalAlignment="Center">
                         <DockPanel HorizontalAlignment="Left">
                             <TextBlock DockPanel.Dock="Right" DataContext="{Binding Operator}" FontSize="10.5" Style="{StaticResource OperatorNameTier}" />
-                            <TextBlock x:Name="OperatorName" Text="{Binding Name}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                            <TextBlock x:Name="OperatorName" Text="{Binding Name}" FontSize="13" FontWeight="Bold" TextWrapping="Wrap"
                                        Foreground="{DynamicResource TextPrimaryBrush}" />
                         </DockPanel>
                         <Grid Margin="0,2,0,0">
@@ -107,9 +107,14 @@
                                    Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource AccentTintBrush}" />
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="取消转职" Click="OnCellClearTransform" Style="{StaticResource SmallActionButton}" Margin="0,0,3,0" Padding="4,2" FontSize="10"
-                            Visibility="{Binding HasTransform, Converter={StaticResource DetailsBoolToVis}}" ToolTip="{Binding TransformedCovenant}" />
-                    <Button Content="{Binding Progress}" Click="OnCellOpenStatus" Margin="0,0,3,0" Padding="6,3" FontSize="11" Style="{StaticResource SmallActionButton}" ToolTip="前往干员状态修改获取与精锐" />
+                    <Button x:Name="alwaysTrack" Content="持续" Click="OnCellToggleAlwaysTrack" Margin="0,0,3,0" Padding="4,0"
+                            Style="{StaticResource SmallActionButton}" AutomationProperties.Name="持续追踪"
+                            ToolTip="持续追踪：无视已获取与精锐，商店始终高亮（适合电表倒转）" />
+                    <StackPanel Margin="0,0,3,0">
+                        <Button Content="{Binding Progress}" Click="OnCellOpenStatus" Padding="4,0" Style="{StaticResource SmallActionButton}" ToolTip="前往干员状态修改获取与精锐" />
+                        <Button Content="取消转职" Click="OnCellClearTransform" Style="{StaticResource SmallActionButton}" Margin="0,2,0,0" Padding="4,0" FontSize="10"
+                                Visibility="{Binding HasTransform, Converter={StaticResource DetailsBoolToVis}}" ToolTip="{Binding TransformedCovenant}" />
+                    </StackPanel>
                     <Button x:Name="remove" Width="20" Height="20" Padding="0" VerticalAlignment="Center"
                             Tag="{StaticResource IconClose}" Style="{StaticResource TitleBarButton}"
                             Click="OnCellRemove" ToolTip="取消追踪" />
@@ -118,6 +123,10 @@
                 </Grid>
             </Border>
             <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding AlwaysTrack}" Value="True">
+                    <Setter TargetName="alwaysTrack" Property="Tag" Value="accent" />
+                    <Setter TargetName="alwaysTrack" Property="FontWeight" Value="Bold" />
+                </DataTrigger>
                 <DataTrigger Binding="{Binding PoolLabel}" Value="{x:Null}">
                     <Setter TargetName="PoolBadge" Property="Visibility" Value="Collapsed" />
                 </DataTrigger>

@@ -16,7 +16,7 @@ public sealed class SklandGuideContent
     public JsonElement? OriginalGuide { get; set; }
     public JsonElement? Resources { get; set; }
 
-    public void Validate() => SklandGuideStage.ValidateAll(Stages);
+    public void Validate() => SklandGuideStage.ValidateAll(Stages, allowDuplicateOperators: false);
 }
 
 public sealed class SklandGuideStage
@@ -31,7 +31,7 @@ public sealed class SklandGuideStage
     public List<string> ActiveCovenants { get; set; } = [];
     public string OperationIdea { get; set; } = "";
 
-    public static void ValidateAll(List<SklandGuideStage> stages)
+    public static void ValidateAll(List<SklandGuideStage> stages, bool allowDuplicateOperators = false)
     {
         if (stages is null || stages.Count == 0 || stages.Any(s => s is null) || stages.Count(s => s.IsFinal) != 1)
             throw new JsonException("攻略必须含一个成型阵容。");
@@ -45,7 +45,7 @@ public sealed class SklandGuideStage
                 throw new JsonException("攻略阶段名称或回合范围无效。");
             if (stage.Slots is null || stage.RecommendedEquipments is null || stage.ActiveCovenants is null
                 || stage.Slots.Any(s => s is null || string.IsNullOrWhiteSpace(s.OperatorName))
-                || stage.Slots.Select(s => s.OperatorName).Distinct().Count() != stage.Slots.Count)
+                || (!allowDuplicateOperators && stage.Slots.Select(s => s.OperatorName).Distinct().Count() != stage.Slots.Count))
                 throw new JsonException("攻略阶段的干员或装备数据无效。");
         }
     }
