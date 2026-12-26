@@ -26,10 +26,12 @@ from typing import Optional
 # 直接执行和 importlib 按文件加载时使用相同的同级模块。
 if __package__:
     from .output_batch import output_session, validate_paths
+    from .season_config import SP_SEASONS, SeasonTarget, resolve_target, select_activity
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         from output_batch import output_session, validate_paths
+        from season_config import SP_SEASONS, SeasonTarget, resolve_target, select_activity
     finally:
         sys.path.pop(0)
 
@@ -94,30 +96,6 @@ BOND_BAN: set[str] = set()
 # 预备干员/协议特供棋子，不会出现在 ban 选角色界面
 BAN_SCREEN_EXCLUDE_PREFIXES = ("预备干员-",)
 BAN_SCREEN_EXCLUDE_SUFFIXES = ("(卫戍协议)",)
-
-# 赛季配置
-SP_SEASONS = {
-    1: {
-        "seasonCode": "act3autochess",
-        "versionId": "V3_1",
-        "name": "规程·序列 I",
-        "mode": "ACTIVITY_SEASON",
-        "equipIconMap": {
-            "盟约之币": "幸运硬币",
-            "奥术法阵": "口袋法阵",
-            "骑士储蓄罐": "竞技投币机",
-        },
-    },
-    2: {
-        "seasonCode": "act1autochess",
-        "name": "盟约 (Alliance)",
-        "mode": "ACTIVITY_SEASON_ARC",
-        "archiveFile": "alliance_1st.json",
-        "equipIconMap": {
-            # "数据中的名称": "Wiki图片中的名称",
-        },
-    },
-}
 
 # ── 工具函数 ──────────────────────────────────────────────────────────────────
 
@@ -279,6 +257,7 @@ def process_operators(
             "name": name,
             "iconPath": f"icons/operators/{name}.png",
             "_charId": char_id,
+            "_identity": shop_entry.get("tmplId") or char_id,
             "tier": tier,
             "coreCovenants": core_covenants,
             "additionalCovenants": additional_covenants,
@@ -296,6 +275,55 @@ def process_operators(
     return operators
 
 
+def _operator_index(rows: list[dict]) -> dict[str, dict]:
+    """只折叠同一身份、同一头像来源且两种形态都一致的重复候选。"""
+    by_name = {}
+    by_identity = {}
+    for row in rows:
+        name, identity = row["name"], row["_identity"]
+        if by_name.setdefault(name, row) != row or by_identity.setdefault(identity, name) != name:
+            raise ValueError(f"operators.json: {name} 身份或字段冲突 ({identity})")
+    return by_name
+
+
+def merge_operators(current: list[dict], legacy: list[dict], previous: list[dict],
+                    target: SeasonTarget) -> list[dict]:
+    if not current:
+        raise ValueError("operators.json: 在役目录为空")
+    rows = _operator_index(current)
+    changes = target.changes
+    if not changes.rotated:
+        return [rows[name] for name in sorted(rows)]
+
+    # 已发布的名单没有内部 ID，只能按唯一名称衔接，不能从名单差集推断轮换。
+    prior = _index(previous, "operators.json") if previous else {}
+    history = _operator_index(legacy)
+    active_ids = {row["_identity"] for row in current}
+    for identity, (name, tier) in changes.rotated.items():
+        if name in rows or identity in active_ids:
+            raise ValueError(f"operators.json: 轮换干员 {name} 仍在活跃池 ({identity})")
+        source = prior.get(name, history.get(name))
+        if source is None:
+            raise ValueError(f"operators.json: 缺少轮换干员 {name} 的底稿或 {target.legacy_version} 记录")
+        if source.get("_identity", identity) != identity or source.get("tier") != tier:
+            raise ValueError(f"operators.json: 轮换干员 {name} 身份或阶级不符，应为 {identity}、{tier} 阶")
+        if (source.get("iconPath") != f"icons/operators/{name}.png"
+                or not all(isinstance(source.get(k), list) for k in ("coreCovenants", "additionalCovenants"))
+                or not all(isinstance(source.get(k, {}).get("traits"), list) for k in ("normal", "elite"))):
+            raise ValueError(f"operators.json: 轮换干员 {name} 历史记录不完整")
+        rows[name] = {**source, "_charId": source.get("_charId", identity), "isRotatedOut": True}
+
+    result = []
+    for name, old in prior.items():
+        if name in rows:
+            result.append(rows.pop(name))
+        elif not old.get("isRotatedOut"):
+            raise ValueError(f"operators.json: 未登记轮换的干员 {name} 意外消失")
+    result.extend(rows[name] for name in sorted(rows.keys() - set(changes.additions)))
+    result.extend(rows[name] for name in changes.additions if name in rows)
+    return result
+
+
 # ── 装备处理 ──────────────────────────────────────────────────────────────────
 
 def process_equipment(season_data: dict) -> list[dict]:
@@ -306,7 +334,7 @@ def process_equipment(season_data: dict) -> list[dict]:
 
     equipment_list = []
 
-    for item_id, shop_entry in trap_shop_dict.items():
+    for item_id, shop_entry in sorted(trap_shop_dict.items()):
         if shop_entry.get("itemType") != "EQUIP":
             continue
 
@@ -396,7 +424,7 @@ def build_job_change_equipment_map(
 ) -> dict[str, str]:
     """从棋子的 giveBondId 构建装备 → 核心或附加盟约映射。"""
     result: dict[str, str] = {}
-    for item_id, shop_entry in season_data["trapShopChessDatas"].items():
+    for item_id, shop_entry in sorted(season_data["trapShopChessDatas"].items()):
         if shop_entry["itemType"] != "EQUIP":
             continue
         chess = season_data["trapChessDataDict"][item_id]
@@ -663,19 +691,21 @@ def build_enemy_name_map(handbook_data: dict) -> dict[str, str]:
 
 # ── 候选目录与下载计划 ────────────────────────────────────────────────────────
 
-def build_regular_outputs(char_table: dict, season_data: dict, auto_chess_data: dict,
-                          existing: dict) -> tuple[dict, dict[str, str]]:
-    bonds = auto_chess_data["bondInfoDict"]
-    operators = []
-    avatars = {}
-    seen_names = set()
-    for op in process_operators(char_table, season_data, bonds):
-        if op["name"] in seen_names:
-            continue
-        seen_names.add(op["name"])
-        if not op.get("isRotatedOut"):
-            avatars[op["_charId"]] = op["name"]
-        operators.append({key: value for key, value in op.items() if key != "_charId"})
+def build_regular_outputs(char_table: dict, season_data: dict, activity: dict,
+                          existing: dict, target: SeasonTarget) -> tuple[dict, dict[str, str], dict[str, str]]:
+    bonds = activity["autoChessData"]["bondInfoDict"]
+    current = process_operators(char_table, season_data, bonds)
+    previous = existing["operators.json"].get("operators", [])
+    names = {row["name"] for row in previous}
+    legacy = []
+    if target.legacy_version and any(name not in names for name, _ in target.changes.rotated.values()):
+        old_season = select_activity(activity, target, version_override=target.legacy_version)
+        legacy = process_operators(char_table, old_season, bonds)
+    merged = merge_operators(current, legacy, previous, target)
+    avatars = {op["_charId"]: op["name"] for op in merged if not op.get("isRotatedOut")}
+    plans = {f"icons/operators/{op['name']}.png": f"{TORAPPU_ENDPOINT}/assets/char_avatar/{op['_charId']}.png"
+             for op in merged}
+    operators = [{key: value for key, value in op.items() if not key.startswith("_")} for op in merged]
 
     equipment = process_equipment(season_data)
     covenants = process_covenants(season_data["bondInfoDict"], bonds)
@@ -689,7 +719,7 @@ def build_regular_outputs(char_table: dict, season_data: dict, auto_chess_data: 
     for filename, payload in outputs.items():
         if "_modificationNotice" in existing[filename]:
             outputs[filename] = {"_modificationNotice": existing[filename]["_modificationNotice"], **payload}
-    return outputs, avatars
+    return outputs, avatars, plans
 
 
 def build_enemy_outputs(season_data: dict, auto_chess_data: dict, handbook_data: dict,
@@ -862,6 +892,9 @@ def main(argv: list[str] | None = None) -> None:
         choices=SP_SEASONS.keys(),
         help="赛季编号 (默认: 1 = 最新赛季)",
     )
+    parser.add_argument("--version", help="指定活动版本，如 V3_1_1 或 V3_1")
+    parser.add_argument("--output", type=Path, default=Path(__file__).parent, metavar="DIR",
+                        help="输出目录（默认使用脚本所在目录）")
     parser.add_argument("--skip-icons", action="store_true", help="跳过图标下载")
     parser.add_argument("--skip-bosses",   action="store_true", help="跳过 Boss 数据获取")
     parser.add_argument("--skip-enemies", action="store_true", help="跳过特训敌人类型数据获取")
@@ -875,10 +908,18 @@ def main(argv: list[str] | None = None) -> None:
     if args.only_enemies and args.skip_bosses and args.skip_enemies:
         parser.error("--only-enemies 不能同时跳过首领和特训敌人")
 
-    run(args, Path(__file__).parent)
+    try:
+        target = resolve_target(args.season, args.version)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print(f"活动: {target.season_code} 版本: {target.version_id or '无'} "
+          f"模式: {target.mode} 历史来源: {target.legacy_version or '无'}")
+    args.output.mkdir(parents=True, exist_ok=True)
+    run(args, target)
 
 
-def run(args: argparse.Namespace, data_dir: Path) -> None:
+def run(args: argparse.Namespace, target: SeasonTarget) -> None:
+    data_dir = args.output
     if args.apply_mask:
         if not _PIL_AVAILABLE:
             raise RuntimeError("需要 Pillow 库才能应用白色背景")
@@ -890,24 +931,20 @@ def run(args: argparse.Namespace, data_dir: Path) -> None:
         return
 
     cfg = SP_SEASONS[args.season]
-    version = cfg.get("versionId", cfg["seasonCode"])
     try:
         with output_session(data_dir) as commit:
-            if cfg["mode"] == "ACTIVITY_SEASON_ARC":
+            if target.mode == "ACTIVITY_SEASON_ARC":
                 activity = fetch_json(f"{ARCHIVE_ENDPOINT}/archive/{cfg['archiveFile']}")
-                season = activity["activity"]["AUTOCHESS_SEASON"][cfg["seasonCode"]]
             else:
                 activity = fetch_json(f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/activity_table.json")
-                season = activity["activity"]["AUTOCHESS"][cfg["seasonCode"]][cfg["versionId"]]
+            season = select_activity(activity, target)
             metadata = activity["autoChessData"]
             outputs, plans = {}, {}
             if not args.only_enemies:
                 chars = fetch_json(f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/character_table.json")
                 existing = {name: _existing(data_dir / name)
                             for name in ("operators.json", "equipment.json", "covenants.json")}
-                outputs, avatars = build_regular_outputs(chars, season, metadata, existing)
-                for char_id, name in avatars.items():
-                    plans[f"icons/operators/{name}.png"] = f"{TORAPPU_ENDPOINT}/assets/char_avatar/{char_id}.png"
+                outputs, avatars, plans = build_regular_outputs(chars, season, activity, existing, target)
                 for item in outputs["equipment.json"]["equipment"]:
                     name = item["name"]
                     icon = cfg["equipIconMap"].get(name, name)
@@ -924,7 +961,7 @@ def run(args: argparse.Namespace, data_dir: Path) -> None:
                 plans.update(icons)
             _publish(commit, data_dir, outputs, plans, args.skip_icons)
     except (KeyError, TypeError, AttributeError, IndexError, ValueError) as exc:
-        raise ValueError(f"{version} 数据错误: {exc}") from exc
+        raise ValueError(f"{target.version_id or target.season_code} 数据错误: {exc}") from exc
 
 
 if __name__ == "__main__":

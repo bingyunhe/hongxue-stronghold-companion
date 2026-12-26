@@ -30,6 +30,20 @@ class OfficialCatalogueTests(unittest.TestCase):
                          {o["charId"] for o in CUSTOM})
         self.assertEqual(len(self.defaults), len(DEFAULTS))
 
+    def test_published_order_and_active_rosters(self):
+        self.assertEqual(len(self.defaults), 146)
+        rotated = [(i, op["name"], op["tier"], op["coreCovenants"])
+                   for i, op in enumerate(self.defaults, 1) if op.get("isRotatedOut") is True]
+        self.assertEqual(rotated, [(104, "乌有", 3, ["炎"]), (112, "矩", 2, ["炎"])])
+        self.assertEqual([op["requiredStrategyId"] for op in self.defaults[109:111]],
+                         ["band_pith", "band_mech"])
+        self.assertEqual([op["name"] for op in self.defaults[143:]], ["镜匠", "截云", "诗怀雅"])
+        active = {op["name"] for op in self.defaults if not op.get("isRotatedOut")}
+        custom = {op["name"] for op in self.custom if not op.get("isRotatedOut")}
+        self.assertEqual(len(active), 144)
+        self.assertEqual(len(custom), 76)
+        self.assertEqual(len(active | custom), 220)
+
     def test_every_custom_covenant_matches_official_season(self):
         by_id = {o["sourceCharId"]: o for o in self.custom}
         for expected in CUSTOM:
