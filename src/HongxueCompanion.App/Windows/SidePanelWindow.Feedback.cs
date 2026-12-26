@@ -40,6 +40,7 @@ public partial class SidePanelWindow
     }
 
     internal Func<OverlayWindowSnapshot>? ReadOverlayWindow { get; set; }
+    internal Func<OcrScannerService?>? DesktopScanner { get; set; }
 
     private OverlaySnapshot CaptureOverlay()
     {
@@ -61,7 +62,7 @@ public partial class SidePanelWindow
             var passive = new PassiveCaptureSnapshot(PassiveCaptureToggle.IsChecked == true, _passiveStatus,
                 store?.HasLocalTimeline == true, store?.HasLocalDraft == true, EnemyVm.PlannedRoundCount);
             var report = await Task.Run(() => FeedbackReport.Prepare(overlay, passive));
-            new FeedbackWindow(report) { Owner = this }.ShowDialog();
+            new FeedbackWindow(report) { Owner = this }.ShowFeedbackDialog(DesktopScanner?.Invoke());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -20,6 +20,19 @@ public partial class FeedbackWindow : Window
     private readonly Action<Window, string> _showGuidePrompt;
     private int _exportTab;
     private RecognitionSample? SelectedRecord => EventChoice.SelectedItem as RecognitionSample;
+
+    internal void ShowFeedbackDialog(OcrScannerService? desktopScanner)
+    {
+        if (desktopScanner == null || (desktopScanner.DesktopDialogEpoch & 1) != 0)
+        {
+            ShowDialog();
+            return;
+        }
+        desktopScanner.SetDesktopDialogVisible(true);
+        try { ShowDialog(); }
+        finally { desktopScanner.SetDesktopDialogVisible(false); }
+    }
+
     public FeedbackWindow(FeedbackReport report)
         : this(report, AppContext.BaseDirectory,
             startInfo => { using var process = Process.Start(startInfo); },

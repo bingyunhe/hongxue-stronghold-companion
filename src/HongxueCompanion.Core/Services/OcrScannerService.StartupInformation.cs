@@ -26,6 +26,7 @@ public partial class OcrScannerService
     public async Task<bool> RecordInformationFromSceneAsync(Func<Task<byte[]?>> beginCapture,
         Func<Task<byte[]?>> captureCurrent, Func<Task<bool>> record, Action<string>? onCovered = null)
     {
+        WakeFromIdle();
         using var markers = HideBoardMarkers();
         var waiting = System.Diagnostics.Stopwatch.StartNew();
         while (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0)
