@@ -338,15 +338,17 @@ public sealed class TrackingWorkflowViewTests(WpfTestHost ui)
             deploy.ReadFieldButton.TranslatePoint(new Point(), root).X + deploy.ReadFieldButton.ActualWidth, .1);
         deploy.RecomputeButton.TranslatePoint(new Point(), root).Y.Should().BeApproximately(
             deploy.ReadFieldButton.TranslatePoint(new Point(), root).Y, .1);
-        var options = new[] { deploy.AutomaticFieldToggle, deploy.InGameToggle, deploy.EnemyRouteToggle };
+        deploy.FindName("AutomaticFieldToggle").Should().BeNull();
+        var options = new[] { deploy.InGameToggle, deploy.EnemyRouteToggle };
         foreach (var option in options)
         {
             option.IsVisible.Should().BeTrue();
             option.TranslatePoint(new Point(), root).Y.Should().BeApproximately(options[0].TranslatePoint(new Point(), root).Y, .1);
             (option.TranslatePoint(new Point(), root).X + option.ActualWidth).Should().BeLessThanOrEqualTo(root.ActualWidth);
         }
-        Descendants<Border>(deploy.AutomaticFieldToggle).Should().Contain(b =>
-            b.ToolTip != null && b.ToolTip.ToString()!.Contains("测试功能效果不稳定，谨慎开启"));
+        options[0].ActualWidth.Should().BeApproximately(options[1].ActualWidth, 1);
+        options[1].TranslatePoint(new Point(), root).X.Should().BeGreaterThan(
+            options[0].TranslatePoint(new Point(), root).X + options[0].ActualWidth);
         deploy.InGameToggle.IsChecked = false;
         deploy.InGameHint.Text.Should().Be("格子 · 名字 · 朝向");
         deploy.InGameToggle.ToolTip.Should().BeSameAs(deploy.InGameHint);

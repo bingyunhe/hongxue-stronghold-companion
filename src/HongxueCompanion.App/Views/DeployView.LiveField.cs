@@ -27,7 +27,7 @@ public partial class DeployView
         _liveScanner = scanner;
         if (_state.ManualMap is { } id) scanner.SetManualMap(_board?.Find(id));
         scanner.SetReviewExclusions(PersonalScannerExclusions(), _runExcluded);
-        AutomaticFieldToggle.IsChecked = scanner.AutomaticLiveField = _state.AutomaticLiveField;
+        scanner.AutomaticLiveField = false;
         long appliedSequence = 0;
         scanner.FieldOwnershipChanged += evidence =>
         {
@@ -46,13 +46,6 @@ public partial class DeployView
             if (Dispatcher.CheckAccess()) Apply(); else Dispatcher.InvokeAsync(Apply);
         };
         scanner.LiveFieldChanged += () => Dispatcher.InvokeAsync(() => ShowLiveRoster(scanner.LiveRoster));
-    }
-
-    private void OnAutomaticFieldClick(object sender, RoutedEventArgs e)
-    {
-        _state.AutomaticLiveField = AutomaticFieldToggle.IsChecked == true;
-        if (_liveScanner is not null) _liveScanner.AutomaticLiveField = _state.AutomaticLiveField;
-        SaveState();
     }
 
     internal void ShowLiveRoster(LiveRoster roster, bool explicitRead = false)

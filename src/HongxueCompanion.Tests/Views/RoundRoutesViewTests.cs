@@ -31,6 +31,8 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
     {
         ThemeManager.Apply(theme, night);
         var deploy = new DeployView();
+        var mode = night ? "规程等级8" : "极速模拟";
+        deploy.SetRoundRouteContext(new(1, 30, 5, false, mode, true), null);
         var normal = deploy.RouteEnemyChip("猎狗pro", new(10, 13));
         var leader = deploy.RouteEnemyChip("阿利斯泰尔，帝国余晖", new(1, 1));
         var bounty = deploy.RouteEnemyChip("遮天面包机", new(2, 2), bounty: true);
@@ -53,7 +55,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             Open(normal, "ordinary", "1700");
             Open(leader, "leader", "阿利斯泰尔，帝国余晖");
             Open(bounty, "bounty", "悬赏敌人");
-            var model = new EnemyViewModel();
+            var model = new EnemyViewModel { CurrentMode = mode };
             model.EnemyTypes.Add("特训敌人·特异");
             var variant = new EnemyVariant { SpecialEnemyId = "enemy_1010_demon_2", EnemyName = "萨卡兹大剑组长",
                 IconPath = "icons/enemies/enemy_1010_demon_2.png" };
@@ -64,7 +66,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             Open(representative, "training", "特训·特异");
 
             window.Width = 380;
-            window.Height = 650;
+            window.Height = 600;
             var forecast = Assert.IsType<EnemyView>(window.Content);
             var snapshot = new PassiveMatchSnapshot
             {
@@ -106,6 +108,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             }
             Save(window, Path.Combine(TestOutput.Directory, $"forecast-{theme}-{night}.png"));
             Open(chips[0], "forecast", "1700");
+            Open(chips[1], "leader-forecast", "阿利斯泰尔，帝国余晖");
             Open(labels[0], "forecast-compact", "尖端萨卡兹枯朽战车");
         }
         finally
@@ -129,7 +132,15 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             Assert.DoesNotContain(Descendants<TextBlock>(tip), t => t.Text is "单击固定" or "已固定");
             Assert.Contains(Descendants<TextBlock>(tip), t => InlineText(t).Contains(expected));
             var scroll = Descendants<ScrollViewer>(tip).First();
-            if (kind != "leader")
+            if (kind is "leader" or "leader-forecast")
+            {
+                var health = Assert.IsType<BossDetails>(Assert.IsType<EnemyDetails>(tip.Content).Content).Health;
+                Assert.Equal(mode, health.CurrentMode);
+                Assert.True(health.HasCurrentBossHp);
+                Assert.Equal(mode, health.CurrentBossHp!.Name);
+                Assert.False(health.OtherBossHpExpanded);
+            }
+            else
             {
                 Assert.Equal(360, scroll.MaxHeight);
                 Assert.True(scroll.ActualHeight <= 360);
@@ -1015,9 +1026,9 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             { Observations = [new(Guid.Empty, new(new DateTimeOffset(2026,11,20,17,2,0,TimeSpan.FromHours(8)), "识别原帧", []), "desert_crates", 1, [], []) { UncertainSlots = [new(3,1)] }] });
         Assert.Contains(canvas.Children.OfType<Border>(), tile => tile.ToolTip?.ToString() == "B6 · 占用待确认");
         Assert.Equal("上次识别：第 1 回合 17:02", ((TextBlock)deploy.FindName("LastFieldRead")).Text);
-        var automaticField = (CheckBox)deploy.FindName("AutomaticFieldToggle");
-        Assert.Equal("实时识别阵容", System.Windows.Automation.AutomationProperties.GetName(automaticField));
-        Assert.False(automaticField.IsChecked);
+        Assert.Null(deploy.FindName("AutomaticFieldToggle"));
+        Assert.Equal("识别阵容", deploy.ReadFieldButton.Content);
+        Assert.Equal("▾", deploy.ReadFieldOptions.Content);
         Assert.False(((ListBox)deploy.FindName("FieldCountList")).IsEnabled);
         var bench = (System.Windows.Controls.Primitives.UniformGrid)deploy.FindName("BenchRow");
         Assert.Equal(10,bench.Children.Count);
@@ -1048,9 +1059,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Contains("候选已变化",((TextBlock)deploy.FindName("LiveMessage")).Text);
         ((Button)deploy.FindName("ReadFieldButton")).BringIntoView();
-        automaticField.IsChecked = true;
-        automaticField.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-        Save("automatic-field");
+        Save("manual-field-options");
         deploy.ShowLiveRoster(new("desert_crates",1,[
             new(new(new(0,3),1,new(450,350),[],"地灵"),8,"地灵",null,false,false),
             new LiveUnit(new(new(1,3),1,new(520,350),[],null),9,"艾丝黛尔",null,false,false) { FromPurchaseList = true }

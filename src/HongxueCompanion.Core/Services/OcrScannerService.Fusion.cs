@@ -100,13 +100,14 @@ public partial class OcrScannerService
             if (snapshot is { Events: 0, MatchGeneration: 0, ViewOwnership: ViewOwnership.Unknown }) _endedGeneration = null;
             if (next.View == ViewOwnership.Own &&
                 (next.MatchGeneration <= _endedGeneration || next.MatchGeneration < before.MatchGeneration)) return;
+            var previousEnemies = CurrentRoundEnemiesLocked(before);
             _passiveSnapshot = next.View == ViewOwnership.Unknown ? null : snapshot;
-            // An option refresh clears the overlay. Keep only the identity needed to verify a
-            // settlement arriving before the next scene. A real loss clears that identity too.
+            previewChanged = previousEnemies != CurrentRoundEnemiesLocked(next);
+            // A real loss also clears the identity needed to verify a settlement.
             if (!refresh)
                 _activeBattle = next.Round?.Phase == null ? null :
                     (snapshot!.RunRevision, snapshot.CaptureRevision, next.MatchGeneration, snapshot.BattleSequence);
-            if (before == next) return;
+            if (before == next && !previewChanged) return;
             var previous = ArbitrationFor(before);
             regulationChanged = before.MergeRegulation(_regulationLevel) != next.MergeRegulation(_regulationLevel);
             if (next.Diy.IsDefault) _passiveCustomOpening = null;
@@ -125,7 +126,6 @@ public partial class OcrScannerService
                 // A stage ID identifies terrain, never a camera, side or projection.
                 if (ManualMap == null && _board.Current?.Map.Id != ConfirmedMap?.Id) _board.Reset();
             }
-            previewChanged = before.Preview != next.Preview;
             if (before.Preview != null && next.Preview == null)
             {
                 _checkedFrame = null;

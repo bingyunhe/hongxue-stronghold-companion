@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.GameModes.GarrisonProtocol;
+using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.Services.PassiveCapture;
@@ -654,6 +655,146 @@ public class PassiveScannerTests(ShopReaderFixture fixture, Xunit.Abstractions.I
         Assert.Equal(7, scanner.LiveRoster.Round);
         Assert.Equal(7, scanner.OwnershipContext.Round);
         Assert.Equal(6, scanner.VisualEconomy?.Round);
+    }
+
+    [Fact]
+    public async Task PurchaseToggleKeepsPassiveSourcesAndResetsVisualPurchases()
+    {
+        var image = ImageBytes.ToBmp(File.ReadAllBytes(fixture.Sample("shop-terminal-tier1-color.png")));
+        var reader = new ShopReader(fixture.Engine, fixture.Names);
+        var state = new Core.GameState.GameState();
+        using var connection = new GameConnectionService();
+        int clicks = 0, changes = 0;
+        using var scanner = new OcrScannerService(() => image, new GarrisonOcrStrategy(), reader,
+            fixture.Engine, state, fixture.Names, intervalMs: 60000, getConnection: () => connection)
+        {
+            AutomaticPurchaseTracking = true, AutomaticRoundEnemies = true,
+            RoundEnemyReader = new(fixture.Engine), EconomyReader = new(fixture.Engine),
+            CaptureEnemyPanelFrame = () => image,
+            SendCapturedClick = (_, _, _, _) => { clicks++; return ClickResult.Sent; }
+        };
+        var shelf = Shelf(1, new ShopSlot(0, 3, 130, false)) with
+        {
+            RunRevision = scanner.RunRevision, CaptureRevision = connection.CaptureRevision, BattleSequence = 2,
+            Preview = new(6, ["源石虫"]) { FromPreview = true }
+        };
+        scanner.ApplyPassiveSnapshot(shelf);
+        scanner.Start();
+        await scanner.ScanAsync(true);
+        scanner.RoundEnemiesChanged += () => changes++;
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        object? Field(string name) => typeof(OcrScannerService).GetField(name, flags)!.GetValue(scanner);
+        var purchases = Assert.IsType<ShopPurchaseDetector>(Field("_purchases"));
+        var hud = new ShopEconomy(6, 30, 5, false, "规程等级7", true);
+        ShopItem[] cards = [new() { Name = "角峰", Id = "角峰@0" }];
+        for (int i = 0; i < 2; i++) purchases.Observe(image, cards, true, hud, new HashSet<string>(), i);
+        Assert.True(purchases.HasStableOffer);
+        typeof(OcrScannerService).GetField("_purchaseEconomy", flags)!.SetValue(scanner, hud);
+        foreach (bool enabled in new[] { false, true })
+        {
+            int run = scanner.RunRevision;
+            scanner.AutomaticPurchaseTracking = enabled;
+            Assert.Equal(run + 1, scanner.RunRevision);
+            Assert.False(purchases.HasStableOffer);
+            Assert.Null(Field("_purchaseEconomy"));
+            Assert.Null(scanner.PublishEconomyReading(hud, connection, run, connection.CaptureRevision, true));
+            Assert.Same(shelf.Preview, scanner.CurrentRoundEnemies);
+            Assert.Equal(30, scanner.CurrentEconomy?.Money);
+            Assert.False(OcrScannerServiceTests.TimerEnabled(scanner, "_panelProbeTimer"));
+            await scanner.ScanAsync(true);
+            Assert.Equal("角峰", Assert.Single(state.ShopItems).Name);
+            Assert.DoesNotContain("分段名称带", reader.DiagnosticText);
+            foreach (var source in new[] { "_lastShop", "_lastEconomy", "_lastEnemies", "_lastOpening", "_lastBoard" })
+            {
+                var decision = Assert.IsType<RecognitionDecision>(Field(source));
+                Assert.Equal("passive-ready", decision.Reason);
+                if (source == "_lastBoard")
+                    Assert.True(decision.Needs(FrameEvidence.PassiveRoster | FrameEvidence.ProjectBoard));
+                else Assert.Equal(DisplaySource.Passive, decision.DisplaySource);
+            }
+            Assert.Equal(0, changes);
+            Assert.Equal(0, clicks);
+        }
+        scanner.ApplyPassiveSnapshot(shelf with { RunRevision = scanner.RunRevision, BattleSequence = 3,
+            Round = FieldGroup<RoundState>.Complete(new(6, 7), 2) });
+        Assert.True(scanner.RunEnded);
+    }
+
+    [Theory]
+    [InlineData("capture")]
+    [InlineData("economy")]
+    [InlineData("regulation")]
+    public void PurchaseToggleCannotReviveAnotherConnectionOrRun(string change)
+    {
+        using var connection = new GameConnectionService();
+        using var replacement = new GameConnectionService();
+        var active = connection;
+        var ocr = EmptyOcr().Object;
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(),
+            new ShopReader(ocr, []), ocr, new(), [], getConnection: () => active);
+        var shelf = Shelf(1) with { CaptureRevision = active.CaptureRevision, Preview = new(6, ["源石虫"]) };
+        scanner.ApplyPassiveSnapshot(shelf);
+        Assert.Same(shelf.Preview, scanner.CurrentRoundEnemies);
+        if (change == "capture") active = replacement;
+        if (change == "economy") scanner.ResetEconomy();
+        if (change == "regulation") scanner.ResetRegulationLevel();
+        scanner.AutomaticPurchaseTracking = true;
+        scanner.ApplyPassiveSnapshot(shelf);
+        Assert.Null(scanner.CurrentRoundEnemies);
+        Assert.Null(scanner.CurrentEconomy);
+        scanner.ApplyPassiveSnapshot(shelf with { RunRevision = scanner.RunRevision,
+            Round = FieldGroup<RoundState>.Complete(new(6, 7), 2) });
+        Assert.False(scanner.RunEnded);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RestoredEnemiesFollowVisualRoundUntilLivePreview(bool manual)
+    {
+        var ocr = EmptyOcr().Object;
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(),
+            new ShopReader(ocr, []), ocr, new(), []);
+        scanner.PublishEconomyReading(new(2, 30, 5, false, "规程等级7", true), null, 0, 0, true, confirmRound: true);
+        var now = DateTimeOffset.Now;
+        var draft = new RunTimelineDraft(now, now, "规程等级7", "", "", "", [], [], byte.MaxValue, [], [], [], [],
+            [new(2, [new("猎狗", "常规", 4)])]);
+        var restored = new PassiveMatchSnapshot().Apply(new(1, 1, 1, new(EventKind.Movement, View: ViewOwnership.Own, Seat: 1)))
+            .RestoreOpening(draft, null, null);
+        Assert.Null(restored.Round.Value);
+        scanner.ApplyPassiveSnapshot(restored with { ViewOwnership = ViewOwnership.Spectating });
+        Assert.Null(scanner.CurrentRoundEnemies);
+        scanner.ApplyPassiveSnapshot(restored with { ViewOwnership = ViewOwnership.Unknown });
+        Assert.Null(scanner.CurrentRoundEnemies);
+        var changes = new List<RoundEnemyInfo?>();
+        scanner.RoundEnemiesChanged += () => changes.Add(scanner.CurrentRoundEnemies);
+        scanner.ApplyPassiveSnapshot(restored);
+        Assert.Same(restored.PlannedRounds[2], Assert.Single(changes));
+        var known = restored.RestoreOpening(draft with
+        {
+            Rounds = [new() { Round = 2, Enemies = [new("源石虫", "常规", 3)] }]
+        }, null, null);
+        scanner.ApplyPassiveSnapshot(known);
+        scanner.ApplyPassiveSnapshot(known);
+        Assert.Equal(2, changes.Count);
+        Assert.Same(known.KnownRounds[2], changes.Last());
+        if (manual)
+        {
+            Assert.Null(scanner.RequestRoundEnemyRead());
+            Assert.True(scanner.CurrentRoundEnemies?.IsReading);
+        }
+        else
+        {
+            scanner.ClearRoundEnemies(2);
+            Assert.Equal(3, changes.Count);
+            Assert.Empty(changes.Last()!.Names);
+        }
+        var live = known.Apply(new(1, 2, 2, new(EventKind.Scene, View: ViewOwnership.Own, Seat: 1,
+            Round: new(2, 3), Preview: [new(1, 0, 0, 3, 1)])));
+        scanner.ApplyPassiveSnapshot(live);
+        Assert.NotNull(live.Preview);
+        Assert.Same(live.Preview, scanner.CurrentRoundEnemies);
+        Assert.Same(live.Preview, changes.Last());
     }
 
     [Fact]

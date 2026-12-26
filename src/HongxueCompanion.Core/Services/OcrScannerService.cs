@@ -91,6 +91,15 @@ public partial class OcrScannerService : IDisposable
                 AppLogger.Info("ShopPurchase", $"Automatic marking enabled={value}, revision={_runRevision}");
                 _purchases.Reset("automatic-marking-changed");
                 _purchaseEconomy = null;
+                // Invalidate pending visual work without dropping the current passive stream.
+                var capture = CaptureRevision;
+                if (_passiveSnapshot is { } snapshot && snapshot.CaptureRevision == capture &&
+                    CanContinuePassiveRun(snapshot.RunRevision))
+                {
+                    _passiveSnapshot = snapshot with { RunRevision = _runRevision };
+                    if (_activeBattle is { } battle && battle.Capture == capture && CanContinuePassiveRun(battle.Run))
+                        _activeBattle = battle with { Run = _runRevision };
+                }
                 UpdateScanInterval();
             }
             RefreshPassiveContext();

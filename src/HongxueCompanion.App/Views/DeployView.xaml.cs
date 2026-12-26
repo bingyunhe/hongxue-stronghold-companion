@@ -1072,7 +1072,7 @@ public partial class DeployView : UserControl
     };
 
     internal Border RouteEnemyChip(string name, SpawnCount? count, bool bounty = false) =>
-        EnemyDetails.RouteEnemyChip(this, name, count, bounty);
+        EnemyDetails.RouteEnemyChip(this, name, count, bounty, currentMode: _routeMode);
 
     private void RefreshBench()
     {

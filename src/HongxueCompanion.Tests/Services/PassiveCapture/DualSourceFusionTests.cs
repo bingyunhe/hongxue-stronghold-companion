@@ -214,7 +214,7 @@ public class DualSourceFusionTests
         using var scanner = Scanner();
         scanner.ApplyPassiveSnapshot(Own(4) with { BattleSequence = 2 });
         scanner.AutomaticPurchaseTracking = !scanner.AutomaticPurchaseTracking;
-        Assert.Null(scanner.CurrentEconomy);
+        Assert.Equal(9, scanner.CurrentEconomy?.Round);
         if (reason == "loss") scanner.ApplyPassiveSnapshot(null);
         if (reason == "reset") scanner.ResetEconomy();
         scanner.ApplyPassiveSnapshot(Own(7) with
@@ -390,7 +390,7 @@ public class DualSourceFusionTests
     }
 
     [Fact]
-    public void DisabledHasNoEffectsAndRevisionChangeDropsOverlayEvenWithoutNewPackets()
+    public void DisabledHasNoEffectsAndOnlyRunResetDropsOverlayWithoutNewPackets()
     {
         using var scanner = Scanner();
         var updates = new List<ShopEconomy?>();
@@ -404,6 +404,10 @@ public class DualSourceFusionTests
         scanner.ApplyPassiveSnapshot(Own() with { RunRevision = scanner.RunRevision });
         Assert.Equal(9, scanner.CurrentEconomy?.Round);
         scanner.AutomaticPurchaseTracking = !scanner.AutomaticPurchaseTracking;
+        Assert.Equal(9, scanner.CurrentEconomy?.Round);
+        Assert.Equal(scanner.CurrentEconomy, Assert.Single(updates));
+        Assert.Equal([4], levels);
+        scanner.ResetRegulationLevel();
         Assert.Null(scanner.CurrentEconomy);
         Assert.Null(updates.Last());
         Assert.Equal([4, 0], levels);

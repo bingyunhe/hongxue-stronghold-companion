@@ -154,15 +154,26 @@ public partial class OcrScannerService
     private RoundEnemyInfo? _dismissedPreview;
     public RoundEnemyInfo? CurrentRoundEnemies
     {
-        get
-        {
-            lock (_runLock)
-            {
-                var fusion = Fusion;
-                if (fusion.Preview != null && fusion.Preview != _dismissedPreview) return fusion.Preview;
-                return fusion.Round != null && _roundEnemyState.Info?.Round != fusion.Round.Round ? null : _roundEnemyState.Info;
-            }
-        }
+        get { lock (_runLock) return CurrentRoundEnemiesLocked(Fusion); }
+    }
+
+    private RoundEnemyInfo? CurrentRoundEnemiesLocked(DualSourceFusion fusion)
+    {
+        var preview = fusion.Preview ?? RestoredRoundEnemiesLocked(fusion);
+        if (preview != null && preview != _dismissedPreview) return preview;
+        return fusion.Round != null && _roundEnemyState.Info?.Round != fusion.Round.Round ? null : _roundEnemyState.Info;
+    }
+
+    // Drafts are display-only. A manual panel read can still supply missing bounties.
+    private RoundEnemyInfo? RestoredRoundEnemiesLocked(DualSourceFusion fusion)
+    {
+        if (_passiveSnapshot == null || fusion.View != ViewOwnership.Own || fusion.Round != null ||
+            _economy.Current?.Round is not int round) return null;
+        // Observe creates an empty placeholder before the first panel read.
+        if (_roundEnemyState.Info is { } info && info.Round == round &&
+            (info.IsReading || info.HasCompleteList || info.IsPartial || info.Hint != null)) return null;
+        return _passiveSnapshot.KnownRounds.GetValueOrDefault(round) ??
+            _passiveSnapshot.PlannedRounds.GetValueOrDefault(round);
     }
 
     private volatile bool _placementOverlayPaused;
@@ -186,9 +197,11 @@ public partial class OcrScannerService
         bool resume;
         lock (_runLock)
         {
-            if (Fusion.Preview?.Round != round &&
+            var fusion = Fusion;
+            var preview = fusion.Preview ?? RestoredRoundEnemiesLocked(fusion);
+            if (preview?.Round != round &&
                 (_roundEnemyState.Info is not { IsReading: false } info || info.Round != round)) return;
-            _dismissedPreview = Fusion.Preview;
+            _dismissedPreview = preview;
             _roundEnemyState.ClearCurrent(round);
             LogSource("enemies", ref _lastEnemies, Arbitration.Enemies);
             UpdateScanInterval();
