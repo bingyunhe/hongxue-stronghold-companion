@@ -726,16 +726,58 @@ public class OcrScannerServiceTests
         await scanner.ScanAsync(true);
         Assert.Equal(6, Probes());
     }
+
     [Fact]
-    public async Task AnimatedShopSkipsFullScansUntilHudDeadlineAndWakesOnWalletOrTitle()
+    public void SampleBanTitleRequiresThreePixelsWithRgbDifferenceAtLeast72()
+    {
+        using var scanner = CreateScanner(() => null, new());
+        using var image = new Bitmap(100, 100);
+        BmpPixels Pixels() => BmpPixels.TryRead(ImageBytes.Encode(image))!;
+        var original = scanner.SampleBanTitle(Pixels())!;
+        Assert.Equal(50 * 10, original.Length);
+        Assert.Same(original, scanner.SampleBanTitle(Pixels(), original));
+
+        // At this resolution the title starts at (25, 0) and every pixel is sampled.
+        var strong = Color.FromArgb(24, 24, 24);
+        image.SetPixel(25, 0, strong);
+        image.SetPixel(26, 0, strong);
+        Assert.Same(original, scanner.SampleBanTitle(Pixels(), original));
+        image.SetPixel(27, 0, Color.FromArgb(24, 24, 23));
+        Assert.Same(original, scanner.SampleBanTitle(Pixels(), original));
+        image.SetPixel(27, 0, strong);
+        var changed = Pixels();
+        Assert.Null(scanner.SampleBanTitle(changed, original));
+        var rebuilt = scanner.SampleBanTitle(changed)!;
+        Assert.NotSame(original, rebuilt);
+        Assert.Same(rebuilt, scanner.SampleBanTitle(changed, rebuilt));
+    }
+
+    [Fact]
+    public void SampleBanTitleAllowsCumulativeDifferenceOfNinePerSample()
+    {
+        using var scanner = CreateScanner(() => null, new());
+        using var image = new Bitmap(100, 100);
+        BmpPixels Pixels() => BmpPixels.TryRead(ImageBytes.Encode(image))!;
+        var original = scanner.SampleBanTitle(Pixels())!;
+        using (var g = Graphics.FromImage(image)) g.Clear(Color.FromArgb(3, 3, 3));
+        Assert.Same(original, scanner.SampleBanTitle(Pixels(), original));
+        image.SetPixel(25, 0, Color.FromArgb(3, 3, 4));
+        Assert.Null(scanner.SampleBanTitle(Pixels(), original));
+    }
+
+    [Theory]
+    [InlineData(0, 6000)]
+    [InlineData(3500, 4500)]
+    public async Task AnimatedShopSkipsFullScansUntilHudDeadlineAndWakesOnWalletOrTitle(int walletAgeMs, int expectedIntervalMs)
     {
         long now = 0;
+        long walletTick = 0;
         int scans = 0;
         using var image = new Bitmap(1920, 1080);
         using (var g = Graphics.FromImage(image))
             g.FillRectangle(Brushes.Gold, 1760, 805, 100, 40);
         var frame = ImageBytes.Encode(image);
-        var economy = CreateEconomyReader();
+        var economy = CreateEconomyReader(() => walletTick);
         using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(),
             new ShopReader(_ocr.Object, _names), _ocr.Object, new(), _names)
         {
@@ -752,6 +794,9 @@ public class OcrScannerServiceTests
         await scanner.ScanAsync(true);
         Assert.Equal(2, Funds());
         Assert.Equal(2, scans);
+        var deadline = typeof(OcrScannerService).GetField("_nextEconomyRead",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        deadline.SetValue(scanner, DateTime.MaxValue);
         var originalHash = OcrScannerService.FrameFingerprint(frame);
         using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.Red, 400, 300, 360, 180);
         frame = ImageBytes.Encode(image);
@@ -760,16 +805,20 @@ public class OcrScannerServiceTests
         await scanner.ScanAsync(true);
         Assert.Equal(2, scans);
 
-        var deadline = typeof(OcrScannerService).GetField("_nextEconomyRead",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         deadline.SetValue(scanner, DateTime.MinValue);
+        walletTick = walletAgeMs;
         now = 2300;
+        var started = DateTime.UtcNow;
         await scanner.ScanAsync(true);
+        var finished = DateTime.UtcNow;
         Assert.Equal(3, scans);
         Assert.Equal(2, Funds());
-        Assert.InRange(((DateTime)deadline.GetValue(scanner)! - DateTime.UtcNow).TotalSeconds, 5, 6);
+        Assert.Equal(8000 - walletAgeMs, economy.WalletRemainingMs);
+        Assert.InRange((DateTime)deadline.GetValue(scanner)!, started.AddMilliseconds(expectedIntervalMs),
+            finished.AddMilliseconds(expectedIntervalMs));
         Assert.Equal(1, Probes());
 
+        deadline.SetValue(scanner, DateTime.MaxValue);
         using (var g = Graphics.FromImage(image)) g.FillRectangle(Brushes.Black, 1820, 815, 18, 13);
         frame = ImageBytes.Encode(image);
         now += 200;
@@ -1191,10 +1240,11 @@ public class OcrScannerServiceTests
     }
 
     [Theory]
-    [InlineData(true, false, true)]
-    [InlineData(false, false, true)]
-    [InlineData(false, true, false)]
-    public async Task SameRoundPurchaseSurvivesAnEnemyPanelOrBriefShopFold(bool enemyPanel, bool prolongedFold, bool expectedPurchase)
+    [InlineData(true, 0, true)]
+    [InlineData(false, 0, true)]
+    [InlineData(false, 3500, true)]
+    [InlineData(false, 3501, false)]
+    public async Task SameRoundPurchaseSurvivesAnEnemyPanelOrBriefShopFold(bool enemyPanel, int hiddenMs, bool expectedPurchase)
     {
         var reader = CreateEconomyReader();
         int money = 4;
@@ -1203,17 +1253,19 @@ public class OcrScannerServiceTests
         using var scanner = new OcrScannerService(NextPurchaseFrame, new GarrisonOcrStrategy(),
             new ShopReader(_ocr.Object, _names) { Theme = GameShopTheme.Closure }, _ocr.Object, new(), _names)
             { CaptureTick = () => _purchaseTick, EconomyReader = reader, AutomaticPurchaseTracking = true, PurchaseTargets = () => _names.ToHashSet() };
+        long now = 1000;
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(OcrScannerService).GetField("_purchases", flags)!.SetValue(scanner, new ShopPurchaseDetector { Clock = () => now });
         var purchased = new List<string>();
         scanner.PurchasesDetected += (names, _, _) => purchased.AddRange(names);
         await scanner.ScanNowAsync();
         await scanner.ScanNowAsync();
-        var state = (RoundEnemyState)typeof(OcrScannerService).GetField("_roundEnemyState",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(scanner)!;
+        var state = (RoundEnemyState)typeof(OcrScannerService).GetField("_roundEnemyState", flags)!.GetValue(scanner)!;
         if (enemyPanel) state.BeginConfirmation();
         var offers = _shopTexts;
         _shopTexts = [];
         await scanner.ScanNowAsync();
-        if (prolongedFold) await Task.Delay(3600);
+        now += hiddenMs;
         if (enemyPanel) state.EndConfirmation();
         _shopTexts = offers.Where(t => t.Text != "坚守盾牌").ToArray();
         money = 2;
@@ -1936,7 +1988,7 @@ public class OcrScannerServiceTests
         return frame;
     }
 
-    private ShopEconomyReader CreateEconomyReader()
+    private ShopEconomyReader CreateEconomyReader(Func<long>? walletTick = null)
     {
         _ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 1152, 97))
             .ReturnsAsync([new("回合1", (600, 20, 80, 25)), new("规程等级7", (160, 40, 150, 25)), new("休息一下", (700, 20, 150, 25))]);
@@ -1945,7 +1997,7 @@ public class OcrScannerServiceTests
         _ocr.Setup(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .Returns((byte[] _, int x, int _, int _, int _) =>
                 Task.FromResult<IReadOnlyList<OcrTextResult>>([new(x > 1700 ? "4" : "5", (x, 807, 20, 30))]));
-        return new ShopEconomyReader(_ocr.Object);
+        return walletTick == null ? new ShopEconomyReader(_ocr.Object) : new ShopEconomyReader(_ocr.Object) { WalletTick = walletTick };
     }
 
     private OcrScannerService CreateScanner(Func<byte[]?> capture, HongxueCompanion.Core.GameState.GameState state,
