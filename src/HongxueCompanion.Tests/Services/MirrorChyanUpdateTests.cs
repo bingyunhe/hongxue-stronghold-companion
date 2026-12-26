@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -145,6 +146,89 @@ public class MirrorChyanUpdateTests
         if (status is 403 or 429 or 0) error.Which.Message.Should().NotContain("暂无相同版本");
         handler.Requests.Select(uri => uri.Host).Should().Equal("mirrorchyan.com", "api.github.com");
         handler.AuthorizedRequests.Should().BeEmpty();
+        service.PendingScriptPath.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Cdk)]
+    public async Task UncachedFallbackAuthenticatesOnlyTheGitHubTagRequest(string? mirrorCdk)
+    {
+        var token = Guid.NewGuid().ToString("N");
+        var tagUrl = new Uri("https://api.github.com/repos/bingyunhe/hongxue-stronghold-companion/releases/tags/v99.1.0");
+        var full = Archive(new() { ["ASPAssistant.App.exe"] = "full package" });
+        var hash = Convert.ToHexString(SHA256.HashData(full));
+        var handler = new Feed((uri, auth) => uri.Host switch
+        {
+            "mirrorchyan.com" when uri.Query.Contains("cdk=") =>
+                new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { code = 7002 }) },
+            "mirrorchyan.com" => Mirror("v99.1.0"),
+            "api.github.com" when uri == tagUrl && auth is null =>
+                new(HttpStatusCode.Forbidden) { Content = new StringContent("API rate limit exceeded") },
+            "api.github.com" when uri == tagUrl && auth?.Scheme == "Bearer" && auth.Parameter == token =>
+                GitHub(size: full.Length),
+            "github.test" when uri.AbsolutePath == "/checksum" => new() { Content = new StringContent($"{hash}  {Asset}") },
+            "github.test" when uri.AbsolutePath == "/package" => new() { Content = new ByteArrayContent(full) },
+            _ => throw new InvalidOperationException("Unexpected request")
+        });
+        using var http = new HttpClient(handler);
+        var root = Directory.CreateTempSubdirectory("update-fallback-");
+        var service = new UpdateService(http, new Version(1, 9, 4))
+        {
+            MainDirectory = root.CreateSubdirectory("installed").FullName,
+            DownloadCacheDirectory = root.CreateSubdirectory("cache").FullName
+        };
+        try
+        {
+            var info = (await service.CheckForUpdateAsync(hasMirrorCdk: mirrorCdk is not null))!;
+            info.FromMirrorChyan.Should().BeTrue();
+            info.GitHubFallback.Should().BeNull();
+            if (mirrorCdk is null) service.LastError.Should().Contain("匿名访问达到速率限制");
+
+            await service.DownloadAndApplyUpdateAsync(info, mirrorCdk: mirrorCdk, githubToken: token);
+
+            File.Exists(service.PendingScriptPath).Should().BeTrue();
+            handler.AuthorizedRequests.Should().Equal(tagUrl);
+            handler.Requests.Where(uri => uri.Host == "github.test").Select(uri => uri.AbsolutePath)
+                .Should().Equal("/checksum", "/package");
+            service.LastError.Should().BeNull();
+        }
+        finally
+        {
+            if (service.PendingScriptPath is { } script) Directory.Delete(Path.GetDirectoryName(script)!, true);
+            root.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(401, false, "GitHub Token 无效或已过期")]
+    [InlineData(403, true, "认证访问达到速率限制")]
+    [InlineData(403, false, "认证访问达到速率限制")]
+    [InlineData(429, false, "认证访问达到速率限制")]
+    public async Task UncachedFallbackReportsAuthenticatedGitHubErrors(int status, bool limitHeader, string expected)
+    {
+        var token = Guid.NewGuid().ToString("N");
+        var handler = new Feed((uri, auth) =>
+        {
+            if (uri.Host == "mirrorchyan.com") return Mirror("v99.1.0");
+            Assert.Equal("api.github.com", uri.Host);
+            Assert.EndsWith("/releases/tags/v99.1.0", uri.AbsolutePath);
+            Assert.Equal("Bearer", auth?.Scheme);
+            Assert.True(auth?.Parameter == token);
+            var response = new HttpResponseMessage((HttpStatusCode)status);
+            if (limitHeader) response.Headers.Add("X-RateLimit-Remaining", "0");
+            else if (status == 403) response.Content = new StringContent("API rate limit exceeded");
+            return response;
+        });
+        using var http = new HttpClient(handler);
+        var service = new UpdateService(http, new Version(1, 9, 4));
+        var info = (await service.CheckForUpdateAsync())!;
+        info.GitHubFallback.Should().BeNull();
+        Func<Task> download = () => service.DownloadAndApplyUpdateAsync(info, githubToken: token);
+        var error = await download.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{expected}*");
+        error.Which.Message.Should().NotContain("暂无相同版本的下载包");
+        service.GitHubAccessNotice.Should().Contain(expected);
+        handler.AuthorizedRequests.Should().ContainSingle().Which.Host.Should().Be("api.github.com");
         service.PendingScriptPath.Should().BeNull();
     }
 
@@ -494,8 +578,10 @@ public class MirrorChyanUpdateTests
         return new() { Content = JsonContent.Create(new { tag_name = tag, body = "GitHub", assets }) };
     }
 
-    private sealed class Feed(Func<Uri, HttpResponseMessage> respond) : HttpMessageHandler
+    private sealed class Feed(Func<Uri, AuthenticationHeaderValue?, HttpResponseMessage> respond) : HttpMessageHandler
     {
+        public Feed(Func<Uri, HttpResponseMessage> respond) : this((uri, _) => respond(uri)) { }
+
         public List<Uri> Requests { get; } = [];
         public List<Uri> AuthorizedRequests { get; } = [];
 
@@ -503,7 +589,7 @@ public class MirrorChyanUpdateTests
         {
             Requests.Add(request.RequestUri!);
             if (request.Headers.Authorization is not null) AuthorizedRequests.Add(request.RequestUri!);
-            return Task.FromResult(respond(request.RequestUri!));
+            return Task.FromResult(respond(request.RequestUri!, request.Headers.Authorization));
         }
     }
 }

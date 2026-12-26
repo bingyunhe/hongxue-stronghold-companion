@@ -649,12 +649,18 @@ public partial class SidePanelWindow : Window
         try
         {
             string? cdk = null;
+            string? githubToken = null;
             if (info.FromMirrorChyan)
             {
                 try { cdk = await _mirrorChyanCdk.LoadAsync(); }
                 catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
                 {
                     MirrorChyanCdkStatus.Text = "无法读取已保存的 CDK，请重新填写。";
+                }
+                try { githubToken = await _githubToken.LoadAsync(); }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
+                {
+                    AppLogger.Warn("Update", $"无法读取已保存的 GitHub Token，将回退匿名检查：{ex.Message}");
                 }
             }
             void ShowTransferStatus(string text) => Dispatcher.Invoke(() =>
@@ -668,7 +674,7 @@ public partial class SidePanelWindow : Window
                 Dispatcher.Invoke(() => _openUpdateDialog?.ReportTransfer(transfer));
             _updateService.TransferStatusChanged += ShowTransferStatus;
             _updateService.TransferProgressChanged += ShowDownloadTransfer;
-            try { await _updateService.DownloadAndApplyUpdateAsync(info, progress, mirrorCdk: cdk); }
+            try { await _updateService.DownloadAndApplyUpdateAsync(info, progress, mirrorCdk: cdk, githubToken: githubToken); }
             finally
             {
                 _updateService.TransferStatusChanged -= ShowTransferStatus;
