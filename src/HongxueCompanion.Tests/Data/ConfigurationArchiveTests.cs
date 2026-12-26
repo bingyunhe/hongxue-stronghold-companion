@@ -240,6 +240,40 @@ public sealed class ConfigurationArchiveTests : IDisposable
     }
 
     [Theory]
+    [InlineData("settings/side-panel-position.json", """{"placement":{"widthDip":0,"heightDip":500}}""")]
+    [InlineData("settings/side-panel-position.json", """{"placement":{"left":2147483648,"widthDip":100,"heightDip":500}}""")]
+    [InlineData("data/tracking.json", """{"lineups":[{"id":"same"},{"id":"same"}]}""")]
+    [InlineData("data/tracking.json", """
+        {"lineups":[{"id":"a","selectedStageId":"f","stages":[{"id":"f","name":"成型","isFinal":true,"startRound":1,"endRound":16}]}]}
+        """)]
+    [InlineData("lineups/order/lineups.json", "[null]")]
+    [InlineData("lineups/order/deleted-lineups.json", """[" "]""")]
+    [InlineData("settings/appearance.json", """{"night":null}""")]
+    [InlineData("settings/appearance.json", """{"scaleOverrides":null}""")]
+    [InlineData("settings/appearance.json", """{"defaultOperatorSkills":null}""")]
+    [InlineData("lineups/one.json", """{"targetCovenants":null}""")]
+    [InlineData("lineups/one.json", """{"targetCovenants":[{"name":" "}]}""")]
+    [InlineData("lineups/one.json", """{"slots":[null]}""")]
+    [InlineData("lineups/one.json", """{"sklandGuide":{"stages":[{"id":"f","name":"成型","isFinal":true,"startRound":16,"endRound":16}]}}""")]
+    public void InvalidImportPreservesCurrentFilesAndPendingPackage(string entry, string content)
+    {
+        var destination = Profile("destination", 1);
+        var queued = Path.Combine(_root, "queued.zip");
+        WritePackage(queued, "appearance.json", """{"uiScale":1.2}""");
+        ConfigurationArchive.StageImport(destination, queued);
+        var before = Directory.GetFiles(destination, "*", SearchOption.AllDirectories)
+            .ToDictionary(path => path, File.ReadAllBytes);
+        before.Should().ContainKey(Path.Combine(destination, "data", "pending-configuration.zip"));
+
+        var package = Path.Combine(_root, "invalid.zip");
+        WritePackage(package, entry, content);
+        Action stage = () => ConfigurationArchive.StageImport(destination, package);
+        stage.Should().Throw<Exception>().Where(e => e is JsonException || e is InvalidDataException);
+        Directory.GetFiles(destination, "*", SearchOption.AllDirectories).Should().BeEquivalentTo(before.Keys);
+        foreach (var (path, bytes) in before) File.ReadAllBytes(path).Should().Equal(bytes);
+    }
+
+    [Theory]
     [InlineData("appearance.json", "{\"UiScale\":\"bad\"}")]
     [InlineData("update-proxy.json", "false")]
     [InlineData("update-proxy.json", "\"ftp://localhost\"")]

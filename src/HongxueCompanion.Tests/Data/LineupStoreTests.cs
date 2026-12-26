@@ -6,6 +6,27 @@ namespace HongxueCompanion.Tests.Data;
 public class LineupStoreTests
 {
     [Fact]
+    public async Task LoadSkipsInvalidMembersTargetsAndFinalRoundsWithoutRewritingFiles()
+    {
+        var root = Directory.CreateTempSubdirectory("Hongxue-Lineups-");
+        try
+        {
+            var store = new LineupStore(root.FullName, EquipmentTestData.Rules);
+            var files = new Dictionary<string, string>
+            {
+                ["old.json"] = """{"id":"old","slots":[]}""",
+                ["members.json"] = """{"slots":[null]}""",
+                ["targets.json"] = """{"targetCovenants":null}""",
+                ["rounds.json"] = """{"editorStages":[{"id":"f","name":"成型","isFinal":true,"startRound":16,"endRound":16}]}"""
+            };
+            foreach (var (name, json) in files) File.WriteAllText(Path.Combine(root.FullName, name), json);
+            (await store.LoadAllAsync()).Should().ContainSingle().Which.Id.Should().Be("old");
+            foreach (var (name, json) in files) File.ReadAllText(Path.Combine(root.FullName, name)).Should().Be(json);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public async Task LineupsAndOrderKeepSeparateBackupsAndSurviveFailedWrites()
     {
         var root = Directory.CreateTempSubdirectory("Hongxue-Lineups-");

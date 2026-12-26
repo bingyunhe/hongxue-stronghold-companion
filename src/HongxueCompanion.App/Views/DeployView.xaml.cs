@@ -1929,7 +1929,15 @@ public partial class DeployView : UserControl
         _ownership.Clear(DateTimeOffset.UtcNow);
         _frozenCandidates = null;
         RefreshOwnership(null);
-        await _settings!.SaveDeployPoolAsync(_state);
+        try
+        {
+            await _settings!.SaveDeployPoolAsync(_state);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            Core.AppLogger.Error("Deploy", "清空干员池后保存失败", ex);
+            (Window.GetWindow(this) as SidePanelWindow)?.ShowToast("本局干员已清空，但保存失败，请检查配置目录权限或磁盘空间。");
+        }
     }
 
     private void OnAddOther(object sender, RoutedEventArgs e)

@@ -50,12 +50,11 @@ public class LineupStore
             {
                 var json = await File.ReadAllTextAsync(file);
                 lineup = JsonSerializer.Deserialize<Lineup>(json, JsonOptions);
-                lineup?.SklandGuide?.Validate();
-                if (lineup?.EditorStages is { } stages) SklandGuideStage.ValidateAll(stages);
+                lineup?.ValidateMembersAndStages();
                 if (lineup is not null && TerminalUpgradeReminder.DataError(lineup.UpgradeReminders) is { Length: > 0 } error)
                     throw new JsonException(error);
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
             {
                 AppLogger.Warn("LineupStore", $"Failed to load {file}: {ex.Message}");
                 continue;

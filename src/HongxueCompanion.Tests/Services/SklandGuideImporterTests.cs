@@ -21,6 +21,79 @@ public class SklandGuideImporterTests
         return ((await store.LoadOperatorsAsync()).ToList(), (await store.LoadStrategiesAsync()).ToList());
     }
 
+    private static async Task<Lineup> ImportFixtureAsync(JsonNode json)
+    {
+        var (operators, strategies) = await CatalogAsync();
+        using var http = new HttpClient(new GuideHandler(json.ToJsonString()));
+        return (await new SklandGuideImporter(http, operators, strategies).ImportAsync(Url)).Lineup;
+    }
+
+    [Fact]
+    public async Task NullAndMissingSkillAndModuleMeanNoSelection()
+    {
+        var json = JsonNode.Parse(Fixture)!;
+        var entry = json["data"]!["guide"]!["guide"]!["tabs"]![0]!["recChars"]![0]!.AsObject();
+        entry["skillId"] = entry["moduleId"] = null;
+        var explicitNull = (await ImportFixtureAsync(json)).Slots[0].GuideLoadout!;
+        explicitNull.SkillId.Should().BeEmpty();
+        explicitNull.ModuleId.Should().BeEmpty();
+        entry.Remove("skillId");
+        entry.Remove("moduleId");
+        (await ImportFixtureAsync(json)).Slots[0].GuideLoadout.Should().BeEquivalentTo(explicitNull);
+    }
+
+    [Theory]
+    [InlineData("skillId", "1")]
+    [InlineData("moduleId", "false")]
+    [InlineData("mergeLevel", "2147483648")]
+    [InlineData("mergeLevel", "\"bad\"")]
+    [InlineData("mergeLevel", "0.5")]
+    [InlineData("shopLevel", "-2147483649")]
+    [InlineData("shopLevel", "\"3\"")]
+    public async Task InvalidLoadoutValuesAreReportedAsInvalidData(string field, string value)
+    {
+        var json = JsonNode.Parse(Fixture)!;
+        var data = json["data"]!;
+        var entry = data["guide"]!["guide"]!["tabs"]![0]!["recChars"]![0]!;
+        var target = field == "shopLevel"
+            ? data["seasonResourceMap"]!["act3autochess"]!["versionResourceMap"]!["V3_1"]!["chars"]![entry["charId"]!.GetValue<string>()]!
+            : entry;
+        target[field] = JsonNode.Parse(value);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => ImportFixtureAsync(json));
+        error.InnerException.Should().NotBeNull();
+        error.Message.Should().Contain(error.InnerException!.Message);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 16)]
+    [InlineData(8, 7)]
+    [InlineData(1, null)]
+    public async Task InvalidTransitionRoundsRejectTheGuide(int start, int? end)
+    {
+        var json = JsonNode.Parse(Fixture)!;
+        var tab = json["data"]!["guide"]!["guide"]!["tabs"]![1]!.AsObject();
+        tab["startRound"] = start;
+        if (end.HasValue) tab["endRound"] = end.Value;
+        else tab.Remove("endRound");
+        await Assert.ThrowsAsync<InvalidDataException>(() => ImportFixtureAsync(json));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(15)]
+    public async Task SingleRoundTransitionsAcceptBothBoundaries(int round)
+    {
+        var json = JsonNode.Parse(Fixture)!;
+        var tab = json["data"]!["guide"]!["guide"]!["tabs"]![1]!;
+        tab["startRound"] = round;
+        tab["endRound"] = round;
+        var stage = (await ImportFixtureAsync(json)).SklandGuide!.Stages[1];
+        stage.IsFinal.Should().BeFalse();
+        stage.StartRound.Should().Be(round);
+        stage.EndRound.Should().Be(round);
+    }
+
     [Fact]
     public async Task OfficialExamplePreservesCompleteStagesAndDoesNotAssignRecommendedEquipment()
     {

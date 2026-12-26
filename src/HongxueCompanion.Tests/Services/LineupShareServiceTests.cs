@@ -323,6 +323,47 @@ public class LineupShareServiceTests : IDisposable
         Directory.Exists(CacheDirectory).Should().BeFalse("import must not create share cache files");
     }
 
+    [Theory]
+    [InlineData("""{"slots":null}""")]
+    [InlineData("""{"slots":[null]}""")]
+    [InlineData("""{"slots":[{"operatorName":" "}]}""")]
+    [InlineData("""{"earlySlots":null}""")]
+    [InlineData("""{"midSlots":[null]}""")]
+    [InlineData("""{"supportSlots":[{"operatorName":" "}]}""")]
+    [InlineData("""{"targetCovenants":null}""")]
+    [InlineData("""{"targetCovenants":[null]}""")]
+    [InlineData("""{"targetCovenants":[{"name":" "}]}""")]
+    [InlineData("""{"targetCovenants":[""]}""")]
+    public async Task ImportRejectsInvalidMembersAndTargetsBeforeEquipmentMigration(string json)
+    {
+        var service = new LineupShareService(EquipmentTestData.Rules, CacheDirectory);
+        await Assert.ThrowsAsync<InvalidDataException>(() => service.ImportAsync(json));
+    }
+
+    [Theory]
+    [InlineData(16, 16)]
+    [InlineData(1, null)]
+    [InlineData(null, 15)]
+    public async Task ImportRejectsInvalidFinalStageRounds(int? start, int? end)
+    {
+        var service = new LineupShareService(EquipmentTestData.Rules, CacheDirectory);
+        var json = JsonSerializer.Serialize(new { editorStages = new[] { new
+            { id = "final", name = "成型", isFinal = true, startRound = start, endRound = end } } });
+        await Assert.ThrowsAsync<JsonException>(() => service.ImportAsync(json));
+    }
+
+    [Fact]
+    public async Task LegacyShareCanOmitTargetsAndFinalRounds()
+    {
+        var service = new LineupShareService(EquipmentTestData.Rules, CacheDirectory);
+        var lineup = await service.ImportAsync("""
+            {"slots":[{"operatorName":"角峰"}],"editorStages":[{"id":"final","name":"成型","isFinal":true}]}
+            """);
+        lineup.TargetCovenants.Should().BeEmpty();
+        lineup.Slots.Should().ContainSingle().Which.OperatorName.Should().Be("角峰");
+        lineup.EditorStages.Should().ContainSingle().Which.IsFinal.Should().BeTrue();
+    }
+
     [Fact]
     public async Task RawJsonContainingUrlRemainsJsonAndExportPayloadKeepsOriginalFormat()
     {

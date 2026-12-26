@@ -90,6 +90,19 @@ public class TargetCovenant
 
 public class Lineup
 {
+    internal void ValidateMembersAndStages()
+    {
+        static bool InvalidSlots(List<LineupSlot> slots) =>
+            slots is null || slots.Any(s => s is null || string.IsNullOrWhiteSpace(s.OperatorName));
+
+        if (InvalidSlots(Slots) || InvalidSlots(EarlySlots) || InvalidSlots(MidSlots) || InvalidSlots(SupportSlots))
+            throw new InvalidDataException("阵容成员列表无效。");
+        if (TargetCovenants is null || TargetCovenants.Any(c => c is null || string.IsNullOrWhiteSpace(c.Name)))
+            throw new InvalidDataException("目标盟约列表无效。");
+        SklandGuide?.Validate();
+        if (EditorStages is { } stages) SklandGuideStage.ValidateAll(stages);
+    }
+
     [JsonPropertyName("id")]
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 

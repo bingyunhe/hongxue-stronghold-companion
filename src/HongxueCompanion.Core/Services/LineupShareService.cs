@@ -150,14 +150,20 @@ public class LineupShareService
             json = await _http.GetStringAsync(rawUrl, ct);
         }
 
-        var lineup = JsonSerializer.Deserialize<Lineup>(json, JsonOptions)
-                     ?? throw new InvalidOperationException("无法解析阵容 JSON");
+        Lineup lineup;
+        try
+        {
+            lineup = JsonSerializer.Deserialize<Lineup>(json, JsonOptions) ?? throw new InvalidDataException("无法解析阵容 JSON");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"阵容数据无效：{ex.Message}", ex);
+        }
+        lineup.ValidateMembersAndStages();
         if (TerminalUpgradeReminder.ValidationError(lineup.UpgradeReminders) is { Length: > 0 } error)
             throw new InvalidDataException(error);
         if (string.IsNullOrEmpty(lineup.Id))
             lineup.Id = Guid.NewGuid().ToString("N");
-        lineup.SklandGuide?.Validate();
-        if (lineup.EditorStages is { } stages) SklandGuideStage.ValidateAll(stages);
         _equipmentRules.Upgrade(lineup);
         return lineup;
     }
