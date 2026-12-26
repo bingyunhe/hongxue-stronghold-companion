@@ -2,7 +2,18 @@
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
+
+if __package__:
+    from . import effect_order, output_batch
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import effect_order
+        import output_batch
+    finally:
+        sys.path.pop(0)
 
 
 COMBAT = {
@@ -21,13 +32,17 @@ SUPPLY = {
 }
 
 
-def build(source: Path):
+def build(source: Path, *, expected_ids=None, disallowed_ids=None):
     effects = json.loads((source / "effects.json").read_bytes())
     cards = json.loads((source / "choices.json").read_bytes())["cards"]["tactic"]
     buffs = {key: value for key, value in effects.items() if value["effectType"] == "BUFF_GAIN"}
     rows = []
+    seen = set()
     for card in cards:
-        key = card["effectId"]
+        key = effect_order.check_effect_id(card.get("effectId"), seen, "战术")
+        seen.add(key)
+        if key not in buffs:
+            raise ValueError(f"战术缺少对应的联合增益：{key}")
         effect = buffs.pop(key)
         name, desc = effect["name"], effect["desc"]
         shared = "若存在其他队友则他们也获得" in desc
@@ -57,12 +72,28 @@ def build(source: Path):
                          covenants=covenants, aidCovenant=aid, iconPath=icon, summary=summary.format(*values)))
     if buffs:
         raise ValueError(f"未收录的联合增益：{list(buffs)}")
+    if expected_ids is not None:
+        return effect_order.order_effects(rows, expected_ids, label="战术", disallowed_ids=disallowed_ids)
     return sorted(rows, key=lambda row: ("盟誓", "驰援", "战斗", "补给").index(row["category"]))
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
-    rows = build(parser.parse_args().source)
-    Path(__file__).with_name("tactics.json").write_text(
-        json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument("--effect-keys", type=Path, default=effect_order.DEFAULT_EFFECT_KEYS_PATH)
+    parser.add_argument("--bounties", type=Path)
+    args = parser.parse_args(argv)
+
+    keys = effect_order.read_effect_order(args.effect_keys)
+    tactic_ids, bounty_ids = effect_order.split_effect_keys(keys)
+    rows = build(args.source, expected_ids=tactic_ids, disallowed_ids=bounty_ids)
+    bounties = effect_order.read_companion(args.bounties, args.output, "bounties.json")
+    effect_order.verify_combined_order(rows, bounties["entries"], keys)
+    payload = (json.dumps(rows, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    args.output.mkdir(parents=True, exist_ok=True)
+    output_batch.commit_batch(args.output, {"tactics.json": payload})
+
+
+if __name__ == "__main__":
+    main()
