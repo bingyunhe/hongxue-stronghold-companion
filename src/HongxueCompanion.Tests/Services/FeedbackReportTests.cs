@@ -151,6 +151,52 @@ public sealed class FeedbackReportTests : IDisposable
     }
 
     [Fact]
+    public void QuotedKeysAndMultipleSecretsAreHiddenFromPreviewAndExport()
+    {
+        const string source = "[RecognitionSource] capability=shop from=Passive to=Visual trigger=Periodic reason=missing-diy";
+        var lines = new[] { "cookie", "password", "access_token", "authorization", "api_key", "secret", "cdk",
+            "refresh_token", "set-cookie", "passwd", "cred", "token", "scanCode", "scanId", "uid" }
+            .Select(key => $"{{\"{key}\": \"synthetic-marker-{key}\"}}");
+        File.AppendAllLines(AppLogger.LogFilePath!, lines.Concat([
+            "password=synthetic-marker-first api_key=synthetic-marker-last",
+            """{"secret":"synthetic-marker-first","cookie":"synthetic-marker-last"}""",
+            "'Authorization': synthetic-marker-single",
+            "socks4a://synthetic-marker-user@proxy.example?mode=synthetic-marker-query",
+            source
+        ]));
+        var report = FeedbackReport.Prepare();
+        const string description = "Cookie: synthetic-marker-cookie password=synthetic-marker-password";
+        var preview = report.Preview("其他", description, "");
+        Assert.DoesNotContain("synthetic-marker", preview);
+        Assert.Contains("Cookie: <已隐藏>", preview);
+        Assert.Contains(source, preview);
+        Assert.Equal(preview, report.PreviewSummary("其他", description, ""));
+        var path = Path.Combine(_directory, "sanitized.zip");
+        report.Export(path, "其他", description, "", false);
+        using var zip = ZipFile.OpenRead(path);
+        using var reader = new StreamReader(zip.GetEntry("反馈说明.txt")!.Open());
+        Assert.Equal(preview, reader.ReadToEnd());
+    }
+
+    [Theory]
+    [InlineData("http")]
+    [InlineData("HTTPS")]
+    [InlineData("socks4")]
+    [InlineData("SoCkS4a")]
+    [InlineData("socks5")]
+    public void ProxyCredentialsAndQueriesAreHiddenWithoutChangingPlainUrls(string scheme)
+    {
+        var address = $"{scheme}://127.0.0.1:7897";
+        Assert.Equal(address, FeedbackReport.Sanitize(address));
+        const string plain = "http://127.0.0.1:7890 https://example.com/path/@public";
+        Assert.Equal(plain, FeedbackReport.Sanitize(plain));
+        Assert.Equal($"{address}?<参数已隐藏>", FeedbackReport.Sanitize($"{address}?mode=synthetic-query"));
+        foreach (var user in new[] { "synthetic-user", "synthetic-user:synthetic-password" })
+            Assert.Equal($"{scheme}://<已隐藏>@proxy.example:7897?<参数已隐藏>",
+                FeedbackReport.Sanitize($"{scheme}://{user}@proxy.example:7897?mode=synthetic-query"));
+    }
+
+    [Fact]
     public void GitHubCredentialsAreRemovedEvenOutsideHeaderLines()
     {
         foreach (var prefix in new[] { "ghp_", "github_pat_", "gho_", "ghu_", "ghs_", "ghr_", "Bearer ", "Authorization: Bearer " })

@@ -36,6 +36,56 @@ public sealed class ConfigurationArchiveTests : IDisposable
     }
 
     [Theory]
+    [InlineData("https://synthetic-user:synthetic-password@proxy.example:7897", false)]
+    [InlineData("socks4a://synthetic-user@proxy.example:7897", false)]
+    [InlineData("socks5://proxy.example:7897?token=synthetic-query", false)]
+    [InlineData("proxy.example:7897?mode=synthetic-query", false)]
+    [InlineData("http://127.0.0.1:7890", true)]
+    [InlineData("socks5://127.0.0.1:7897", true)]
+    public void ShareableArchivesFilterPrivateProxiesButLocalBackupsKeepThem(string address, bool portable)
+    {
+        const string proxyFile = "settings/update-proxy.json";
+        var source = Profile("source", 1);
+        var proxy = JsonSerializer.Serialize(address);
+        File.WriteAllText(Path.Combine(source, proxyFile), proxy);
+        foreach (var scope in new[] { ConfigurationScope.Software, ConfigurationScope.Full })
+        {
+            var destination = Profile(scope.ToString(), 1);
+            var local = JsonSerializer.Serialize("http://synthetic-local@proxy.example?mode=synthetic-local");
+            File.WriteAllText(Path.Combine(destination, proxyFile), local);
+            var path = Path.Combine(_root, scope + ".zip");
+            ConfigurationArchive.Export(source, path, scope);
+            using (var zip = ZipFile.OpenRead(path))
+            {
+                Assert.Equal(portable, zip.GetEntry("files/" + proxyFile) != null);
+                using var manifest = JsonDocument.Parse(zip.GetEntry("configuration-manifest.json")!.Open());
+                Assert.Equal(portable, manifest.RootElement.GetProperty("Files").EnumerateArray()
+                    .Any(file => file.GetProperty("Path").GetString() == proxyFile));
+            }
+            ConfigurationArchive.StageImport(destination, path);
+            var result = ConfigurationArchive.ApplyPending(destination)!;
+            Assert.True(result.Succeeded);
+            Assert.Equal(portable ? proxy : local, File.ReadAllText(Path.Combine(destination, proxyFile)));
+            using var backup = ZipFile.OpenRead(result.BackupPath!);
+            using var reader = new StreamReader(backup.GetEntry("files/" + proxyFile)!.Open());
+            Assert.Equal(local, reader.ReadToEnd());
+        }
+    }
+
+    [Fact]
+    public void ExportStillRejectsMalformedProxySettings()
+    {
+        var source = Profile("source", 1);
+        var file = Path.Combine(source, "settings/update-proxy.json");
+        var path = Path.Combine(_root, "invalid.zip");
+        File.WriteAllText(file, "{");
+        Assert.ThrowsAny<JsonException>(() => ConfigurationArchive.Export(source, path, ConfigurationScope.Software));
+        File.WriteAllText(file, JsonSerializer.Serialize("ftp://synthetic-user@proxy.example"));
+        Assert.Throws<InvalidDataException>(() => ConfigurationArchive.Export(source, path, ConfigurationScope.Full));
+        Assert.False(File.Exists(path));
+    }
+
+    [Theory]
     [InlineData(ConfigurationScope.Full)]
     [InlineData(ConfigurationScope.Software)]
     [InlineData(ConfigurationScope.Lineups)]

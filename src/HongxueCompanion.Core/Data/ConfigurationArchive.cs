@@ -34,6 +34,13 @@ public static class ConfigurationArchive
         var files = Collect(directory, scope);
         if (scope != ConfigurationScope.Software) files.TryAdd("lineups/order/deleted-lineups.json", Encoding.UTF8.GetBytes("[]"));
         foreach (var file in files) ValidateContent(file.Key, file.Value);
+        const string proxyFile = "settings/update-proxy.json";
+        if (files.TryGetValue(proxyFile, out var bytes))
+        {
+            var proxy = SettingsManager.ParseUpdateProxy(JsonSerializer.Deserialize<string>(bytes));
+            if (proxy is { UserInfo.Length: > 0 } or { Query.Length: > 0 })
+                files.Remove(proxyFile);
+        }
         WriteNew(destination, Build(scope, files));
     }
 
