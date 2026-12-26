@@ -8,6 +8,7 @@ public readonly record struct ShopPurchase(Guid Batch, double Slot, DateTimeOffs
 /// <summary>Confirms a purchase from a stable named card, two empty frames and a funds decrease.</summary>
 public sealed class ShopPurchaseDetector
 {
+    internal Func<long> Clock { get; init; } = () => Environment.TickCount64;
     private DateTimeOffset _lastOffer;
     private DateTimeOffset _paidAt;
     private Guid _batch;
@@ -115,15 +116,15 @@ public sealed class ShopPurchaseDetector
         bool stableOffers = _stable >= 2 && !_purchasePending && _confirmedFunds.HasValue;
         if (!shopOpen && (NeedsConfirmation || stableOffers) && economy is { IsPreparation: true } && economy.Round == _before?.Round)
         {
-            _shopHiddenAt ??= Environment.TickCount64;
-            if (Environment.TickCount64 - _shopHiddenAt <= 3500) return [];
+            _shopHiddenAt ??= Clock();
+            if (Clock() - _shopHiddenAt <= 3500) return [];
         }
         if (_shopHiddenAt is long hidden)
         {
             bool comparableFunds = NeedsConfirmation ? _pendingMoney == economy?.Money :
                 cards.Count == _cards.Count ? _confirmedFunds == economy?.Money :
                 cards.Count == _cards.Count - 1 && _confirmedFunds > economy?.Money;
-            if (Environment.TickCount64 - hidden > 3500 || !freshFunds || cards.Count == 0 ||
+            if (Clock() - hidden > 3500 || !freshFunds || cards.Count == 0 ||
                 !SameRemainingCards(cards) || !comparableFunds)
                 Reset("offers-changed-while-hidden");
             _shopHiddenAt = null;

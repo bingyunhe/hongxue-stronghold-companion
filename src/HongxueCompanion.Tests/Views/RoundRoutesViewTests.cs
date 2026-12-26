@@ -293,6 +293,8 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         var dir = Path.Combine(Path.GetTempPath(), $"live-plans-{Guid.NewGuid():N}");
         var store = GarrisonRoundRouteStore.LoadAsync(source).GetAwaiter().GetResult();
         deploy.Initialize(operators, [], maps, new TrackingViewModel(), new SettingsManager(dir), manual, false, store);
+        var canvas = (Canvas)deploy.FindName("BoardCanvas");
+        var recompute = (Button)deploy.FindName("RecomputeButton");
         var host = new Window { Content = deploy, Width = 330, Height = 590, Opacity = 0, ShowInTaskbar = false, ShowActivated = false,
             Left = -20000, Top = -20000 };
         try
@@ -313,18 +315,16 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             deploy.ShowLiveRoster(new("desert_crates", 8, units));
             for (int mode = 1; mode <= 3; mode++)
             {
-                modes.SelectedIndex = mode;
-                AwaitPlan(mode == 1 ? 5 : 4);
+                AwaitPlan(mode == 1 ? 5 : 4, () => modes.SelectedIndex = mode);
                 if (mode == 1)
                 {
                     units = [.. units.Select(u => u.Mark.Slot.Bench ? u with { Name = "风丸", Manual = true } : u)];
-                    deploy.ShowLiveRoster(new("desert_crates", 8, units));
                     var current = deploy.CurrentPlan;
+                    deploy.ShowLiveRoster(new("desert_crates", 8, units));
                     Pump(650);
                     Assert.Same(current, deploy.CurrentPlan);
                     Assert.Contains(current!.Placed, p => p.Name == "灰喉");
-                    SetGreyThroatOwned(false);
-                    AwaitPlan(4);
+                    AwaitPlan(4, () => SetGreyThroatOwned(false));
                 }
                 var plan = deploy.CurrentPlan!;
                 Assert.Contains(plan.Placed, p => p.Name == LineupEquipmentService.MechName);
@@ -347,28 +347,23 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             modes.SelectedIndex = 0;
             var benchRow = (System.Windows.Controls.Primitives.UniformGrid)deploy.FindName("BenchRow");
             Assert.Contains(benchRow.Children.OfType<Border>(), tile => tile.ToolTip?.ToString()?.Contains("风丸") == true);
-            modes.SelectedIndex = 1;
-            AwaitPlan(4);
-            SetGreyThroatOwned(true);
-            AwaitPlan(5);
+            AwaitPlan(4, () => modes.SelectedIndex = 1);
+            AwaitPlan(5, () => SetGreyThroatOwned(true));
             Assert.Contains(deploy.CurrentPlan!.Placed,p => p.Name == "灰喉");
             modes.SelectedIndex = 0;
             deploy.ShowLiveRoster(new(null, null, []));
             deploy.SetRecognizedBoard(new(maps!.Find("desert_crates")!, BoardCamera.Expanded, 1, 1));
             Assert.Equal("自动识别地图", ((TextBlock)deploy.FindName("MapSourceText")).Text);
-            modes.SelectedIndex = 3;
-            AwaitPlan(5);
+            AwaitPlan(5, () => modes.SelectedIndex = 3);
             Assert.DoesNotContain("杰克", manual.Owned);
             var match = new BoardMatch(maps!.Find("desert_crates")!, BoardCamera.Expanded, 0, 10);
             var hud = new ShopEconomy(14, 4, 5, false, "标准模拟", true);
             var boss = new RoundEnemyInfo(14, []) { Leaders = ["假想敌：铳"], IsPartial = true };
             var side = (Button)deploy.FindName("BossSideButton");
-            var canvas = (Canvas)deploy.FindName("BoardCanvas");
             const string duplicate = "烈夏#2";
             Grid Tile() => canvas.Children.OfType<Grid>().Single(child => Equals(child.Tag, duplicate));
             var contrast = new Dictionary<string, double>();
-            deploy.SetRoundRouteContext(hud, boss);
-            AwaitPlan(5);
+            AwaitPlan(5, () => deploy.SetRoundRouteContext(hud, boss));
             CheckBoss("左侧战区 ⇄", 9, 0, BoardSide.Left, interact: true);
             SaveBossPlan("left");
             ClickSide();
@@ -383,10 +378,8 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
                 JsonSerializer.Serialize(contrast));
             ClickSide();
             CheckBoss("左侧战区 ⇄", 9, 0, BoardSide.Left);
-            deploy.SetRecognizedBoard(match with { Map = maps.Find("desert_camo")!, Side = BoardSide.Right });
-            AwaitPlan(5);
-            deploy.SetRoundRouteContext(hud with { Mode = "绝境模拟" }, boss);
-            AwaitPlan(5);
+            AwaitPlan(5, () => deploy.SetRecognizedBoard(match with { Map = maps.Find("desert_camo")!, Side = BoardSide.Right }));
+            AwaitPlan(5, () => deploy.SetRoundRouteContext(hud with { Mode = "绝境模拟" }, boss));
             CheckBoss("右侧战区 ⇄", 9, 8, BoardSide.Right);
             ClickSide();
             CheckBoss("全场战区 ⇄", 17, 0, BoardSide.Right);
@@ -418,21 +411,18 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             deploy.SetRoundRouteContext(hud with { Mode = "规程等级15" }, null);
             CheckBoss(null, 9, 0, BoardSide.Left, interact: true);
 
-            deploy.SetRecognizedBoard(match with { Side = BoardSide.Right });
-            AwaitPlan(5);
+            AwaitPlan(5, () => deploy.SetRecognizedBoard(match with { Side = BoardSide.Right }));
             foreach (var (mode, round, width, height, origin) in new[]
             {
                 ("极速模拟", 9, 9, 6, new BoardCell(1, 1)),
                 ("入门协议", 4, 11, 19, new BoardCell(3, 13))
             })
             {
-                deploy.SetRoundRouteContext(hud with { Mode = mode, Round = round }, null);
-                AwaitPlan(5);
+                AwaitPlan(5, () => deploy.SetRoundRouteContext(hud with { Mode = mode, Round = round }, null));
                 CheckBoss(null, width, 0, BoardSide.Left, interact: true, origin: origin, rows: height);
             }
             deploy.SetRoundRouteContext(hud with { Round = 8 }, null);
-            deploy.SetRoundRouteContext(hud, boss);
-            AwaitPlan(5);
+            AwaitPlan(5, () => deploy.SetRoundRouteContext(hud, boss));
             CheckBoss("左侧战区 ⇄", 9, 0, BoardSide.Left);
             ClickSide();
             CheckBoss("右侧战区 ⇄", 9, 8, BoardSide.Right);
@@ -448,8 +438,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             Assert.Single(deploy.CurrentPlan!.Placed, p => p.Name == "烈夏");
 
             manual.FieldCount = 3;
-            modes.SelectedIndex = 2;
-            AwaitPlan(4);
+            AwaitPlan(4, () => modes.SelectedIndex = 2);
             var reserve = Assert.Single(deploy.CurrentPlan!.Bench);
             var reserveTile = Assert.IsType<DockPanel>(Assert.Single(benchRow.Children.Cast<UIElement>()));
             string reserveName = PlacementKeys.NameOf(reserve.Name);
@@ -544,7 +533,6 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             void SaveBossPlan(string suffix)
             {
                 Pump(480);
-                var recompute = (Button)deploy.FindName("RecomputeButton");
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 while (!recompute.IsEnabled || canvas.Opacity < .999)
                 {
@@ -599,11 +587,13 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             deploy.ShowPage(false);
         }
 
-        void AwaitPlan(int count)
+        void AwaitPlan(int count, Action change)
         {
             var previous = deploy.CurrentPlan;
+            change();
             var timer = System.Diagnostics.Stopwatch.StartNew();
-            while (ReferenceEquals(previous, deploy.CurrentPlan) || deploy.CurrentPlan is not { } plan || plan.Placed.Count + plan.Bench.Count != count)
+            while (ReferenceEquals(previous, deploy.CurrentPlan) || deploy.CurrentPlan is not { } plan ||
+                plan.Placed.Count + plan.Bench.Count != count || !recompute.IsEnabled || canvas.Opacity < .999)
             {
                 Assert.True(timer.Elapsed < TimeSpan.FromSeconds(6), $"推荐阵容未更新到 {count} 人");
                 Pump(25);

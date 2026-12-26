@@ -309,16 +309,18 @@ public class ShopPurchaseDetectorTests
     }
 
     [Theory]
-    [InlineData("purchase")]
-    [InlineData("refresh")]
-    [InlineData("round-change")]
-    [InlineData("name-missed")]
-    [InlineData("unchanged-funds")]
-    [InlineData("multiple-missing")]
-    [InlineData("expired")]
-    public async Task RoundEightWeiPurchaseAcrossHiddenShopRequiresMatchingSlots(string scenario)
+    [InlineData("purchase", 3499)]
+    [InlineData("purchase", 3500)]
+    [InlineData("expired", 3501)]
+    [InlineData("refresh", 0)]
+    [InlineData("round-change", 0)]
+    [InlineData("name-missed", 0)]
+    [InlineData("unchanged-funds", 0)]
+    [InlineData("multiple-missing", 0)]
+    public void RoundEightWeiPurchaseAcrossHiddenShopRequiresMatchingSlots(string scenario, int hiddenMs)
     {
-        var detector = new ShopPurchaseDetector();
+        long now = 1000;
+        var detector = new ShopPurchaseDetector { Clock = () => now };
         ShopItem[] offers = [Card("突袭手雷", .124), Card("风絮", .252), Card("维伊", .377),
             Card("仇白", .504), Card("赫拉格", .633), Card("维伊", .757)];
         var targets = new HashSet<string> { "维伊" };
@@ -330,7 +332,7 @@ public class ShopPurchaseDetectorTests
         Observe(detector, before, [], false, funds, targets, freshFunds:false).Should().BeEmpty();
         var remaining = offers.Where((_, i) => i != 2 && (scenario != "multiple-missing" || i != 5)).ToArray();
         if (scenario == "refresh") remaining[1] = Card("卡达", .252);
-        if (scenario == "expired") await Task.Delay(3600);
+        now += hiddenMs;
         detector.NeedsFundsRead(remaining,true, _tick + 200).Should().BeTrue();
         detector.CanReuseHudLayout(remaining,960,540).Should().BeFalse();
         var after = scenario == "name-missed" ? before : Frame(false);
@@ -344,6 +346,26 @@ public class ShopPurchaseDetectorTests
         }
         else result.Should().BeEmpty();
         Observe(detector, after,remaining,true,paid,targets).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(3499, true)]
+    [InlineData(3500, true)]
+    [InlineData(3501, false)]
+    public void RepeatedHiddenFramesKeepStableOffersOnlyWithinTheFoldWindow(int hiddenMs, bool stable)
+    {
+        long now = 1000;
+        var detector = new ShopPurchaseDetector { Clock = () => now };
+        ShopItem[] cards = [Card("砾", .33), Card("霜叶", .46)];
+        var targets = cards.Select(c => c.Name).ToHashSet();
+        var frame = Frame();
+        Observe(detector, frame, cards, true, Funds(10), targets);
+        Observe(detector, frame, cards, true, Funds(10), targets);
+        Observe(detector, frame, [], false, Funds(10), targets).Should().BeEmpty();
+        Assert.True(detector.HasStableOffer);
+        now += hiddenMs;
+        Observe(detector, frame, [], false, Funds(10), targets).Should().BeEmpty();
+        Assert.Equal(stable, detector.HasStableOffer);
     }
 
     [Theory]
