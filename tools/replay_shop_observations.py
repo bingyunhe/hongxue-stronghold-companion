@@ -8,9 +8,31 @@ import sys
 from pathlib import Path
 from time import perf_counter
 
-import torch
-
 from replay_planner_policy import CHECKPOINT, VERSION, fingerprint
+
+
+def version_data_dir(repo: Path, version: str = VERSION) -> Path:
+    match = re.fullmatch(r"(act[0-9]+autochess)@(V[0-9]+(?:_[0-9]+)+)", version)
+    if not match:
+        raise ValueError(f"Invalid simulator version: {version!r}")
+    season, ver = match.groups()
+    return repo / "Stronghold-Protocol/data/versions" / f"{season}-{ver.lower()}"
+
+
+def load_operator_prices(repo: Path, spec: dict, version: str = VERSION) -> dict[str, tuple[int, int]]:
+    path = version_data_dir(repo, version) / "chess.json"
+    try:
+        prices = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Missing price table for {version}: {path}") from exc
+    operators = {}
+    for index, operator in enumerate(spec["operators"]):
+        key = operator["id"]
+        if key not in prices:
+            raise ValueError(f"Missing operator {key} for {version} in {path}")
+        if prices[key]["visible"]:
+            operators[operator["name"]] = (index, prices[key]["price"])
+    return operators
 
 
 def snapshots(files):
@@ -55,16 +77,16 @@ def main():
     args = ap.parse_args()
     if hashlib.sha256(args.weights.read_bytes()).hexdigest() != CHECKPOINT:
         ap.error("unexpected SP3 checkpoint")
-    sys.path.insert(0,str(args.repo.resolve() / "python/garrison_rl"))
-    from model import Encoder, Policy, to_torch
     reference = json.loads(args.reference.read_text(encoding="utf-8"))
     spec = reference["spec"]
     if reference["version"] != VERSION or reference["catalogue"] != fingerprint(spec):
         ap.error("reference observation catalogue mismatch")
-    data = args.repo / "Stronghold-Protocol/data/versions/act3autochess-v3_1"
-    prices = json.loads((data / "chess.json").read_text(encoding="utf-8"))
-    operators = {o["name"]:(i,prices[o["id"]]["price"]) for i,o in enumerate(spec["operators"]) if prices[o["id"]]["visible"]}
+    operators = load_operator_prices(args.repo, spec, reference["version"])
     items = {o["name"]:i for i,o in enumerate(spec["items"])}
+    import torch
+
+    sys.path.insert(0,str(args.repo.resolve() / "python/garrison_rl"))
+    from model import Encoder, Policy, to_torch
     enc = Encoder(spec)
     torch.set_num_threads(1)
     model = Policy(enc)

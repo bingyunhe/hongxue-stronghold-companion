@@ -8,9 +8,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-import torch
-
-
 CHECKPOINT = "ba7593ff928f2a1fbe1e1d71949692b3d50b702f2aa139fd172de7f484df7bd6"
 CORES = "yanShip,sargonShip,victoriaShip,kjeragShip,egirShip,siracusaShip,kazimierzShip,ursusShip,iberiaShip,lethaniaShip"
 MINORS = "docShip,steadShip,arcaneShip,preciShip,deputShip,skillfulShip,swiftShip,indomShip"
@@ -19,6 +16,26 @@ VERSION = "act3autochess@V3_1_1"
 
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def normalize_focus(value: str | None) -> str | None:
+    return value or None
+
+
+def build_metadata(spec: dict, *, difficulty: int, style: str, branch: str | None,
+                   from_round: int, focus: str | None) -> dict:
+    return dict(checkpoint=CHECKPOINT, version=VERSION, catalogue=fingerprint(spec),
+                difficulty=difficulty, style=style, branch=branch, fromRound=from_round,
+                focus=normalize_focus(focus))
+
+
+def validate_replay_metadata(saved_metadata: dict, current_metadata: dict) -> None:
+    required = ("checkpoint", "version", "catalogue", "difficulty", "style", "branch", "fromRound")
+    for key in required:
+        if key not in saved_metadata or key not in current_metadata or saved_metadata[key] != current_metadata[key]:
+            raise ValueError(f"replay settings differ from the recorded run: {key}")
+    if normalize_focus(saved_metadata.get("focus")) != normalize_focus(current_metadata.get("focus")):
+        raise ValueError("replay settings differ from the recorded run: focus")
 
 
 def main():
@@ -48,7 +65,6 @@ def main():
         ap.error("checkpoint SHA256 differs from the V3_1_1 SP3 model")
     sys.path.insert(0, str(args.repo.resolve() / "python/garrison_rl"))
     from model import Encoder, Policy, to_torch
-    torch.set_num_threads(1)
     gym = args.repo.resolve() / "sp-gym/spgym.mjs"
     observer = Path(__file__).with_name("record_planner_waves.mjs").resolve().as_uri()
     command = ["node", "--import", observer, str(gym), "--version", VERSION, "--mode", f"规程等级{args.difficulty}",
@@ -72,6 +88,9 @@ def run(args, proc, waves, Encoder, Policy, to_torch):
         return json.loads(response)
 
     try:
+        import torch
+
+        torch.set_num_threads(1)
         spec = json.loads(proc.stdout.readline())["spec"]
         encoder = Encoder(spec)
         policy = Policy(encoder)
@@ -82,15 +101,14 @@ def run(args, proc, waves, Encoder, Policy, to_torch):
         finished = set()
         source = None
         shops = {}
-        metadata = dict(checkpoint=CHECKPOINT, version=VERSION, catalogue=fingerprint(spec),
-                        difficulty=args.difficulty, style=args.style, branch=args.branch, fromRound=args.from_round)
-        if args.focus:
-            metadata["focus"] = args.focus
+        metadata = build_metadata(spec, difficulty=args.difficulty, style=args.style, branch=args.branch,
+                                  from_round=args.from_round, focus=args.focus)
         if args.replay:
             saved = json.loads(args.replay.read_text(encoding="utf-8"))
-            if any(saved["metadata"][k] != v for k,v in metadata.items()) or [r["seed"] for r in saved["runs"]] != [r["seed"] for r in rows]:
+            validate_replay_metadata(saved["metadata"], metadata)
+            if [r["seed"] for r in saved["runs"]] != [r["seed"] for r in rows]:
                 raise ValueError("replay settings or seeds differ from the recorded run")
-            metadata = saved["metadata"]
+            metadata = {**saved["metadata"], **metadata}
             source = saved["runs"]
         if args.fork:
             saved = json.loads(args.fork.read_text(encoding="utf-8"))

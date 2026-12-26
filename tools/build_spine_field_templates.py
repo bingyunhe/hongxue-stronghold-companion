@@ -1,6 +1,7 @@
 """Build the two field recognizer packs from versioned battle Spine assets."""
 
 import argparse
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import md5, sha1, sha256
 import json
@@ -301,6 +302,15 @@ def prepare(args, run):
     return output, gaps
 
 
+def validate_subset_output(names: Sequence[str], output: Path, data_dir: Path, *,
+                           repo_template_dir: Path | None = None) -> None:
+    if not names:
+        return
+    repo_template = repo_template_dir or Path(__file__).resolve().parents[1] / "data" / "template"
+    if output.resolve() in ((data_dir / "template").resolve(), repo_template.resolve()):
+        raise ValueError("write calibration sets to a separate --output directory")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", required=True, type=Path)
@@ -312,8 +322,10 @@ def main():
     args.cache, args.output = (path.resolve() for path in (args.cache, args.output))
     if args.cache.is_relative_to(Path(__file__).resolve().parents[1]):
         parser.error("--cache must be outside the source repository")
-    if args.names and args.output == (args.data / "template").resolve():
-        parser.error("write calibration sets to a separate --output directory")
+    try:
+        validate_subset_output(args.names, args.output, args.data)
+    except ValueError as exc:
+        parser.error(str(exc))
     sys.path.insert(0, str(args.cache / "python-deps"))
     sys.dont_write_bytecode = True
     run = args.cache / ("full" if not args.names else "calibration")
@@ -328,7 +340,7 @@ def main():
                     str(run / "manifest.json")], check=True)
     from compile_field_poses import pack
 
-    pack(run, args.output)
+    pack(run, args.output, data_dir=args.data)
 
 
 if __name__ == "__main__":

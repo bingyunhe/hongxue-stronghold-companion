@@ -6,13 +6,39 @@ import json
 from pathlib import Path
 import struct
 
-from PIL import Image, ImageFilter
-
-
+REPO_DATA_DIR = (Path(__file__).resolve().parents[1] / "data").resolve()
+REPO_TEMPLATE_DIR = (REPO_DATA_DIR / "template").resolve()
 POINT = struct.Struct("<bbBBB")
 
 
+def load_expected_full_roster(data_dir: Path = REPO_DATA_DIR) -> dict[str, int]:
+    roster = {}
+    for filename in ("operators.json", "custom_operators.json"):
+        for operator in json.loads((data_dir / filename).read_bytes())["operators"]:
+            if not operator.get("isRotatedOut"):
+                roster[operator["name"]] = operator["tier"]
+    return roster
+
+
+def validate_output_target(output: Path, roster_tiers: dict[str, int], *, data_dir: Path = REPO_DATA_DIR,
+                           protected_template_dir: Path | None = None) -> None:
+    protected = protected_template_dir.resolve() if protected_template_dir else REPO_TEMPLATE_DIR
+    if output.resolve() not in (REPO_TEMPLATE_DIR, protected):
+        return
+    expected = load_expected_full_roster(data_dir)
+    if roster_tiers == expected:
+        return
+    missing = sorted(expected.keys() - roster_tiers.keys())
+    extra = sorted(roster_tiers.keys() - expected.keys())
+    changed = sorted((name, expected[name], roster_tiers[name]) for name in expected.keys() & roster_tiers.keys()
+                     if expected[name] != roster_tiers[name])
+    raise ValueError(f"Full roster required for {output}: missing={missing[:5]}, extra={extra[:5]}, "
+                     f"tier mismatches (name, expected, actual)={changed[:5]}")
+
+
 def normalize_pose(image, ox, oy, raster_scale, pixels_per_unit):
+    from PIL import Image
+
     # Anchor a binary foreground crop before quantizing to the recognizer's source resolution.
     mask = image.getchannel("A").point([0] * 101 + [255] * 155)
     bounds = mask.getbbox()
@@ -45,6 +71,8 @@ def normalize_pose(image, ox, oy, raster_scale, pixels_per_unit):
 
 
 def field_shape(image, ox, oy, step):
+    from PIL import Image
+
     bounds = (ox - 16.5 * step, oy - 34.5 * step, ox + 16.5 * step, oy + 4.5 * step)
     patch = image.convert("RGBa").transform((33, 39), Image.Transform.EXTENT,
                                              bounds, Image.Resampling.BILINEAR).convert("RGBA")
@@ -53,6 +81,8 @@ def field_shape(image, ox, oy, step):
 
 
 def field_sprite(image, ox, oy, step):
+    from PIL import ImageFilter
+
     alpha = image.getchannel("A")
     box = alpha.getbbox()
     if box is None:
@@ -71,13 +101,22 @@ def field_sprite(image, ox, oy, step):
     return b"".join(points)
 
 
-def pack(work, output, pixels_per_unit=.25):
+def pack(work, output, pixels_per_unit=.25, *, data_dir=REPO_DATA_DIR, protected_template_dir=None):
     entries = json.loads((work / "rendered.json").read_bytes())
+    roster_tiers = {}
+    for entry in entries:
+        name, tier = entry["name"], entry["tier"]
+        if name in roster_tiers and roster_tiers[name] != tier:
+            raise ValueError(f"Conflicting tiers for {name}: {roster_tiers[name]} and {tier}")
+        roster_tiers[name] = tier
+    validate_output_target(output, roster_tiers, data_dir=data_dir, protected_template_dir=protected_template_dir)
+
+    from PIL import Image
+
     shapes, sprites = [], []
     shape_counts, sprite_counts = Counter(), Counter()
     narrow_sprites = {}
     seen = set()
-    roster_tiers = {entry["name"]: entry["tier"] for entry in entries}
     expected = roster_tiers.keys()
     for entry in entries:
         name = entry["name"].encode()
