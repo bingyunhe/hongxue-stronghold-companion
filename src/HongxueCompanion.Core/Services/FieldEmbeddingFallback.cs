@@ -105,11 +105,12 @@ internal sealed class FieldEmbeddingFallback(string directory) : IDisposable
         internal Prediction[] Predict(BmpPixels frame, Sample[] samples, IReadOnlySet<string>? excluded, CancellationToken token)
         {
             var input = new DenseTensor<float>(new[] { samples.Length, 3, Size, Size });
+            var normal = new CropWorkspace(Size);
             for (int i = 0; i < samples.Length; i++)
             {
                 token.ThrowIfCancellationRequested();
                 var s = samples[i];
-                WriteRgb(Crop(frame.Color, frame.Width, frame.Height, s.Normal, Size), input, i);
+                WriteRgb(normal.CropFrame(frame, s.Normal), input, i);
             }
             var embeddings = Forward(input, token);
             var predictions = new Prediction[samples.Length];
@@ -120,18 +121,19 @@ internal sealed class FieldEmbeddingFallback(string directory) : IDisposable
                 if (predictions[i].Second != null && predictions[i].Gap < _gate) refine.Add(i);
             }
             if (refine.Count == 0) return predictions;
+            var wideWorkspace = new CropWorkspace(128);
             var views = new DenseTensor<float>(new[] { refine.Count * _views.Length, 3, Size, Size });
             for (int j = 0; j < refine.Count; j++)
             {
                 token.ThrowIfCancellationRequested();
                 var s = samples[refine[j]];
-                var wide = Crop(frame.Color, frame.Width, frame.Height, s.Wide, 128);
+                var wide = wideWorkspace.CropFrame(frame, s.Wide);
                 for (int v = 0; v < _views.Length; v++)
                 {
                     var view = _views[v];
                     double x = 64 + view[0]/1.5, y = 64 + view[1]/1.5, zoom = view[2];
                     var box = new Extent(x-48*zoom/1.5, y-77*zoom/1.5, x+48*zoom/1.5, y+19*zoom/1.5);
-                    WriteRgb(Crop((px,py) => wide[py * 128 + px], 128, 128, box, Size), views, j * _views.Length + v);
+                    WriteRgb(normal.CropView(wide, box), views, j * _views.Length + v);
                 }
             }
             var extra = Forward(views, token);
@@ -214,18 +216,37 @@ internal sealed class FieldEmbeddingFallback(string directory) : IDisposable
         }
     }
 
+    internal static int[] Crop(Func<int,int,int> color, int width, int height, Extent box, int size)
+        => CropInto(new CropWorkspace(size), color, static (read, x, y) => read(x, y), width, height, box);
+
+    // The returned pixels are valid until the next crop in this workspace.
+    internal readonly struct CropWorkspace(int size)
+    {
+        internal readonly int[] Result = new int[size * size];
+        internal readonly Vector256<double>[,] Rows = new Vector256<double>[4, size];
+
+        internal int[] CropFrame(BmpPixels frame, Extent box) =>
+            CropInto(this, frame, static (f, x, y) => f.Color(x, y), frame.Width, frame.Height, box);
+
+        internal int[] CropView(int[] wide, Extent box) =>
+            CropInto(this, wide, static (pixels, x, y) => pixels[y * 128 + x], 128, 128, box);
+    }
+
     // Pillow EXTENT samples at pixel centres. Its cubic polynomial and final byte
     // truncation apply separately to the frame crop and to each view of the wide crop.
-    internal static int[] Crop(Func<int,int,int> color, int width, int height, Extent box, int size)
+    private static int[] CropInto<T>(CropWorkspace workspace, T source, Func<T,int,int,int> color,
+        int width, int height, Extent box)
     {
         static Vector256<double> Cubic(Vector256<double> a, Vector256<double> b, Vector256<double> c,
             Vector256<double> d, double t) => b + t * ((c-a) + t * (2*(a-b) + c-d + t*(b-a-c+d)));
         Vector256<double> Pixel(int sx, int sy)
         {
-            int rgb = color(Math.Clamp(sx, 0, width-1), Math.Clamp(sy, 0, height-1));
+            int rgb = color(source, Math.Clamp(sx, 0, width-1), Math.Clamp(sy, 0, height-1));
             return Vector256.Create((double)(rgb >> 16), (rgb >> 8) & 255, rgb & 255, 0);
         }
-        var result = new int[size * size];
+        var result = workspace.Result;
+        var rows = workspace.Rows;
+        int size = rows.GetLength(1);
         double left = box.Left, top = box.Top;
         int padX = Math.Max(0, (int)Math.Ceiling(-left)), padY = Math.Max(0, (int)Math.Ceiling(-top));
         left += padX;
@@ -233,7 +254,6 @@ internal sealed class FieldEmbeddingFallback(string directory) : IDisposable
         double stepX = (box.Right + padX - left) / size;
         double stepY = (box.Bottom + padY - top) / size;
         // Cache the separable horizontal pass across neighbouring output scanlines.
-        var rows = new Vector256<double>[4, size];
         int last = int.MinValue;
         for (int j = 0; j < size; j++)
         {
