@@ -1,9 +1,9 @@
 # 棋盘小人模板复现
 
-用 Windows x64 的 PowerShell 在源码根目录执行。已验证 Python 3.11.5 和 Node.js 24.22.0。原始资源、运行时依赖和透明渲染帧都放在源码树外的缓存目录。把 `$cache` 改成工作区实际的 `.tools/cache/spine-templates` 绝对路径。
+用 Windows x64 的 PowerShell 在源码根目录执行。已验证 Python 3.11.5 和 Node.js 24.22.0。原始资源、运行时依赖和透明渲染帧都必须放在源码树外。请将 `$cache` 改为源码仓库目录之外的缓存绝对路径。
 
 ```powershell
-$cache = 'D:/Program++/AI/明日方舟卫戍协议辅助/.tools/cache/spine-templates'
+$cache = 'C:/work/spine-templates-cache'
 New-Item -ItemType Directory -Force -Path "$cache/native-runtime" | Out-Null
 Copy-Item tools/field-spine-runtime/package.json,tools/field-spine-runtime/package-lock.json "$cache/native-runtime"
 py -3.11 -m pip install --target "$cache/python-deps" UnityPy==1.25.4 Pillow==13.0.0
@@ -11,7 +11,9 @@ npm ci --prefix "$cache/native-runtime"
 py -3.11 -X utf8 tools/build_spine_field_templates.py --cache "$cache" --output data/template
 ```
 
-生成器使用本机 `http://127.0.0.1:7897` 完成 GitHub 和资源下载请求。`--output` 可指向独立验收目录。指定 `--names 镜匠 截云 诗怀雅` 可生成校准子集，需选单独的输出目录。`--prepare-only` 生成映射和资源核验清单，便于先查皮肤缺口。更新版本时同步修改固定提交、表文件 SHA256、客户端版本和清单 SHA256，并核对两处皮肤特例。新版准备阶段可按内容复用缓存里的相同 Spine 文件和资源包。
+生成器使用本机 `http://127.0.0.1:7897` 完成 GitHub 和资源下载请求。指定 `--names 镜匠 截云 诗怀雅` 生成校准子集时，`--output` 只能指向独立验收目录，禁止覆盖仓库的 `data/template` 或 `--data` 指定目录下的 `template`。独立调用 `tools/compile_field_poses.py` 也禁止用子集覆盖仓库的 `data/template`，写入前会核对完整有效名单和每名干员的阶级。
+
+`--prepare-only` 生成映射和资源核验清单，便于先查皮肤缺口。更新版本时同步修改固定提交、表文件 SHA256、客户端版本和清单 SHA256，并核对两处皮肤特例。新版准备阶段可按内容复用缓存里的相同 Spine 文件和资源包。
 
 ## 固定来源
 
@@ -33,7 +35,7 @@ UnityPy 1.25.4 及其依赖仅安装在缓存中。国服 Unity 包中标记为 
 
 ## 姿态与采样
 
-- 当前池 144 名和自选池 75 名从 `data/operators.json` 与 `data/custom_operators.json` 取得。按 `isRotatedOut` 跳过轮替干员。阿米娅的三个职业共用显示名；`“暴躁铁皮”`（`char_618_acrbot`）、`盟约·辅助干员`（`char_616_pithst`）以及八名带 `（卫戍协议）` 标记的自选干员使用各自的战斗模型。`full/roster.json` 记录 51 个关联召唤物 ID，`full/summon-skins.json` 记录 52 款干员皮肤的召唤物换皮关系。召唤物沿用应用的占用判断。
+- 当前池 144 名和自选池 76 名共 220 名干员，分别从 `data/operators.json` 与 `data/custom_operators.json` 取得。按 `isRotatedOut` 跳过轮替干员。阿米娅的三个职业共用显示名。`“暴躁铁皮”`（`char_618_acrbot`）、`盟约·辅助干员`（`char_616_pithst`）以及八名带 `（卫戍协议）` 标记的自选干员使用各自的战斗模型。`full/roster.json` 记录 51 个关联召唤物 ID，`full/summon-skins.json` 记录 52 款干员皮肤的召唤物换皮关系。召唤物沿用应用的占用判断。
 - 国服客户端贴图含独立 Alpha 页时合并 Alpha；单页纹理按原始预乘颜色处理。Canvas 使用锁定的 Pixi Spine 3.8 运行时，以骨骼坐标原点为脚底锚点，按 `0.5` 像素／骨骼单位渲染透明帧。默认模型取 `Idle` 周期的四个等距相位，其他皮肤取起始相位，保留正面和可用的背面模型。
 - 编译按 `pixels_per_unit = 0.25` 缩放，再按同一脚底锚点取 `33×39` 的 FSH1 稠密网格与 HSF1 的稀疏色样。`full/pack-stats.json` 列出每名干员的两种姿态数。代表姿态与旧包对照的遮罩 IoU 中位数均为 `1.0000`，共同采样点的 RGB 平均绝对偏差中位数分别为 `0.0892` 和 `0.0704`（8 位通道）。
 
