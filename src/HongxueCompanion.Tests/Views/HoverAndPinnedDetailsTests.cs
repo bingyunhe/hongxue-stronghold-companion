@@ -226,6 +226,7 @@ public partial class ThemeAndHighlightTests
     }, nameof(HoverAndPinnedDetailsTests_ReferenceScroll));
 
     [Theory]
+    [InlineData(GameShopTheme.Closure, false)]
     [InlineData(GameShopTheme.Ursus, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     public Task HoverAndPinnedDetailsTests_Lifecycle(GameShopTheme theme, bool night) => ui.RunAsync(() =>
@@ -309,15 +310,39 @@ public partial class ThemeAndHighlightTests
             var tip = OpenRichTip(run);
             Assert.Same(inline, tip.PlacementTarget);
             Assert.Equal("乌萨斯", tip.Content);
-            MouseEvent(run, Mouse.MouseLeaveEvent);
-            Assert.True(tip.IsOpen);
-            MouseEvent(tip, Mouse.MouseEnterEvent);
-            Delay();
-            Assert.True(tip.IsOpen);
-            MouseEvent(tip, Mouse.MouseLeaveEvent);
-            Assert.True(tip.IsOpen);
-            Delay();
-            Assert.False(tip.IsOpen);
+            // The host already ignores desktop hits. The popup has a separate visual tree.
+            var hitTest = tip.IsHitTestVisible;
+            var frame = new DispatcherFrame();
+            var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            timeout.Tick += (_, _) => frame.Continue = false;
+            bool closed = false;
+            void OnClosed(object? sender, EventArgs e)
+            {
+                closed = true;
+                frame.Continue = false;
+            }
+            try
+            {
+                tip.IsHitTestVisible = false;
+                MouseEvent(run, Mouse.MouseLeaveEvent);
+                Assert.True(tip.IsOpen);
+                MouseEvent(tip, Mouse.MouseEnterEvent);
+                Delay();
+                Assert.True(tip.IsOpen);
+                tip.Closed += OnClosed;
+                MouseEvent(tip, Mouse.MouseLeaveEvent);
+                Assert.True(tip.IsOpen);
+                timeout.Start();
+                Dispatcher.PushFrame(frame);
+                Assert.True(closed, $"Timed out waiting for Closed. IsMouseOver: run={run.IsMouseOver}, tip={tip.IsMouseOver}");
+                Assert.False(tip.IsOpen);
+            }
+            finally
+            {
+                timeout.Stop();
+                tip.Closed -= OnClosed;
+                tip.IsHitTestVisible = hitTest;
+            }
             tip = OpenRichTip(route);
             Assert.Contains(Descendants<TextBlock>(tip), t => t.IsVisible && t.Text == "本阶段新加入");
             Capture(tip, "planner-operator");

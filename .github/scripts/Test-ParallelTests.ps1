@@ -62,6 +62,108 @@ try {
     if ($tiny.Count -ne 1 -or $tiny.Values[0].Count -ne 1) { throw 'Invalid small suite fallback.' }
     Write-Output 'PASS theme scope, deterministic LPT, disjoint filters and small suite'
 
+    . "$PSScriptRoot/Resolve-TestGroupArtifacts.ps1"
+    $firstJobs = foreach ($group in $testGroupNames) {
+        @{ name = "Public tests ($group)"; run_attempt = 1; status = 'completed'; conclusion = 'success' }
+    }
+    $firstArtifacts = foreach ($n in 1..6) {
+        @{ name = "test-results-1-shard-$n"; id = $n; expired = $false }
+    }
+    $selectionCases = @('first', 'partial', 'summary-only', 'double-digits', 'carried', 'failed', 'cancelled',
+        'skipped', 'unfinished', 'unknown', 'invalid-attempt', 'duplicate-job', 'missing-job', 'duplicate-artifact', 'missing-artifact', 'expired')
+    foreach ($case in $selectionCases) {
+        $latest = $firstJobs[2].Clone()
+        $latest.run_attempt = 2
+        $byAttempt = @{ 1 = $firstJobs; 2 = @($latest) }
+        $newArtifact = @{ name = 'test-results-2-shard-3'; id = 23; expired = $false }
+        $packages = $firstArtifacts + $newArtifact
+        $current = 2
+        $expectedIds = '1,2,23,4,5,6'
+        $errorPattern = $null
+        switch ($case) {
+            'first' { $current = 1; $expectedIds = '1,2,3,4,5,6' }
+            'summary-only' { $byAttempt[2] = @(@{ name = 'Windows .NET tests' }); $expectedIds = '1,2,3,4,5,6' }
+            'double-digits' {
+                $current = 10
+                $byAttempt[10] = @($latest.Clone())
+                $byAttempt[10][0].run_attempt = 10
+                $packages += @{ name = 'test-results-10-shard-3'; id = 103; expired = $false }
+                $expectedIds = '1,2,103,4,5,6'
+            }
+            'carried' { $byAttempt[2] += $firstJobs + @{ name = 'Public tests (shard-3) extra'; run_attempt = 2 } }
+            'failed' { $latest.conclusion = 'failure'; $errorPattern = 'Invalid shard-3 attempt 2' }
+            'cancelled' { $latest.conclusion = 'cancelled'; $errorPattern = 'Invalid shard-3 attempt 2' }
+            'skipped' { $latest.conclusion = 'skipped'; $errorPattern = 'Invalid shard-3 attempt 2' }
+            'unfinished' { $latest.status = 'in_progress'; $errorPattern = 'Invalid shard-3 attempt 2' }
+            'unknown' { $latest.conclusion = $null; $errorPattern = 'Invalid shard-3 attempt 2' }
+            'invalid-attempt' { $latest.run_attempt = $null; $errorPattern = 'Invalid run_attempt for shard-3' }
+            'duplicate-job' { $byAttempt[2] += $latest; $errorPattern = 'Duplicate jobs for shard-3' }
+            'missing-job' { $byAttempt[1] = $firstJobs[0..4]; $errorPattern = 'Missing jobs for shard-6' }
+            'duplicate-artifact' { $packages += $newArtifact; $errorPattern = 'test-results-2-shard-3, found 2' }
+            'missing-artifact' { $packages = $firstArtifacts; $errorPattern = 'test-results-2-shard-3, found 0' }
+            'expired' { $newArtifact.expired = $true; $errorPattern = 'Expired .*test-results-2-shard-3' }
+        }
+        try {
+            $selection = Resolve-TestGroupArtifactSelection $testGroupNames $current {
+                param($number)
+                if ($byAttempt.ContainsKey($number)) { $byAttempt[$number] }
+            } { $packages }
+        }
+        catch {
+            if (!$errorPattern -or $_.Exception.Message -notmatch $errorPattern) { throw }
+            continue
+        }
+        if ($errorPattern -or ($selection.ArtifactId -join ',') -cne $expectedIds) { throw "Wrong artifact selection: $case" }
+    }
+    Write-Output "$($selectionCases.Count) artifact selection cases passed."
+
+    & {
+        $LASTEXITCODE = 0
+        function gh {
+            if (($args -join ' ') -cne 'api --paginate --slurp mock/jobs?per_page=100') { throw 'Missing pagination' }
+            ConvertTo-Json -Depth 5 -InputObject @(@{ jobs = $firstJobs[0..2] }, @{ jobs = $firstJobs[3..5] })
+        }
+        $selection = Resolve-TestGroupArtifactSelection $testGroupNames 2 {
+            param($number)
+            if ($number -ne 2) { throw 'Unnecessary request for an earlier attempt' }
+            Get-TestRunItems mock/jobs jobs | ForEach-Object { $_.run_attempt = 2; $_ }
+        } { $firstArtifacts | ForEach-Object { $_.name = $_.name.Replace('results-1-', 'results-2-'); $_ } }
+        if (($selection.ArtifactId -join ',') -cne '1,2,3,4,5,6') { throw 'Missing paginated results' }
+    }
+    Write-Output 'PASS paginated job selection and early stop'
+
+    $savedTemp, $savedTmp, $savedUi = $env:TEMP, $env:TMP, $env:ASPASSISTANT_TEST_RESULTS_DIR
+    try {
+        & {
+            function dotnet {
+                if ($args[0] -eq 'build') { return }
+                if ($args -contains '--list-tests') { return '    HongxueCompanion.Tests.Probe.Stream' }
+                # Use a real native exit code and both output streams through Tee-Object.
+                & (Get-Process -Id $PID).Path -NoProfile -Command "Write-Output 'progress'; [Console]::Error.WriteLine('diagnostic'); exit $code"
+            }
+            foreach ($code in 17, 0) {
+                $folder = Join-Path $root "stream-$code"
+                $lines = [Collections.Generic.List[string]]::new()
+                try {
+                    & "$PSScriptRoot/Invoke-TestGroup.ps1" -Group shard-3 -ThemeScope full -ResultsDirectory $folder |
+                        ForEach-Object { $lines.Add([string]$_) }
+                    if ($code) { throw 'Native failure was not propagated' }
+                }
+                catch { if (!$code -or $_.Exception.Message -cne "Test group failed: shard-3 ($code)") { throw } }
+                $timing = Get-Content -Raw -LiteralPath (Join-Path $folder 'execution-times.json') | ConvertFrom-Json
+                $log = Get-Content -Raw -LiteralPath (Join-Path $folder 'tests.log')
+                if ($timing.ExitCode -ne $code -or $timing.DiscoverySeconds -lt 0 -or $timing.TestSeconds -le 0 -or
+                    !$lines.Contains('progress') -or !$log.Contains('progress') -or !$log.Contains('diagnostic')) {
+                    throw "Incomplete stream or timing evidence for exit $code"
+                }
+            }
+        }
+    }
+    finally {
+        $env:TEMP, $env:TMP, $env:ASPASSISTANT_TEST_RESULTS_DIR = $savedTemp, $savedTmp, $savedUi
+    }
+    Write-Output 'PASS streaming logs, timing evidence and native exit codes'
+
     $cases = @('valid', 'truncated-names', 'unicode-display', 'missing', 'duplicate', 'unexpected', 'failed', 'empty-group', 'skipped-group', 'missing-trx', 'empty-discovery')
     foreach ($case in $cases) {
         $folder = Join-Path $root $case

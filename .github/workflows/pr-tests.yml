@@ -210,25 +210,33 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'test-results'
           $sha = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve tested commit' }
-          $prefix = "test-results-$env:GITHUB_RUN_ATTEMPT-"
-          gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --pattern "$prefix*" --dir $root
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot download group results' }
+          ./.github/scripts/Resolve-TestGroupArtifacts.ps1 -ResultsDirectory $root
           . ./.github/scripts/Get-TestGroups.ps1
           foreach ($group in $testGroupNames) {
-            Rename-Item -LiteralPath (Join-Path $root "$prefix$group") -NewName $group
             $folder = Join-Path $root $group
             $result = Get-Content -LiteralPath (Join-Path $folder 'execution-times.json') -Raw | ConvertFrom-Json
-            if ($result.ThemeScope -cne '${{ needs.plan.outputs.theme_scope }}') { throw "Theme scope mismatch for $group" }
-            if ($result.Group -ne $group -or $result.Sha -ne $sha -or $result.ExitCode -ne 0) { throw "Invalid test execution for $group" }
+            if (![string]::Equals($result.ThemeScope, '${{ needs.plan.outputs.theme_scope }}', [StringComparison]::Ordinal)) {
+              throw "Theme scope mismatch for $group"
+            }
+            if (![string]::Equals($result.Group, $group, [StringComparison]::Ordinal) -or
+                ![string]::Equals($result.Sha, $sha, [StringComparison]::Ordinal) -or
+                ($result.ExitCode -isnot [int] -and $result.ExitCode -isnot [long]) -or $result.ExitCode -ne 0) {
+              throw "Invalid test execution for $group"
+            }
             [string[]]$names = Get-Content -LiteralPath (Join-Path $folder 'expected-tests.txt')
             [Array]::Sort($names, [StringComparer]::Ordinal)
-            $list = $names -join "`n"
             if ($group -eq 'shard-1') {
-              $expected = $list
+              $expected = $names
               Copy-Item -LiteralPath (Join-Path $folder 'expected-tests.txt') -Destination (Join-Path $root 'expected-tests.txt')
-            } elseif ($list -cne $expected) { throw 'Test discovery differs between groups' }
+            } elseif (![Linq.Enumerable]::SequenceEqual($expected, $names, [StringComparer]::Ordinal)) {
+              throw "Test discovery differs for $group"
+            }
           }
           ./.github/scripts/Write-TestTimingSummary.ps1 -ResultsDirectory $root
+          $summary = Get-Content -LiteralPath (Join-Path $root 'timing-summary.json') -Raw | ConvertFrom-Json
+          if ($summary.Failed -ne 0 -or $summary.Skipped -ne 0 -or $summary.Passed -ne $summary.Discovered) {
+            throw 'Every discovered public test must pass.'
+          }
       - name: Upload test timings
         if: always()
         uses: actions/upload-artifact@v7.0.2
