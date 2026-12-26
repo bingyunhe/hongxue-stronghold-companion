@@ -235,7 +235,7 @@ public static class ConfigurationArchive
         else if (path == "game-connection.json") _ = JsonSerializer.Deserialize<GameConnectionSettings>(bytes, JsonOptions);
         else if (path == "game-start.json") _ = JsonSerializer.Deserialize<GameStartSettings>(bytes, JsonOptions);
         else if (path == "side-panel-position.json") SettingsManager.ValidateSidePanelPosition(JsonSerializer.Deserialize<SidePanelPositionSettings>(bytes, JsonOptions)!);
-        else if (path == "deploy-pool.json") _ = JsonSerializer.Deserialize<DeployPoolState>(bytes, JsonOptions);
+        else if (path == "deploy-pool.json") _ = SettingsManager.ParseDeployPool(json.RootElement.GetRawText());
         else if (isHotkey) _ = JsonSerializer.Deserialize<AssistantHotkey>(bytes, JsonOptions);
         else if (path is "game-theme.json" or "close-behavior.json" or "purchase-recognition-speed.json") _ = JsonSerializer.Deserialize<string>(bytes);
         else if (path == "custom-operators.json") _ = SettingsManager.ParseCustomRoster(json.RootElement);

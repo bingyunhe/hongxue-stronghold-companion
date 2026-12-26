@@ -8,6 +8,35 @@ namespace HongxueCompanion.Tests.Services;
 public class CustomCarryAdvisorTests
 {
     [Fact]
+    public void TransitionPicksIncludeGuideAndEditorStagesAndKeepCoreAndFinalPriority()
+    {
+        var ops = new[] { "A", "B", "C" }.Select(name => new Operator { Name = name, IsCustom = true }).ToList();
+        foreach (var op in ops) op.SetRosterEntry(new(op.Name, 5));
+        var calculator = new CovenantCalculator(ops, [], new Dictionary<string, string>());
+        var bans = new BanViewModel();
+        IReadOnlyList<CustomCarrySuggestion> Picks(Lineup lineup) =>
+            CustomCarryAdvisor.Recommend(lineup, ops, calculator, bans, PlannerStrategy.Other);
+        var slot = new LineupSlot { OperatorName = "C" };
+        var stage = new SklandGuideStage { Id = "early", Name = "过渡", Slots = [slot] };
+        var final = new SklandGuideStage { Id = "final", Name = "成型", IsFinal = true };
+        var guide = new SklandGuideContent { Stages = [final, stage] };
+        Lineup[] variants = [new() { EarlySlots = [slot] }, new() { SklandGuide = guide }, new() { EditorStages = [final, stage] }];
+        foreach (var lineup in variants)
+            Picks(lineup).Should().ContainSingle().Which.Should().Be(new CustomCarrySuggestion("C", 5, "阶段阵容需要"));
+
+        var combined = new Lineup { SklandGuide = guide, EditorStages = [stage, final] };
+        Picks(combined).Should().ContainSingle();
+        slot.Tags.Add(LineupTag.阵容核心);
+        combined.EarlySlots = [new() { OperatorName = "A" }];
+        combined.Slots = [new() { OperatorName = "B" }];
+        var picks = Picks(combined);
+        picks.Select(p => p.Name).Should().Equal("B", "C");
+        picks.Single(p => p.Name == "C").Reason.Should().Be("阵容核心");
+        bans.SetBans(["C"]);
+        Picks(combined).Select(p => p.Name).Should().Equal("A", "B");
+    }
+
+    [Fact]
     public void PicksTwoPerTierAndLeavesNeutralSlotsEmpty()
     {
         var ops = Enumerable.Range(0, 12).Select(i => new Operator { Name = $"自选{i:00}", IsCustom = true }).ToList();

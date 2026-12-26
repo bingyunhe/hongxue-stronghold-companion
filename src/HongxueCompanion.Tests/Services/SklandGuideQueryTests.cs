@@ -18,6 +18,28 @@ internal static class SklandQueryAssertions
 
 public class SklandGuideQueryTests
 {
+    [Theory]
+    [InlineData("""{"hasMore":true,"list":[]}""")]
+    [InlineData("""{"hasMore":true,"list":[],"pageToken":null}""")]
+    [InlineData("""{"hasMore":true,"list":[],"pageToken":""}""")]
+    [InlineData("""{"hasMore":true,"list":[],"pageToken":"current"}""")]
+    public void MorePagesRequireANewCursor(string json)
+    {
+        var data = JsonSerializer.Deserialize<JsonElement>(json);
+        var error = Assert.Throws<InvalidDataException>(() => SklandGuideCatalogue.ReadPage(data, "current"));
+        Assert.Equal("森空岛返回了无效的下一页。", error.Message);
+    }
+
+    [Theory]
+    [InlineData("""{"hasMore":false,"list":[]}""", null)]
+    [InlineData("""{"hasMore":false,"list":[],"pageToken":null}""", null)]
+    [InlineData("""{"hasMore":true,"list":[],"pageToken":"next"}""", "next")]
+    public void OnlyContinuingPagesReturnACursor(string json, string? next)
+    {
+        var page = SklandGuideCatalogue.ReadPage(JsonSerializer.Deserialize<JsonElement>(json), "current");
+        Assert.Equal(next, page.Next);
+    }
+
     internal static JsonObject BrowsePage()
     {
         var response = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestData", "skland-guide-import.json")))!.AsObject();

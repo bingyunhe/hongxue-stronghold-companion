@@ -48,10 +48,13 @@ public class LineupStore
             Lineup? lineup;
             try
             {
-                var json = await File.ReadAllTextAsync(file);
-                lineup = JsonSerializer.Deserialize<Lineup>(json, JsonOptions);
-                lineup?.ValidateMembersAndStages();
-                if (lineup is not null && TerminalUpgradeReminder.DataError(lineup.UpgradeReminders) is { Length: > 0 } error)
+                using var json = JsonDocument.Parse(await File.ReadAllTextAsync(file));
+                lineup = json.RootElement.Deserialize<Lineup>(JsonOptions);
+                if (lineup is null) continue;
+                var hasId = json.RootElement.EnumerateObject().Any(p => p.Name.Equals("id", StringComparison.OrdinalIgnoreCase));
+                if (!hasId || string.IsNullOrEmpty(lineup.Id)) lineup.Id = Path.GetFileNameWithoutExtension(file);
+                lineup.ValidateMembersAndStages();
+                if (TerminalUpgradeReminder.DataError(lineup.UpgradeReminders) is { Length: > 0 } error)
                     throw new JsonException(error);
             }
             catch (Exception ex) when (ex is JsonException or InvalidDataException)
@@ -59,8 +62,6 @@ public class LineupStore
                 AppLogger.Warn("LineupStore", $"Failed to load {file}: {ex.Message}");
                 continue;
             }
-            if (lineup is null) continue;
-            if (string.IsNullOrEmpty(lineup.Id)) lineup.Id = Path.GetFileNameWithoutExtension(file);
             if (deleted.Contains(lineup.Id)) continue;
             if (_equipmentRules.Upgrade(lineup))
             {
@@ -193,8 +194,19 @@ public class LineupStore
             try { File.Copy(path, Backup(path, ".deleted.bak"), true); }
             catch (FileNotFoundException) { /* A repeated deletion must still suppress the legacy copy. */ }
             var deleted = ReadDeletedIds(_dir);
-            if (deleted.Add(id)) await WriteDeletedIdsAsync(deleted);
-            File.Delete(path);
+            bool added = deleted.Add(id);
+            if (added) await WriteDeletedIdsAsync(deleted);
+            try { File.Delete(path); }
+            catch (Exception ex) when (added && ex is (IOException or UnauthorizedAccessException))
+            {
+                deleted.Remove(id);
+                try { await WriteDeletedIdsAsync(deleted); }
+                catch (Exception rollback) when (rollback is IOException or UnauthorizedAccessException)
+                {
+                    throw new AggregateException("阵容删除失败，且无法撤销删除标记。", ex, rollback);
+                }
+                throw;
+            }
         }
         finally { _orderLock.Release(); }
     }

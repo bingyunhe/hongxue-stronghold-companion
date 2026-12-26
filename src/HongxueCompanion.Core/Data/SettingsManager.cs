@@ -601,10 +601,12 @@ public class SettingsManager
         }
     }
 
-    private static DeployPoolState ParseDeployPool(string json)
+    internal static DeployPoolState ParseDeployPool(string json)
     {
         var state = JsonSerializer.Deserialize<DeployPoolState>(json, JsonOptions)
             ?? throw new JsonException("干员拥有状态不能为空");
+        if (state.FieldCount is not (8 or 9) || !Enum.IsDefined(state.Mode))
+            throw new JsonException("部署人数或部署模式无效");
         if (state.Owned is null || state.Elite is null || state.Extra is null || state.Counts is null
             || state.Owned.Concat(state.Elite).Concat(state.Extra).Any(string.IsNullOrWhiteSpace)
             || state.Counts.Any(pair => string.IsNullOrWhiteSpace(pair.Key) || pair.Value is < 1 or > 9)
