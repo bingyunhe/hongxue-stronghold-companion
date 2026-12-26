@@ -440,6 +440,21 @@ public partial class ThemeAndHighlightTests
         Assert.Equal(Visibility.Collapsed, ((FrameworkElement)view.FindName("MainPanel")).Visibility);
     }, nameof(ConfirmedMapHeaderSurvivesHiddenBoardAndFollowsManualSelection));
 
+    [Fact]
+    public Task LegacyAutomaticLiveFieldStaysDisabledOnConnect() => ui.RunAsync(() =>
+    {
+        var state = SettingsManager.ParseDeployPool("""{"automaticLiveField":true}""");
+        var view = new DeployView();
+        view.Initialize(new Dictionary<string, Operator>(), [], null, new TrackingViewModel(),
+            new SettingsManager(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N"))), state, false);
+        var ocr = Mock.Of<IOcrEngine>();
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(ocr, []), ocr, new(), [])
+            { AutomaticLiveField = true };
+        view.ConnectLiveField(scanner);
+        Assert.False(scanner.AutomaticLiveField);
+        Assert.True(state.AutomaticLiveField);
+    }, nameof(LegacyAutomaticLiveFieldStaysDisabledOnConnect));
+
     [Theory]
     [InlineData(false, 1.0)]
     [InlineData(false, 1.5)]
@@ -454,9 +469,10 @@ public partial class ThemeAndHighlightTests
         view.Initialize(new Dictionary<string, Operator>(), [], maps, new TrackingViewModel(),
             new SettingsManager(Path.Combine(Path.GetTempPath(), $"overlay-options-{Guid.NewGuid():N}")),
             new DeployPoolState { ManualMap = "snow" }, false);
+        Assert.Null(view.FindName("AutomaticFieldToggle"));
         var root = new Border { Child = view };
         root.SetResourceReference(Border.BackgroundProperty, "PanelBackgroundBrush");
-        var host = new Window { Content = root, Width = 330 * scale, Height = 620 * scale, Opacity = 0,
+        var host = new Window { Content = root, Width = 330 * scale, Height = 600, Opacity = 0,
             ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None };
         host.Show();
         var footer = (Border)view.FindName("MapFooter");
@@ -497,6 +513,8 @@ public partial class ThemeAndHighlightTests
             Assert.InRange(Math.Abs(routes.TranslatePoint(new Point(), footer).Y - routeTop), 0, .1);
             Assert.InRange(Math.Abs(routeTop - placements.TranslatePoint(new Point(), footer).Y), 0, .1);
             Assert.True(routes.TranslatePoint(new Point(), footer).X >= placements.TranslatePoint(new Point(), footer).X + placements.ActualWidth);
+            Assert.True(placements.TranslatePoint(new Point(), footer).X >= 0);
+            Assert.True(routes.TranslatePoint(new Point(routes.ActualWidth, 0), footer).X <= footer.ActualWidth);
             Assert.Same(hint, placements.ToolTip);
             hint.Measure(new Size(footer.ActualWidth, double.PositiveInfinity));
             hint.Arrange(new Rect(hint.DesiredSize));

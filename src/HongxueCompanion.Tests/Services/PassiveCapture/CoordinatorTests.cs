@@ -266,7 +266,7 @@ public class CoordinatorTests
             var before = capture.Current;
             scanner.AutomaticPurchaseTracking = !scanner.AutomaticPurchaseTracking;
             Assert.True(scanner.RunRevision > before.RunRevision);
-            Assert.Null(scanner.CurrentEconomy);
+            Assert.Equal(1, scanner.CurrentEconomy?.Round);
             send(new(5, sequence, 3, Own with { Round = new(1, 7) }));
             Assert.Equal(before.MatchGeneration, capture.Current.MatchGeneration);
             Assert.Equal(complete, scanner.RunEnded);

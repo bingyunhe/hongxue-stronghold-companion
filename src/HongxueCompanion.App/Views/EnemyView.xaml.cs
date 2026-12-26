@@ -79,7 +79,8 @@ public partial class EnemyView : UserControl
         foreach (var enemy in row.Enemies)
         {
             var chip = EnemyDetails.RouteEnemyChip(this, enemy.Name,
-                enemy.Count is int n ? new SpawnCount(n, n) : null, enemy.Bounty, enemy.Leader, compact: !expanded);
+                enemy.Count is int n ? new SpawnCount(n, n) : null, enemy.Bounty, enemy.Leader,
+                compact: !expanded, currentMode: model.CurrentMode);
             if (cards != null)
             {
                 cards.Children.Add(chip);

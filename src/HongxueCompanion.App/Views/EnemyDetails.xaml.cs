@@ -19,7 +19,7 @@ public partial class EnemyDetails : ContentControl
     public EnemyDetails() => InitializeComponent();
 
     internal static Border RouteEnemyChip(FrameworkElement owner, string name, SpawnCount? count, bool bounty,
-        bool leader = false, bool compact = false)
+        bool leader = false, bool compact = false, string? currentMode = null)
     {
         var rewards = bounty ? EnemyBounties.Find(name) : null;
         var boss = bounty ? null : EnemyCatalog.Default.FindBoss(name);
@@ -65,15 +65,21 @@ public partial class EnemyDetails : ContentControl
             chip.ToolTipOpening += (_, e) =>
             {
                 e.Handled = true;
-                Open(chip, model);
+                Open(chip, model, currentMode);
             };
         }
         return chip;
     }
 
-    internal static void Open(FrameworkElement owner, object model)
+    internal static void Open(FrameworkElement owner, object model, string? currentMode = null)
     {
         var tip = (HoverDetails)owner.FindResource("CatalogueDetailsTip");
-        tip.Open(owner, new EnemyDetails { Content = model is BossInfo boss ? new BossDetails(boss) : model });
+        if (model is BossInfo boss)
+        {
+            var details = new BossDetails(boss);
+            details.Health.CurrentMode = currentMode;
+            model = details;
+        }
+        tip.Open(owner, new EnemyDetails { Content = model });
     }
 }
