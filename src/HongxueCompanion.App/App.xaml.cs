@@ -449,8 +449,10 @@ public partial class App : Application
         sidePanel.AutomaticGameThemeChanged += automatic => _ocrScanner.AutomaticGameTheme = automatic;
         sidePanel.InitAutomaticPurchaseTracking(_ocrScanner.AutomaticPurchaseTracking);
         var passive = _passiveCapture = new PassiveCaptureCoordinator(
-            () => (_ocrScanner.RunRevision, captureService.Connection.CaptureRevision), roundRoutes, timelineStore)
+            () => (_ocrScanner.RunRevision, captureService.Connection.CaptureRevision), roundRoutes, timelineStore,
+            () => captureService.Connection.ActiveSource)
         {
+            CanContinueRun = _ocrScanner.CanContinuePassiveRun,
             Timeline = new(effectCatalog)
         };
         passive.RunCompleted += _ => Dispatcher.InvokeAsync(sidePanel.HistoryView.RefreshLocalRuns);

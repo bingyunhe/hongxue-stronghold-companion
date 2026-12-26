@@ -15,14 +15,14 @@ public partial class OcrScannerService
             if (_disposed || _runEnded || run != _runRevision) return;
             if (ending != null)
             {
-                var current = Fusion;
-                if (ending.CaptureRevision != CaptureRevision || current.Round?.Phase == null ||
-                    current.MatchGeneration != ending.MatchGeneration || ending.MatchGeneration <= _endedGeneration ||
-                    ending.BattleSequence < _passiveSnapshot!.BattleSequence) return;
+                if (_activeBattle is not { } battle || battle.Run < _lastRunReset ||
+                    ending.CaptureRevision != CaptureRevision || battle.Capture != ending.CaptureRevision ||
+                    battle.Match != ending.MatchGeneration || ending.MatchGeneration <= _endedGeneration ||
+                    ending.BattleSequence < battle.Sequence) return;
                 _endedGeneration = ending.MatchGeneration;
             }
             _runEnded = true;
-            _runRevision++;
+            _lastRunReset = ++_runRevision;
             _purchases.Reset("run-ended");
             _purchaseEconomy = null;
             _purchaseShopOpen = false;

@@ -1441,6 +1441,44 @@ public sealed partial class RoundEnemyTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DisablingWhileHidingMarkersCancelsOnlyTheUnsentAutoOpen(bool manual)
+    {
+        var ocr = new OversizedNameOcr();
+        using var connection = new GameConnectionService();
+        int clicks = 0;
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(ocr, []),
+            ocr, new(), [], getConnection: () => connection)
+        {
+            RoundEnemyReader = new(ocr), EconomyReader = new(ocr), AutomaticRoundEnemies = true,
+            SendCapturedClick = (_, _, _, _) => { clicks++; return ClickResult.Sent; }
+        };
+        var hud = new ShopEconomy(2, 5, 4, false, "规程等级7", true);
+        var tracker = (ShopEconomyTracker)typeof(OcrScannerService).GetField("_economy", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
+        tracker.Observe(hud);
+        tracker.Observe(hud);
+        var state = (RoundEnemyState)typeof(OcrScannerService).GetField("_roundEnemyState", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(scanner)!;
+        using var frame = new Bitmap(1920, 1080);
+        DrawEnemyButton(frame, 255);
+        var image = ImageBytes.Encode(frame);
+        Task Observe() => scanner.ObserveRoundEnemiesAsync(image, hud, true, connection,
+            scanner.RunRevision, connection.CaptureRevision, Environment.TickCount64);
+        scanner.BoardMarkerVisibilityChanged += () => scanner.AutomaticRoundEnemies = false;
+        await Observe();
+        Assert.False(scanner.AutomaticRoundEnemies);
+        Assert.Equal(0, clicks);
+        Assert.False(state.AwaitingPanel);
+        Assert.False(state.AutoAttempted);
+
+        if (manual) Assert.Null(scanner.RequestRoundEnemyRead());
+        else scanner.AutomaticRoundEnemies = true;
+        await Observe();
+        Assert.Equal(1, clicks);
+        Assert.True(state.AwaitingPanel);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, true)]
