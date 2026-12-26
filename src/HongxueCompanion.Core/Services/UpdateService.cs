@@ -25,6 +25,8 @@ public record UpdateInfo(
     string? ChecksumsUrl)
 {
     public UpdateDelta? Delta { get; init; }
+    public bool ForceFullPackage { get; init; }
+    internal UpdateInfo? GitHubFallback { get; init; }
     public IReadOnlyList<PreviousRelease> PreviousReleases { get; init; } = [];
     public long FullSize { get; init; }
     public long MirrorSize { get; init; }
@@ -41,7 +43,10 @@ public record UpdateInfo(
 }
 
 /// <summary>Thrown when the downloaded package does not match the published SHA-256.</summary>
-public class UpdateIntegrityException(string message) : Exception(message);
+public class UpdateIntegrityException(string message) : Exception(message)
+{
+    public bool IsDelta { get; init; }
+}
 
 public partial class UpdateService
 {
@@ -131,7 +136,7 @@ public partial class UpdateService
                 FromMirrorChyan = true, MirrorSize = mirrorSize,
                 PreviousReleases = PreviousReleases(version, []),
                 MirrorIncremental = release.UpdateType == "incremental",
-                FullSize = reference?.FullSize ?? 0, Delta = reference?.Delta
+                FullSize = reference?.FullSize ?? 0, Delta = reference?.Delta, GitHubFallback = reference
             };
         }
 
@@ -168,9 +173,12 @@ public partial class UpdateService
                 LastError = InvalidGitHubToken;
                 return null;
             }
-            if (github && !authenticated && response.StatusCode == HttpStatusCode.Forbidden &&
+            if (response.StatusCode == HttpStatusCode.NotFound &&
+                feedUrl.StartsWith(GitHubReleasesUrl + "/tags/", StringComparison.Ordinal)) return null;
+            if (github && !authenticated && (response.StatusCode == HttpStatusCode.TooManyRequests ||
+                response.StatusCode == HttpStatusCode.Forbidden &&
                 (response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) && remaining.Contains("0") ||
-                 (await response.Content.ReadAsStringAsync(ct)).Contains("rate limit", StringComparison.OrdinalIgnoreCase)))
+                 (await response.Content.ReadAsStringAsync(ct)).Contains("rate limit", StringComparison.OrdinalIgnoreCase))))
             {
                 LastError = GitHubRateLimit;
                 return null;
@@ -246,7 +254,7 @@ public partial class UpdateService
         TransferStatus = null;
         TransferProgress = null;
         HasSavedDownload = false;
-        bool fullOnly = false;
+        bool fullOnly = info.ForceFullPackage;
         bool retriedConnection = false;
         while (true)
         {
@@ -273,6 +281,15 @@ public partial class UpdateService
         LastError = null;
         DownloadNotice = null;
 
+        var mainDirectory = MainDirectory;
+        var appDir = ResolveInstallationDirectory(mainDirectory);
+        // 与启动时使用相同的配置根，检查路径时不触发配置迁移。
+        var settingsDir = Path.GetFullPath(Environment.GetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), UserSettingsDirectory.FolderName));
+        if (Path.TrimEndingDirectorySeparator(settingsDir).Equals(appDir, StringComparison.OrdinalIgnoreCase) ||
+            settingsDir.StartsWith(appDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("用户配置位于安装目录内，未替换任何旧版文件。请先将配置迁出安装目录，调整 ASPASSISTANT_SETTINGS_DIR 后重新启动助手再更新。");
+
         // 每次尝试用独立目录：上一次的 update.ps1 可能仍被 PowerShell 占用，
         // 复用固定目录会让 Directory.Delete 抛 IOException 而整条下载失败。
         CleanupStaleUpdateDirs();
@@ -291,11 +308,13 @@ public partial class UpdateService
                 if (expectedHash is null)
                 {
                     SetTransferStatus($"{DownloadNotice}，正在检查 GitHub 备用下载");
-                    var fallback = await CheckGitHubVersionAsync(info.TagName, ct);
+                    var fallback = info.GitHubFallback ?? await CheckGitHubVersionAsync(info.TagName, ct);
                     ct.ThrowIfCancellationRequested();
+                    if (fallback is null && LastError is not null)
+                        throw new InvalidOperationException($"{DownloadNotice}。{LastError}");
                     if (fallback is null || fallback.Version != info.Version)
                         throw new InvalidOperationException($"{DownloadNotice}。GitHub Releases 暂无相同版本的下载包，请稍后重新检查更新。");
-                    info = fullOnly ? fallback with { Delta = null } : fallback;
+                    info = fallback;
                     zipPath = Path.Combine(tempDir, Path.GetFileName(info.AssetName));
                 }
             }
@@ -309,7 +328,7 @@ public partial class UpdateService
                     throw IntegrityFailure($"发布 {info.TagName} 缺少 {ChecksumsAssetName}，已停止更新");
                 var checksumsText = await _http.GetStringAsync(info.ChecksumsUrl, ct);
                 expectedHash = ParseChecksum(checksumsText, selectedName)
-                    ?? throw IntegrityFailure($"校验文件中没有 {selectedName} 的记录，已停止更新");
+                    ?? throw IntegrityFailure($"校验文件中没有 {selectedName} 的记录，已停止更新", delta is not null);
                 await DownloadPackageAsync(new Uri(delta?.Url ?? info.DownloadUrl), zipPath, info.Version, expectedHash, delta?.Size ?? info.FullSize, progress, ct);
             }
 
@@ -319,7 +338,7 @@ public partial class UpdateService
             {
                 File.Delete(zipPath);
                 throw IntegrityFailure(
-                    $"安装包校验不通过（期望 {expectedHash[..12]}…，实际 {actualHash[..12]}…），已停止更新");
+                    $"安装包校验不通过（期望 {expectedHash[..12]}…，实际 {actualHash[..12]}…），已停止更新", delta is not null);
             }
 
             progress?.Report(0.92);
@@ -327,8 +346,6 @@ public partial class UpdateService
             // Extract zip
             var extractDir = Path.Combine(tempDir, "extracted");
             Directory.CreateDirectory(extractDir);
-            var mainDirectory = MainDirectory;
-            var appDir = ResolveInstallationDirectory(mainDirectory);
             if (mirrorPatch) await Task.Run(() => MirrorPatchInstaller.Restore(zipPath, appDir, extractDir, info.TagName, ct), ct);
             else if (delta is null) ZipFile.ExtractToDirectory(zipPath, extractDir);
             else
@@ -465,10 +482,10 @@ public partial class UpdateService
         }
     }
 
-    private UpdateIntegrityException IntegrityFailure(string message)
+    private UpdateIntegrityException IntegrityFailure(string message, bool isDelta = false)
     {
         LastError = message;
-        return new UpdateIntegrityException(message);
+        return new UpdateIntegrityException(message) { IsDelta = isDelta };
     }
 
     /// <summary>把异常翻译成用户和日志都能看懂的短句。</summary>
@@ -622,61 +639,81 @@ public partial class UpdateService
         sb.AppendLine();
         sb.AppendLine("    if ((Test-Path -LiteralPath $stagingDir) -or (Test-Path -LiteralPath $backupDir)) { throw '此更新已执行过，请检查原备份或重新下载' }");
         if (incremental)
-        {
             sb.AppendLine("""
                     if ([IO.Path]::GetPathRoot($sourceDir) -eq [IO.Path]::GetPathRoot($stagingDir)) {
                         [IO.Directory]::Move($sourceDir, $stagingDir)
                     } else {
                         Copy-Item -LiteralPath $sourceDir -Destination $stagingDir -Recurse -Force
                     }
-                    $recovery = "$backupDir-recover.ps1"
-                    $shortcut = "$backupDir-recover.cmd"
-                    $pendingMarker = (Split-Path -Leaf $backupDir) + '.pending'
-                    [IO.File]::WriteAllText((Join-Path $stagingDir $pendingMarker),'')
                 """);
-            var recovery = $$"""
-                param([int]$Watch)
-                $ErrorActionPreference = 'Stop'
-                $app = {{Q(appDir)}}
-                $backup = {{Q(backupDir)}}
-                $log = {{Q(logPath)}}
-                trap { Add-Content -LiteralPath $log -Encoding UTF8 -Value ("恢复失败：" + $_.Exception.Message); exit 1 }
-                $old = {{Q(Path.GetRelativePath(appDir, exePath))}}
-                if ($Watch) { Wait-Process -Id $Watch -ErrorAction SilentlyContinue }
-                $stage = {{Q(stagingDir)}}
-                $main = Join-Path $app {{Q(newExecutableRelativePath)}}
-                $marker = Join-Path $app ((Split-Path -Leaf $backup) + '.pending')
-                if ([IO.Directory]::Exists($backup) -and [IO.File]::Exists($marker)) {
-                    if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($main)) -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $main }) { return }
-                    [IO.Directory]::Move($app,$stage)
-                }
-                if ([IO.Directory]::Exists($backup) -and -not [IO.Directory]::Exists($app)) {
-                    [IO.Directory]::Move($backup,$app)
-                    Add-Content -LiteralPath $log -Encoding UTF8 -Value '已恢复原安装目录，正在启动旧版'
-                    $start = New-Object System.Diagnostics.ProcessStartInfo
-                    $start.FileName = Join-Path $app $old
-                    $start.WorkingDirectory = Split-Path $start.FileName
-                    $start.UseShellExecute = -not $Watch
-                    [Diagnostics.Process]::Start($start).Dispose()
-                    Remove-Item -LiteralPath ([IO.Path]::ChangeExtension($PSCommandPath,'cmd')),$PSCommandPath
-                } elseif (-not $Watch -and [IO.Directory]::Exists($backup)) {
-                    Start-Process explorer.exe -ArgumentList ('"' + $backup + '"')
-                }
-                """;
-            sb.AppendLine($"    [IO.File]::WriteAllText($recovery,{Q(recovery)},[Text.UTF8Encoding]::new($true))");
-            sb.AppendLine("""
-                    $cmd = '@powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0' + [IO.Path]::GetFileName($recovery) + '"'
-                    [IO.File]::WriteAllText($shortcut,$cmd,[Text.Encoding]::ASCII)
-                    $watcher = New-Object System.Diagnostics.ProcessStartInfo
-                    $watcher.FileName = 'powershell.exe'
-                    $watcher.Arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $recovery + '" -Watch ' + $PID
-                    $watcher.UseShellExecute = $false
-                    $watcher.CreateNoWindow = $true
-                    [Diagnostics.Process]::Start($watcher).Dispose()
-                """);
-        }
         else
             sb.AppendLine("    Copy-Item -LiteralPath $sourceDir -Destination $stagingDir -Recurse -Force");
+        sb.AppendLine("""
+                $keepBackup = $false
+                :overrides foreach ($relative in 'app\data\covenants.user.json', 'data\covenants.user.json') {
+                    $original = $appDir
+                    foreach ($part in $relative.Split('\')) {
+                        if ((Get-Item -LiteralPath $original -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                            $keepBackup = $true
+                            continue overrides
+                        }
+                        $original = Join-Path $original $part
+                        if (-not (Test-Path -LiteralPath $original)) { continue overrides }
+                    }
+                    $file = Get-Item -LiteralPath $original -Force
+                    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                        $keepBackup = $true
+                        continue
+                    }
+                    $destination = Join-Path $stagingDir $relative
+                    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination)) | Out-Null
+                    [IO.File]::Copy($original, $destination, $true)
+                }
+                $recovery = "$backupDir-recover.ps1"
+                $shortcut = "$backupDir-recover.cmd"
+                $pendingMarker = (Split-Path -Leaf $backupDir) + '.pending'
+                [IO.File]::WriteAllText((Join-Path $stagingDir $pendingMarker),'')
+            """);
+        var recovery = $$"""
+            param([int]$Watch)
+            $ErrorActionPreference = 'Stop'
+            $app = {{Q(appDir)}}
+            $backup = {{Q(backupDir)}}
+            $log = {{Q(logPath)}}
+            trap { Add-Content -LiteralPath $log -Encoding UTF8 -Value ("恢复失败：" + $_.Exception.Message); exit 1 }
+            $old = {{Q(Path.GetRelativePath(appDir, exePath))}}
+            if ($Watch) { Wait-Process -Id $Watch -ErrorAction SilentlyContinue }
+            $main = Join-Path $app {{Q(newExecutableRelativePath)}}
+            $marker = Join-Path $app ((Split-Path -Leaf $backup) + '.pending')
+            if ([IO.Directory]::Exists($backup) -and [IO.File]::Exists($marker)) {
+                if ($Watch -and [IO.File]::ReadAllText($marker) -eq 'manual') { return }
+                if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($main)) -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $main }) { return }
+                [IO.Directory]::Move($app,"$backup-failed")
+            }
+            if ([IO.Directory]::Exists($backup) -and -not [IO.Directory]::Exists($app)) {
+                [IO.Directory]::Move($backup,$app)
+                Add-Content -LiteralPath $log -Encoding UTF8 -Value '已恢复原安装目录，正在启动旧版'
+                $start = New-Object System.Diagnostics.ProcessStartInfo
+                $start.FileName = Join-Path $app $old
+                $start.WorkingDirectory = Split-Path $start.FileName
+                $start.UseShellExecute = -not $Watch
+                [Diagnostics.Process]::Start($start).Dispose()
+                Remove-Item -LiteralPath ([IO.Path]::ChangeExtension($PSCommandPath,'cmd')),$PSCommandPath
+            } elseif (-not $Watch -and [IO.Directory]::Exists($backup)) {
+                Start-Process explorer.exe -ArgumentList ('"' + $backup + '"')
+            }
+            """;
+        sb.AppendLine($"    [IO.File]::WriteAllText($recovery,{Q(recovery)},[Text.UTF8Encoding]::new($true))");
+        sb.AppendLine("""
+                $cmd = '@powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0' + [IO.Path]::GetFileName($recovery) + '"'
+                [IO.File]::WriteAllText($shortcut,$cmd,[Text.Encoding]::ASCII)
+                $watcher = New-Object System.Diagnostics.ProcessStartInfo
+                $watcher.FileName = 'powershell.exe'
+                $watcher.Arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $recovery + '" -Watch ' + $PID
+                $watcher.UseShellExecute = $false
+                $watcher.CreateNoWindow = $true
+                [Diagnostics.Process]::Start($watcher).Dispose()
+            """);
         sb.AppendLine("    Write-Log \"staged new files to $stagingDir\"");
         sb.AppendLine();
         sb.AppendLine("    $renamedOld = $false");
@@ -741,16 +778,21 @@ public partial class UpdateService
         sb.AppendLine("        if ([DateTime]::UtcNow -ge $deadline) { throw '等待新版启动就绪超时' }");
         sb.AppendLine("        Start-Sleep -Milliseconds 200");
         sb.AppendLine("    }");
-        if (incremental)
-            sb.AppendLine("    Remove-Item -LiteralPath (Join-Path $appDir $pendingMarker)");
+        sb.AppendLine("    Remove-Item -LiteralPath (Join-Path $appDir $pendingMarker)");
         sb.AppendLine("    Write-Log 'new version confirmed ready'");
         sb.AppendLine();
-        sb.AppendLine("    try {");
-        sb.AppendLine("        Remove-Item -LiteralPath $backupDir -Recurse -Force");
-        sb.AppendLine("        Write-Log \"removed backup $backupDir\"");
-        sb.AppendLine("    } catch {");
-        sb.AppendLine("        Write-Log \"backup kept at $backupDir ($($_.Exception.Message))\"");
-        sb.AppendLine("    }");
+        sb.AppendLine("""
+                if ($keepBackup) {
+                    Write-Log "skipped unsafe covenant override path, backup kept at $backupDir"
+                } else {
+                    try {
+                        Remove-Item -LiteralPath $backupDir -Recurse -Force
+                        Write-Log "removed backup $backupDir"
+                    } catch {
+                        Write-Log "backup kept at $backupDir ($($_.Exception.Message))"
+                    }
+                }
+            """);
         sb.AppendLine("} catch {");
         sb.AppendLine("    $message = $_.Exception.Message");
         sb.AppendLine("    Write-Log $message");
@@ -758,16 +800,28 @@ public partial class UpdateService
         sb.AppendLine("        Show-Failure \"更新未确认完成：$message。新版进程仍在运行，未执行回滚；旧版备份保留在 $backupDir，请先检查辅助状态。\"");
         sb.AppendLine("        exit 1");
         sb.AppendLine("    }");
-        sb.AppendLine("    if ($renamedOld) {");
-        sb.AppendLine("        try {");
-        sb.AppendLine("            if (Test-Path -LiteralPath $appDir) { Remove-Item -LiteralPath $appDir -Recurse -Force }");
-        sb.AppendLine("            Rename-Item -LiteralPath $backupDir -NewName (Split-Path -Leaf $appDir)");
-        sb.AppendLine("            $renamedOld = $false");
-        sb.AppendLine("            Write-Log 'rolled back to previous version'");
-        sb.AppendLine("        } catch {");
-        sb.AppendLine("            Write-Log \"ROLLBACK FAILED: $($_.Exception.Message)\"");
-        sb.AppendLine("        }");
-        sb.AppendLine("    }");
+        sb.AppendLine("""
+                if ($renamedOld) {
+                    $failedDir = "$backupDir-failed"
+                    $isolated = $false
+                    try {
+                        if (Test-Path -LiteralPath $appDir) {
+                            [IO.Directory]::Move($appDir, $failedDir)
+                            $isolated = $true
+                        }
+                        Rename-Item -LiteralPath $backupDir -NewName (Split-Path -Leaf $appDir)
+                        $renamedOld = $false
+                        Write-Log 'rolled back to previous version'
+                    } catch {
+                        $message += "。回滚失败：$($_.Exception.Message)"
+                        Write-Log "ROLLBACK FAILED: $message"
+                    }
+                    if ($isolated -and -not $renamedOld) {
+                        try { Remove-Item -LiteralPath $failedDir -Recurse -Force }
+                        catch { Write-Log "failed version kept at $failedDir ($($_.Exception.Message))" }
+                    }
+                }
+            """);
         sb.AppendLine("    if ($renamedOld) {");
         sb.AppendLine("        Show-Failure \"更新未完成且自动恢复失败：$message。请保留备份目录 $backupDir。\"");
         sb.AppendLine("    } else {");
@@ -778,8 +832,15 @@ public partial class UpdateService
         sb.AppendLine("}");
         sb.AppendLine("finally {");
         sb.AppendLine("    if ($null -ne $newProcess) { $newProcess.Dispose() }");
-        if (incremental)
-            sb.AppendLine("    if ($recovery -and !(Test-Path -LiteralPath $backupDir)) { Remove-Item -LiteralPath $shortcut,$recovery -ErrorAction SilentlyContinue }");
+        // 主脚本已决定保留两边目录时，只允许手动恢复，避免守护进程在占用解除后再次回滚。
+        sb.AppendLine("""
+                if ($renamedOld) {
+                    $marker = Join-Path $appDir $pendingMarker
+                    try { if ([IO.File]::Exists($marker)) { [IO.File]::WriteAllText($marker, 'manual') } }
+                    catch { Write-Log "could not mark manual recovery: $($_.Exception.Message)" }
+                }
+            """);
+        sb.AppendLine("    if ($recovery -and !(Test-Path -LiteralPath $backupDir)) { Remove-Item -LiteralPath $shortcut,$recovery -ErrorAction SilentlyContinue }");
         sb.AppendLine("}");
         sb.AppendLine("exit 0");
         return sb.ToString();

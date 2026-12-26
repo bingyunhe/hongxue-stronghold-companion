@@ -693,9 +693,10 @@ public partial class SidePanelWindow : Window
         catch (Exception ex)
         {
             var reason = UpdateService.DescribeError(ex);
-            if (info.Delta is not null && ex is InvalidDataException or System.Text.Json.JsonException or UpdateIntegrityException or FileNotFoundException)
+            if (ex is UpdateIntegrityException { IsDelta: true } ||
+                info.Delta is not null && ex is InvalidDataException or System.Text.Json.JsonException or UpdateIntegrityException or FileNotFoundException)
             {
-                _pendingUpdate = info with { Delta = null };
+                _pendingUpdate = info with { Delta = null, ForceFullPackage = true };
                 reason += info.FullSize > 0 ? $"。重试将下载完整包（{info.FullSize / 1_000_000d:0.00} MB）" : "。重试将下载完整包";
             }
             _downloadError = reason;

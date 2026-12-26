@@ -15,6 +15,66 @@ public sealed class UpdateTransferTests
     private const int MiB = 1024 * 1024;
 
     [Theory]
+    [InlineData("APP/", true)]
+    [InlineData("other/../app/profile/", true)]
+    [InlineData("app2", false)]
+    [InlineData("external/profile", false)]
+    public async Task PreparationProtectsSettingsUnderTheInstallationRoot(string relative, bool blocked)
+    {
+        var root = Directory.CreateTempSubdirectory("update-profile-");
+        var app = root.CreateSubdirectory("app");
+        var runtime = app.CreateSubdirectory("app");
+        File.WriteAllText(Path.Combine(app.FullName, "update-layout.json"),
+            """{"formatVersion":1,"executable":"app/HongxueCompanion.exe"}""");
+        var program = Path.Combine(runtime.FullName, "HongxueCompanion.exe");
+        File.WriteAllText(program, "old");
+        var profile = Path.Combine(root.FullName, relative);
+        Directory.CreateDirectory(profile);
+        var tracking = Path.Combine(profile, "tracking.json");
+        File.WriteAllText(tracking, "[]");
+        var previous = Environment.GetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR");
+        using var data = new MemoryStream();
+        using (var archive = new ZipArchive(data, ZipArchiveMode.Create, true))
+            archive.CreateEntry("ASPAssistant.App.exe");
+        var bytes = data.ToArray();
+        var info = new UpdateInfo("v9.0.0", "9.0.0", "", "https://fixture.test/package", "test-win-x64.zip", "https://fixture.test/sums");
+        using var client = new HttpClient(new Handler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/sums" => new() { Content = new StringContent($"{Convert.ToHexString(SHA256.HashData(bytes))}  {info.AssetName}") },
+            "/package" => new() { Content = new ByteArrayContent(bytes) },
+            _ => throw new InvalidOperationException("Unexpected request")
+        }));
+        var service = new UpdateService(client, new Version(1, 0, 0))
+        {
+            MainDirectory = runtime.FullName, DownloadCacheDirectory = Path.Combine(root.FullName, "cache")
+        };
+        try
+        {
+            Environment.SetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR", profile);
+            Func<Task> prepare = () => service.DownloadAndApplyUpdateAsync(info);
+            if (blocked)
+            {
+                await prepare.Should().ThrowAsync<InvalidOperationException>().WithMessage("*未替换任何旧版文件*配置迁出安装目录*");
+                service.PendingScriptPath.Should().BeNull();
+                service.PendingStagingDir.Should().BeNull();
+            }
+            else
+            {
+                await prepare();
+                File.Exists(service.PendingScriptPath).Should().BeTrue();
+            }
+            File.ReadAllText(program).Should().Be("old");
+            File.ReadAllText(tracking).Should().Be("[]");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR", previous);
+            if (service.PendingScriptPath is { } script) Directory.Delete(Path.GetDirectoryName(script)!, true);
+            root.Delete(true);
+        }
+    }
+
+    [Theory]
     [InlineData("small")]
     [InlineData("resume")]
     [InlineData("ignored")]
