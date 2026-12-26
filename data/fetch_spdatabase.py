@@ -13,13 +13,25 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import re
 import sys
+import zlib
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Optional
+
+# 直接执行和 importlib 按文件加载时使用相同的同级模块。
+if __package__:
+    from .output_batch import output_session, validate_paths
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from output_batch import output_session, validate_paths
+    finally:
+        sys.path.pop(0)
 
 try:
     from PIL import Image as _PilImage
@@ -109,11 +121,38 @@ SP_SEASONS = {
 
 # ── 工具函数 ──────────────────────────────────────────────────────────────────
 
+def _unique_object(pairs: list[tuple]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"重复 JSON 键: {key}")
+        result[key] = value
+    return result
+
+
+def _parse_json(data: bytes, source: str) -> dict:
+    try:
+        value = json.loads(data, object_pairs_hook=_unique_object)
+    except ValueError as exc:
+        raise ValueError(f"{source}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"{source}: 顶层必须是对象")
+    return value
+
+
+def _existing(path: Path) -> dict:
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return {}
+    return _parse_json(data, path.name)
+
+
 def fetch_json(url: str) -> dict:
     print(f"  正在获取: {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "SPDatabase-Scraper/1.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        return _parse_json(resp.read(), url)
 
 
 def strip_rich_text(text: str) -> str:
@@ -127,18 +166,37 @@ def get_prts_media_url(filename: str) -> str:
     return f"{MEDIA_ENDPOINT}/{md5[0]}/{md5[:2]}/{encoded}"
 
 
-def download_image(url: str, save_path: Path) -> bool:
-    """下载图片到本地，已存在则跳过。返回是否新下载。"""
-    if save_path.exists():
-        return False
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "SPDatabase-Scraper/1.0"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            save_path.write_bytes(resp.read())
-        return True
-    except Exception as e:
-        print(f"    [FAIL] {save_path.name}: {e}")
-        return False
+def _check_png(data: bytes, name: str) -> None:
+    """检查签名、尺寸、块边界及校验和，拒绝截断的响应。"""
+    offset = 8
+    has_data = False
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        while offset + 12 <= len(data):
+            length = int.from_bytes(data[offset:offset + 4], "big")
+            kind = data[offset + 4:offset + 8]
+            end = offset + 8 + length
+            if end + 4 > len(data) or zlib.crc32(data[offset + 4:end]) != int.from_bytes(data[end:end + 4], "big"):
+                break
+            if offset == 8 and (kind != b"IHDR" or length != 13 or not all(
+                    int.from_bytes(data[i:i + 4], "big") for i in (16, 20))):
+                break
+            if kind == b"IDAT" and length:
+                has_data = True
+            if kind == b"IEND" and length == 0 and has_data and end + 4 == len(data):
+                return
+            offset = end + 4
+    raise ValueError(f"PNG 损坏或格式错误: {name}")
+
+
+def download_image(url: str, save_path: Path) -> bytes | None:
+    """已存在返回 None，新下载返回经校验的内容，失败抛出异常。"""
+    if save_path.is_file():
+        return None
+    req = urllib.request.Request(url, headers={"User-Agent": "SPDatabase-Scraper/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = resp.read()
+    _check_png(data, save_path.name)
+    return data
 
 
 # ── 干员处理 ──────────────────────────────────────────────────────────────────
@@ -162,9 +220,7 @@ def classify_bonds(chess_entry: dict, bond_info_dict: dict) -> tuple[list[str], 
     additional_covenants = []
 
     for bond_id in chess_entry.get("bondIds", []):
-        bond = bond_info_dict.get(bond_id)
-        if not bond:
-            continue
+        bond = bond_info_dict[bond_id]
         bond_name = bond["name"]
         bond_type = bond["bondType"]
 
@@ -207,8 +263,7 @@ def process_operators(
         if char_id in SP_CHAR_REDIRECT:
             name = SP_CHAR_REDIRECT[char_id]
         else:
-            char_raw = char_table.get(char_id, {})
-            name = char_raw.get("name", char_id)
+            name = char_table[char_id]["name"]
 
         # 盟约分类
         core_covenants, additional_covenants = classify_bonds(chess, bond_info_dict)
@@ -218,8 +273,7 @@ def process_operators(
 
         # 精锐版本特质
         upgrade_id = chess["upgradeChessId"]
-        upgrade_chess = char_chess_dict.get(upgrade_id)
-        elite_traits = build_traits(upgrade_chess, garrison_dict) if upgrade_chess else []
+        elite_traits = build_traits(char_chess_dict[upgrade_id], garrison_dict)
 
         operator = {
             "name": name,
@@ -260,23 +314,17 @@ def process_equipment(season_data: dict) -> list[dict]:
         golden_item_id = shop_entry.get("goldenItemId")
 
         # 普通版本
-        normal_chess = trap_chess_dict.get(item_id)
-        if not normal_chess:
-            continue
-
-        normal_effect_id = normal_chess.get("effectId")
-        normal_effect = effect_info_dict.get(normal_effect_id, {}) if normal_effect_id else {}
-        name = normal_effect.get("effectName", item_id)
+        normal_chess = trap_chess_dict[item_id]
+        normal_effect = effect_info_dict[normal_chess["effectId"]]
+        name = normal_effect["effectName"]
         normal_desc = strip_rich_text(normal_effect.get("effectDesc", ""))
 
         # 精锐（金色）版本
         elite_desc = ""
         if golden_item_id:
-            golden_chess = trap_chess_dict.get(golden_item_id)
-            if golden_chess:
-                golden_effect_id = golden_chess.get("effectId")
-                golden_effect = effect_info_dict.get(golden_effect_id, {}) if golden_effect_id else {}
-                elite_desc = strip_rich_text(golden_effect.get("effectDesc", ""))
+            golden_chess = trap_chess_dict[golden_item_id]
+            golden_effect = effect_info_dict[golden_chess["effectId"]]
+            elite_desc = strip_rich_text(golden_effect.get("effectDesc", ""))
 
         equip = {
             "name": name,
@@ -311,7 +359,9 @@ def process_covenants(
 
     for bond_id, season_bond in season_bond_dict.items():
         name = (season_bond.get("name") or "").strip()
-        if not name or name in BOND_BAN:
+        if not name:
+            raise ValueError(f"covenants.json: 盟约 {bond_id} 名称为空")
+        if name in BOND_BAN:
             continue
 
         active_count: Optional[int] = None
@@ -327,8 +377,7 @@ def process_covenants(
             print(f"  [WARN] 盟约 {name} ({bond_id}) 无法解析 activeCount，"
                   f"请在 covenants.user.json 中手动补齐")
 
-        global_bond = global_bond_dict.get(bond_id) or {}
-        bond_type = global_bond.get("bondType") or "REGULAR"
+        bond_type = global_bond_dict[bond_id]["bondType"]
 
         covenants.append({
             "name":          name,
@@ -369,90 +418,46 @@ def apply_white_background(img: "_PilImage.Image") -> "_PilImage.Image":
     return _PilImage.alpha_composite(white_bg, img)
 
 
-def apply_white_background_to_dir(skin_dir: Path) -> None:
-    """对 skin_dir 目录内所有 PNG 文件原地应用白色背景。"""
-    if not _PIL_AVAILABLE:
-        print("  [ERROR] 需要 Pillow 库：pip install Pillow")
-        return
-
-    pngs = list(skin_dir.glob("*.png"))
-    if not pngs:
-        print(f"  [WARN] 目录中无 PNG 文件: {skin_dir}")
-        return
-
-    for path in pngs:
-        img = _PilImage.open(path)
-        img = apply_white_background(img)
-        img.save(path)
-
-    print(f"  白色背景已应用: {len(pngs)} 张图片 ({skin_dir})")
+def _white_png(data: bytes) -> bytes:
+    with _PilImage.open(io.BytesIO(data)) as image, io.BytesIO() as output:
+        apply_white_background(image).save(output, format="PNG")
+        return output.getvalue()
 
 
-# ── 皮肤头像处理 ──────────────────────────────────────────────────────────────
-
-def process_skin_avatars(
-    operators: list[dict],
-    skin_table: dict,
-    data_dir: Path,
-) -> dict[str, str]:
-    """为干员池中的干员下载所有皮肤头像，返回 {filename: operator_name} 映射。
-
-    跳过 BAN_SCREEN_EXCLUDE 中的特殊干员（预备干员/卫戍协议棋子）。
-    """
-    char_skins: dict = skin_table.get("charSkins", {})
-
-    char_id_to_name: dict[str, str] = {}
-    for op in operators:
-        name = op["name"]
-        if any(name.startswith(p) for p in BAN_SCREEN_EXCLUDE_PREFIXES):
+def plan_skin_avatars(avatars: dict[str, str], skin_table: dict, existing: dict,
+                      custom: dict) -> tuple[dict, dict[str, str]]:
+    """只为当前默认池增加皮肤，保留自选和历史映射，包括仅有映射的条目。"""
+    skins = skin_table["charSkins"]
+    if not isinstance(skins, dict) or not skins:
+        raise ValueError("skin_table.json: charSkins 为空或格式错误")
+    identities = {op["sourceCharId"]: op["name"] for op in custom.get("operators", [])}
+    identities.update(avatars)
+    result = existing.copy()
+    owners = {}
+    plans = {}
+    for skin_id, skin in skins.items():
+        if not isinstance(skin, dict) or not skin.get("charId"):
+            raise ValueError(f"skin_table.json: {skin_id} 缺少 charId")
+        char_id = skin["charId"]
+        if char_id not in identities:
             continue
-        if any(name.endswith(s) for s in BAN_SCREEN_EXCLUDE_SUFFIXES):
+        name = identities[char_id]
+        avatar_id = skin.get("avatarId")
+        if not isinstance(avatar_id, str) or not avatar_id.strip():
+            raise ValueError(f"skin_table.json: {skin_id} 缺少 avatarId")
+        filename = avatar_id.replace("#", "_") + ".png"
+        owner = owners.setdefault(filename, char_id)
+        if owner != char_id:
+            raise ValueError(f"skin_avatar_map.json: {filename} 身份冲突: {owner} / {char_id}")
+        if filename in result and result[filename] != name:
+            raise ValueError(f"skin_avatar_map.json: {filename} 身份冲突: {result[filename]} / {name}")
+        if (char_id not in avatars or name.startswith(BAN_SCREEN_EXCLUDE_PREFIXES)
+                or name.endswith(BAN_SCREEN_EXCLUDE_SUFFIXES)):
             continue
-        char_id = op.get("_charId", "")
-        if char_id:
-            char_id_to_name[char_id] = name
-
-    skin_dir = data_dir / "icons" / "skin_avatars"
-    skin_dir.mkdir(parents=True, exist_ok=True)
-
-    avatar_map: dict[str, str] = {}
-    dl_new, dl_skip, dl_fail = 0, 0, 0
-
-    for skin_id, skin in char_skins.items():
-        char_id = skin.get("charId", "")
-        if char_id not in char_id_to_name:
-            continue
-
-        avatar_id = skin.get("avatarId", "")
-        if not avatar_id:
-            continue
-
-        op_name = char_id_to_name[char_id]
-        filename = f"{avatar_id}.png"
-        safe_filename = filename.replace("#", "_")
-
-        avatar_map[safe_filename] = op_name
-
+        result[filename] = name
         url_avatar = urllib.parse.quote(avatar_id, safe="")
-        url = f"{TORAPPU_ENDPOINT}/assets/char_avatar/{url_avatar}.png"
-        save_path = skin_dir / safe_filename
-
-        result = download_image(url, save_path)
-        if result:
-            dl_new += 1
-            if _PIL_AVAILABLE:
-                img = _PilImage.open(save_path)
-                img = apply_white_background(img)
-                img.save(save_path)
-        elif save_path.exists():
-            dl_skip += 1
-        else:
-            dl_fail += 1
-
-    print(f"  皮肤头像: {dl_new} 新下载, {dl_skip} 已存在, {dl_fail} 失败")
-    print(f"  映射条目: {len(avatar_map)} (覆盖 {len(char_id_to_name)} 名干员)")
-
-    return avatar_map
+        plans[f"icons/skin_avatars/{filename}"] = f"{TORAPPU_ENDPOINT}/assets/char_avatar/{url_avatar}.png"
+    return result, plans
 
 
 # ── 特训敌人类型处理 ──────────────────────────────────────────────────────────
@@ -533,58 +538,6 @@ def process_enemy_types(season_data: dict, type_metadata: dict, enemy_name_map: 
         t["secondHalfVariants"].sort(key=lambda v: -v["weight"])
 
     return dict(sorted(types.items(), key=lambda item: type_metadata[item[0]]["sortId"]))
-
-
-def collect_enemy_ids_for_icons(enemy_types: dict) -> set[str]:
-    """收集所有需要下载头像的敌人 ID。"""
-    ids: set[str] = set()
-    for t in enemy_types.values():
-        for v in t["firstHalfVariants"] + t["secondHalfVariants"]:
-            ids.add(v["specialEnemyId"])
-    return ids
-
-
-def download_enemy_icons(enemy_ids: set[str], data_dir: Path) -> None:
-    """从 yuanyan3060/ArknightsGameResource 下载特训小怪头像。"""
-    icon_dir = data_dir / "icons" / "enemies"
-    icon_dir.mkdir(parents=True, exist_ok=True)
-
-    dl_new, dl_skip, dl_fail = 0, 0, 0
-    for enemy_id in sorted(enemy_ids):
-        save_path = icon_dir / f"{enemy_id}.png"
-        if save_path.exists():
-            dl_skip += 1
-            continue
-        url = f"{YUANYAN_ENEMY_BASE_URL}/{enemy_id}.png"
-        if download_image(url, save_path):
-            dl_new += 1
-        else:
-            dl_fail += 1
-
-    print(f"  特训小怪头像: {dl_new} 新下载, {dl_skip} 已存在, {dl_fail} 失败")
-
-
-def download_enemy_type_icons(enemy_types: dict, data_dir: Path) -> None:
-    """从 PRTS Media Wiki 下载当前赛季特训敌人类型图标。
-    保存为 data/icons/enemy_types/{typeCode}.png。
-    """
-    icon_dir = data_dir / "icons" / "enemy_types"
-    icon_dir.mkdir(parents=True, exist_ok=True)
-
-    dl_new, dl_skip, dl_fail = 0, 0, 0
-    for type_code, entry in enemy_types.items():
-        filename = f"特训敌人_{entry['typeName']}.png"
-        save_path = icon_dir / f"{type_code}.png"
-        if save_path.exists():
-            dl_skip += 1
-            continue
-        url = get_prts_media_url(filename)
-        if download_image(url, save_path):
-            dl_new += 1
-        else:
-            dl_fail += 1
-
-    print(f"  类型图标: {dl_new} 新下载, {dl_skip} 已存在, {dl_fail} 失败")
 
 
 # ── Boss（卫戍协议「领袖」池）处理 ────────────────────────────────────────────
@@ -708,50 +661,64 @@ def build_enemy_name_map(handbook_data: dict) -> dict[str, str]:
     return name_map
 
 
-def download_boss_icons(bosses: list[dict], data_dir: Path) -> None:
-    """从 yuanyan3060/ArknightsGameResource 下载 boss 头像。"""
-    icon_dir = data_dir / "icons" / "bosses"
-    icon_dir.mkdir(parents=True, exist_ok=True)
+# ── 候选目录与下载计划 ────────────────────────────────────────────────────────
 
-    dl_new, dl_skip, dl_fail = 0, 0, 0
-    for boss in bosses:
-        enemy_id = boss["enemyId"]
-        save_path = icon_dir / f"{enemy_id}.png"
-        if save_path.exists():
-            dl_skip += 1
+def build_regular_outputs(char_table: dict, season_data: dict, auto_chess_data: dict,
+                          existing: dict) -> tuple[dict, dict[str, str]]:
+    bonds = auto_chess_data["bondInfoDict"]
+    operators = []
+    avatars = {}
+    seen_names = set()
+    for op in process_operators(char_table, season_data, bonds):
+        if op["name"] in seen_names:
             continue
-        url = f"{YUANYAN_ENEMY_BASE_URL}/{enemy_id}.png"
-        if download_image(url, save_path):
-            dl_new += 1
-        else:
-            dl_fail += 1
+        seen_names.add(op["name"])
+        if not op.get("isRotatedOut"):
+            avatars[op["_charId"]] = op["name"]
+        operators.append({key: value for key, value in op.items() if key != "_charId"})
 
-    print(f"  Boss 头像: {dl_new} 新下载, {dl_skip} 已存在, {dl_fail} 失败")
+    equipment = process_equipment(season_data)
+    covenants = process_covenants(season_data["bondInfoDict"], bonds)
+    mapping = build_job_change_equipment_map(season_data, bonds)
+    manual = existing["equipment.json"].get("manualJobChangeEquipments", list(mapping))
+    outputs = {
+        "operators.json": {"operators": operators},
+        "equipment.json": {"manualJobChangeEquipments": manual, "equipment": equipment},
+        "covenants.json": {"covenants": covenants, "jobChangeEquipmentToCovenant": mapping},
+    }
+    for filename, payload in outputs.items():
+        if "_modificationNotice" in existing[filename]:
+            outputs[filename] = {"_modificationNotice": existing[filename]["_modificationNotice"], **payload}
+    return outputs, avatars
 
 
-# ── 主流程 ────────────────────────────────────────────────────────────────────
-
-def update_enemy_data(season_data: dict, auto_chess_data: dict, data_dir: Path, *,
-                      skip_icons: bool, skip_bosses: bool, skip_enemies: bool) -> None:
-    if skip_enemies and skip_bosses:
-        return
-
-    print("\n获取敌人图鉴数据 (enemy_handbook_table.json)...")
-    handbook_data = fetch_json(ARKGAMEDATA_HANDBOOK_URL)
-    outputs = []
-
-    # Validate both catalogues before writing either file or downloading icons.
+def build_enemy_outputs(season_data: dict, auto_chess_data: dict, handbook_data: dict,
+                        enemy_db: dict | None = None, *, skip_bosses: bool, skip_enemies: bool
+                        ) -> tuple[dict, dict[str, str]]:
+    outputs = {}
+    plans = {}
     if not skip_enemies:
-        enemy_types = process_enemy_types(
+        types = process_enemy_types(
             season_data, auto_chess_data["enemyTypeDatas"], build_enemy_name_map(handbook_data))
-        outputs.append((data_dir / "enemy_types.json", {"types": enemy_types}))
-        print(f"  类型数: {len(enemy_types)}, 敌人变体数: {sum(len(t['firstHalfVariants']) + len(t['secondHalfVariants']) for t in enemy_types.values())}")
+        outputs["enemy_types.json"] = {"types": types}
+        for group in types.values():
+            plans[group["typeIconPath"]] = get_prts_media_url(f"特训敌人_{group['typeName']}.png")
+            for row in group["firstHalfVariants"] + group["secondHalfVariants"]:
+                plans[row["iconPath"]] = f"{YUANYAN_ENEMY_BASE_URL}/{row['specialEnemyId']}.png"
+
     if not skip_bosses:
-        bosses = process_bosses(handbook_data, season_data, auto_chess_data["bossInfoDict"])
-        db = fetch_json(TORAPPU_ENDPOINT + "/gamedata/latest/levels/enemydata/enemy_database.json")
-        enemies = {e["Key"]: e["Value"][0]["enemyData"] for e in db["enemies"] if e["Value"]}
-        hidden_ids = {auto_chess_data["bossInfoDict"][entry["bossId"]]["enemyId"]
+        metadata = auto_chess_data["bossInfoDict"]
+        bosses = process_bosses(handbook_data, season_data, metadata)
+        if enemy_db is None:
+            raise ValueError("bosses.json: 缺少 enemy_database.json")
+        enemies = {key: row["Value"][0]["enemyData"]
+                   for key, row in _index(enemy_db["enemies"], "enemy_database.json", "Key").items()
+                   if row["Value"]}
+        hidden_ids = {metadata[entry["bossId"]]["enemyId"]
                       for entry in season_data["bossInfoDict"].values() if entry.get("isHidingBoss")}
+        for enemy_id in hidden_ids | {b["enemyId"] for b in bosses}:
+            if enemy_id not in enemies:
+                raise ValueError(f"bosses.json: enemy_database.json 缺少 {enemy_id}")
         for boss in bosses:
             enemy_id = boss["enemyId"]
             enemy = enemies[enemy_id]
@@ -760,23 +727,133 @@ def update_enemy_data(season_data: dict, auto_chess_data: dict, data_dir: Path, 
             boss["stats"] = boss_stats(enemy)
             hidden_id = enemy_id + "_2"
             boss["hiddenStats"] = boss_stats(enemies[hidden_id]) if hidden_id in hidden_ids else None
-        outputs.append((data_dir / "bosses.json", {"bosses": bosses}))
-        print(f"  Boss 数: {len(bosses)}")
-
-    if not skip_icons:
-        if not skip_enemies:
-            download_enemy_icons(collect_enemy_ids_for_icons(enemy_types), data_dir)
-            download_enemy_type_icons(enemy_types, data_dir)
-        if not skip_bosses:
-            download_boss_icons(bosses, data_dir)
-
-    for path, payload in outputs:
-        with path.open("w", encoding="utf-8") as file:
-            json.dump(payload, file, ensure_ascii=False, indent=2)
-        print(f"  {path.resolve()} ({path.stat().st_size / 1024:.1f} KB)")
+            plans[boss["iconPath"]] = f"{YUANYAN_ENEMY_BASE_URL}/{enemy_id}.png"
+        outputs["bosses.json"] = {"bosses": bosses}
+    return outputs, plans
 
 
-def main():
+def _fetch_enemies(season_data: dict, auto_chess_data: dict, skip_bosses: bool, skip_enemies: bool):
+    if skip_bosses and skip_enemies:
+        return {}, {}
+    handbook = fetch_json(ARKGAMEDATA_HANDBOOK_URL)
+    db = None
+    if not skip_bosses:
+        db = fetch_json(TORAPPU_ENDPOINT + "/gamedata/latest/levels/enemydata/enemy_database.json")
+    return build_enemy_outputs(season_data, auto_chess_data, handbook, db,
+                               skip_bosses=skip_bosses, skip_enemies=skip_enemies)
+
+
+def _index(rows: list, filename: str, key: str = "name") -> dict:
+    if not isinstance(rows, list) or not rows:
+        raise ValueError(f"{filename}: 目录为空或格式错误")
+    index = {}
+    for row in rows:
+        value = row[key]
+        if not isinstance(value, str) or not value.strip() or value in index:
+            raise ValueError(f"{filename}: {key} 为空或重复: {value!r}")
+        index[value] = row
+    return index
+
+
+def validate_catalogues(candidate: dict, data_dir: Path, plans: dict, skip_icons: bool) -> dict[str, str]:
+    """只检查本次输出涉及的目录及其引用。"""
+    if "operators.json" in candidate:
+        operators = _index(candidate["operators.json"]["operators"], "operators.json")
+        equipment = _index(candidate["equipment.json"]["equipment"], "equipment.json")
+        bonds = _index(candidate["covenants.json"]["covenants"], "covenants.json")
+        for name, bond in bonds.items():
+            if bond["bondType"] not in ("SEASON", "REGULAR"):
+                raise ValueError(f"covenants.json: {name} 盟约类型无效")
+        for name, op in operators.items():
+            for field, kind in (("coreCovenants", "SEASON"), ("additionalCovenants", "REGULAR")):
+                for bond in op.get(field, []):
+                    if bond not in bonds or bonds[bond]["bondType"] != kind:
+                        raise ValueError(f"operators.json: {name} 引用无效盟约 {bond}")
+        mapping = candidate["covenants.json"]["jobChangeEquipmentToCovenant"]
+        for item, bond in mapping.items():
+            if item not in equipment or bond not in bonds:
+                raise ValueError(f"covenants.json: 无效转职映射 {item} → {bond}")
+        manual = candidate["equipment.json"]["manualJobChangeEquipments"]
+        if not isinstance(manual, list):
+            raise ValueError("equipment.json: manualJobChangeEquipments 必须是列表")
+        for item in manual:
+            if not isinstance(item, str) or item not in mapping:
+                raise ValueError(f"equipment.json: manualJobChangeEquipments 无效项 {item!r}")
+
+    if "bosses.json" in candidate:
+        _index(candidate["bosses.json"]["bosses"], "bosses.json", "enemyId")
+    if "enemy_types.json" in candidate:
+        roster = _existing(data_dir / "enemies.json")
+        enemies = _index(roster["enemies"], "enemies.json", "enemyId") if roster else None
+        for group in candidate["enemy_types.json"]["types"].values():
+            for row in group["firstHalfVariants"] + group["secondHalfVariants"]:
+                enemy_id = row["specialEnemyId"]
+                if not row["enemyName"]:
+                    raise ValueError(f"enemy_types.json: {enemy_id} 缺少名称")
+                if enemies is not None:
+                    enemy = enemies.get(enemy_id)
+                    if (not enemy or enemy["training"] != group["typeName"]
+                            or enemy["name"] != row["enemyName"] or enemy["iconPath"] != row["iconPath"]):
+                        raise ValueError(f"enemy_types.json: {enemy_id} 与 enemies.json 不符")
+
+    skins = candidate.get("skin_avatar_map.json")
+    if skins is not None:
+        if not skins:
+            raise ValueError("skin_avatar_map.json: 空映射")
+        for filename, name in skins.items():
+            if (not filename.endswith(".png") or "/" in filename or "\\" in filename
+                    or not isinstance(name, str) or not name.strip()):
+                raise ValueError(f"skin_avatar_map.json: 无效映射 {filename!r}")
+        validate_paths(data_dir, (f"icons/skin_avatars/{name}" for name in skins))
+    validate_paths(data_dir, [*candidate, *plans])
+    missing = {}
+    for name, url in plans.items():
+        path = data_dir / name
+        if len(Path(name).parts) != 3 or not name.endswith(".png"):
+            raise ValueError(f"无效图标路径: {name}")
+        if path.is_file():
+            with path.open("rb") as stream:
+                if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                    raise ValueError(f"已有图标不是 PNG: {name}")
+        elif skip_icons and not name.startswith("icons/skin_avatars/"):
+            raise ValueError(f"--skip-icons 缺少必需图标: {name}")
+        else:
+            missing[name] = url
+    return missing
+
+
+def _serialize(value: dict) -> bytes:
+    return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+
+
+def _publish(commit, data_dir: Path, outputs: dict, plans: dict, skip_icons: bool) -> None:
+    downloads = validate_catalogues(outputs, data_dir, plans, skip_icons)
+    files = {name: _serialize(value) for name, value in outputs.items()}
+    templates = {}
+    missing = [{"name": c["name"], "activateCount": None}
+               for c in outputs.get("covenants.json", {}).get("covenants", []) if c["activateCount"] is None]
+    if missing and not (data_dir / "covenants.user.json").exists():
+        templates["covenants.user.json"] = _serialize({
+            "_comment": "手动覆盖 covenants.json 中无法自动解析的字段；本文件应用启动时会与 covenants.json 合并（user 优先）。",
+            "covenants": missing,
+        })
+    for name, url in downloads.items():
+        skin = name.startswith("icons/skin_avatars/")
+        data = download_image(url, data_dir / name)
+        if data is not None:
+            files[name] = _white_png(data) if skin and _PIL_AVAILABLE else data
+    commit(files, create_only_files=templates)
+    print(f"完成：{len(outputs)} 个目录，新增 {len(files) - len(outputs)} 张图片")
+
+
+def update_enemy_data(season_data: dict, auto_chess_data: dict, data_dir: Path, *,
+                      skip_icons: bool, skip_bosses: bool, skip_enemies: bool) -> None:
+    with output_session(data_dir) as commit:
+        outputs, plans = _fetch_enemies(season_data, auto_chess_data, skip_bosses, skip_enemies)
+        _publish(commit, data_dir, outputs, plans, skip_icons)
+
+
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="SPDatabase 数据抓取工具")
     parser.add_argument(
         "--season",
@@ -792,204 +869,62 @@ def main():
     parser.add_argument("--download-skins", action="store_true", help="下载皮肤头像并生成映射文件")
     parser.add_argument("--apply-mask", action="store_true",
                         help="对 skin_avatars/ 目录内所有现有 PNG 原地补白色背景（需要 Pillow）")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.only_enemies and (args.download_skins or args.apply_mask):
         parser.error("--only-enemies 不能与 --download-skins 或 --apply-mask 同时使用")
     if args.only_enemies and args.skip_bosses and args.skip_enemies:
         parser.error("--only-enemies 不能同时跳过首领和特训敌人")
 
-    # --apply-mask 是独立操作，不需要拉取网络数据
+    run(args, Path(__file__).parent)
+
+
+def run(args: argparse.Namespace, data_dir: Path) -> None:
     if args.apply_mask:
-        data_dir = Path(__file__).parent
-        print("=== 皮肤头像后处理 ===")
-        apply_white_background_to_dir(data_dir / "icons" / "skin_avatars")
+        if not _PIL_AVAILABLE:
+            raise RuntimeError("需要 Pillow 库才能应用白色背景")
+        with output_session(data_dir) as commit:
+            paths = sorted((data_dir / "icons/skin_avatars").glob("*.png"))
+            files = {path.relative_to(data_dir): _white_png(path.read_bytes()) for path in paths}
+            commit(files)
+            print(f"白色背景已应用: {len(files)} 张图片")
         return
 
-    season_no = args.season
-    season_cfg = SP_SEASONS[season_no]
-    season_code = season_cfg["seasonCode"]
-    data_dir = Path(__file__).parent
-
-    print(f"=== SPDatabase 数据抓取工具 ===")
-    print(f"赛季: {season_cfg['name']} (season {season_no})\n")
-
-    # 1. 获取活动/存档数据
-    if season_cfg["mode"] == "ACTIVITY_SEASON_ARC":
-        archive_file = season_cfg["archiveFile"]
-        print(f"[1/2] 获取存档数据 ({archive_file})...")
-        act_data = fetch_json(f"{ARCHIVE_ENDPOINT}/archive/{archive_file}")
-        season_data = act_data["activity"]["AUTOCHESS_SEASON"][season_code]
-    else:
-        print("[1/2] 获取活动数据 (activity_table.json)...")
-        act_data = fetch_json(
-            f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/activity_table.json"
-        )
-        season_data = act_data["activity"]["AUTOCHESS"][season_code][season_cfg["versionId"]]
-
-    if args.only_enemies:
-        update_enemy_data(season_data, act_data["autoChessData"], data_dir,
-                          skip_icons=args.skip_icons, skip_bosses=args.skip_bosses, skip_enemies=args.skip_enemies)
-        return
-
-    # 2. 获取干员名称表
-    print("[2/2] 获取干员数据 (character_table.json)...")
-    char_table = fetch_json(
-        f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/character_table.json"
-    )
-    print(f"      共 {len(char_table)} 名干员\n")
-
-    # 3. 定位赛季数据和全局盟约信息
-    bond_info_dict = act_data["autoChessData"]["bondInfoDict"]
-
-    # 4. 处理干员
-    print("处理干员数据...")
-    operators = process_operators(char_table, season_data, bond_info_dict)
-    # Deduplicate by name (keep first occurrence)
-    seen_names: set[str] = set()
-    unique_operators = []
-    for op in operators:
-        if op["name"] not in seen_names:
-            seen_names.add(op["name"])
-            unique_operators.append(op)
-    if len(unique_operators) < len(operators):
-        print(f"  重复干员 (已去重): {len(operators) - len(unique_operators)}")
-    operators = unique_operators
-    print(f"  干员数: {len(operators)}")
-
-    # 5. 处理装备
-    print("处理装备数据...")
-    equipment = process_equipment(season_data)
-    print(f"  装备数: {len(equipment)}")
-
-    # 5b. 处理盟约（激活阈值 + 转职装备映射）
-    print("处理盟约数据...")
-    season_bond_dict = season_data.get("bondInfoDict", {})
-    covenants_data = process_covenants(season_bond_dict, bond_info_dict)
-    core_covenant_names = [c["name"] for c in covenants_data if c["bondType"] == "SEASON"]
-    job_change_map = build_job_change_equipment_map(season_data, bond_info_dict)
-    print(f"  盟约数: {len(covenants_data)} (核心 SEASON: {len(core_covenant_names)})")
-    print(f"  转职装备 → 盟约映射: {len(job_change_map)}")
-
-    covenants_path = data_dir / "covenants.json"
-    with open(covenants_path, "w", encoding="utf-8") as f:
-        json.dump(
-            {
-                "covenants": covenants_data,
-                "jobChangeEquipmentToCovenant": job_change_map,
-            },
-            f,
-            ensure_ascii=False,
-            indent=2,
-        )
-    print(f"  {covenants_path.resolve()} ({covenants_path.stat().st_size / 1024:.1f} KB)")
-
-    # 若用户未创建过 covenants.user.json，则生成模板（仅含未解析阈值的盟约）
-    user_template_path = data_dir / "covenants.user.json"
-    missing = [c for c in covenants_data if c["activateCount"] is None]
-    if missing and not user_template_path.exists():
-        with open(user_template_path, "w", encoding="utf-8") as f:
-            json.dump(
-                {
-                    "_comment": "手动覆盖 covenants.json 中无法自动解析的字段；本文件应用启动时会与 covenants.json 合并（user 优先）。",
-                    "covenants": [
-                        {"name": c["name"], "activateCount": None}
-                        for c in missing
-                    ],
-                },
-                f,
-                ensure_ascii=False,
-                indent=2,
-            )
-        print(f"  已生成手动覆盖模板：{user_template_path.name}")
-
-    # 6. 下载图标
-    if not args.skip_icons:
-        op_icon_dir = data_dir / "icons" / "operators"
-        eq_icon_dir = data_dir / "icons" / "equipment"
-        op_icon_dir.mkdir(parents=True, exist_ok=True)
-        eq_icon_dir.mkdir(parents=True, exist_ok=True)
-
-        print("下载干员图标...")
-        dl_new, dl_skip, dl_fail = 0, 0, 0
-        for op in operators:
-            char_id = op.get("_charId", "")
-            if not char_id:
-                dl_fail += 1
-                continue
-            url = f"{TORAPPU_ENDPOINT}/assets/char_avatar/{char_id}.png"
-            save_path = op_icon_dir / f"{op['name']}.png"
-            result = download_image(url, save_path)
-            if result:
-                dl_new += 1
-            elif save_path.exists():
-                dl_skip += 1
+    cfg = SP_SEASONS[args.season]
+    version = cfg.get("versionId", cfg["seasonCode"])
+    try:
+        with output_session(data_dir) as commit:
+            if cfg["mode"] == "ACTIVITY_SEASON_ARC":
+                activity = fetch_json(f"{ARCHIVE_ENDPOINT}/archive/{cfg['archiveFile']}")
+                season = activity["activity"]["AUTOCHESS_SEASON"][cfg["seasonCode"]]
             else:
-                dl_fail += 1
-        print(f"  干员图标: {dl_new} 新下载, {dl_skip} 已存在, {dl_fail} 失败")
+                activity = fetch_json(f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/activity_table.json")
+                season = activity["activity"]["AUTOCHESS"][cfg["seasonCode"]][cfg["versionId"]]
+            metadata = activity["autoChessData"]
+            outputs, plans = {}, {}
+            if not args.only_enemies:
+                chars = fetch_json(f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/character_table.json")
+                existing = {name: _existing(data_dir / name)
+                            for name in ("operators.json", "equipment.json", "covenants.json")}
+                outputs, avatars = build_regular_outputs(chars, season, metadata, existing)
+                for char_id, name in avatars.items():
+                    plans[f"icons/operators/{name}.png"] = f"{TORAPPU_ENDPOINT}/assets/char_avatar/{char_id}.png"
+                for item in outputs["equipment.json"]["equipment"]:
+                    name = item["name"]
+                    icon = cfg["equipIconMap"].get(name, name)
+                    plans[f"icons/equipment/{name}.png"] = get_prts_media_url(f"卫戍协议_道具_{icon}.png")
 
-        print("下载装备图标...")
-        dl_new, dl_skip, dl_fail = 0, 0, 0
-        equip_icon_map = season_cfg.get("equipIconMap", {})
-        for eq in equipment:
-            icon_name = equip_icon_map.get(eq["name"], eq["name"])
-            filename = f"卫戍协议_道具_{icon_name}.png"
-            url = get_prts_media_url(filename)
-            save_path = eq_icon_dir / f"{eq['name']}.png"
-            result = download_image(url, save_path)
-            if result:
-                dl_new += 1
-            elif save_path.exists():
-                dl_skip += 1
-            else:
-                dl_fail += 1
-        print(f"  装备图标: {dl_new} 新下载, {dl_skip} 已存在, {dl_fail} 失败")
-    else:
-        print("跳过图标下载 (--skip-icons)")
-
-    # 7. 更新当前赛季的首领和特训敌人
-    update_enemy_data(season_data, act_data["autoChessData"], data_dir,
-                      skip_icons=args.skip_icons, skip_bosses=args.skip_bosses, skip_enemies=args.skip_enemies)
-
-    # 8. 下载皮肤头像并生成映射
-    if args.download_skins:
-        print("\n获取皮肤数据 (skin_table.json)...")
-        skin_table = fetch_json(
-            f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/skin_table.json"
-        )
-        print("下载皮肤头像...")
-        avatar_map = process_skin_avatars(operators, skin_table, data_dir)
-
-        avatar_map_path = data_dir / "skin_avatar_map.json"
-        with open(avatar_map_path, "w", encoding="utf-8") as f:
-            json.dump(avatar_map, f, ensure_ascii=False, indent=2)
-        print(f"  映射已保存: {avatar_map_path.name} ({avatar_map_path.stat().st_size / 1024:.1f} KB)")
-
-    # 清理临时字段
-    for op in operators:
-        op.pop("_charId", None)
-
-    # 10. 输出 JSON
-    operators_path = data_dir / "operators.json"
-    equipment_path = data_dir / "equipment.json"
-
-    with open(operators_path, "w", encoding="utf-8") as f:
-        json.dump({"operators": operators}, f, ensure_ascii=False, indent=2)
-
-    with open(equipment_path, "w", encoding="utf-8") as f:
-        json.dump(
-            {
-                "manualJobChangeEquipments": list(job_change_map),
-                "equipment": equipment,
-            },
-            f,
-            ensure_ascii=False,
-            indent=2,
-        )
-
-    print(f"\n完成！")
-    print(f"  {operators_path.resolve()} ({operators_path.stat().st_size / 1024:.1f} KB)")
-    print(f"  {equipment_path.resolve()} ({equipment_path.stat().st_size / 1024:.1f} KB)")
-    print(f"\n概要: {len(operators)} 名干员, {len(equipment)} 件装备")
+            enemies, icons = _fetch_enemies(season, metadata, args.skip_bosses, args.skip_enemies)
+            outputs.update(enemies)
+            plans.update(icons)
+            if args.download_skins:
+                skins = fetch_json(f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/skin_table.json")
+                outputs["skin_avatar_map.json"], icons = plan_skin_avatars(
+                    avatars, skins, _existing(data_dir / "skin_avatar_map.json"),
+                    _existing(data_dir / "custom_operators.json"))
+                plans.update(icons)
+            _publish(commit, data_dir, outputs, plans, args.skip_icons)
+    except (KeyError, TypeError, AttributeError, IndexError, ValueError) as exc:
+        raise ValueError(f"{version} 数据错误: {exc}") from exc
 
 
 if __name__ == "__main__":
