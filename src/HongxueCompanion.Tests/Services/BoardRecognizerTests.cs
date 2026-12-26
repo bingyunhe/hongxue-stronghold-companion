@@ -715,6 +715,104 @@ public class BoardRecognizerTests
         }
     }
 
+    [Fact]
+    public async Task AlternatingBadgeScansPreserveBoundsOrderAndTierAcrossCells()
+    {
+        string data = Path.Combine(AppContext.BaseDirectory, "data");
+        var maps = (await GarrisonBoardStore.LoadAsync(data))!;
+        using var reader = new LiveFieldReader(data, maps);
+        var map = new GarrisonMap("badge-test", "badge-test", 2, new[,]
+        {
+            { BoardCellType.Ground, BoardCellType.Blocked, BoardCellType.Blocked },
+            { BoardCellType.Blocked, BoardCellType.Ground, BoardCellType.Blocked },
+            { BoardCellType.Blocked, BoardCellType.Blocked, BoardCellType.High }
+        }, []);
+        var expanded = DrawFrame(true);
+        var collapsed = DrawFrame(false);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            Check(expanded, BoardCamera.Expanded, BoardSide.Left);
+            Check(collapsed, BoardCamera.Collapsed, null);
+            Check(collapsed, BoardCamera.Collapsed, BoardSide.Left);
+        }
+
+        void Check(BmpPixels pixels, BoardCamera camera, BoardSide? side)
+        {
+            var board = new BoardMatch(map, camera, 1, 1) { Side = side };
+            var trace = new Dictionary<FieldSlot, SlotReading>();
+            var marks = reader.ReadWithTrace(pixels, board, false, true, default, trace);
+            bool open = camera == BoardCamera.Expanded;
+            bool extra = !open && side != null;
+            var expected = new List<(FieldSlot Slot, int Tier, Point Foot)>();
+            void Cell(FieldSlot slot, Rectangle bounds, int tier, int x, int y)
+            {
+                Assert.Equal((bounds, tier), (trace[slot].Bounds, trace[slot].BadgeTier));
+                if (tier != 0) expected.Add((slot, tier, new Point(x, y)));
+            }
+
+            Assert.Equal(13, trace.Count);
+            Cell(new(2, 0), open ? new(833, 111, 71, 89) : new(882, 179, 71, 89), 1, open ? 903 : 952, open ? 280 : 348);
+            Cell(new(3, 1), open ? new(934, 190, 71, 89) : new(1002, 277, 71, 89), 2, open ? 1004 : 1072, open ? 359 : 446);
+            Cell(new(4, 2), open ? new(1042, 263, 71, 101) : new(1130, 370, 71, 101), 3, open ? 1112 : 1200, open ? 402 : 509);
+            for (int col = 0; col < 10; col++)
+            {
+                int x = (int)Math.Round(open ? 254 + col * 121.2 : 170 + col * 149.5);
+                int tier = col switch { 0 => 2, 4 => 1, 1 when extra => 1, 3 when extra => 3, _ => 0 };
+                // A miss at 42 extends the search through 45, growing the union by one pixel.
+                int size = extra && col is not (0 or 1 or 4) ? 69 : 68;
+                Cell(new(col, -1), open ? new(x - 40, 555, 80, 88) : new(x - 34, 764, size, size),
+                    tier, x + 35, open ? 741 : 930);
+            }
+            Assert.Equal(expected, marks.Select(m => (m.Slot, m.Tier, m.Foot)));
+        }
+
+        BmpPixels DrawFrame(bool open)
+        {
+            using var frame = new Bitmap(1920, 1080);
+            using var g = Graphics.FromImage(frame);
+            g.Clear(Color.Black);
+            Badge(open ? 868 : 917, open ? 168 : 236, 1, 40);
+            if (open) g.FillRectangle(Brushes.DarkGray, 848, 148, 40, 19);
+            Badge(open ? 969 : 1037, open ? 247 : 334, 2, 34);
+            Badge(open ? 1077 : 1165, open ? 290 : 397, 3, 44); // Raised by 42 pixels.
+            Badge(open ? 254 : 170, open ? 609 : 798, 2, 40);
+            Badge(open ? 739 : 768, open ? 609 : 798, 1, 34);
+            if (!open)
+            {
+                Badge(320, 798, 1, 42);
+                Badge(618, 798, 3, 45);
+            }
+            return BmpPixels.TryRead(ImageBytes.Encode(frame))!;
+
+            void Badge(int x, int y, int tier, int size)
+            {
+                using var badge = new Bitmap(Path.Combine(data, "template", $"field-tier-{tier}.png"));
+                int left = x - size / 2, top = y - size / 2;
+                if (size is 42 or 45)
+                {
+                    // Paint only the requested scale's sample points so 34, 40 and 44 cannot match first.
+                    using var template = new Bitmap(44, 44);
+                    using (var canvas = Graphics.FromImage(template))
+                    {
+                        canvas.Clear(Color.Black);
+                        canvas.DrawImage(badge, new Rectangle(0, 0, 44, 44), new Rectangle(Point.Empty, badge.Size), GraphicsUnit.Pixel);
+                    }
+                    using var sparse = new Bitmap(size, size);
+                    foreach (int n in new[] { 10, 20 })
+                    for (int j = 0; j < n; j++)
+                    for (int i = 0; i < n; i++)
+                        sparse.SetPixel((int)((i + .5) * size / n), (int)((j + .5) * size / n),
+                            template.GetPixel((int)((i + .5) * 44 / n), (int)((j + .5) * 44 / n)));
+                    foreach (int row in new[] { size / 3, size / 2, size * 2 / 3 }) sparse.SetPixel(2, row, Color.White);
+                    g.DrawImageUnscaled(sparse, left, top);
+                }
+                else
+                    g.DrawImage(badge, new Rectangle(left, top, size, size), new Rectangle(Point.Empty, badge.Size), GraphicsUnit.Pixel);
+                for (int dx = 18; dx < 65; dx += 4) g.FillRectangle(Brushes.White, x + dx, y + 55, 2, 20);
+            }
+        }
+    }
+
     [Theory]
     [InlineData(BoardCamera.Expanded)]
     [InlineData(BoardCamera.Collapsed)]

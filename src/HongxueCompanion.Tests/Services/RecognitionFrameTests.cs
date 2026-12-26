@@ -107,6 +107,73 @@ public sealed class RecognitionFrameTests(Xunit.Abstractions.ITestOutputHelper o
     }
 
     [Theory]
+    [InlineData(5, 7, PixelFormat.Format32bppArgb)]
+    [InlineData(131, 65, PixelFormat.Format32bppPArgb)]
+    [InlineData(672, 270, PixelFormat.Format32bppArgb)]
+    [InlineData(3840, 180, PixelFormat.Format32bppPArgb)]
+    public void TransparentBitmapEncodingMatchesGdiAndNativePixels(int width, int height, PixelFormat format)
+    {
+        using var bitmap = new Bitmap(width, height, format);
+        using (var graphics = Graphics.FromImage(bitmap))
+        using (var brush = new SolidBrush(Color.FromArgb(120, 45, 130, 200)))
+        {
+            graphics.Clear(Color.Transparent);
+            graphics.FillRectangle(brush, 1, 1, width - 2, height - 2);
+            graphics.FillRectangle(Brushes.Sienna, 1, 1, width / 2, height / 2);
+        }
+
+        using var rgb = bitmap.Clone(new Rectangle(0, 0, width, height), PixelFormat.Format24bppRgb);
+        var expected = SaveBmp(rgb);
+        int rowBytes = width * 3, stride = (rowBytes + 3) & ~3;
+        int length = 54 + stride * height;
+        using var exact = new MemoryStream(length);
+        rgb.Save(exact, ImageFormat.Bmp);
+        Assert.True(exact.TryGetBuffer(out var segment));
+        Assert.NotNull(segment.Array);
+        Assert.Equal((0, length, length), (segment.Offset, segment.Count, segment.Array.Length));
+        Assert.Equal(expected, segment.Array);
+
+        var actual = ImageBytes.Encode(bitmap);
+        Assert.Equal(length, actual.Length);
+        Assert.Equal(54, BinaryPrimitives.ReadInt32LittleEndian(actual.AsSpan(10)));
+        Assert.Equal(24, BinaryPrimitives.ReadInt16LittleEndian(actual.AsSpan(28)));
+        if (stride == rowBytes)
+            Assert.Equal(expected, actual);
+        else
+        {
+            // GDI+ may leave row padding uninitialized across independent clones.
+            Assert.Equal(expected.AsSpan(0, 54), actual.AsSpan(0, 54));
+            for (int y = 0; y < height; y++)
+            {
+                int offset = 54 + y * stride;
+                Assert.Equal(expected.AsSpan(offset, rowBytes), actual.AsSpan(offset, rowBytes));
+            }
+        }
+
+        var reference = Assert.IsType<BmpPixels>(BmpPixels.TryRead(expected));
+        var pixels = Assert.IsType<BmpPixels>(BmpPixels.TryRead(actual));
+        Assert.Equal((width, height), (pixels.Width, pixels.Height));
+        using var stream = new MemoryStream(actual);
+        using var decoded = new Bitmap(stream);
+        using var maa = new MaaImageBuffer();
+        Assert.True(maa.TrySetEncodedData(actual));
+        Assert.True(maa.TryGetRawData(out var raw, out var w, out var h, out var type));
+        Assert.Equal((width, height, 16), (w, h, type));
+        var native = new byte[width * height * 3];
+        Marshal.Copy(raw, native, 0, native.Length);
+        for (int y = 0; y < height; y++)
+        {
+            Assert.Equal(expected.AsSpan(54 + (height - 1 - y) * stride, rowBytes), native.AsSpan(y * rowBytes, rowBytes));
+            for (int x = 0; x < width; x++)
+            {
+                int color = reference.Color(x, y);
+                Assert.Equal(color, pixels.Color(x, y));
+                Assert.Equal(color, decoded.GetPixel(x, y).ToArgb() & 0xffffff);
+            }
+        }
+    }
+
+    [Theory]
     [InlineData(4, 12)]
     [InlineData(5, 16)]
     [InlineData(5, -16)]

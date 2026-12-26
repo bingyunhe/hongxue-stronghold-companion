@@ -6,6 +6,7 @@ using System.Text.Json;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Services;
 using Xunit.Abstractions;
+using static HongxueCompanion.Core.Services.FieldEmbeddingFallback;
 
 namespace HongxueCompanion.Tests.Services;
 
@@ -72,6 +73,73 @@ public class FieldEmbeddingFallbackTests(ITestOutputHelper output)
         var other = Assert.Single(model.Predict(frame, samples, new HashSet<string> { first }, default));
         Assert.NotNull(other.First);
         Assert.DoesNotContain(first, new[] { other.First, other.Second });
+    }
+
+    [Fact]
+    public void ReusedCropWorkspacesMatchIndependentCropsAndPredictionsAcrossBatches()
+    {
+        using var bitmap = new Bitmap(384, 192);
+        using (var graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(Color.Black);
+            graphics.FillRectangle(Brushes.OrangeRed, 96, 0, 96, 192);
+            graphics.FillRectangle(Brushes.LightBlue, 192, 0, 96, 192);
+            graphics.FillRectangle(Brushes.Lime, 288, 0, 96, 192);
+        }
+        var frame = BmpPixels.TryRead(ImageBytes.Encode(bitmap))!;
+        Sample[] samples =
+        [
+            new(240, 77, 1, 0), new(105, 55, .77, 1), new(-20, 38, .67, 2), new(48, 77, 1, 0),
+            new(300, 23, 1.15, 2), new(378, 190, .9, 4), new(240, 77, 1, 0), new(-20, 38, .67, 2)
+        ];
+        using var thresholds = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Model, "blind_thresholds.json")));
+        var views = thresholds.RootElement.GetProperty("views").Deserialize<double[][]>()!;
+        Assert.Equal(4, views.Length);
+        var normal = new CropWorkspace(96);
+        var wide = new CropWorkspace(128);
+        foreach (var sample in samples)
+        {
+            var expected = Crop(frame.Color, frame.Width, frame.Height, sample.Normal, 96);
+            Assert.Equal(expected, normal.CropFrame(frame, sample.Normal));
+            var expectedWide = Crop(frame.Color, frame.Width, frame.Height, sample.Wide, 128);
+            var actualWide = wide.CropFrame(frame, sample.Wide);
+            Assert.Equal(expectedWide, actualWide);
+            foreach (var view in views)
+            {
+                double x = 64 + view[0]/1.5, y = 64 + view[1]/1.5, zoom = view[2];
+                var box = new Extent(x-48*zoom/1.5, y-77*zoom/1.5, x+48*zoom/1.5, y+19*zoom/1.5);
+                var expectedView = Crop((px, py) => expectedWide[py * 128 + px], 128, 128, box, 96);
+                Assert.Equal(expectedView, normal.CropView(actualWide, box));
+            }
+            Assert.Equal(expectedWide, actualWide);
+        }
+
+        // Limit the gallery to a pair whose gap crosses the refinement gate on these synthetic crops.
+        using var meta = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Model, "prototypes_meta.json")));
+        var excluded = meta.RootElement.GetProperty("classes").EnumerateArray()
+            .Select(p => p.GetProperty("operator_name").GetString()!).ToHashSet();
+        excluded.ExceptWith(["截云", "诗怀雅"]);
+        using var model = new FieldEmbeddingFallback(Model);
+        Check(samples[..1], []);
+        Check(samples[..3], [1]);
+        Assert.Throws<OperationCanceledException>(() => model.Predict(frame, samples, excluded, new(true)));
+        Check(samples, [1, 5]);
+
+        void Check(Sample[] batch, int[] refined)
+        {
+            var predictions = model.Predict(frame, batch, excluded, default);
+            Assert.Equal(batch.Length, predictions.Length);
+            Assert.Equal(refined, Enumerable.Range(0, batch.Length).Where(i => predictions[i].Tta));
+            for (int i = 0; i < batch.Length; i++)
+            {
+                var single = Assert.Single(model.Predict(frame, [batch[i]], excluded, default));
+                var actual = predictions[i];
+                Assert.Equal((single.First, single.Second, single.Accepted, single.Tta),
+                    (actual.First, actual.Second, actual.Accepted, actual.Tta));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(single.Cosine), BitConverter.DoubleToInt64Bits(actual.Cosine));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(single.Gap), BitConverter.DoubleToInt64Bits(actual.Gap));
+            }
+        }
     }
 
     [Theory]

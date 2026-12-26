@@ -59,9 +59,14 @@ public static class ImageBytes
             }
         }
 
-        using var ms = new MemoryStream();
+        int rowBytes = checked(bounds.Width * 3);
+        int stride = checked(rowBytes + 3) & ~3;
+        int expectedBytes = checked(54 + checked(stride * bounds.Height));
+        using var ms = new MemoryStream(expectedBytes);
         using var rgb = bitmap.Clone(bounds, PixelFormat.Format24bppRgb);
         rgb.Save(ms, ImageFormat.Bmp);
+        if (ms.TryGetBuffer(out var seg) && seg.Offset == 0 && seg.Array is not null && seg.Count == seg.Array.Length)
+            return seg.Array;
         return ms.ToArray();
     }
 

@@ -1,4 +1,5 @@
 // Per-cell badge recognition adapted from LBEILC/StrongholdAssistant (Apache-2.0).
+using System.Collections.Immutable;
 using System.Drawing;
 using System.Drawing.Imaging;
 
@@ -30,7 +31,8 @@ public sealed partial class LiveFieldReader : IDisposable
 {
     internal FieldEmbeddingFallback Embedding { get; }
     public void Dispose() => Embedding.Dispose();
-    private readonly List<(int Tier, int Size, double[] Values, double[] Fine, double[] Lower, double[] LowerFine)> _templates = [];
+    private sealed record BadgeTemplate(int Tier, int Size, double[] Values, double[] Fine, double[] Lower, double[] LowerFine);
+    private readonly Dictionary<int, ImmutableArray<BadgeTemplate>> _templates;
     private readonly GarrisonBoardData _maps;
     private readonly Lazy<FieldSpriteLibrary> _sprites;
     private readonly Lazy<FieldShapeLibrary> _shapes;
@@ -65,6 +67,7 @@ public sealed partial class LiveFieldReader : IDisposable
         _purchasePoses = new(() => LoadPurchasePoses(Path.Combine(directory, "template", "field-purchase-poses.json")));
         _sprites = new(() => new FieldSpriteLibrary(Path.Combine(directory, "template", "field-sprites.bin")));
         _shapes = new(() => new FieldShapeLibrary(Path.Combine(directory, "template", "field-shapes.bin")));
+        var templates = new List<BadgeTemplate>();
         for (int tier = 1; tier <= 6; tier++)
         {
             using var image = new Bitmap(Path.Combine(directory, "template", $"field-tier-{tier}.png"));
@@ -87,9 +90,10 @@ public sealed partial class LiveFieldReader : IDisposable
                 var fine = Sample(px, 0, 0, size, 20); Normalize(fine);
                 var lower = Sample(px, 0, 0, size, 10, 5); Normalize(lower);
                 var lowerFine = Sample(px, 0, 0, size, 20, 10); Normalize(lowerFine);
-                _templates.Add((tier, size, values, fine, lower, lowerFine));
+                templates.Add(new(tier, size, values, fine, lower, lowerFine));
             }
         }
+        _templates = templates.GroupBy(t => t.Size).ToDictionary(group => group.Key, group => group.ToImmutableArray());
     }
     private Dictionary<FieldSlot, FieldMark> _previous = [];
     private HashSet<string>? _previousExcluded;
@@ -166,6 +170,7 @@ public sealed partial class LiveFieldReader : IDisposable
         var summons = new HashSet<FieldSlot>();
         var shields = new HashSet<FieldSlot>();
         var anchors = new List<(double X,double Y)>();
+        BadgeSampleBuffers buffers = default;
         double scale = frame.Width / 1920d;
         bool expanded = board.Camera == BoardCamera.Expanded;
         bool desertBoss = board.FieldProjection != null && board.Map.Id.StartsWith("desert_", StringComparison.Ordinal);
@@ -224,7 +229,7 @@ public sealed partial class LiveFieldReader : IDisposable
             bool anchored = false;
             bool foreground = city && ChangedFromEmpty(frame, cx, cy, tile,
                 high, slot.Row == 0, _cityField.Empty[slot.ToString()], out anchored);
-            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, board, out var bounds, desertBoss, androidBoss, snowBoss);
+            var badge = ReadBadge(frame, frame.Width, frame.Height, x, y, !slot.Bench, high, board, ref buffers, out var bounds, desertBoss, androidBoss, snowBoss);
             int badgeTier = badge is { Score: >= .76 } ? badge.Tier : 0;
             void Trace(string reason) { if (readings != null) readings[slot] = new(bounds, reason) { BadgeTier = badgeTier }; }
             if (!slot.Bench && (badge != null || expanded && slot.Row == 0))
@@ -545,15 +550,20 @@ public sealed partial class LiveFieldReader : IDisposable
         return false;
     }
 
+    private struct BadgeSampleBuffers
+    {
+        internal double[]? Full, FullFine, Lower, LowerFine;
+    }
+
     private FieldBadge? ReadBadge(BmpPixels px, int width, int height, double cx, double cy, bool board, bool high, BoardMatch match,
-        out Rectangle bounds, bool desertBoss, bool androidBoss, bool snowBoss)
+        ref BadgeSampleBuffers buffers, out Rectangle bounds, bool desertBoss, bool androidBoss, bool snowBoss)
     {
         bool expanded = match.Camera == BoardCamera.Expanded;
         double scale = width / 1920d;
         // 展开商店时第一排角标与盟约栏重叠，只比较角标下半部。
         bool lower = board && cy < 180 * scale;
-        var values = new double[lower ? 50 : 100];
-        var fine = new double[lower ? 200 : 400];
+        var values = lower ? buffers.Lower ??= new double[50] : buffers.Full ??= new double[100];
+        var fine = lower ? buffers.LowerFine ??= new double[200] : buffers.FullFine ??= new double[400];
         FieldBadge? best = null;
         bounds = Rectangle.Empty;
         // Boss 收起态整备区缩放后，细笔画可能落在采样点之间。原尺寸未命中时才补采相邻尺度。
@@ -561,7 +571,7 @@ public sealed partial class LiveFieldReader : IDisposable
         foreach (var (size, templateSize) in scales)
         {
             if (size != templateSize && (board || expanded || match.Side == null || best != null)) break;
-            var templates = _templates.Where(t => t.Size == templateSize).ToArray();
+            var templates = _templates[templateSize];
             int actualSize = Math.Max(10, (int)Math.Round(size * scale));
             int radius = (int)Math.Ceiling((board ? 9 : 12) * scale);
             int horizontal = (int)Math.Ceiling((!board && expanded ? 18 : 12) * scale);
