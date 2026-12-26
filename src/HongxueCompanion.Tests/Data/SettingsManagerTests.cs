@@ -8,6 +8,26 @@ namespace HongxueCompanion.Tests.Data;
 public class SettingsManagerTests : IDisposable
 {
     [Fact]
+    public async Task InvalidNightPaletteAndOptionalSwitchesKeepOriginalFilesAndUseDefaults()
+    {
+        var files = new Dictionary<string, string>
+        {
+            ["appearance.json"] = """{"night":null,"uiScale":1.4}""",
+            ["game-theme-auto.json"] = "{",
+            ["multiple-lineups.json"] = "null",
+            ["automatic-purchases.json"] = "\"yes\""
+        };
+        foreach (var (name, json) in files) File.WriteAllText(Path.Combine(_manager.PreferencesDirectory, name), json);
+
+        (await _manager.LoadSidebarAppearanceAsync()).Should().BeEquivalentTo(new SidebarAppearance());
+        (await _manager.LoadAutomaticGameThemeAsync()).Should().BeFalse();
+        (await _manager.LoadTrackMultipleLineupsAsync()).Should().BeFalse();
+        (await _manager.LoadAutomaticPurchaseTrackingAsync()).Should().BeFalse();
+        foreach (var (name, json) in files)
+            File.ReadAllBytes(Path.Combine(_manager.PreferencesDirectory, name)).Should().Equal(System.Text.Encoding.UTF8.GetBytes(json));
+    }
+
+    [Fact]
     public async Task ShopMarkersDefaultAndNormalizePerStyle()
     {
         var settings = await _manager.LoadShopMarkersAsync();

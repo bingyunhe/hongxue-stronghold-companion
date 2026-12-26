@@ -268,6 +268,13 @@ public class SettingsManager
         await SavePreferenceAsync("light-theme.json", JsonSerializer.Serialize(isLight));
     }
 
+    internal static void ValidateSidebarAppearance(SidebarAppearance appearance)
+    {
+        if (appearance.Night is null) throw new JsonException("夜间主题配置不能为空");
+        if (appearance.ScaleOverrides is null) throw new JsonException("界面比例配置不能为空");
+        if (appearance.DefaultOperatorSkills is null) throw new JsonException("默认技能配置不能为空");
+    }
+
     /// <summary>
     /// Side panel theme + day/night. Older installs only have light-theme.json: its value becomes the night
     /// choice of 终端 (the former only theme).
@@ -281,8 +288,7 @@ public class SettingsManager
             {
                 var appearance = JsonSerializer.Deserialize<SidebarAppearance>(await File.ReadAllTextAsync(path), ThemeJsonOptions) ?? new();
                 appearance.UiScale = double.IsFinite(appearance.UiScale) ? Math.Clamp(appearance.UiScale, 0.75, 1.5) : 1;
-                if (appearance.ScaleOverrides is null) throw new JsonException("界面比例配置不能为空");
-                if (appearance.DefaultOperatorSkills is null) throw new JsonException("默认技能配置不能为空");
+                ValidateSidebarAppearance(appearance);
                 foreach (var target in appearance.ScaleOverrides.Keys.ToArray())
                 {
                     var value = appearance.ScaleOverrides[target];
@@ -369,17 +375,24 @@ public class SettingsManager
         }
     }
 
-    public async Task<bool> LoadAutomaticGameThemeAsync()
+    private async Task<bool> LoadOptionalSwitchAsync(string file)
     {
         try
         {
-            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "game-theme-auto.json")));
+            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, file)));
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return false;
         }
+        catch (JsonException)
+        {
+            AppLogger.Warn("Settings", $"{file} 设置无效，恢复默认关闭");
+            return false;
+        }
     }
+
+    public Task<bool> LoadAutomaticGameThemeAsync() => LoadOptionalSwitchAsync("game-theme-auto.json");
 
     public async Task SaveAutomaticGameThemeAsync(bool automatic)
     {
@@ -391,12 +404,7 @@ public class SettingsManager
         await SavePreferenceAsync("game-theme.json", JsonSerializer.Serialize(theme, ThemeJsonOptions));
     }
 
-    public async Task<bool> LoadTrackMultipleLineupsAsync()
-    {
-        var path = Path.Combine(PreferencesDirectory, "multiple-lineups.json");
-        if (!File.Exists(path)) return false;
-        return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(path));
-    }
+    public Task<bool> LoadTrackMultipleLineupsAsync() => LoadOptionalSwitchAsync("multiple-lineups.json");
 
     public async Task SaveTrackMultipleLineupsAsync(bool enabled)
     {
@@ -461,17 +469,7 @@ public class SettingsManager
     public Task SavePassiveCaptureEnabledAsync(bool enabled) =>
         SavePreferenceAsync("passive-capture.json", JsonSerializer.Serialize(enabled));
 
-    public async Task<bool> LoadAutomaticPurchaseTrackingAsync()
-    {
-        try
-        {
-            return JsonSerializer.Deserialize<bool>(await File.ReadAllTextAsync(Path.Combine(PreferencesDirectory, "automatic-purchases.json")));
-        }
-        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return false;
-        }
-    }
+    public Task<bool> LoadAutomaticPurchaseTrackingAsync() => LoadOptionalSwitchAsync("automatic-purchases.json");
 
     public async Task SaveAutomaticPurchaseTrackingAsync(bool enabled)
     {
@@ -701,6 +699,12 @@ public class SettingsManager
         }
         var settings = JsonSerializer.Deserialize<SidePanelPositionSettings>(json, JsonOptions)
             ?? throw new JsonException("侧边栏位置配置不能为空");
+        ValidateSidePanelPosition(settings);
+        return settings;
+    }
+
+    internal static void ValidateSidePanelPosition(SidePanelPositionSettings settings)
+    {
         if (settings.Placement is { } placement && (!double.IsFinite(placement.Left) || !double.IsFinite(placement.Top)
             || placement.Left < int.MinValue || placement.Left > int.MaxValue
             || placement.Top < int.MinValue || placement.Top > int.MaxValue
@@ -709,7 +713,6 @@ public class SettingsManager
             throw new JsonException("侧边栏位置或尺寸无效");
         if (settings.FollowOffsetDip is { } offset && (!double.IsFinite(offset.X) || !double.IsFinite(offset.Y)))
             throw new JsonException("侧边栏跟随偏移无效");
-        return settings;
     }
 
     public Task SaveSidePanelPositionAsync(SidePanelPositionSettings settings)
@@ -751,7 +754,7 @@ public class SettingsManager
     public async Task<List<TrackingEntry>> LoadTrackingEntriesAsync(LineupEquipmentService equipmentRules)
         => (await LoadTrackingStateAsync(equipmentRules)).Entries;
 
-    internal static List<TrackingEntry> DeserializeLegacyTrackingEntries(JsonElement array, JsonSerializerOptions options)
+    private static List<TrackingEntry> DeserializeLegacyTrackingEntries(JsonElement array)
     {
         var buffer = new System.Buffers.ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
@@ -776,19 +779,14 @@ public class SettingsManager
         }
         writer.WriteEndArray();
         writer.Flush();
-        return JsonSerializer.Deserialize<List<TrackingEntry>>(buffer.WrittenSpan, options)!;
+        return JsonSerializer.Deserialize<List<TrackingEntry>>(buffer.WrittenSpan, JsonOptions)!;
     }
 
-    public async Task<TrackingState> LoadTrackingStateAsync(LineupEquipmentService equipmentRules)
+    internal static TrackingState ParseTrackingState(JsonElement root)
     {
-        var path = Path.Combine(DataDirectory, "tracking.json");
-        string json;
-        try { json = await File.ReadAllTextAsync(path); }
-        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(); }
-        using var document = JsonDocument.Parse(json);
-        var state = document.RootElement.ValueKind == JsonValueKind.Array
-            ? new TrackingState { Entries = DeserializeLegacyTrackingEntries(document.RootElement, JsonOptions) }
-            : JsonSerializer.Deserialize<TrackingState>(json, JsonOptions) ?? throw new JsonException("追踪配置不能为空");
+        var state = root.ValueKind == JsonValueKind.Array
+            ? new TrackingState { Entries = DeserializeLegacyTrackingEntries(root) }
+            : root.Deserialize<TrackingState>(JsonOptions) ?? throw new JsonException("追踪配置不能为空");
         if (state.PurchasedEquipment is null || state.PurchasedEquipment.Any(string.IsNullOrWhiteSpace)
             || state.Entries is null || state.Lineups is null || state.Lineups.Any(l => l is null || string.IsNullOrEmpty(l.Id))
             || state.Lineups.Select(l => l.Id).Distinct().Count() != state.Lineups.Count
@@ -812,6 +810,17 @@ public class SettingsManager
         if (state.Entries.SelectMany(e => e.Origins).Any(o => o.StageId is null || (o.StageId.Length > 0
             && !state.Lineups.Any(l => l.Id == o.LineupId && l.Stages.Any(s => s.Id == o.StageId)))))
             throw new JsonException("追踪阶段来源无效");
+        return state;
+    }
+
+    public async Task<TrackingState> LoadTrackingStateAsync(LineupEquipmentService equipmentRules)
+    {
+        var path = Path.Combine(DataDirectory, "tracking.json");
+        string json;
+        try { json = await File.ReadAllTextAsync(path); }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return new(); }
+        using var document = JsonDocument.Parse(json);
+        var state = ParseTrackingState(document.RootElement);
         var entries = state.Entries;
         var changed = false;
         foreach (var entry in entries.Where(e => e.Type == TrackingType.Operator))

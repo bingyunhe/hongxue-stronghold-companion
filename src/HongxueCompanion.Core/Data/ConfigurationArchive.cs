@@ -218,21 +218,23 @@ public static class ConfigurationArchive
         if (path.StartsWith("lineups/", StringComparison.Ordinal) && !path.StartsWith("lineups/order/", StringComparison.Ordinal))
         {
             var lineup = JsonSerializer.Deserialize<Lineup>(bytes, JsonOptions) ?? throw new InvalidDataException("阵容内容为空。");
-            if (lineup.Slots is null) throw new InvalidDataException("阵容成员列表无效。");
-            lineup.SklandGuide?.Validate();
-            if (lineup.EditorStages is { } stages) SklandGuideStage.ValidateAll(stages);
+            lineup.ValidateMembersAndStages();
             if (TerminalUpgradeReminder.DataError(lineup.UpgradeReminders) is { Length: > 0 } error) throw new InvalidDataException(error);
         }
-        else if (path.StartsWith("lineups/order/", StringComparison.Ordinal)) _ = JsonSerializer.Deserialize<List<string>>(bytes);
+        else if (path.StartsWith("lineups/order/", StringComparison.Ordinal))
+        {
+            if (JsonSerializer.Deserialize<List<string>>(bytes)!.Any(string.IsNullOrWhiteSpace))
+                throw new JsonException("阵容标识不能为空。");
+        }
         else if (path is "navigation-visibility.json" or "settings.json") _ = JsonSerializer.Deserialize<NavigationVisibility>(bytes, JsonOptions)
             ?? throw new JsonException("导航栏设置为空");
         else if (path is "auto-recognition.json" or "automatic-current-run-filters.json" or "automatic-purchases.json" or "automatic-round-enemies.json"
             or "board-overlay.json" or "enemy-route-overlay.json" or "startup-information.json" or "game-theme-auto.json" or "light-theme.json" or "multiple-lineups.json") _ = JsonSerializer.Deserialize<bool>(bytes);
         else if (path == "update-proxy.json") _ = SettingsManager.ParseUpdateProxy(JsonSerializer.Deserialize<string>(bytes));
-        else if (path == "appearance.json") _ = JsonSerializer.Deserialize<SidebarAppearance>(bytes, JsonOptions);
+        else if (path == "appearance.json") SettingsManager.ValidateSidebarAppearance(JsonSerializer.Deserialize<SidebarAppearance>(bytes, JsonOptions)!);
         else if (path == "game-connection.json") _ = JsonSerializer.Deserialize<GameConnectionSettings>(bytes, JsonOptions);
         else if (path == "game-start.json") _ = JsonSerializer.Deserialize<GameStartSettings>(bytes, JsonOptions);
-        else if (path == "side-panel-position.json") _ = JsonSerializer.Deserialize<SidePanelPositionSettings>(bytes, JsonOptions);
+        else if (path == "side-panel-position.json") SettingsManager.ValidateSidePanelPosition(JsonSerializer.Deserialize<SidePanelPositionSettings>(bytes, JsonOptions)!);
         else if (path == "deploy-pool.json") _ = JsonSerializer.Deserialize<DeployPoolState>(bytes, JsonOptions);
         else if (isHotkey) _ = JsonSerializer.Deserialize<AssistantHotkey>(bytes, JsonOptions);
         else if (path is "game-theme.json" or "close-behavior.json" or "purchase-recognition-speed.json") _ = JsonSerializer.Deserialize<string>(bytes);
@@ -241,15 +243,7 @@ public static class ConfigurationArchive
         else if (path == "guide-window.json") _ = JsonSerializer.Deserialize<GuideWindowSettings>(bytes, JsonOptions);
         else if (path == "operator-filter-sections.json") _ = JsonSerializer.Deserialize<OperatorFilterSections>(bytes, JsonOptions);
         else if (path == SettingsManager.ShopMarkerFile) _ = SettingsManager.ParseShopMarkers(bytes);
-        else if (path == "tracking.json")
-        {
-            if (kind == JsonValueKind.Array) _ = SettingsManager.DeserializeLegacyTrackingEntries(json.RootElement, JsonOptions);
-            else
-            {
-                var state = JsonSerializer.Deserialize<TrackingState>(bytes, JsonOptions)!;
-                if (state.Entries is null || state.Lineups is null || state.PurchasedEquipment is null) throw new InvalidDataException("追踪配置列表无效。");
-            }
-        }
+        else if (path == "tracking.json") _ = SettingsManager.ParseTrackingState(json.RootElement);
         else if (kind is not (JsonValueKind.Object or JsonValueKind.Null)) throw new InvalidDataException($"配置格式无效：{path}");
     }
 

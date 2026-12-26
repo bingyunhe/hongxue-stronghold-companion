@@ -8,6 +8,40 @@ namespace HongxueCompanion.Tests.Services;
 
 public class PlannerCalculationIntegrationTests
 {
+    [Fact]
+    public void DuplicateTransformationCountsOnceAndHarmonyRequiresAPresentCore()
+    {
+        var calculator = new CovenantCalculator(Operators, [new() { Name = "炎", BondType = "SEASON", ActivateCount = 2 }],
+            new Dictionary<string, string> { ["炎转职"] = "炎" });
+        var slot = new LineupSlot { OperatorName = "甲", Equipments = ["变形同构体", "炎转职", "炎转职"] };
+        var lineup = new Lineup { Slots = [slot, new() { OperatorName = "魔王" }] };
+
+        calculator.EquipmentRules.Transformations(slot).Should().Equal(new EquipmentTransformation("炎转职", "炎"));
+        var active = calculator.Compute(lineup).Single(c => c.Name == "炎");
+        active.Count.Should().Be(2);
+        active.Activated.Should().BeTrue();
+        slot.Equipments.Should().Equal("变形同构体", "炎转职", "炎转职");
+
+        slot.Equipments.Remove("变形同构体");
+        calculator.EquipmentRules.Transformations(slot).Should().BeEmpty();
+        var inactive = calculator.Compute(lineup).Single(c => c.Name == "炎");
+        inactive.Count.Should().Be(0);
+        inactive.Activated.Should().BeFalse();
+        slot.Equipments.Should().Equal("炎转职", "炎转职");
+    }
+
+    [Fact]
+    public void NativeCoreAndMatchingTransformationContributeOnceWithoutChangingInputs()
+    {
+        var slot = new LineupSlot { OperatorName = "乙", Equipments = ["变形同构体", "炎转职"] };
+        var lineup = new Lineup { Slots = [slot] };
+        _calculator.EquipmentRules.Transformations(slot).Should().ContainSingle().Which.Covenant.Should().Be("炎");
+        _calculator.Compute(lineup).Single(c => c.Name == "炎").Count.Should().Be(1);
+        lineup.Slots.Should().Equal(slot);
+        slot.Equipments.Should().Equal("变形同构体", "炎转职");
+        Operators.Single(o => o.Name == "乙").CoreCovenants.Should().Equal("炎");
+    }
+
     [Theory]
     [InlineData(1, "")]
     [InlineData(2, "I")]

@@ -50,6 +50,33 @@ public class AutoPlannerTests
         return new AutoPlanner(new LineupPlanner(operators, Covenants), new LineupRoutePlanner(operators, Covenants), operators);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PlanWithoutCoreDefinitionsDoesNotSearch(bool includeExtra)
+    {
+        var operators = Operators();
+        CovenantInfo[] definitions = includeExtra ? [Extra("精准")] : [];
+        var planner = new AutoPlanner(new LineupPlanner(operators, definitions), new LineupRoutePlanner(operators, definitions), operators);
+        var result = planner.Plan(new AutoPlanRequest());
+        result.Candidates.Should().BeEmpty();
+        result.SearchLimited.Should().BeFalse();
+    }
+
+    [Fact]
+    public void PlanAfterAllCoresWereBannedRestoresOnlyTheReleasedCore()
+    {
+        var planner = Planner();
+        var banned = new HashSet<string> { "炎", "维多利亚" };
+        var request = new AutoPlanRequest { BannedCovenants = banned };
+        var result = planner.Plan(request);
+        result.Candidates.Should().BeEmpty();
+        result.SearchLimited.Should().BeFalse();
+
+        banned.Remove("炎");
+        planner.Plan(request).Candidates.Should().ContainSingle().Which.MainCovenant.Should().Be("炎");
+    }
+
     [Fact]
     public void CustomMembersShareEachTierAllowanceAcrossTheWholeRoute()
     {

@@ -40,7 +40,8 @@ public sealed class SklandGuideStage
         foreach (var stage in stages)
         {
             if (string.IsNullOrWhiteSpace(stage.Id) || string.IsNullOrWhiteSpace(stage.Name)
-                || (!stage.IsFinal && (stage.StartRound.HasValue != stage.EndRound.HasValue || stage.StartRound < 1 || stage.EndRound > 15 || stage.StartRound > stage.EndRound)))
+                || stage.StartRound.HasValue != stage.EndRound.HasValue
+                || stage.StartRound < 1 || stage.EndRound > 15 || stage.StartRound > stage.EndRound)
                 throw new JsonException("攻略阶段名称或回合范围无效。");
             if (stage.Slots is null || stage.RecommendedEquipments is null || stage.ActiveCovenants is null
                 || stage.Slots.Any(s => s is null || string.IsNullOrWhiteSpace(s.OperatorName))

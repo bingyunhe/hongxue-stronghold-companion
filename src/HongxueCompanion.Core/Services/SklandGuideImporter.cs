@@ -110,8 +110,8 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
                     var elite = entry.GetProperty("mergeLevel").GetInt32();
                     if (elite is not (0 or 1)) throw new InvalidDataException($"干员“{name}”的精锐等级暂不支持，未导入阵容。");
                     var loadout = new SklandLoadout { CharId = charId,
-                        SkillId = entry.TryGetProperty("skillId", out var skill) ? skill.GetString()! : "",
-                        ModuleId = entry.TryGetProperty("moduleId", out var module) ? module.GetString()! : "" };
+                        SkillId = entry.TryGetProperty("skillId", out var skill) ? skill.GetString() ?? "" : "",
+                        ModuleId = entry.TryGetProperty("moduleId", out var module) ? module.GetString() ?? "" : "" };
                     if (info.TryGetProperty("skills", out var skills))
                         loadout.Skills = skills.EnumerateArray().Select(x => new SklandChoice(x.GetProperty("skillId").GetString()!, x.GetProperty("name").GetString()!)).ToList();
                     if (info.TryGetProperty("modules", out var modules))
@@ -177,9 +177,9 @@ public sealed class SklandGuideImporter(HttpClient http, IReadOnlyList<Operator>
                 ? $"尚未选入个人自选：{string.Join("、", unselectedCustom)}。本次不会修改自选名单。" : "";
             return new(lineup, $"已完整保留成型阵容候选 {finalStage.Slots.Count} 人、回合讲解 {content.Stages.Count - 1} 段、成型阵容推荐装备 {finalStage.RecommendedEquipments.Count} 件和策略 {lineup.Strategies.Count} 项，以及各阶段技能、模组与讲解。{rotationNotice}{customNotice}每阶段最多容纳 {LineupEditorViewModel.MaxSlots} 人，填入的干员均计入阶段需求；超过上限时请在编辑器移除多余干员后保存。列表显示成型阵容人选；追踪页可选择阶段，或开启按回合自动切换。保存后才加入我的阵容，不自动追踪。");
         }
-        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or JsonException)
+        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or JsonException or FormatException or OverflowException)
         {
-            throw new InvalidDataException("官方攻略数据格式无法识别，未导入阵容。", ex);
+            throw new InvalidDataException($"官方攻略数据格式无法识别，未导入阵容。{ex.Message}", ex);
         }
     }
 }
