@@ -801,21 +801,47 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
                 panel.UpdateLayout();
                 HoverDetails Hover(FrameworkElement owner, string sample)
                 {
+                    var tip = Assert.IsType<HoverDetails>(owner.ToolTip);
+                    var hitTest = tip.IsHitTestVisible;
+                    var events = new List<string>();
+                    void Record(string stage) => events.Add($"{stage}: active={panel.IsActive}, " +
+                        $"scroll(list/stage/filters)={view.ListScroll.VerticalOffset}/{view.StageScroll.VerticalOffset}/{view.Filters.VerticalOffset}, " +
+                        $"IsMouseOver(owner/tip)={owner.IsMouseOver}/{tip.IsMouseOver}, open={tip.IsOpen}");
+                    bool replacing = false, closed = false;
+                    void OnClosed(object? sender, EventArgs e)
+                    {
+                        Record(replacing ? "Closed previous" : "Closed");
+                        if (!replacing) closed = true;
+                        replacing = false;
+                    }
+                    void CheckOpen(string stage)
+                    {
+                        Record(stage);
+                        Assert.True(!closed && tip.IsOpen, $"Unexpected hover closure ({owner.Tag}): {string.Join(" -> ", events)}");
+                        Assert.Same(tip, owner.ToolTip);
+                        tip.PlacementTarget.Should().BeSameAs(owner);
+                        tip.Content.Should().NotBeNull();
+                    }
                     try
                     {
+                        tip.IsHitTestVisible = false;
                         owner.BringIntoView();
                         panel.UpdateLayout();
                         panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
                         var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
                             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, new object[] { true }, null)!;
+                        Record("ToolTipOpening");
+                        // Open synchronously closes the previous contents when reusing the shared popup.
+                        replacing = tip.IsOpen;
+                        tip.Closed += OnClosed;
                         owner.RaiseEvent(opening);
+                        replacing = false;
+                        CheckOpen("opened");
                         opening.Handled.Should().BeTrue();
-                        var tip = (HoverDetails)owner.ToolTip;
-                        tip.PlacementTarget.Should().BeSameAs(owner);
-                        tip.IsOpen.Should().BeTrue();
                         panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+                        CheckOpen("idle");
                         tip.UpdateLayout();
-                        tip.Content.Should().NotBeNull();
+                        CheckOpen("layout");
                         tip.Placement.Should().Be(System.Windows.Controls.Primitives.PlacementMode.Custom);
                         var left = tip.PointToScreen(new Point()).X;
                         var right = tip.PointToScreen(new Point(tip.ActualWidth, 0)).X;
@@ -829,12 +855,18 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
                             tip.BeginAnimation(UIElement.OpacityProperty, null);
                             SaveVisual((FrameworkElement)PresentationSource.FromVisual(tip).RootVisual, $"hover-{sample}-{night}");
                         }
+                        CheckOpen("verified");
                         return tip;
                     }
                     catch (Exception error)
                     {
                         WpfTestHost.RecordFailure(error, panel, owner, $"skland-hover-{night}");
                         throw;
+                    }
+                    finally
+                    {
+                        tip.Closed -= OnClosed;
+                        tip.IsHitTestVisible = hitTest;
                     }
                 }
                 var primary = Descendants<Image>(cards).First(i => Equals(i.Tag, "Strategy"));
@@ -847,7 +879,8 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
                 hovering.DataContext.Should().BeSameAs(strategies.Single(s => s.Id == guide.Primary!.Id));
                 hovering.Close();
                 var portrait = Descendants<Grid>(cards).First(g => Equals(g.Tag, "Operator"));
-                var context = Assert.IsType<OperatorHoverContext>(Hover(portrait, "operator").DataContext);
+                hovering = Hover(portrait, "operator");
+                var context = Assert.IsType<OperatorHoverContext>(hovering.DataContext);
                 context.Operator.Should().BeSameAs(operators.Single(o => o.Name == ((SklandBrowsePortrait)portrait.DataContext).Name));
                 var detail = Descendants<OperatorDetailCard>(hovering).Single();
                 detail.SkillBadgeText.Text.Should().Be("攻略携带");

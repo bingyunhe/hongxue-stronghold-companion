@@ -136,43 +136,55 @@ public class ShopReaderTests(ShopReaderFixture fixture, Xunit.Abstractions.ITest
             intervalMs: 500) { EconomyReader = new(engine), CaptureTick = () => now };
         await scanner.ScanAsync(true);
         Assert.False(reader.IsShopOpen);
-        var times = new double[1000];
-        var titleTimes = new double[times.Length];
+        Assert.NotNull(OcrScannerService.FrameFingerprint(frame));
         var pixels = BmpPixels.TryRead(frame)!;
         var title = scanner.SampleBanTitle(pixels);
-        for (int i = 0; i < times.Length; i++)
-        {
-            var start = Stopwatch.GetTimestamp();
-            Assert.NotNull(OcrScannerService.FrameFingerprint(frame));
-            times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            start = Stopwatch.GetTimestamp();
-            Assert.Same(title, scanner.SampleBanTitle(pixels, title));
-            titleTimes[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        }
-        Array.Sort(times);
-        Array.Sort(titleTimes);
-        output.WriteLine($"Title gate median={titleTimes[499]:F4} ms, p95={titleTimes[949]:F4} ms");
-        Assert.True(titleTimes[949] < 0.1);
+        Assert.NotNull(title);
+        Assert.NotEmpty(title);
+        Assert.Same(title, scanner.SampleBanTitle(pixels, title));
         engine.Calls = 0;
         engine.TitleCalls = engine.ShopProbes = 0;
-        using var process = Process.GetCurrentProcess();
-        var cpu = process.TotalProcessorTime;
-        var wall = Stopwatch.StartNew();
         int checkedFrames = 0;
         for (int tick = 1; tick <= 24; tick++)
         {
-            var wait = TimeSpan.FromMilliseconds(500 * tick) - wall.Elapsed;
-            if (wait > TimeSpan.Zero) await Task.Delay(wait);
             int calls = engine.Calls;
             now = 500 * tick;
             await scanner.ScanAsync(true);
+            Assert.Equal(tick % 8 == 0, calls != engine.Calls);
             if (calls != engine.Calls) checkedFrames++;
         }
-        double percent = (process.TotalProcessorTime - cpu).TotalSeconds / wall.Elapsed.TotalSeconds * 100;
-        output.WriteLine($"24 ticks, {checkedFrames} normal checks; fingerprint p95={times[949]:F4} ms; CPU one core={percent:F2}%, machine={percent / Environment.ProcessorCount:F2}%, logical CPUs={Environment.ProcessorCount}");
         Assert.Equal(3, checkedFrames);
         Assert.Equal(3, engine.TitleCalls);
         Assert.Equal(1, engine.ShopProbes);
+
+        var times = new double[1000];
+        for (int i = 0; i < times.Length; i++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            var fingerprint = OcrScannerService.FrameFingerprint(frame);
+            times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Assert.NotNull(fingerprint);
+        }
+        Array.Sort(times);
+        output.WriteLine($"24 ticks, {checkedFrames} normal checks; fingerprint p95={times[949]:F4} ms");
+
+        for (int i = 0; i < 1000; i++) Assert.Same(title, scanner.SampleBanTitle(pixels, title));
+        var p95 = new double[5];
+        for (int round = 0; round < p95.Length; round++)
+        {
+            for (int i = 0; i < times.Length; i++)
+            {
+                var start = Stopwatch.GetTimestamp();
+                var sample = scanner.SampleBanTitle(pixels, title);
+                times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                Assert.Same(title, sample);
+            }
+            Array.Sort(times);
+            p95[round] = times[949];
+            output.WriteLine($"Title round {round + 1} median={(times[499] + times[500]) / 2:F4} ms, p95={p95[round]:F4} ms");
+        }
+        Array.Sort(p95);
+        Assert.True(p95[2] < 0.1, $"Median title p95={p95[2]:F6} ms, expected < 0.1 ms");
     }
 
     private async Task ProfileSegmentedShop(bool useCpu)
