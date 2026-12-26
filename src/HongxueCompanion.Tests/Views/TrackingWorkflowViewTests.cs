@@ -90,6 +90,51 @@ public sealed class TrackingWorkflowViewTests(WpfTestHost ui)
         finally { host.Close(); ThemeManager.Apply(GameShopTheme.Terminal, true); }
     }, $"{nameof(ShoppingPoolBadgesFollowMatchAndTheme)}-{night}");
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AlwaysTrackAt376(bool night) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        const string name = "纯烬艾雅法拉";
+        var vm = new TrackingViewModel();
+        vm.SetDeployPool(new DeployPoolState { Owned = [name], Elite = [name] });
+        vm.TrackLineup(new Lineup { Slots = [new() { OperatorName = name, TransformedCovenant = "不屈" }] });
+        var view = new TrackingView { DataContext = vm };
+        view.SetOperators([new() { Name = name, Tier = 6 }]);
+        view.CompletionFilterList.SelectedIndex = 2;
+        var host = new Window { Content = view, Width = 376, Height = 600, WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
+        Button Toggle()
+        {
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            view.UpdateLayout();
+            var cell = view.FinalCells;
+            var label = Assert.Single(Descendants<TextBlock>(cell), t => t.Name == "OperatorName");
+            var probe = new TextBlock { Text = name, FontFamily = label.FontFamily, FontSize = label.FontSize, FontWeight = label.FontWeight };
+            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.True(label.ActualWidth >= probe.DesiredSize.Width - .5);
+            var buttons = Descendants<Button>(cell).Where(b => b.IsVisible).ToList();
+            Assert.All(buttons, b => Assert.InRange(b.TranslatePoint(new Point(b.ActualWidth, 0), view).X, 0, view.ActualWidth));
+            var toggle = Assert.Single(buttons, b => Equals(b.Content, "持续"));
+            Assert.True(toggle.IsEnabled && toggle.ActualWidth > 0);
+            Assert.True(label.TranslatePoint(new Point(label.ActualWidth, 0), view).X <= toggle.TranslatePoint(new Point(), view).X);
+            return toggle;
+        }
+        try
+        {
+            host.Show();
+            Toggle().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal("accent", Toggle().Tag);
+            Assert.Equal("持续追踪", Assert.Single(view.FinalCells.Items.Cast<TrackedCell>()).Progress);
+            Save(view, $"always-track-Closure-{night}-376");
+            Toggle().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Null(Toggle().Tag);
+            Assert.True(Assert.Single(vm.TrackedOperators).IsAcquired);
+        }
+        finally { host.Close(); ThemeManager.Apply(GameShopTheme.Terminal, true); }
+    }, $"{nameof(AlwaysTrackAt376)}-{night}");
+
     [Fact]
     public Task ShoppingNameLeavesRoomForPendingTierAndHidesUnknownTier() => ui.RunAsync(() =>
     {

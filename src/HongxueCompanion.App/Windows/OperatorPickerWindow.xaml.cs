@@ -21,7 +21,8 @@ public sealed record OperatorPickerContext(
     IReadOnlyDictionary<string, int> Without,
     Func<string, IReadOnlyDictionary<string, int>> With,
     IReadOnlyList<TargetState> Targets,
-    IReadOnlyList<CovenantInfo> Covenants);
+    IReadOnlyList<CovenantInfo> Covenants,
+    bool AllowDuplicate = false);
 
 /// <summary>Effect of putting an operator into the place: “迅捷 3 · 远见 1”, or “已在阵容”.</summary>
 public sealed record OperatorEffect(string Text, bool Up, bool InLineup, bool HelpsTarget);
@@ -107,7 +108,7 @@ public partial class OperatorPickerWindow : Window
     {
         if (op.RequiredStrategyId.Length > 0 && !_strategies.Contains(op.RequiredStrategyId))
             return op.RequiredStrategyId == PlannerStrategies.PithId ? "必须在策略中添加Pith的“优等生”策略" : "必须在策略中添加森蚺策略";
-        if (_context?.InLineup.Contains(op.Name) == true) return "已在阵容";
+        if (_context is { AllowDuplicate: false } && _context.InLineup.Contains(op.Name)) return "已在阵容";
         return null;
     }
 

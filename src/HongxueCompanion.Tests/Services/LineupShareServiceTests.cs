@@ -68,6 +68,7 @@ public class LineupShareServiceTests : IDisposable
     [InlineData("coreEquipment")]
     [InlineData("operatorTag")]
     [InlineData("elite")]
+    [InlineData("alwaysTrack")]
     [InlineData("legacyTransformation")]
     [InlineData("strategy")]
     [InlineData("strategyTag")]
@@ -100,6 +101,7 @@ public class LineupShareServiceTests : IDisposable
             case "coreEquipment": lineup.Slots[0].CoreEquipments.Add("坚守盾牌"); break;
             case "operatorTag": lineup.Slots[0].Tags.Add(LineupTag.阵容核心); break;
             case "elite": lineup.Slots[0].IsElite = true; break;
+            case "alwaysTrack": lineup.Slots[0].AlwaysTrack = true; break;
             case "legacyTransformation": lineup.Slots[0].TransformedCovenant = "助力"; break;
             case "strategy": lineup.Strategies[0].StrategyId = "band_amiya"; break;
             case "strategyTag": lineup.Strategies[0].Tags.Add(StrategyTag.优选); break;
@@ -388,6 +390,38 @@ public class LineupShareServiceTests : IDisposable
         handler.Calls.Should().Be(0);
         (await service.ExportAsync(lineup)).Should().Be("https://dpaste.com/TEST1");
         handler.Calls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task DuplicateSlotsAndAlwaysTrackSurviveStoreJsonAndShareLink()
+    {
+        var slots = new List<LineupSlot> { new() { OperatorName = "角峰" }, new() { OperatorName = "角峰", AlwaysTrack = true } };
+        var lineup = new Lineup { Name = "同名", Slots = slots, EditorStages =
+            [new() { Id = "final", Name = "成型", IsFinal = true, Slots = slots }, new() { Id = "custom", Name = "过渡", Slots = slots }] };
+        var store = new LineupStore(Path.Combine(_directory, "lineups"), EquipmentTestData.Rules);
+        await store.SaveAsync(lineup);
+        var loaded = Assert.Single(await store.LoadAllAsync());
+        string payload = "";
+        using var handler = new ShareHandler(async (request, _) =>
+        {
+            if (request.Method == HttpMethod.Get) return new(HttpStatusCode.OK) { Content = new StringContent(payload) };
+            var form = await request.Content!.ReadAsStringAsync();
+            payload = WebUtility.UrlDecode(form.Split('&').Single(p => p.StartsWith("content="))["content=".Length..]);
+            return new(HttpStatusCode.OK) { Content = new StringContent("https://dpaste.com/DUP") };
+        });
+        using var http = new HttpClient(handler);
+        var service = new LineupShareService(EquipmentTestData.Rules, CacheDirectory, http);
+        var link = await service.ExportAsync(loaded);
+        foreach (var restored in new[] { loaded, await service.ImportAsync(link), await service.ImportAsync(payload) })
+        {
+            Assert.Equal([false, true], restored.Slots.Select(s => s.AlwaysTrack));
+            Assert.Equal(2, restored.EditorStages!.Count);
+            Assert.All(restored.EditorStages, stage => Assert.Equal([false, true], stage.Slots.Select(s => s.AlwaysTrack)));
+            Assert.All(restored.Slots, s => Assert.Equal("角峰", s.OperatorName));
+        }
+        Assert.DoesNotContain("alwaysTrack", JsonSerializer.Serialize(slots[0]));
+        Assert.False(JsonSerializer.Deserialize<TrackingEntry>("{}")!.AlwaysTrack);
+        Assert.Throws<JsonException>(() => new SklandGuideContent { Stages = loaded.EditorStages! }.Validate());
     }
 
     public void Dispose()

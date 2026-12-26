@@ -299,7 +299,7 @@ public partial class LineupEditorViewModel : ObservableObject
             var mech = slots.FirstOrDefault(IsMech);
             if (HasMechStrategy && mech is null)
                 slots.Add(new LineupSlot { OperatorName = LineupEquipmentService.MechName });
-            else if (!HasMechStrategy && mech is not null && mech.Equipments.Count == 0 && mech.CandidateEquipments.Count == 0)
+            else if (!HasMechStrategy && mech is not null && !mech.AlwaysTrack && mech.Equipments.Count == 0 && mech.CandidateEquipments.Count == 0)
                 slots.Remove(mech);
             ResizeSlots(slots);
         }
@@ -342,7 +342,11 @@ public partial class LineupEditorViewModel : ObservableObject
                     ? "必须在策略中添加Pith的“优等生”策略"
                     : "必须在策略中添加森蚺的“暴躁铁皮”策略");
             var slot = Slots[slotIndex];
-            if (slot.OperatorName != operatorName) slot.GuideLoadout = null;
+            if (slot.OperatorName != operatorName)
+            {
+                slot.GuideLoadout = null;
+                slot.AlwaysTrack = false;
+            }
             slot.OperatorName = operatorName;
             // 触发 ItemsControl 刷新（LineupSlot 是 POCO，集合变更通知更可靠）
             Slots[slotIndex] = CloneSlot(slot);
@@ -421,6 +425,13 @@ public partial class LineupEditorViewModel : ObservableObject
         SyncMechSlots();
         OnPropertyChanged(nameof(HasMechStrategy));
         Recalculate();
+    }
+
+    public void SetSlotAlwaysTrack(int slotIndex, bool alwaysTrack)
+    {
+        var slot = CloneSlot(Slots[slotIndex]);
+        slot.AlwaysTrack = alwaysTrack;
+        Slots[slotIndex] = slot;
     }
 
     public void SetSlotElite(int slotIndex, bool isElite)
@@ -630,7 +641,7 @@ public partial class LineupEditorViewModel : ObservableObject
 
     // An untouched 暴躁铁皮 slot (no gear, candidates or tags) is not worth saving.
     private List<LineupSlot> ExportPhase(LineupPhase phase) => !_phaseSlots.TryGetValue(phase, out var slots) ? [] : [.. slots
-        .Where(s => !string.IsNullOrEmpty(s.OperatorName) && (!IsMech(s) || s.Equipments.Count > 0 || s.CandidateEquipments.Count > 0 || s.Tags.Count > 0)).Select(CloneSlot)];
+        .Where(s => !string.IsNullOrEmpty(s.OperatorName) && (!IsMech(s) || s.AlwaysTrack || s.Equipments.Count > 0 || s.CandidateEquipments.Count > 0 || s.Tags.Count > 0)).Select(CloneSlot)];
 
     public void SetGuideLoadout(int index, string skillId, string moduleId)
     {
@@ -746,6 +757,7 @@ public partial class LineupEditorViewModel : ObservableObject
             ModuleId = loadout.ModuleId, Skills = [.. loadout.Skills], Modules = [.. loadout.Modules] } : null,
         TransformedCovenant = s.TransformedCovenant,
         IsElite = s.IsElite,
+        AlwaysTrack = s.AlwaysTrack,
         Equipments   = [.. s.Equipments],
         CoreEquipments = [.. s.CoreEquipments],
         CandidateEquipments = [.. s.CandidateEquipments.Select(c => c.Clone())],

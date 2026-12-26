@@ -9,7 +9,7 @@ namespace HongxueCompanion.Core.Services;
 ///   1. 「变形同构体」装备：若一个 slot 同时装备了「变形同构体」与某个转职装备，
 ///      则该转职装备对应的核心盟约视为该 slot 额外获得（追加进核心盟约列表）。
 ///   2. 「调和」盟约：拥有「调和」的干员可视为属于任意核心盟约。
-///      实现：把每个「调和」slot 对当前阵容内出现过的每个核心盟约都+1（不影响附加盟约）。
+///      实现：把每个「调和」干员 对当前阵容内出现过的每个核心盟约都+1（不影响附加盟约）。
 /// </summary>
 public class CovenantCalculator
 {
@@ -28,7 +28,8 @@ public class CovenantCalculator
         _ => ""
     };
 
-    public static int EliteCount(Lineup lineup) => lineup.Slots.Count(s => s.IsElite && s.OperatorName.Length > 0);
+    public static int EliteCount(Lineup lineup) =>
+        lineup.Slots.Where(s => s.IsElite && !string.IsNullOrWhiteSpace(s.OperatorName)).Select(s => s.OperatorName).Distinct().Count();
 
     private readonly Dictionary<string, Operator> _operatorByName;
     private readonly Dictionary<string, CovenantInfo> _covenantByName;
@@ -63,53 +64,37 @@ public class CovenantCalculator
     {
         var counts = new Dictionary<string, int>();
 
-        // 收集每个 slot 的「有效核心盟约」（含变形同构体规则后）
-        var perSlotCoreCovenants = new List<HashSet<string>>(lineup.Slots.Count);
-
-        foreach (var slot in lineup.Slots)
-        {
-            var slotCore = new HashSet<string>();
-            if (_operatorByName.TryGetValue(slot.OperatorName, out var op))
-            {
-                foreach (var c in op.CoreCovenants)
-                    slotCore.Add(c);
-                var additional = op.AdditionalCovenants.ToHashSet();
-                foreach (var transformation in EquipmentRules.Transformations(slot))
-                {
-                    if (_coreCovenantSet.Contains(transformation.Covenant)) slotCore.Add(transformation.Covenant);
-                    else additional.Add(transformation.Covenant);
-                }
-                foreach (var add in additional)
-                    if (add == HarmonyCovenant) slotCore.Add(add);
-                    else if (!slotCore.Contains(add)) Add(counts, add, 1);
-            }
-            perSlotCoreCovenants.Add(slotCore);
-        }
-
-        // 先累加非「调和」核心盟约（含变形同构体追加），同时统计阵容内出现过的核心盟约集合
         var presentCoreCovenants = new HashSet<string>();
-        for (int i = 0; i < perSlotCoreCovenants.Count; i++)
+        int harmony = 0;
+
+        // 同名干员只计一人。先逐槽判断转职，避免把不同槽位上的装备拼成一次转职。
+        foreach (var group in lineup.Slots.Where(s => !string.IsNullOrWhiteSpace(s.OperatorName)).GroupBy(s => s.OperatorName))
         {
-            var slotCore = perSlotCoreCovenants[i];
-            foreach (var c in slotCore)
+            if (!_operatorByName.TryGetValue(group.Key, out var op)) continue;
+            var core = op.CoreCovenants.ToHashSet();
+            var additional = op.AdditionalCovenants.ToHashSet();
+            foreach (var slot in group)
+            foreach (var transformation in EquipmentRules.Transformations(slot))
             {
-                if (c == HarmonyCovenant) continue;
-                Add(counts, c, 1);
-                if (_coreCovenantSet.Contains(c))
-                    presentCoreCovenants.Add(c);
+                if (_coreCovenantSet.Contains(transformation.Covenant)) core.Add(transformation.Covenant);
+                else additional.Add(transformation.Covenant);
+            }
+
+            if (additional.Remove(HarmonyCovenant)) core.Add(HarmonyCovenant);
+            foreach (var name in additional)
+                if (!core.Contains(name)) Add(counts, name, 1);
+            foreach (var name in core)
+            {
+                if (name == HarmonyCovenant) { harmony++; continue; }
+                Add(counts, name, 1);
+                if (_coreCovenantSet.Contains(name)) presentCoreCovenants.Add(name);
             }
         }
 
-        // 「调和」通配：对每个「调和」slot，向阵容内出现过的每个核心盟约 +1。
-        // 同时给「调和」自身计 1 层。
-        for (int i = 0; i < perSlotCoreCovenants.Count; i++)
+        if (harmony > 0)
         {
-            var slotCore = perSlotCoreCovenants[i];
-            if (!slotCore.Contains(HarmonyCovenant)) continue;
-
-            Add(counts, HarmonyCovenant, 1);
-            foreach (var present in presentCoreCovenants)
-                Add(counts, present, 1);
+            Add(counts, HarmonyCovenant, harmony);
+            foreach (var name in presentCoreCovenants) Add(counts, name, harmony);
         }
 
         // 投影为 CovenantStat 列表（保留 AllCovenants 排序，缺失阈值时未激活）

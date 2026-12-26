@@ -62,6 +62,9 @@ public partial class LineupEditorWindow : Window
         }
         if (_vm.HasGuide)
         {
+            AllowDuplicateOperatorsToggle.IsEnabled = false;
+            AllowDuplicateOperatorsToggle.ToolTip = "森空岛攻略同一阶段不能重复添加干员";
+            ToolTipService.SetShowOnDisabled(AllowDuplicateOperatorsToggle, true);
             FillTargetsButton.Content = "按成型阵容填写";
             ((DockPanel)TargetCovenantPanel.Parent).Children.Remove(TargetCovenantPanel);
             ((StackPanel)EditorStageScroll.Content).Children.Insert(0, TargetCovenantPanel);
@@ -421,7 +424,7 @@ public partial class LineupEditorWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(elite, $"{slot.OperatorName}精锐目标");
         elite.Checked += (_, _) => { _vm.SetSlotElite(slotIndex, true); RefreshEditor(); };
         elite.Unchecked += (_, _) => { _vm.SetSlotElite(slotIndex, false); RefreshEditor(); };
-        info.Children.Add(elite);
+        info.Children.Add(new WrapPanel { Children = { elite, AlwaysTrackCheckBox(slotIndex, slot) } });
 
         var pills = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
         var targets = _vm.TargetCovenants.Select(t => t.Name).ToHashSet();
@@ -440,6 +443,19 @@ public partial class LineupEditorWindow : Window
         return header;
     }
 
+    private CheckBox AlwaysTrackCheckBox(int slotIndex, LineupSlot slot)
+    {
+        var check = new CheckBox
+        {
+            Content = "持续追踪", IsChecked = slot.AlwaysTrack, FontSize = 10, Margin = new Thickness(6, 3, 0, 0),
+            ToolTip = "勾选后追踪此阵容时，该干员无视已获取与精锐状态始终高亮"
+        };
+        System.Windows.Automation.AutomationProperties.SetName(check, $"{slot.OperatorName}持续追踪");
+        check.Checked += (_, _) => { _vm.SetSlotAlwaysTrack(slotIndex, true); RefreshEditor(); };
+        check.Unchecked += (_, _) => { _vm.SetSlotAlwaysTrack(slotIndex, false); RefreshEditor(); };
+        return check;
+    }
+
     /// <summary>⋯ / right-click: tags, 精锐, replace, copy to another phase, remove.</summary>
     private ContextMenu SlotMenu(int slotIndex, LineupSlot slot)
     {
@@ -454,6 +470,9 @@ public partial class LineupEditorWindow : Window
         var elite = new MenuItem { Header = "精锐", IsCheckable = true, IsChecked = slot.IsElite };
         elite.Click += (_, _) => { _vm.SetSlotElite(slotIndex, !slot.IsElite); RefreshEditor(); };
         menu.Items.Add(elite);
+        var always = new MenuItem { Header = "持续追踪", IsCheckable = true, IsChecked = slot.AlwaysTrack };
+        always.Click += (_, _) => { _vm.SetSlotAlwaysTrack(slotIndex, !slot.AlwaysTrack); RefreshEditor(); };
+        menu.Items.Add(always);
         var replace = new MenuItem { Header = "换一位干员" };
         replace.Click += (_, _) => PickOperator(slotIndex);
         menu.Items.Add(replace);
@@ -567,10 +586,10 @@ public partial class LineupEditorWindow : Window
         // The switch template has no label: put “精锐” next to it
         var eliteLabel = new TextBlock { Text = "精锐", FontSize = 11, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         eliteLabel.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
-        var eliteRow = new StackPanel { Orientation = Orientation.Horizontal, ToolTip = "精锐：6 件装备、5 个转职", Children = { eliteLabel, elite } };
+        var eliteRow = new StackPanel { Orientation = Orientation.Horizontal, ToolTip = "精锐：6 件装备、5 个转职", Children = { eliteLabel, elite, AlwaysTrackCheckBox(slotIndex, slot) } };
         DockPanel.SetDock(eliteRow, Dock.Right);
         top.Children.Add(eliteRow);
-        var title = new StackPanel { Orientation = Orientation.Horizontal };
+        var title = new WrapPanel();
         var name = new TextBlock { Text = slot.OperatorName, FontSize = 13, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
         name.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         title.Children.Add(name);
@@ -982,15 +1001,17 @@ public partial class LineupEditorWindow : Window
         RefreshEditor();
     }
 
+    internal OperatorPickerContext PickerContext(int slotIndex) => new(
+            $"{_vm.PhaseLabels[_vm.CurrentPhase]} · 第 {slotIndex + 1} 位", _vm.Slots[slotIndex].OperatorName,
+            _vm.Slots.Where((s, i) => i != slotIndex && s.OperatorName.Length > 0).Select(s => s.OperatorName).ToHashSet(),
+            _vm.CountsWith(slotIndex, ""), name => _vm.CountsWith(slotIndex, name), _vm.TargetStates, _vm.AllCovenants,
+            AllowDuplicate: AllowDuplicateOperatorsToggle.IsChecked == true);
+
     private async void PickOperator(int slotIndex)
     {
-        var current = _vm.Slots[slotIndex].OperatorName;
-        var context = new OperatorPickerContext(
-            $"{_vm.PhaseLabels[_vm.CurrentPhase]} · 第 {slotIndex + 1} 位", current,
-            _vm.Slots.Where((s, i) => i != slotIndex && s.OperatorName.Length > 0).Select(s => s.OperatorName).ToHashSet(),
-            _vm.CountsWith(slotIndex, ""), name => _vm.CountsWith(slotIndex, name), _vm.TargetStates, _vm.AllCovenants);
+        var context = PickerContext(slotIndex);
         // 暴躁铁皮 has its own card, added with the strategy.
-        var dlg = new OperatorPickerWindow(_vm.AllOperators.Where(o => o.Name != LineupEquipmentService.MechName), current,
+        var dlg = new OperatorPickerWindow(_vm.AllOperators.Where(o => o.Name != LineupEquipmentService.MechName), context.Current,
             _vm.StrategySlots.Select(s => s.StrategyId).ToHashSet(), context, includeUnselectedCustom: true)
         {
             Owner = this,

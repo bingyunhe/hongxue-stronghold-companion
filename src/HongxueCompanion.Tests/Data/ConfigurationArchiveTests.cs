@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
+using HongxueCompanion.Core.ViewModels;
 using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Data;
@@ -13,6 +14,30 @@ public sealed class ConfigurationArchiveTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "configuration-" + Guid.NewGuid().ToString("N"));
     public ConfigurationArchiveTests() => Directory.CreateDirectory(_root);
+
+    [Fact]
+    public async Task FullArchiveKeepsDuplicateSlotsAndTrackingOrigins()
+    {
+        var source = Profile("source", 1);
+        var destination = Profile("destination", 1);
+        var lineup = new Lineup { Id = "one", Name = "持续",
+            Slots = [new() { OperatorName = "角峰" }, new() { OperatorName = "角峰", AlwaysTrack = true }] };
+        lineup.EditorStages = [new() { Id = "final", Name = "成型", IsFinal = true, Slots = lineup.Slots }];
+        await new LineupStore(Path.Combine(source, "lineups"), EquipmentTestData.Rules).SaveAsync(lineup);
+        var vm = new TrackingViewModel();
+        vm.TrackLineup(lineup);
+        await new SettingsManager(source).SaveTrackingStateAsync(vm.CaptureState());
+        var path = Path.Combine(_root, "full.zip");
+        ConfigurationArchive.Export(source, path, ConfigurationScope.Full);
+        ConfigurationArchive.StageImport(destination, path);
+        Assert.True(ConfigurationArchive.ApplyPending(destination)!.Succeeded);
+        var saved = Assert.Single(await new LineupStore(Path.Combine(destination, "lineups"), EquipmentTestData.Rules).LoadAllAsync());
+        Assert.Equal([false, true], saved.EditorStages![0].Slots.Select(s => s.AlwaysTrack));
+        var state = await new SettingsManager(destination).LoadTrackingStateAsync(EquipmentTestData.Rules);
+        var entry = Assert.Single(state.Entries);
+        Assert.True(entry.AlwaysTrack);
+        Assert.Contains(entry.Origins, o => o.AlwaysTrack);
+    }
 
     private string Profile(string name, double scale)
     {

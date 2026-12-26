@@ -12,6 +12,42 @@ namespace HongxueCompanion.Tests.ViewModels;
 
 public class TrackingStagesTests
 {
+    [Fact]
+    public void DuplicateSlotsMergeTrackingAndManualToggleSurvivesStageRefresh()
+    {
+        var lineup = new Lineup
+        {
+            Id = "a", Name = "同名",
+            Slots = [new() { OperatorName = "共用", IsElite = true, Equipments = ["甲"] },
+                new() { OperatorName = "共用", AlwaysTrack = true, Equipments = ["甲", "乙"] }],
+            EarlySlots = [new() { OperatorName = "共用", AlwaysTrack = true }]
+        };
+        var vm = new TrackingViewModel();
+        vm.TrackLineup(lineup);
+        vm.ApplyTrackedLineup(lineup);
+        var entry = Assert.Single(vm.TrackedOperators);
+        Assert.True(entry.AlwaysTrack);
+        Assert.True(entry.IsElite);
+        Assert.Equal(["甲", "乙"], entry.Equipments);
+        Select(vm, "early");
+        var restored = new TrackingViewModel();
+        restored.LoadState(JsonSerializer.Deserialize<TrackingState>(JsonSerializer.Serialize(vm.CaptureState()))!);
+        restored.StartNewRun();
+        restored.SetDeployPool(new DeployPoolState { Owned = ["共用"], Elite = ["共用"] });
+        Assert.True(Assert.Single(restored.DisplayOperators).AlwaysTrack);
+        Select(restored, "final");
+        Assert.False(Assert.Single(restored.DisplayOperators).IsAcquired);
+        restored.ToggleAlwaysTrack("共用");
+        Select(restored, "early");
+        Select(restored, "final");
+        restored.ShowAllStages = true;
+        var target = Assert.Single(restored.DisplayOperators);
+        Assert.False(target.AlwaysTrack);
+        Assert.True(target.IsAcquired);
+        Assert.All(target.Origins, o => Assert.False(o.AlwaysTrack));
+        Assert.True(lineup.Slots[1].AlwaysTrack);
+    }
+
     private static Lineup Example(string id = "a") => new() { Id = id, Name = "阶段阵容", SklandGuide = new() { Stages =
     [
         new() { Id = "final", Name = "成型阵容", IsFinal = true, Slots = [new() { OperatorName = "共用", IsElite = true, Equipments = ["成型装备"] }, new() { OperatorName = "成型干员" }] },

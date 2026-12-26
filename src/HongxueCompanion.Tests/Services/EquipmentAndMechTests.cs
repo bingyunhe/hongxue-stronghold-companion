@@ -35,6 +35,32 @@ public class EquipmentAndMechTests
         vm.TrackedEquipment.Single().IsManual.Should().BeTrue();
     }
 
+    [Fact]
+    public void CovenantCalculatorCountsEachNameOnceAndUnionsValidSlotTransformations()
+    {
+        var calculator = new CovenantCalculator(
+            [new() { Name = "甲", CoreCovenants = ["主"], AdditionalCovenants = ["附"] },
+             new() { Name = "乙", AdditionalCovenants = ["调和"] }],
+            [new() { Name = "主", BondType = "SEASON" }, new() { Name = "转一", BondType = "SEASON" },
+             new() { Name = "转二" }, new() { Name = "绝技" }],
+            new Dictionary<string, string> { ["装备一"] = "转一", ["装备二"] = "转二", ["装备三"] = "无效" });
+        var lineup = new Lineup { Slots =
+        [
+            new() { OperatorName = "甲", IsElite = true, Equipments = ["变形同构体", "装备一"] },
+            new() { OperatorName = "甲", IsElite = true, Equipments = ["变形同构体", "装备一", "装备二"] },
+            new() { OperatorName = "甲", Equipments = ["装备三"] },
+            new() { OperatorName = "乙" }, new() { OperatorName = "乙" }, new()
+        ] };
+        var counts = calculator.Compute(lineup).ToDictionary(stat => stat.Name, stat => stat.Count);
+        Assert.Equal(2, counts["主"]);
+        Assert.Equal(1, counts["附"]);
+        Assert.Equal(2, counts["转一"]);
+        Assert.Equal(1, counts["转二"]);
+        Assert.Equal(1, counts["调和"]);
+        Assert.Equal(1, counts["绝技"]);
+        Assert.DoesNotContain("无效", counts.Keys);
+    }
+
     private static readonly string[] FiveTransfers = ["炎国短刀", "维式重锤", "萨尔贡浓茶", "叙拉古正装", "乌萨斯呼吸器"];
     private static Operator Mech() => new() { Name = LineupEquipmentService.MechName, RequiredStrategyId = "band_mech", AdditionalCovenants = ["协防干员"] };
     private static CovenantCalculator Calculator() => new([Mech(), new() { Name = "普通干员" }],

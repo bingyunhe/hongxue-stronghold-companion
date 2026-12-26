@@ -30,6 +30,7 @@ public sealed record TrackingOrigin
     public string StageId { get; init; } = "";
     public bool IsRoute { get; init; }
     public bool IsElite { get; init; }
+    public bool AlwaysTrack { get; init; }
     public TrackingRole Role { get; init; }
     public string Stages { get; init; } = "";
     public int ExpiresAt { get; init; }
@@ -39,7 +40,7 @@ public sealed record TrackingOrigin
 
     public static TrackingOrigin From(TrackingEntry entry, string lineupId) => new()
     {
-        LineupId = lineupId, IsElite = entry.IsElite, Role = entry.Role, Stages = entry.Stages,
+        LineupId = lineupId, IsElite = entry.IsElite, AlwaysTrack = entry.AlwaysTrack, Role = entry.Role, Stages = entry.Stages,
         ExpiresAt = entry.ExpiresAt, TransformedCovenant = entry.TransformedCovenant, Equipments = [.. entry.Equipments],
         CandidateEquipments = [.. entry.CandidateEquipments.Select(c => c.Clone())]
     };
