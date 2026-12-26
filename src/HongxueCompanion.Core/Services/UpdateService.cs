@@ -60,6 +60,7 @@ public partial class UpdateService
     public const string DefaultFeedUrl = GitHubReleasesUrl + "?per_page=5";
     private const string InvalidGitHubToken = "GitHub Token 无效或已过期，请在设置 → 关于中检查或留空保存后重试";
     private const string GitHubRateLimit = "GitHub API 匿名访问达到速率限制，可在设置 → 关于填写 GitHub Token 后重试";
+    private const string AuthenticatedGitHubRateLimit = "GitHub API 认证访问达到速率限制，请稍后重试";
 
     private const string PackageSuffix = "-win-x64.zip";
     private const string ChecksumsAssetName = "SHA256SUMS.txt";
@@ -92,7 +93,7 @@ public partial class UpdateService
 
     /// <summary>最近一次失败的人类可读原因；成功时清空。</summary>
     public string? LastError { get; private set; }
-    public string? GitHubAccessNotice => LastError is InvalidGitHubToken or GitHubRateLimit ? LastError : null;
+    public string? GitHubAccessNotice => LastError is InvalidGitHubToken or GitHubRateLimit or AuthenticatedGitHubRateLimit ? LastError : null;
     public string? DownloadNotice { get; private set; }
 
     /// <summary>已下载并暂存好的更新脚本；点了“立即重启”后才启动它。</summary>
@@ -145,7 +146,7 @@ public partial class UpdateService
         return fallback;
     }
 
-    private Task<UpdateInfo?> CheckGitHubVersionAsync(string tag, CancellationToken ct, string? githubToken = null) =>
+    private Task<UpdateInfo?> CheckGitHubVersionAsync(string tag, CancellationToken ct, string? githubToken) =>
         CheckGitHubUpdateAsync($"{GitHubReleasesUrl}/tags/{Uri.EscapeDataString(tag)}", ct, githubToken);
 
     private async Task<UpdateInfo?> CheckGitHubUpdateAsync(string feedUrl, CancellationToken ct, string? githubToken)
@@ -175,12 +176,12 @@ public partial class UpdateService
             }
             if (response.StatusCode == HttpStatusCode.NotFound &&
                 feedUrl.StartsWith(GitHubReleasesUrl + "/tags/", StringComparison.Ordinal)) return null;
-            if (github && !authenticated && (response.StatusCode == HttpStatusCode.TooManyRequests ||
+            if (github && (response.StatusCode == HttpStatusCode.TooManyRequests ||
                 response.StatusCode == HttpStatusCode.Forbidden &&
                 (response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) && remaining.Contains("0") ||
                  (await response.Content.ReadAsStringAsync(ct)).Contains("rate limit", StringComparison.OrdinalIgnoreCase))))
             {
-                LastError = GitHubRateLimit;
+                LastError = authenticated ? AuthenticatedGitHubRateLimit : GitHubRateLimit;
                 return null;
             }
             response.EnsureSuccessStatusCode();
@@ -249,7 +250,8 @@ public partial class UpdateService
         UpdateInfo info,
         IProgress<double>? progress = null,
         CancellationToken ct = default,
-        string? mirrorCdk = null)
+        string? mirrorCdk = null,
+        string? githubToken = null)
     {
         TransferStatus = null;
         TransferProgress = null;
@@ -260,7 +262,7 @@ public partial class UpdateService
         {
             try
             {
-                var fallback = await PrepareDownloadAsync(info, progress, ct, mirrorCdk, fullOnly);
+                var fallback = await PrepareDownloadAsync(info, progress, ct, mirrorCdk, fullOnly, githubToken);
                 if (fallback is null) return;
                 info = fallback;
                 fullOnly = true;
@@ -276,7 +278,7 @@ public partial class UpdateService
     }
 
     private async Task<UpdateInfo?> PrepareDownloadAsync(UpdateInfo info, IProgress<double>? progress, CancellationToken ct,
-        string? mirrorCdk, bool fullOnly)
+        string? mirrorCdk, bool fullOnly, string? githubToken)
     {
         LastError = null;
         DownloadNotice = null;
@@ -308,7 +310,7 @@ public partial class UpdateService
                 if (expectedHash is null)
                 {
                     SetTransferStatus($"{DownloadNotice}，正在检查 GitHub 备用下载");
-                    var fallback = info.GitHubFallback ?? await CheckGitHubVersionAsync(info.TagName, ct);
+                    var fallback = info.GitHubFallback ?? await CheckGitHubVersionAsync(info.TagName, ct, githubToken);
                     ct.ThrowIfCancellationRequested();
                     if (fallback is null && LastError is not null)
                         throw new InvalidOperationException($"{DownloadNotice}。{LastError}");
