@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using HongxueCompanion.App.Windows;
+using HongxueCompanion.Core.GameModes.GarrisonProtocol;
 using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
@@ -29,6 +30,35 @@ public sealed class SystemDialogTests(WpfTestHost ui)
     [InlineData(GameShopTheme.Ursus, true)]
     public Task Feedback(GameShopTheme theme, bool night) =>
         ui.RunAsync(() => FeedbackViewTests.Verify(theme, night), $"Feedback-{theme}-{night}");
+
+    [Fact]
+    public Task FeedbackPausesOnlyItsOwnDesktopScans() => ui.RunAsync(() =>
+    {
+        using var connection = new GameConnectionService(new() { Source = GameCaptureSource.Pc });
+        var engine = Moq.Mock.Of<IOcrEngine>();
+        int captures = 0;
+        using var scanner = new OcrScannerService(() => { captures++; return null; }, new GarrisonOcrStrategy(),
+            new ShopReader(engine, []), engine, new(), [], getConnection: () => connection);
+        foreach (bool alreadyPaused in new[] { false, true })
+        {
+            scanner.SetDesktopDialogVisible(alreadyPaused);
+            int before = scanner.DesktopDialogEpoch;
+            var dialog = new FeedbackWindow(new("环境", "日志", null))
+                { Opacity = 0, ShowActivated = false, Left = -20000, Top = -20000 };
+            int during = -1;
+            dialog.Loaded += (_, _) =>
+            {
+                dialog.FeedbackTabs.SelectedIndex = 2;
+                during = scanner.DesktopDialogEpoch;
+                scanner.ScanAsync(true).GetAwaiter().GetResult();
+                dialog.Close();
+            };
+            dialog.ShowFeedbackDialog(scanner);
+            Assert.Equal(1, during & 1);
+            Assert.Equal(0, captures);
+            Assert.Equal(alreadyPaused ? before : before + 2, scanner.DesktopDialogEpoch);
+        }
+    }, nameof(FeedbackPausesOnlyItsOwnDesktopScans));
 
     [Theory]
     [InlineData(GameShopTheme.Closure, false)]

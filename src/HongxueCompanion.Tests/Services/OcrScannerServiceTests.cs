@@ -7,6 +7,7 @@ using HongxueCompanion.Core.GameState;
 using HongxueCompanion.Core.Interop;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
+using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.ViewModels;
 using FluentAssertions;
 using Moq;
@@ -1161,6 +1162,88 @@ public class OcrScannerServiceTests
         .GetField("_scanTimer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(scanner)!).Interval;
 
     [Fact]
+    public async Task AnimatedLobbyBacksOffAndWakesOnManualConnectionPassiveAndBoardEvidence()
+    {
+        using var first = new GameConnectionService(new() { Source = GameCaptureSource.Pc });
+        using var second = new GameConnectionService(new() { Source = GameCaptureSource.Pc });
+        var connection = first;
+        var maps = (await GarrisonBoardStore.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data")))!;
+        using var blank = new Bitmap(400, 225);
+        var dark = ImageBytes.Encode(blank);
+        using (var g = Graphics.FromImage(blank)) g.FillRectangle(Brushes.Red, 50, 60, 180, 50);
+        var animated = ImageBytes.Encode(blank);
+        var frame = dark;
+        long tick = 0;
+        _shopTexts = [];
+        using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(), new ShopReader(_ocr.Object, _names),
+            _ocr.Object, new(), _names, 500, () => connection) { CaptureTick = () => tick, BoardRecognizer = new(maps) };
+        async Task Idle()
+        {
+            for (int i = 1; i <= 8; i++)
+            {
+                frame = i % 2 == 0 ? animated : dark;
+                tick += (long)ReadInterval(scanner);
+                await scanner.ScanAsync(true);
+                Assert.Equal(i < 4 ? 500 : i < 8 ? 1500 : 2000, ReadInterval(scanner));
+            }
+        }
+
+        await Idle();
+        await scanner.ScanNowAsync();
+        Assert.Equal(500, ReadInterval(scanner));
+        await Idle();
+        connection = second;
+        scanner.RefreshPassiveContext();
+        Assert.Equal(500, ReadInterval(scanner));
+        await Idle();
+        var own = new PassiveMatchSnapshot { RunRevision = scanner.RunRevision, CaptureRevision = connection.CaptureRevision,
+            ViewOwnership = ViewOwnership.Own, MatchGeneration = 1 };
+        scanner.ApplyPassiveSnapshot(own with { RunRevision = scanner.RunRevision - 1 });
+        Assert.Equal(2000, ReadInterval(scanner));
+        scanner.ApplyPassiveSnapshot(own);
+        Assert.Equal(500, ReadInterval(scanner));
+        scanner.ApplyPassiveSnapshot(null);
+        await Idle();
+        frame = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", "shop-terminal-ui100-2000x1125.png"));
+        tick += 2000;
+        await scanner.ScanAsync(true);
+        Assert.Equal(500, ReadInterval(scanner));
+        tick += 500;
+        await scanner.ScanAsync(true);
+        Assert.Equal("desert_crates", scanner.CurrentBoard?.Map.Id);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StaticLobbyWakesOnFirstOpeningOrShopFrame(bool opening)
+    {
+        long now = 0;
+        var offers = _shopTexts;
+        _shopTexts = [];
+        var frame = ImageBytes.ToBmp(_screenshot);
+        using var scanner = new OcrScannerService(() => frame, new GarrisonOcrStrategy(),
+            new ShopReader(_ocr.Object, _names), _ocr.Object, new(), _names, 500) { CaptureTick = () => now };
+        for (int i = 0; i < 8; i++)
+        {
+            now += 500;
+            await scanner.ScanAsync(true);
+        }
+        Assert.Equal(2000, ReadInterval(scanner));
+        if (opening)
+        {
+            _ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 480, 0, 960, 108))
+                .ReturnsAsync([new("确认本局信息", default)]);
+            _ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 38, 388, 1344, 367))
+                .ReturnsAsync([new("附加盟约", default)]);
+        }
+        else _shopTexts = offers;
+        now += 8000;
+        await scanner.ScanAsync(true);
+        Assert.Equal(500, ReadInterval(scanner));
+    }
+
+    [Fact]
     public async Task IdleScanReleasesNamedShelfAndFramesAndThrottlesHeapCollection()
     {
         string[] names = ["角峰", "隐现", "山", "坚守盾牌"];
@@ -2153,6 +2236,54 @@ public class OcrScannerServiceTests
         await scanner.ScanAsync(true);
         Assert.Empty(queue);
         Assert.Equal(4, captures);
+    }
+
+    [Fact]
+    public async Task SlowShopOcrDefersSteadyBacklogButAcceptsDebitAndIndependentPurchaseEvidence()
+    {
+        var reader = CreateEconomyReader();
+        int money = 4;
+        _ocr.Setup(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), It.Is<int>(x => x > 1700), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
+            .Returns((byte[] _, int x, int y, int _, int _) =>
+                Task.FromResult<IReadOnlyList<OcrTextResult>>([new(money.ToString(), (x, y, 20, 30))]));
+        long now = 0;
+        using var scanner = new OcrScannerService(NextPurchaseFrame, new GarrisonOcrStrategy(),
+            new ShopReader(_ocr.Object, _names) { Theme = GameShopTheme.Closure }, _ocr.Object, new(), _names, 500)
+        {
+            CaptureTick = () => now, EconomyReader = reader, AutomaticPurchaseTracking = true,
+            PurchaseTargets = () => _names.ToHashSet()
+        };
+        var purchased = new List<string>();
+        scanner.PurchasesDetected += (items, _, _) => purchased.AddRange(items);
+        void Buffer(long tick, byte balance) =>
+            scanner.EnqueueShopFrame(new(NextPurchaseFrame(), tick, 0, scanner.RunRevision, [balance]));
+        await scanner.ScanNowAsync();
+        Buffer(200, 80);
+        now = 200;
+        _ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270))
+            .Returns((byte[] b, int x, int y, int w, int h) =>
+            {
+                now += 600;
+                return Task.FromResult(ShopReaderTests.SimulatedShopRegion(_shopTexts, b, x, y, w, h));
+            });
+        await scanner.ScanNowAsync();
+        Assert.Equal(800, now);
+        Buffer(400, 80);
+        Buffer(600, 80);
+        Buffer(800, 80);
+        int calls = _ocr.Invocations.Count;
+        await scanner.ScanAsync(true);
+        Assert.Equal(calls, _ocr.Invocations.Count);
+        var queue = (List<OcrScannerService.ShopFrame>)typeof(OcrScannerService).GetField("_shopFrames",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(scanner)!;
+        Assert.Equal([400L, 800L], queue.Select(f => f.Tick));
+        money = 2;
+        _shopTexts = _shopTexts.Where(t => t.Text != "坚守盾牌").ToArray();
+        Buffer(900, 40);
+        Buffer(1050, 40);
+        now = 1050;
+        await scanner.ScanAsync(true);
+        Assert.Equal(["坚守盾牌"], purchased);
     }
 
     [Fact]

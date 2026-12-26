@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 
 namespace HongxueCompanion.Core;
@@ -12,6 +13,7 @@ public static class AppLogger
 {
     private static string? _logFilePath;
     private static readonly object _lock = new();
+    private static (long Stamp, TimeSpan Cpu)? _lastCpu;
     private static readonly Dictionary<string, (long At, int Suppressed)> _repeated = new();
     private static Func<bool> _isGamePresent = static () => true;
     public static string? LogFilePath => _logFilePath;
@@ -62,9 +64,23 @@ public static class AppLogger
 
     public static void LogMemory()
     {
-        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        using var process = Process.GetCurrentProcess();
+        double cpu;
+        lock (_lock)
+        {
+            var sample = (Stamp: Stopwatch.GetTimestamp(), Cpu: process.TotalProcessorTime);
+            cpu = CpuPercent(_lastCpu, sample);
+            _lastCpu = sample;
+        }
         const long mb = 1024 * 1024;
-        Info("App", $"Memory: private={process.PrivateMemorySize64 / mb}MB workingSet={process.WorkingSet64 / mb}MB gc={GC.GetTotalMemory(false) / mb}MB handles={process.HandleCount}");
+        Info("App", FormattableString.Invariant($"Memory: private={process.PrivateMemorySize64 / mb}MB workingSet={process.WorkingSet64 / mb}MB gc={GC.GetTotalMemory(false) / mb}MB handles={process.HandleCount} cpu={cpu:0.0}%"));
+    }
+
+    internal static double CpuPercent((long Stamp, TimeSpan Cpu)? previous, (long Stamp, TimeSpan Cpu) current)
+    {
+        if (previous is not { } last || current.Stamp <= last.Stamp) return 0;
+        double elapsedMs = (current.Stamp - last.Stamp) * 1000d / Stopwatch.Frequency;
+        return Math.Clamp((current.Cpu - last.Cpu).TotalMilliseconds / (elapsedMs * Environment.ProcessorCount) * 100, 0, 100);
     }
 
     public static void Warn(string component, string message) =>

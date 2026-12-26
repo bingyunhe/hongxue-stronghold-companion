@@ -40,7 +40,21 @@ public class AppLoggerTests : IDisposable
         var text = File.ReadAllText(LogPath);
         text.Should().Contain("===== HongxueCompanion").And.Contain("Startup complete");
         Assert.Matches(@"\[INFO \] \[App\] Memory: private=[1-9]\d*MB workingSet=[1-9]\d*MB gc=\d+MB handles=[1-9]\d*", text);
+        Assert.Matches(@"handles=\d+ cpu=\d+\.\d%(\r?\n|$)", text);
         text.Should().NotContain("Arknights window not found");
+    }
+
+    [Fact]
+    public void CpuHeartbeatUsesOnlyTheElapsedIntervalAcrossAllProcessors()
+    {
+        long second = System.Diagnostics.Stopwatch.Frequency;
+        var first = (second, TimeSpan.FromSeconds(20));
+        var next = (3 * second, first.Item2 + TimeSpan.FromMilliseconds(500 * Environment.ProcessorCount));
+        Assert.Equal(0, AppLogger.CpuPercent(null, first));
+        Assert.Equal(25, AppLogger.CpuPercent(first, next));
+        Assert.Equal(0, AppLogger.CpuPercent(next, next));
+        Assert.Equal(0, AppLogger.CpuPercent(next, first));
+        Assert.Equal(100, AppLogger.CpuPercent(first, (second + 1, next.Item2)));
     }
 
     [Fact]

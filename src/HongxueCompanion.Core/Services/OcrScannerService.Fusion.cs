@@ -90,6 +90,7 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             if (_disposed) return;
+            if (_idleNoMatchScans != 0 && !IsCurrentCapture(_lastConnection, _lastCaptureRevision)) WakeFromIdle();
             if (refresh && (_passiveSnapshot == null || _passiveSnapshot.RunRevision == _runRevision &&
                 _passiveSnapshot.CaptureRevision == CaptureRevision)) return;
             var before = _passiveSnapshot == null ? default : DualSourceFusion.Read(_passiveSnapshot,
@@ -102,6 +103,7 @@ public partial class OcrScannerService
                 (next.MatchGeneration <= _endedGeneration || next.MatchGeneration < before.MatchGeneration)) return;
             var previousEnemies = CurrentRoundEnemiesLocked(before);
             _passiveSnapshot = next.View == ViewOwnership.Unknown ? null : snapshot;
+            if (_passiveSnapshot != null) WakeFromIdle();
             previewChanged = previousEnemies != CurrentRoundEnemiesLocked(next);
             // A real loss also clears the identity needed to verify a settlement.
             if (!refresh)

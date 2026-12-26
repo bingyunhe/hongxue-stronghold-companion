@@ -215,6 +215,7 @@ public partial class OcrScannerService
 
     public async Task<string?> RequestRoundEnemyReadAsync()
     {
+        WakeFromIdle();
         var connection = _getConnection?.Invoke();
         var game = connection?.FindGameWindow() ?? IntPtr.Zero;
         string? hint = connection is not null && !connection.IsAdb && game != IntPtr.Zero
@@ -264,6 +265,7 @@ public partial class OcrScannerService
 
     private string? StartRoundEnemyRequest((GameConnectionService? Connection, long Capture, int Run)? confirmed)
     {
+        WakeFromIdle();
         lock (_runLock)
         {
             var connection = _getConnection?.Invoke();

@@ -636,6 +636,7 @@ public partial class OcrScannerService
 
     public async Task<string> ReadLiveFieldAsync(LiveUnit? target = null, bool ownBoard = false)
     {
+        WakeFromIdle();
         if (_runEnded) return RunEndedMessage;
         if (Interlocked.CompareExchange(ref _manualField, 1, 0) != 0) return "正在识别阵容";
         using var deadline = new CancellationTokenSource();

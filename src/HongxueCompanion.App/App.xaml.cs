@@ -481,6 +481,7 @@ public partial class App : Application
         };
 
         sidePanel.ReadOverlayWindow = overlay.CaptureSnapshot;
+        sidePanel.DesktopScanner = () => captureService.Connection.IsAdb ? null : _ocrScanner;
         var informationScroll = new MaaScrollService();
         bool automaticInformation = false;
         Action<string>? recordScrollCover = null;
