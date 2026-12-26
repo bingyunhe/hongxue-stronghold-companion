@@ -76,6 +76,45 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
         await AssertStartedAsync(app, "new");
         (await File.ReadAllTextAsync(Path.Combine(root, "update.log"))).Should().Contain("activated new version");
         Directory.Exists(Path.Combine(root, "backup")).Should().BeFalse();
+        File.Exists(Path.Combine(app, "backup.pending")).Should().BeFalse();
+        File.Exists(Path.Combine(root, "backup-recover.ps1")).Should().BeFalse();
+        File.Exists(Path.Combine(root, "backup-recover.cmd")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task FullUpdate_PreservesOnlyCovenantOverridesInBothLayouts()
+    {
+        var (app, source) = await PrepareFilesAsync(_root, "installed [test]");
+        foreach (var folder in new[] { "app/data", "data" })
+        {
+            var data = Directory.CreateDirectory(Path.Combine(app, folder)).FullName;
+            await File.WriteAllTextAsync(Path.Combine(data, "covenants.user.json"), $"[\"{folder} 自定义\"]");
+            await File.WriteAllTextAsync(Path.Combine(data, "other.json"), "old");
+        }
+        var result = await RunUpdateAsync(_root, app, source);
+        result.ExitCode.Should().Be(0, result.Output);
+        await AssertStartedAsync(app, "new");
+        foreach (var folder in new[] { "app/data", "data" })
+        {
+            File.ReadAllText(Path.Combine(app, folder, "covenants.user.json")).Should().Be($"[\"{folder} 自定义\"]");
+            File.Exists(Path.Combine(app, folder, "other.json")).Should().BeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task FullUpdate_SkipsJunctionWithoutModifyingExternalCovenants()
+    {
+        var (app, source) = await PrepareFilesAsync(_root, "installed");
+        var external = Directory.CreateDirectory(Path.Combine(_root, "external")).FullName;
+        var file = Path.Combine(external, "covenants.user.json");
+        await File.WriteAllTextAsync(file, "external");
+        const string junction = """
+            New-Item -ItemType Junction -Path (Join-Path $appDir 'data') -Target (Join-Path $PSScriptRoot 'external') | Out-Null
+            """;
+        var result = await RunUpdateAsync(_root, app, source, prefix: junction);
+        result.ExitCode.Should().Be(0, result.Output);
+        File.Exists(Path.Combine(app, "data", "covenants.user.json")).Should().BeFalse();
+        File.ReadAllText(file).Should().Be("external");
     }
 
     [Theory]
@@ -237,14 +276,17 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
     }
 
     [Theory]
-    [InlineData("renamed current install")]
-    [InlineData("activated new version")]
-    public async Task InterruptedDeltaInstallation_ReopensThePreviousVersion(string phase)
+    [InlineData("renamed current install", true)]
+    [InlineData("activated new version", true)]
+    [InlineData("renamed current install", false)]
+    [InlineData("activated new version", false)]
+    public async Task InterruptedInstallation_ReopensThePreviousVersion(string phase, bool incremental)
     {
         var (app, source) = await PrepareFilesAsync(_root, "installed");
         var script = UpdateService.BuildUpdateScript(int.MaxValue, source, app,
             Path.Combine(app, "ASPAssistant.App.exe"), Path.Combine(_root, "staging"), Path.Combine(_root, "backup"),
-            Path.Combine(_root, "update.log"), "ASPAssistant.App.exe", incremental: true);
+            Path.Combine(_root, "update.log"), "ASPAssistant.App.exe", incremental);
+        script.Should().Contain("$recovery = ").And.Contain("$shortcut = ").And.Contain("'.pending'").And.Contain("-Watch ");
         var fault = script.Split('\n').Single(line => line.Contains("Write-Log \"" + phase));
         script = script.Replace(fault, "[Diagnostics.Process]::GetCurrentProcess().Kill()");
         var file = Path.Combine(_root, "update.ps1");
@@ -253,6 +295,46 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
         result.ExitCode.Should().NotBe(0);
         await AssertStartedAsync(app, "old");
         File.Exists(Path.Combine(app, "new-only.txt")).Should().BeFalse();
+        Directory.Exists(source).Should().Be(!incremental);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullUpdate_RestoresBeforeCleanupOrKeepsBothDirectories(bool lockFile)
+    {
+        var (app, source) = await PrepareFilesAsync(_root, "installed");
+        await File.WriteAllTextAsync(Path.Combine(source, "startup-mode.txt"), "exit");
+        var log = Path.Combine(_root, "update.log");
+        var backup = Path.Combine(_root, "backup");
+        var script = UpdateService.BuildUpdateScript(int.MaxValue, source, app,
+            Path.Combine(app, "ASPAssistant.App.exe"), Path.Combine(_root, "staging"), backup, log, "ASPAssistant.App.exe");
+        script = lockFile
+            ? script.Replace("Write-Log \"activated new version\"",
+                "$lock = [IO.File]::OpenRead((Join-Path $appDir 'new-only.txt'))")
+            : script.Replace("Remove-Item -LiteralPath $failedDir -Recurse -Force", """
+                throw ('cleanup after restoring ' + [IO.File]::ReadAllText((Join-Path $appDir 'version.txt')))
+                """);
+        var path = Path.Combine(_root, "update.ps1");
+        await File.WriteAllTextAsync(path, script, new UTF8Encoding(true));
+        var result = await RunPowerShellAsync(path, _root);
+        result.ExitCode.Should().Be(1, result.Output);
+        var messages = await File.ReadAllTextAsync(log);
+        messages.Should().Contain("未确认就绪就已退出");
+        if (lockFile && messages.Contains("ROLLBACK FAILED"))
+        {
+            messages.Should().Contain("请保留备份目录 " + backup);
+            File.ReadAllText(Path.Combine(app, "backup.pending")).Should().Be("manual");
+            File.ReadAllText(Path.Combine(backup, "version.txt")).Should().Be("old");
+            File.ReadAllText(Path.Combine(app, "version.txt")).Should().Be("new");
+            File.Exists(Path.Combine(app, "ASPAssistant.App.exe")).Should().BeTrue();
+            File.Exists(Path.Combine(app, "new-only.txt")).Should().BeTrue();
+            return;
+        }
+        await AssertStartedAsync(app, "old");
+        if (!lockFile) messages.Should().Contain("cleanup after restoring old");
+        messages.Should().Contain("rolled back to previous version").And.Contain("failed version kept at " + backup + "-failed");
+        File.ReadAllText(Path.Combine(backup + "-failed", "new-only.txt")).Should().Be("new");
     }
 
     [Fact]
@@ -312,6 +394,7 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
         await AssertStartedAsync(app, "old");
         (await File.ReadAllTextAsync(Path.Combine(root, "update.log"))).Should()
             .Contain(expectedError).And.Contain("rolled back to previous version");
+        Directory.Exists(Path.Combine(root, "backup-failed")).Should().BeFalse();
     }
 
     [Fact]
@@ -324,6 +407,9 @@ public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifeti
         result.ExitCode.Should().Be(1, result.Output);
         (await File.ReadAllTextAsync(Path.Combine(app, "version.txt"))).Should().Be("new");
         (await File.ReadAllTextAsync(Path.Combine(root, "backup", "version.txt"))).Should().Be("old");
+        File.ReadAllText(Path.Combine(app, "backup.pending")).Should().Be("manual");
+        File.Exists(Path.Combine(root, "backup-recover.cmd")).Should().BeTrue();
+        File.Exists(Path.Combine(root, "backup-recover.ps1")).Should().BeTrue();
         (await File.ReadAllTextAsync(Path.Combine(root, "update.log"))).Should()
             .Contain("等待新版启动就绪超时").And.Contain("未执行回滚").And.NotContain("removed backup");
     }

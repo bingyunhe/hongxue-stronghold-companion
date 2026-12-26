@@ -68,6 +68,87 @@ public class MirrorChyanUpdateTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FullRetryAfterBadGitHubDeltaNeverSelectsItAgain(bool cached)
+    {
+        var root = Directory.CreateTempSubdirectory("update-retry-");
+        var full = Archive(new() { ["ASPAssistant.App.exe"] = "full package" });
+        var hash = Convert.ToHexString(SHA256.HashData(full));
+        var handler = new Feed(uri => uri.Host switch
+        {
+            "mirrorchyan.com" when !uri.Query.Contains("cdk=") => Mirror("v99.1.0"),
+            "mirrorchyan.com" => new(HttpStatusCode.Forbidden) { Content = JsonContent.Create(new { code = 7002 }) },
+            "api.github.com" => GitHub(size: full.Length, deltaSize: 3, namedPaths: true),
+            "github.test" when uri.AbsolutePath == "/checksum" =>
+                new() { Content = new StringContent($"{hash}  {Asset}\n{new string('0', 64)}  {DeltaAsset}") },
+            "github.test" when uri.AbsolutePath == "/" + DeltaAsset => new() { Content = new ByteArrayContent("bad"u8.ToArray()) },
+            "github.test" when uri.AbsolutePath == "/" + Asset => new() { Content = new ByteArrayContent(full) },
+            _ => throw new InvalidOperationException("Unexpected request")
+        });
+        using var http = new HttpClient(handler);
+        var service = new UpdateService(http, new Version(1, 9, 4))
+        {
+            MainDirectory = root.CreateSubdirectory("installed").FullName,
+            DownloadCacheDirectory = root.CreateSubdirectory("cache").FullName
+        };
+        try
+        {
+            var info = (await service.CheckForUpdateAsync(hasMirrorCdk: !cached, githubToken: Guid.NewGuid().ToString("N")))!;
+            info.FromMirrorChyan.Should().BeTrue();
+            (info.Delta is not null).Should().Be(cached);
+            Func<Task> download = () => service.DownloadAndApplyUpdateAsync(info, mirrorCdk: Cdk);
+            var failure = await download.Should().ThrowAsync<UpdateIntegrityException>();
+            failure.Which.IsDelta.Should().BeTrue();
+            service.PendingScriptPath.Should().BeNull();
+            IEnumerable<string> Assets() => handler.Requests.Where(u => u.AbsolutePath.EndsWith(".zip"))
+                .Select(u => Path.GetFileName(u.AbsolutePath));
+            Assets().Should().Equal(DeltaAsset);
+            await service.DownloadAndApplyUpdateAsync(info with { Delta = null, ForceFullPackage = true }, mirrorCdk: Cdk);
+            Assets().Should().Equal(DeltaAsset, Asset);
+            File.Exists(service.PendingScriptPath).Should().BeTrue();
+            handler.Requests.Last(u => u.Host == "mirrorchyan.com").Query.Should().NotContain("current_version");
+            handler.Requests.Count(u => u.Host == "api.github.com").Should().Be(cached ? 1 : 2);
+            handler.AuthorizedRequests.Count.Should().Be(cached ? 1 : 0);
+            Assert.All(handler.AuthorizedRequests, uri => Assert.Equal("api.github.com", uri.Host));
+        }
+        finally
+        {
+            if (service.PendingScriptPath is { } script) Directory.Delete(Path.GetDirectoryName(script)!, true);
+            root.Delete(true);
+        }
+    }
+
+    [Theory]
+    [InlineData(403, "匿名访问达到速率限制")]
+    [InlineData(429, "匿名访问达到速率限制")]
+    [InlineData(0, "无法连接更新源")]
+    [InlineData(404, "暂无相同版本的下载包")]
+    [InlineData(200, "暂无相同版本的下载包")]
+    public async Task UncachedFallbackReportsTheActualGitHubFailure(int status, string expected)
+    {
+        var handler = new Feed(uri => uri.Host switch
+        {
+            "mirrorchyan.com" => Mirror("v99.1.0"),
+            "api.github.com" when status == 0 => throw new HttpRequestException("offline"),
+            "api.github.com" when status == 200 => GitHub("v99.2.0"),
+            "api.github.com" when status == 403 => new(HttpStatusCode.Forbidden) { Content = new StringContent("API rate limit exceeded") },
+            "api.github.com" => new((HttpStatusCode)status),
+            _ => throw new InvalidOperationException("Unexpected request")
+        });
+        using var http = new HttpClient(handler);
+        var service = new UpdateService(http, new Version(1, 9, 4));
+        var info = (await service.CheckForUpdateAsync(githubToken: Guid.NewGuid().ToString("N")))!;
+        handler.Requests.Should().ContainSingle();
+        Func<Task> download = () => service.DownloadAndApplyUpdateAsync(info);
+        var error = await download.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*{expected}*");
+        if (status is 403 or 429 or 0) error.Which.Message.Should().NotContain("暂无相同版本");
+        handler.Requests.Select(uri => uri.Host).Should().Equal("mirrorchyan.com", "api.github.com");
+        handler.AuthorizedRequests.Should().BeEmpty();
+        service.PendingScriptPath.Should().BeNull();
+    }
+
+    [Theory]
     [InlineData("missing-cdk", "valid")]
     [InlineData("invalid-cdk", "valid")]
     [InlineData("github", "valid")]
@@ -401,15 +482,15 @@ public class MirrorChyanUpdateTests
         return buffer.ToArray();
     }
 
-    private static HttpResponseMessage GitHub(string tag = "v99.1.0", long size = 211691279, long? deltaSize = null)
+    private static HttpResponseMessage GitHub(string tag = "v99.1.0", long size = 211691279, long? deltaSize = null, bool namedPaths = false)
     {
         var assets = new[]
         {
-            new { name = Asset, browser_download_url = "https://github.test/package", size },
+            new { name = Asset, browser_download_url = "https://github.test/" + (namedPaths ? Asset : "package"), size },
             new { name = "SHA256SUMS.txt", browser_download_url = "https://github.test/checksum", size = 500L },
         }.ToList();
         if (deltaSize is long patchSize)
-            assets.Add(new { name = DeltaAsset, browser_download_url = "https://github.test/delta", size = patchSize });
+            assets.Add(new { name = DeltaAsset, browser_download_url = "https://github.test/" + (namedPaths ? DeltaAsset : "delta"), size = patchSize });
         return new() { Content = JsonContent.Create(new { tag_name = tag, body = "GitHub", assets }) };
     }
 
