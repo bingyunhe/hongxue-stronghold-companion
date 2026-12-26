@@ -1,21 +1,23 @@
 """Offline regression tests: python -m unittest discover -s data/tests -v."""
 import base64
-import importlib.util
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import unquote
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "fetch_spdatabase.py"
-spec = importlib.util.spec_from_file_location("fetch_spdatabase", SCRIPT)
-fetch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(fetch)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+try:
+    import fetch_spdatabase as fetch
+finally:
+    sys.path.pop(0)
 
 
 PNG = base64.b64decode(
@@ -30,13 +32,23 @@ def setUpModule():
 
 def seed_icons(root):
     for name in ("bosses/fin", "bosses/matrix", "enemies/a", "enemies/b", "enemies/c",
-                 "enemy_types/CRITIC", "enemy_types/REBORN", "operators/测试干员", "equipment/测试装备"):
+                 "enemy_types/CRITIC", "enemy_types/REBORN", "operators/测试干员", "equipment/测试装备",
+                 "operators/乌有", "operators/矩"):
         folder, stem = name.split("/")
         if folder in ("bosses", "enemies"):
             stem = "enemy_" + stem
         path = root / "icons" / folder / (stem + ".png")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(PNG)
+
+
+def historical_row(name, tier):
+    return {
+        "name": name, "tier": tier, "isRotatedOut": True, "iconPath": f"icons/operators/{name}.png",
+        "coreCovenants": [], "additionalCovenants": [],
+        "normal": {"traits": [{"traitType": "整备", "traitDescription": "审核普通"}]},
+        "elite": {"traits": [{"traitType": "整备", "traitDescription": "审核精锐"}]},
+    }
 
 
 class EnemyFixture(unittest.TestCase):
@@ -258,16 +270,20 @@ class EnemyFetchTests(EnemyFixture):
     def test_full_update_still_processes_regular_data_and_enemy_catalogues(self):
         self.season["bondInfoDict"] = {}
         activity = {
-            "activity": {"AUTOCHESS": {"act3autochess": {"V3_1": self.season}}},
+            "activity": {"AUTOCHESS": {"act3autochess": {"V3_1": {}, "V3_1_1": self.season}}},
             "autoChessData": {**self.metadata, "bondInfoDict": {}},
         }
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory)
             seed_icons(destination)
+            retired = [historical_row("乌有", 3), historical_row("矩", 2)]
+            previous = {"operators": [{"name": "测试干员", "old": True}, *retired]}
+            (destination / "operators.json").write_text(json.dumps(previous), encoding="utf-8")
             with patch.object(fetch, "__file__", str(destination / "fetch_spdatabase.py")), \
                     patch("sys.argv", ["fetch_spdatabase.py", "--skip-icons"]), \
                     patch.object(fetch, "fetch_json", side_effect=[activity, {}, self.book, self.db]) as download, \
-                    patch.object(fetch, "process_operators", return_value=[{"name": "测试干员", "_charId": "char_test"}]), \
+                    patch.object(fetch, "process_operators", return_value=[
+                        {"name": "测试干员", "_charId": "char_test", "_identity": "char_test"}]), \
                     patch.object(fetch, "process_equipment", return_value=[{"name": "测试装备"}]), \
                     patch.object(fetch, "process_covenants", return_value=[{"name": "测试盟约", "bondType": "SEASON", "activateCount": 2}]), \
                     patch.object(fetch, "build_job_change_equipment_map", return_value={}), redirect_stdout(io.StringIO()):
@@ -277,7 +293,7 @@ class EnemyFetchTests(EnemyFixture):
                 self.assertIn("character_table", download.call_args_list[1].args[0])
                 self.assertEqual(download.call_args_list[2].args[0], fetch.ARKGAMEDATA_HANDBOOK_URL)
             self.assertEqual(json.loads((destination / "operators.json").read_text(encoding="utf-8")),
-                             {"operators": [{"name": "测试干员"}]})
+                             {"operators": [{"name": "测试干员"}, *retired]})
             self.assertEqual(json.loads((destination / "equipment.json").read_text(encoding="utf-8"))["equipment"],
                              [{"name": "测试装备"}])
             self.assertTrue((destination / "covenants.json").is_file())
@@ -294,7 +310,7 @@ class EnemyFetchTests(EnemyFixture):
                 download.assert_not_called()
 
 
-class FullFetchTests(EnemyFixture):
+class FullFetchFixture(EnemyFixture):
     def setUp(self):
         super().setUp()
         temp = tempfile.TemporaryDirectory()
@@ -317,22 +333,25 @@ class FullFetchTests(EnemyFixture):
             "effectInfoDataDict": {"x": {"effectName": "刀"}, "y": {"effectName": "镜"}},
         })
         self.skins = {"charSkins": {"one": {"charId": "char_test", "avatarId": "char_test#1"}}}
-        config = fetch.SP_SEASONS[1]
+        self.legacy = deepcopy(self.season)
+        self.versions = {"V3_1": self.legacy, "V3_1_1": self.season}
         self.activity = {
-            "activity": {"AUTOCHESS": {config["seasonCode"]: {config["versionId"]: self.season}}},
+            "activity": {"AUTOCHESS": {"act3autochess": self.versions}},
             "autoChessData": self.metadata,
         }
+        base = fetch.TORAPPU_ENDPOINT + "/gamedata/latest"
         self.responses = {
-            "activity_table.json": self.activity,
-            "character_table.json": self.chars,
-            "enemy_handbook_table.json": self.book,
-            "enemy_database.json": self.db,
-            "skin_table.json": self.skins,
+            base + "/excel/activity_table.json": self.activity,
+            base + "/excel/character_table.json": self.chars,
+            fetch.ARKGAMEDATA_HANDBOOK_URL: self.book,
+            base + "/levels/enemydata/enemy_database.json": self.db,
+            base + "/excel/skin_table.json": self.skins,
         }
         self.requested = []
         self.images = []
-        for name in ("operators", "equipment", "covenants"):
-            self.write(name, {"_modificationNotice": "保留 " + name, "old": 1})
+        self.write("operators", {"_modificationNotice": "保留 operators", "operators": [
+            historical_row("乌有", 3), {"name": "甲"}, historical_row("矩", 2)]})
+        self.write("covenants", {"_modificationNotice": "保留 covenants", "old": 1})
         self.write("equipment", {"_modificationNotice": "保留 equipment", "manualJobChangeEquipments": ["刀"]})
         self.write("skin_avatar_map", {"past.png": "历史", "optional.png": "镜匠"})
         self.write("custom_operators", {"operators": [{"sourceCharId": "other", "name": "镜匠"}]})
@@ -341,6 +360,8 @@ class FullFetchTests(EnemyFixture):
         self.icon = self.root / "icons/operators/甲.png"
         self.icon.parent.mkdir(parents=True)
         self.icon.write_bytes(PNG)
+        for name in ("乌有", "矩"):
+            (self.icon.parent / f"{name}.png").write_bytes(PNG)
 
     def write(self, name, value):
         (self.root / f"{name}.json").write_text(json.dumps(value), encoding="utf8")
@@ -356,9 +377,9 @@ class FullFetchTests(EnemyFixture):
         def respond(req, timeout):
             url = req.full_url
             filename = url.rsplit("/", 1)[1]
-            if filename in self.responses:
+            if url in self.responses:
                 self.requested.append(filename)
-                return io.BytesIO(json.dumps(self.responses[filename]).encode())
+                return io.BytesIO(json.dumps(self.responses[url]).encode())
             if filename.endswith(".png") and url.startswith((
                     fetch.TORAPPU_ENDPOINT + "/assets/", fetch.YUANYAN_ENEMY_BASE_URL + "/",
                     fetch.MEDIA_ENDPOINT + "/")):
@@ -366,9 +387,10 @@ class FullFetchTests(EnemyFixture):
                 return io.BytesIO(png)
             raise AssertionError(url)
 
-        with patch("urllib.request.urlopen", respond), redirect_stdout(io.StringIO()), \
+        with patch("urllib.request.urlopen", respond), redirect_stdout(io.StringIO()) as log, \
                 patch.object(fetch, "__file__", str(self.root / "fetch_spdatabase.py")):
             fetch.main(list(flags))
+        return log.getvalue()
 
     def assertRejected(self, message, *flags):
         before = self.snapshot()
@@ -377,6 +399,8 @@ class FullFetchTests(EnemyFixture):
         self.assertEqual(self.images, [])
         self.assertEqual(self.snapshot(), before)
 
+
+class FullFetchTests(FullFetchFixture):
     def test_late_missing_handbook(self):
         del self.book["enemyData"]["book_matrix"]
         self.assertRejected("book_matrix")
@@ -528,6 +552,212 @@ class FullFetchTests(EnemyFixture):
         self.assertEqual(self.images, [])
         self.assertEqual((folder / "a.png").read_bytes(), b"first")
         self.assertEqual((folder / "b.png").read_bytes(), b"second")
+
+
+class SeasonVersionTests(FullFetchFixture):
+    def setUp(self):
+        super().setUp()
+        for season, label, count in ((self.legacy, "旧", 2), (self.season, "新", 4)):
+            season["bondInfoDict"]["core"]["activeCount"] = count
+            season["effectInfoDataDict"]["x"]["effectDesc"] = label + "装备"
+            for key, variant in (("a", "普通"), ("elite", "精锐")):
+                season["charChessDataDict"][key]["garrisonIds"] = [key]
+                season["garrisonDataDict"][key] = {"eventTypeDesc": "作战", "garrisonDesc": label + variant}
+        del self.legacy["bossInfoDict"]["matrix"]
+        self.add_piece(self.legacy, "char_455_nothin", "乌有", 3)
+        self.add_piece(self.legacy, "char_4221_ju", "矩", 2)
+        self.add_piece(self.legacy, "char_extra", "仅旧表", 1)
+        self.add_piece(self.season, "char_sw", "诗怀雅", 3)
+        self.add_piece(self.season, "char_jy", "截云", 2)
+        self.add_piece(self.season, "char_jj", "镜匠", 1)
+        self.add_piece(self.season, "char_hidden", "隐藏棋", 3, hidden=True)
+        self.add_piece(self.season, "char_618_acrbot", "铁皮", 5, hidden=True)
+        self.add_piece(self.season, "char_616_pithst", "辅助", 3, hidden=True)
+        self.previous = [historical_row("乌有", 3), {"name": "铁皮"}, {"name": "甲", "tier": 1},
+                         historical_row("矩", 2), {"name": "辅助"}]
+        self.write("operators", {"operators": self.previous})
+
+    def add_piece(self, season, char_id, name, tier, *, hidden=False):
+        self.chars[char_id] = {"name": name}
+        season["charChessDataDict"][char_id] = deepcopy(season["charChessDataDict"]["a"])
+        season["charShopChessDatas"][char_id] = {"charId": char_id, "chessLevel": tier, "isHidden": hidden}
+
+    def test_default_modes_select_new_version_in_either_order(self):
+        for reverse in (False, True):
+            if reverse:
+                self.activity["activity"]["AUTOCHESS"]["act3autochess"] = dict(reversed(self.versions.items()))
+            for flags in ((), ("--skip-bosses", "--skip-enemies"), ("--only-enemies",)):
+                with self.subTest(reverse=reverse, flags=flags):
+                    self.write("operators", {"operators": self.previous})
+                    self.write("bosses", {"old": 1})
+                    log = self.invoke(*flags)
+                    self.assertIn("act3autochess 版本: V3_1_1 模式: ACTIVITY_SEASON 历史来源: V3_1", log)
+                    if "--only-enemies" in flags:
+                        self.assertEqual(self.read("operators")["operators"], self.previous)
+                    else:
+                        common = self.read("operators")["operators"][2]
+                        self.assertEqual(common["normal"]["traits"][0]["traitDescription"], "新普通")
+                        self.assertEqual(self.read("covenants")["covenants"][0]["activateCount"], 4)
+                        self.assertEqual(self.read("equipment")["equipment"][0]["normal"]["effectDescription"], "新装备")
+                    if "--skip-bosses" in flags:
+                        self.assertEqual(self.read("bosses"), {"old": 1})
+                    else:
+                        self.assertEqual([b["enemyId"] for b in self.read("bosses")["bosses"]],
+                                         ["enemy_fin", "enemy_matrix"])
+
+    def test_old_version_isolated_export_has_no_new_fields_or_rotation(self):
+        before = self.snapshot()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "old"
+            log = self.invoke("--output", str(output), "--version", "V3_1")
+            self.assertIn("版本: V3_1 模式: ACTIVITY_SEASON 历史来源: 无", log)
+            rows = json.loads((output / "operators.json").read_bytes())["operators"]
+            self.assertEqual({row["name"] for row in rows}, {"乌有", "矩", "甲", "仅旧表"})
+            self.assertFalse(any("isRotatedOut" in row for row in rows))
+            common = next(row for row in rows if row["name"] == "甲")
+            self.assertEqual(common["normal"]["traits"][0]["traitDescription"], "旧普通")
+            self.assertEqual(json.loads((output / "covenants.json").read_bytes())["covenants"][0]["activateCount"], 2)
+            equipment = json.loads((output / "equipment.json").read_bytes())["equipment"]
+            self.assertEqual(equipment[0]["normal"]["effectDescription"], "旧装备")
+            self.assertEqual([b["enemyId"] for b in json.loads((output / "bosses.json").read_bytes())["bosses"]],
+                             ["enemy_fin"])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_missing_new_version_never_falls_back(self):
+        del self.versions["V3_1_1"]
+        self.assertRejected("缺少版本 V3_1_1.*可用版本.*'V3_1'")
+        self.assertEqual(self.requested, ["activity_table.json"])
+
+    def test_archive_regular_export_has_no_version_or_rotation(self):
+        self.responses[fetch.ARCHIVE_ENDPOINT + "/archive/alliance_1st.json"] = {
+            "activity": {"AUTOCHESS_SEASON": {"act1autochess": self.legacy}},
+            "autoChessData": self.metadata,
+        }
+        log = self.invoke("--season", "2", "--skip-enemies", "--skip-bosses")
+        self.assertIn("act1autochess 版本: 无 模式: ACTIVITY_SEASON_ARC 历史来源: 无", log)
+        rows = self.read("operators")["operators"]
+        self.assertEqual([row["name"] for row in rows], sorted(["乌有", "矩", "甲", "仅旧表"]))
+        self.assertFalse(any("isRotatedOut" in row for row in rows))
+
+    def test_invalid_target_rejected_before_fetch_or_output(self):
+        output = self.root / "invalid"
+        for flags in (("--season", "2", "--version", "V3_1"), ("--version", "V3_2"), ("--season", "9")):
+            with self.subTest(flags=flags), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+                self.invoke(*flags, "--output", str(output))
+            self.assertEqual(exc.exception.code, 2)
+        self.assertFalse(output.exists())
+        self.assertEqual(self.requested, [])
+        with self.assertRaisesRegex(ValueError, "支持的赛季.*1.*2"):
+            fetch.resolve_target(9)
+        with self.assertRaisesRegex(ValueError, "支持的版本.*V3_1_1.*V3_1"):
+            fetch.resolve_target(version="V3_2")
+
+    def test_reviewed_rows_keep_positions_and_current_rows_replace_old_fields(self):
+        self.skins["charSkins"]["old"] = {"charId": "char_4221_ju", "avatarId": "retired"}
+        self.invoke("--download-skins")
+        rows = self.read("operators")["operators"]
+        self.assertEqual([row["name"] for row in rows], ["乌有", "铁皮", "甲", "矩", "辅助", "镜匠", "截云", "诗怀雅"])
+        self.assertEqual([r for r in rows if r.get("isRotatedOut")], [self.previous[0], self.previous[3]])
+        self.assertEqual(rows[1]["requiredStrategyId"], "band_mech")
+        self.assertEqual(rows[4]["requiredStrategyId"], "band_pith")
+        self.assertEqual(rows[2]["tier"], 2)
+        self.assertEqual(rows[2]["coreCovenants"], ["火"])
+        self.assertEqual(rows[2]["additionalCovenants"], ["精准"])
+        for row in rows:
+            self.assertFalse(any(key.startswith("_") for key in row))
+            if not row.get("isRotatedOut"):
+                self.assertEqual(row["normal"]["traits"][0]["traitDescription"], "新普通")
+                self.assertEqual(row["elite"]["traits"][0]["traitDescription"], "新精锐")
+        self.assertNotIn("retired.png", self.read("skin_avatar_map"))
+        self.assertFalse(any("char_4221_ju" in url or "char_455_nothin" in url for url in self.images))
+
+    def test_reversed_source_tables_are_byte_identical_without_previous(self):
+        def export(path):
+            self.invoke("--output", str(path))
+            return {p.relative_to(path): p.read_bytes() for p in path.rglob("*") if p.is_file()}
+
+        first = export(self.root / "first")
+        for source in (self.legacy, self.season, self.metadata):
+            for key, table in source.items():
+                if isinstance(table, dict):
+                    source[key] = dict(reversed(table.items()))
+        self.activity["activity"]["AUTOCHESS"]["act3autochess"] = dict(reversed(self.versions.items()))
+        self.assertEqual(export(self.root / "second"), first)
+        rows = json.loads(first[Path("operators.json")])["operators"]
+        self.assertEqual(len(rows), 8)
+        self.assertEqual([r["name"] for r in rows[-3:]], ["镜匠", "截云", "诗怀雅"])
+        rotated = {row["name"]: row for row in rows if row.get("isRotatedOut")}
+        self.assertEqual({k: v["tier"] for k, v in rotated.items()}, {"乌有": 3, "矩": 2})
+        for row in rotated.values():
+            self.assertEqual(row["elite"]["traits"][0]["traitDescription"], "旧精锐")
+            self.assertNotIn("_identity", row)
+            self.assertNotIn("_charId", row)
+
+    def test_partial_history_uses_template_identity_but_original_avatar_id(self):
+        self.write("operators", {"operators": self.previous[1:]})
+        entry = self.legacy["charShopChessDatas"]["char_455_nothin"]
+        entry.update(tmplId="char_455_nothin", charId="char_avatar")
+        self.chars["char_avatar"] = {"name": "乌有"}
+        (self.icon.parent / "乌有.png").unlink()
+        self.invoke()
+        rows = {row["name"]: row for row in self.read("operators")["operators"]}
+        self.assertEqual(rows["矩"], self.previous[3])
+        self.assertIs(rows["乌有"]["isRotatedOut"], True)
+        self.assertEqual(rows["乌有"]["normal"]["traits"][0]["traitDescription"], "旧普通")
+        self.assertIn(fetch.TORAPPU_ENDPOINT + "/assets/char_avatar/char_avatar.png", self.images)
+
+    def test_missing_legacy_requires_complete_local_rows(self):
+        del self.versions["V3_1"]
+        self.invoke()
+        self.assertEqual(self.read("operators")["operators"][0], self.previous[0])
+        self.write("operators", {"operators": self.previous[1:]})
+        self.images.clear()
+        self.assertRejected("缺少版本 V3_1.*可用版本")
+
+    def test_legacy_must_contain_registered_identity_and_tier(self):
+        self.write("operators", {"operators": self.previous[1:]})
+        entry = self.legacy["charShopChessDatas"]["char_455_nothin"]
+        entry["tmplId"] = "wrong"
+        self.assertRejected("乌有.*身份")
+        entry.update(tmplId=None, chessLevel=2)
+        self.assertRejected("乌有.*阶级")
+        del self.legacy["charShopChessDatas"]["char_455_nothin"]
+        self.assertRejected("缺少轮换干员 乌有")
+
+    def test_bad_previous_tier_or_incomplete_row_fails(self):
+        self.previous[0]["tier"] = 4
+        self.write("operators", {"operators": self.previous})
+        self.assertRejected("乌有.*阶级")
+        self.previous[0]["tier"] = 3
+        del self.previous[0]["elite"]
+        self.write("operators", {"operators": self.previous})
+        self.assertRejected("乌有.*不完整")
+
+    def test_unregistered_disappearance_fails(self):
+        del self.season["charShopChessDatas"]["a"]
+        self.assertRejected("未登记轮换.*甲.*消失")
+
+    def test_registered_rotation_still_active_by_name_or_template_fails(self):
+        self.add_piece(self.season, "char_copy", "乌有", 3)
+        self.assertRejected("乌有.*活跃池")
+        self.chars["char_copy"]["name"] = "异名"
+        self.season["charShopChessDatas"]["char_copy"]["tmplId"] = "char_455_nothin"
+        self.assertRejected("乌有.*活跃池")
+
+    def test_duplicate_requires_same_template_and_fields_even_in_old_version(self):
+        for version, season in self.versions.items():
+            with self.subTest(version=version):
+                self.write("operators", {"operators": self.previous})
+                season["charChessDataDict"]["copy"] = deepcopy(season["charChessDataDict"]["a"])
+                copy = season["charShopChessDatas"]["copy"] = dict(season["charShopChessDatas"]["a"])
+                copy["tmplId"] = "other"
+                self.assertRejected("甲.*冲突", "--version", version)
+                copy.update(tmplId="char_test", chessLevel=3)
+                self.assertRejected("甲.*冲突", "--version", version)
+                copy["chessLevel"] = 2
+                self.invoke("--version", version)
+                self.assertEqual([r["name"] for r in self.read("operators")["operators"]].count("甲"), 1)
+                self.images.clear()
 
 
 class StrategyOperatorTests(unittest.TestCase):
