@@ -7,7 +7,7 @@ body:
       value: |
         感谢反馈！请先搜索是否已有相同问题，并填写下面的信息，方便复现。
         PC 和模拟器的专用字段按实际环境填写，不适用可留空；不清楚的项目可以写“不清楚”。
-        Issue 内容公开可见，上传截图或日志前请隐去账号、个人路径及其他隐私信息，不要上传完整个人配置。
+        Issue 内容公开可见。请隐去账号、个人路径等隐私信息，勿上传完整配置、本机导入前备份、含账号密码的代理链接、GitHub Token 或其他凭据。
   - type: input
     id: app-version
     attributes:
@@ -29,9 +29,10 @@ body:
   - type: dropdown
     id: connection-mode
     attributes:
-      label: 助手连接方式
-      description: 按助手连接设置填写。
+      label: 截图来源设置
+      description: 按游戏连接窗口的设置选择。选「自动」时，可在补充信息中注明实际连上的是 PC 还是 ADB。旁路监听状态请单独说明。
       options:
+        - 自动
         - PC 窗口截图
         - ADB
         - 不清楚
@@ -95,16 +96,19 @@ body:
     id: actual-result
     attributes:
       label: 实际结果
-      placeholder: 实际发生了什么？如有错误提示，请贴出原文。
+      placeholder: 实际发生了什么？如有错误提示，请只贴脱敏后的相关内容。
     validations:
       required: true
   - type: textarea
     id: attachments
     attributes:
       label: 截图 / 日志（可选）
-      description: 可在此粘贴截图、拖入日志文件或填写相关日志片段；请先隐去个人信息。没有附件也可以提交。
+      description: 优先从「设置 → 关于 → 反馈与诊断」导出。先看文字预览，再人工复核实际 ZIP 和每张附图。只贴脱敏后的最短相关日志，勿上传未经检查的截图。没有附件也可以提交。
   - type: textarea
     id: additional-context
     attributes:
       label: 补充信息（可选）
+      description: |
+        识别问题可补充本地时间、回合、涉及的功能、旁路开关和指示灯状态、本人操作还是观战，以及相邻的 `[RecognitionSource]` 变化。
+        导入问题可注明入口（本地阵容、配置包、分享链接或 JSON、森空岛攻略）。
       placeholder: 例如上一版是否正常、已尝试的处理方法、相关 Issue 链接。
