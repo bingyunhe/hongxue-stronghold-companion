@@ -251,7 +251,7 @@ public partial class DeployView : UserControl
             (ReferenceEquals(_routeEnemies, enemies) || (_routeEnemies is not null && enemies is not null &&
              _routeEnemies.IsPartial == enemies.IsPartial && _routeEnemies.Names.SequenceEqual(enemies.Names) && _routeEnemies.Leaders.SequenceEqual(enemies.Leaders)
              && _routeEnemies.Bounties.SequenceEqual(enemies.Bounties) && _routeEnemies.BountyLanes.SequenceEqual(enemies.BountyLanes)
-             && _routeEnemies.Counts.SequenceEqual(enemies.Counts)))) return;
+             && _routeEnemies.Counts.SequenceEqual(enemies.Counts) && _routeEnemies.BountyCounts.SequenceEqual(enemies.BountyCounts)))) return;
         var previousMap = CurrentMap;
         if (_routeRound != round || _routeMode != mode)
         {
@@ -793,7 +793,7 @@ public partial class DeployView : UserControl
                 foreach (var route in displayBounties.Values.SelectMany(routes => routes))
                     foreach (var segment in route.Path.Segments)
                         DrawRoute(segment, (Brush)FindResource("AccentBrush"), 2.6, [3, 2], route);
-                BuildRouteDetails(displayMatch, displayBounties, displayEnemies?.Counts);
+                BuildRouteDetails(displayMatch, displayBounties, displayEnemies?.BountyCounts);
                 if (!_previewRound.HasValue && displayMatch.Routes.Any(r => r.Sources.Count > 0))
                     RoundRouteStatus.ToolTip = detail + "\n" + string.Join("\n", displayMatch.Routes.SelectMany(r => r.Sources).Distinct()
                         .GroupBy(s => (s.Enemy, s.Level, s.Candidate)).Select(g =>
@@ -814,11 +814,10 @@ public partial class DeployView : UserControl
             if (roster.Bounties.Count > 0 || names.Any(n => EnemyCatalog.Default.Find(n) != null || EnemyCatalog.Default.FindBoss(n) != null))
             {
                 RoundEnemyPanel.SummaryText.Visibility = RoundEnemyPanel.PreviewFallback.Visibility = Visibility.Collapsed;
-                foreach (var name in names.Concat(roster.Bounties))
+                foreach (var (name, count, bounty) in roster.EnumerateEnemies())
                 {
-                    var count = roster.Counts.GetValueOrDefault(name);
                     RoundEnemyPanel.UnroutedEnemies.Children.Add(RouteEnemyChip(name,
-                        count > 0 ? new SpawnCount(count, count) : null, roster.Bounties.Contains(name)));
+                        count > 0 ? new SpawnCount(count, count) : null, bounty));
                 }
             }
         }

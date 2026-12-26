@@ -150,9 +150,8 @@ public partial class EnemyViewModel : BossHealthViewModel
                 // Both 303 and 302 can omit the fixed boss. Keep the opening name out of the run log.
                 var fixedBoss = planned != null && enemies.Leaders.Count == 0 ? boss : null;
                 if (!string.IsNullOrEmpty(fixedBoss)) enemies = enemies with { Leaders = [fixedBoss] };
-                var chips = enemies.RouteNames.Concat(enemies.Bounties).Select(name => new ForecastEnemy(name,
-                    enemies.Counts.GetValueOrDefault(name) is > 0 and var count ? count : null,
-                    enemies.Leaders.Contains(name), enemies.Bounties.Contains(name))).ToArray();
+                var chips = enemies.EnumerateEnemies().Select(e => new ForecastEnemy(e.Name,
+                    e.Count > 0 ? e.Count : null, !e.Bounty && enemies.Leaders.Contains(e.Name), e.Bounty)).ToArray();
                 var names = chips.Select(chip => chip.Count is int n ? $"{chip.Name} ×{n}" : chip.Name);
                 var label = wave.Round != 0 ? wave.Category : recorded == null ? "计划" : round == current ? "当前" : "实录";
                 rows[round - 1] = new(round, label, string.Join("、", names), round == current)

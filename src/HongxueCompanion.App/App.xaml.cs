@@ -509,7 +509,7 @@ public partial class App : Application
                 if (scrollDirection == 0) return Current() ? (await Capture(), true) : (null, false);
                 var before = await Capture();
                 if (before is null || !await Task.Run(() => Current() && (scrollDirection > 0
-                    ? connection.ScrollInformationPanelUp(revision) : connection.ScrollInformationPanelDown())))
+                    ? connection.ScrollInformationPanelUp(revision) : connection.ScrollInformationPanelDown(revision))))
                     return (null, false);
                 return await BanScreenAnalyzer.WaitForScrolledFrameAsync(before, Capture, Current);
             }

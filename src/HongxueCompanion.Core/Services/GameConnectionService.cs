@@ -541,9 +541,9 @@ public sealed partial class GameConnectionService : IDisposable
         }
     }
 
-    public bool ScrollInformationPanelDown()
+    public bool ScrollInformationPanelDown(long? expectedRevision = null)
         => SendAdbGesture((width, height) => ((int)(width * .35), (int)(height * .72),
-            (int)(width * .35), (int)(height * .64), 200));
+            (int)(width * .35), (int)(height * .64), 200), expectedRevision);
 
     public bool ScrollInformationPanelUp(long? expectedRevision = null)
         => SendAdbGesture((width, height) => ((int)(width * .35), (int)(height * .30),
@@ -588,25 +588,39 @@ public sealed partial class GameConnectionService : IDisposable
         return User32.ClickClientPoint(window, bounds, point.X * bounds.Width / width, point.Y * bounds.Height / height);
     }
 
+    private bool IsCurrentGestureTarget(AdbGameDisplay display, long revision)
+    {
+        FindGameWindow();
+        if (!_disposed && !_awaitingFocusedDisplay && revision == CaptureRevision)
+        {
+            try
+            {
+                var selected = AdbGameScreens.Select(_findDisplays(Settings), Settings);
+                FindGameWindow();
+                if (!_disposed && !_awaitingFocusedDisplay && revision == CaptureRevision &&
+                    selected.DisplayId == display.DisplayId && selected.PackageName == display.PackageName &&
+                    selected.PhysicalDisplayId == display.PhysicalDisplayId && (!display.IsFocused || selected.IsFocused))
+                    return true;
+            }
+            catch (IOException ex)
+            {
+                AppLogger.Warn("AdbInput", ex.Message);
+            }
+        }
+        Interlocked.Exchange(ref _refreshDisplay, 1);
+        return false;
+    }
+
     private bool SendAdbGesture(Func<int, int, (int X1, int Y1, int X2, int Y2, int Duration)> gesture, long? expectedRevision = null)
     {
         lock (_captureLock)
         {
-            if (_disposed || _controller is null) return false;
-            FindGameWindow();
-            var revision = CaptureRevision;
-            if (_awaitingFocusedDisplay || expectedRevision is { } expected && expected != revision) return false;
-            var display = AdbGameScreens.Select(_findDisplays(Settings), Settings);
-            FindGameWindow();
-            if (revision != CaptureRevision || _display is null || display.DisplayId != _display.DisplayId || display.PackageName != _display.PackageName
-                || display.PhysicalDisplayId != _display.PhysicalDisplayId)
-            {
-                Interlocked.Exchange(ref _refreshDisplay, 1);
-                return false;
-            }
+            if (_disposed || _controller is null || _display is not { } display) return false;
+            var revision = expectedRevision ?? CaptureRevision;
+            if (!IsCurrentGestureTarget(display, revision)) return false;
             var (x1, y1, x2, y2, duration) = gesture(_screenWidth, _screenHeight);
             if (_controller.Swipe(x1, y1, x2, y2, duration)) return true;
-            if (display.DisplayId != 0 || _useAdbShell) return false;
+            if (display.DisplayId != 0 || _useAdbShell || !IsCurrentGestureTarget(display, revision)) return false;
 
             _useAdbShell = true;
             AppLogger.Warn("AdbInput", "MaaTouch 滑动失败，切换到 AdbShell");
@@ -615,7 +629,7 @@ public sealed partial class GameConnectionService : IDisposable
             try
             {
                 ConnectController(display, config);
-                return _controller!.Swipe(x1, y1, x2, y2, duration);
+                return IsCurrentGestureTarget(display, revision) && _controller!.Swipe(x1, y1, x2, y2, duration);
             }
             catch (IOException ex)
             {
