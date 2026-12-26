@@ -1070,16 +1070,16 @@ public partial class OcrScannerService : IDisposable
                     EconomyReader?.WalletPixelsChanged(shopPixels) == true);
             }
             if (shop.TriggerMode == TriggerMode.Sleep) return;
-            var passive = catchingUp || !shop.Needs(FrameEvidence.LocateAnchor) ? new PassiveShopResult(PassiveShopStatus.Fallback) :
+            var passive = catchingUp || !shop.Needs(FrameEvidence.LocateAnchor) ? new PassiveShopPolicy.LocateResult(LocateAction.Fallback) :
                 await ReadPassiveShopAsync(shopPixels, connection, runRevision, captureRevision, frame.Source);
-            if (passive.Status == PassiveShopStatus.Discard) return;
-            if (passive.Status == PassiveShopStatus.Handled)
+            if (passive.Action == LocateAction.Discard) return;
+            if (passive.Action is LocateAction.Takeover or LocateAction.Close)
             {
                 automaticPurchases = false;
                 _namedShelf = null;
             }
             bool sameRead = _shopReadRun == runRevision && _shopReader.HasFreshRead(frameTick, _shopNames);
-            var trackedShelf = passive.Status == PassiveShopStatus.Fallback && periodic && sameRead && !pendingPurchase && !walletChanged &&
+            var trackedShelf = passive.Action == LocateAction.Fallback && periodic && sameRead && !pendingPurchase && !walletChanged &&
                 bufferedShop?.DuringManual != true && selectedCard == null && !afterAction
                 ? _shopReader.TryReuse(shopPixels, frameTick, _shopNames) : null;
             // Historical purchase evidence can lose a card while the remaining names
@@ -1106,7 +1106,7 @@ public partial class OcrScannerService : IDisposable
             lock (_runLock) _sampleChangingShelf = false;
             if (!AutoRecognitionEnabled || RunRevision != runRevision || !IsCurrentCapture(connection, captureRevision)) return;
             var shopMs = trackedShelf is null ? elapsed.ElapsedMilliseconds - stageStart : 0;
-            if (passive.Status == PassiveShopStatus.Fallback && trackedShelf == null)
+            if (passive.Action == LocateAction.Fallback && trackedShelf == null)
             {
                 if (!catchingUp && !spectating && _shopReader.IsShopOpen) LogShopLayout("visual-ocr");
                 _shopReadRun = runRevision;
@@ -1140,7 +1140,7 @@ public partial class OcrScannerService : IDisposable
             diagnosticItems = rawItems.Select(item => new { item.Name, item.Price,
                 Region = new { item.OcrRegion.X, item.OcrRegion.Y, item.OcrRegion.Width, item.OcrRegion.Height } }).ToArray();
             diagnosticStatus = _shopReader.IsShopOpen ? "商店读取完成；请对照画面检查漏识别或错字" : "未检测到展开的商店";
-            if (!catchingUp && passive.Status == PassiveShopStatus.Fallback) PublishShopItems(rawItems, runRevision);
+            if (!catchingUp && passive.Action == LocateAction.Fallback) PublishShopItems(rawItems, runRevision);
             var forceFundsRead = shopOpenThisScan && walletChanged;
             if (!passiveFunds && automaticPurchases && PurchaseTargets is not null)
             {
@@ -1860,9 +1860,9 @@ public partial class OcrScannerService : IDisposable
     {
         lock (_runLock)
         {
-            if (_runEnded || run != null && run != _runRevision || Fusion.Round?.Phase is not (null or 3 or 102)) return;
-            if (!AutoRecognitionEnabled) return;
-            if (_passiveShop != null)
+            var action = PassiveShopPolicy.OnVisualPublish(Arbitration, run, _runRevision, _passiveShop);
+            if (action == VisualPublishAction.Discard) return;
+            if (action == VisualPublishAction.ClearPassiveAndPublish)
             {
                 if (!SetPassiveShop(null, items.ToList())) return;
             }

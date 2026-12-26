@@ -101,15 +101,8 @@ public partial class OcrScannerService
             else if (before.MatchGeneration != next.MatchGeneration || before.Diy.IsDefault ||
                 !before.Diy.AsSpan().SequenceEqual(next.Diy.AsSpan()))
                 custom = _passiveCustomOpening = next.CustomOpening();
-            shopChanged = UpdatePassiveShop(before, next);
-            if (_passiveShop == null && ArbitrationFor(next).Shop.TriggerMode == TriggerMode.EventWake &&
-                (before.MatchGeneration != next.MatchGeneration || before.Round != next.Round ||
-                 before.ShopSize != next.ShopSize || before.ShopFailure() != null ||
-                 !before.Economy!.Slots.AsSpan().SequenceEqual(next.Economy!.Slots.AsSpan())))
-            {
-                _shopWakePending = true;
-                TryWakeShop();
-            }
+            shopChanged = UpdatePassiveShop(PassiveShopPolicy.OnPassiveSnapshot(before, next, _passiveShop,
+                _pauseBanScreenDetection || _banScreenActive, _shopReader.Theme, ArbitrationFor(next).Shop));
             mapChanged = before.MapId != next.MapId;
             if (mapChanged)
             {
@@ -266,9 +259,10 @@ public partial class OcrScannerService
         int run;
         lock (_runLock)
         {
-            if (!CanWatchShop || _passiveShop == null || _capturingShop || _scanning != 0 || _manualField != 0 ||
-                _shopReader.OpenButton is not { } anchor || anchor.Layout != _passiveShop) return;
-            button = anchor;
+            var anchor = _shopReader.OpenButton;
+            if (!PassiveShopPolicy.CanProbeClose(CanWatchShop, _capturingShop, _scanning != 0, _manualField != 0,
+                _passiveShop, anchor?.Layout)) return;
+            button = anchor!;
             connection = _getConnection?.Invoke();
             revision = CaptureRevision;
             run = _runRevision;
@@ -276,17 +270,14 @@ public partial class OcrScannerService
         }
         try
         {
-            if (connection == null)
-            {
-                // An injected BMP source has no desktop viewport. Read only the confirmed rectangle.
-                if (_captureScreen() is not { } bytes || BmpPixels.TryRead(bytes) is not { } frame || button.Matches(frame)) return;
-            }
-            else if (VisibleShopButton(connection, button) != false) return;
+            bool? visible = connection != null ? VisibleShopButton(connection, button) :
+                _captureScreen() is { } bytes && BmpPixels.TryRead(bytes) is { } frame ? button.Matches(frame) : null;
             lock (_runLock)
             {
-                if (!CanWatchShop || _runRevision != run || !IsCurrentCapture(connection, revision) ||
-                    _scanning != 0 || _manualField != 0 || !ReferenceEquals(button, _shopReader.OpenButton) ||
-                    _passiveShop != button.Layout || !SetPassiveShop(null, [])) return;
+                var action = PassiveShopPolicy.OnCloseProbe(CanWatchShop, _scanning != 0, _manualField != 0,
+                    _passiveShop, button.Layout, _runRevision == run && IsCurrentCapture(connection, revision),
+                    ReferenceEquals(button, _shopReader.OpenButton), visible);
+                if (action == CloseProbeAction.Keep || !SetPassiveShop(null, [])) return;
             }
             GameStateUpdated?.Invoke(_gameState);
         }
@@ -320,18 +311,15 @@ public partial class OcrScannerService
         return button.Matches(BmpPixels.TryRead(ImageBytes.Encode(crop))!, cropped: true);
     }
 
-    private bool UpdatePassiveShop(DualSourceFusion before, DualSourceFusion next)
+    private bool UpdatePassiveShop(in PassiveShopPolicy.SnapshotResult result)
     {
-        if (next.View == ViewOwnership.Spectating || next.Round?.Phase is not (null or 3 or 102) ||
-            before.Round?.Phase is 3 or 102 && next.Round?.Phase is not (3 or 102))
-            return SetPassiveShop(null, []);
-        if (_passiveShop is not { } layout) return false;
-        if (_pauseBanScreenDetection || _banScreenActive || !ArbitrationFor(next).ShopFor(layout).Needs(FrameEvidence.LocateAnchor) ||
-            before.MatchGeneration != next.MatchGeneration || before.Round?.Round != next.Round?.Round ||
-            layout.Theme != _shopReader.Theme)
-            return SetPassiveShop(null, []);
-        if (before.Diy == next.Diy && before.Economy!.Slots.AsSpan().SequenceEqual(next.Economy!.Slots.AsSpan())) return false;
-        return next.ShopItems(layout) is { } items ? SetPassiveShop(layout, items) : SetPassiveShop(null, []);
+        bool changed = result.Action != SnapshotAction.Keep && SetPassiveShop(result.Layout, result.Items ?? []);
+        if (result.ShouldWake)
+        {
+            _shopWakePending = true;
+            TryWakeShop();
+        }
+        return changed;
     }
 
     private void InvalidateShopLayout()
@@ -350,44 +338,29 @@ public partial class OcrScannerService
         AppLogger.Info("ShopLayout", $"source={source}");
     }
 
-    private enum PassiveShopStatus { Fallback, Handled, Discard }
-    private readonly record struct PassiveShopResult(PassiveShopStatus Status, List<ShopItem>? Items = null);
-
-    private async Task<PassiveShopResult> ReadPassiveShopAsync(BmpPixels pixels, GameConnectionService? connection,
+    private async Task<PassiveShopPolicy.LocateResult> ReadPassiveShopAsync(BmpPixels pixels, GameConnectionService? connection,
         int run, long capture, DualSourceFusion observed)
     {
         var theme = _shopReader.Theme;
         var layout = await _shopReader.LocateAsync(pixels, observed.ShopSize);
         bool changed;
-        List<ShopItem>? items;
+        PassiveShopPolicy.LocateResult result;
         lock (_runLock)
         {
-            var view = Arbitration;
-            var current = view.Source;
-            if (_disposed || _runEnded || !AutoRecognitionEnabled || _pauseBanScreenDetection || _banScreenActive ||
-                _runRevision != run || !IsCurrentCapture(connection, capture)) return new(PassiveShopStatus.Discard);
-            if (_shopReader.Theme != theme || _passiveShop != null && _passiveShop.Theme != theme)
-                LogSource("shop", ref _lastShop, new(DisplaySource.None, FrameEvidence.LocateAnchor, TriggerMode.EventWake, "theme-changed"));
-            if (_shopReader.Theme != theme)
-            {
-                if (CanWatchShop) _shopWakePending = true;
-                return new(PassiveShopStatus.Discard);
-            }
-            if (current.View == ViewOwnership.Unknown) return new(PassiveShopStatus.Fallback);
-            if (current.View != ViewOwnership.Own || current.MatchGeneration != observed.MatchGeneration ||
-                current.Round?.Phase is not (3 or 102) || current.Round.Round != observed.Round!.Round)
-                return new(PassiveShopStatus.Discard);
-            var shop = view.ShopFor(layout);
-            LogSource("shop", ref _lastShop, shop);
-            // A closed shelf is authoritative. Missing edges on an open shelf use the button estimate.
-            items = !shop.Needs(FrameEvidence.LocateAnchor) ? null : layout != null ? current.ShopItems(layout) : [];
-            changed = items != null ? SetPassiveShop(layout, items) :
-                _passiveShop != null && SetPassiveShop(null, []);
+            bool valid = !_disposed && !_pauseBanScreenDetection && !_banScreenActive &&
+                _runRevision == run && IsCurrentCapture(connection, capture);
+            result = PassiveShopPolicy.OnLocateCompleted(observed, Arbitration, layout, _passiveShop,
+                theme, _shopReader.Theme, valid, CanWatchShop);
+            if (result.ThemeChanged) LogSource("shop", ref _lastShop, PassiveShopPolicy.ThemeChange);
+            if (result.ShopDecision is { } shop) LogSource("shop", ref _lastShop, shop);
+            changed = result.Items != null ? SetPassiveShop(result.Layout, result.Items) :
+                result.ClearExisting && SetPassiveShop(null, []);
+            if (result.Rewake) _shopWakePending = true;
         }
-        if (items != null && layout != null)
-            LogShopLayout(layout.Estimated ? "passive-anchor" : _shopReader.HasLockedLayout ? "passive-locked" : "passive-measured");
+        if (result.Layout is { } accepted)
+            LogShopLayout(accepted.Estimated ? "passive-anchor" : _shopReader.HasLockedLayout ? "passive-locked" : "passive-measured");
         if (changed) GameStateUpdated?.Invoke(_gameState);
-        return items == null ? new(PassiveShopStatus.Fallback) : new(PassiveShopStatus.Handled, items);
+        return result;
     }
 
     public void RefreshPassiveContext()
