@@ -271,11 +271,12 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
 
     public static string Sanitize(string text)
     {
+        const string scheme = @"(?i)((?:https?|socks4a?|socks5)://)";
+        text = Regex.Replace(text, scheme + @"([^\s?""<>]+)\?[^\s""<>]*", "$1$2?<参数已隐藏>");
+        text = Regex.Replace(text, scheme + @"[^\s/@?#""<>]+@", "$1<已隐藏>@");
         text = Regex.Replace(text, @"(?im)^.*?\b(?:cred|token|scanCode|scanId|uid)\b[""']?\s*[:=].*$", "<已隐藏>");
+        text = Regex.Replace(text, @"(?i)(\b(?:authorization|cookie|set-cookie|password|passwd|secret|cdk|api[_-]?key|access[_-]?token|refresh[_-]?token)\b[""']?\s*[:=])[^\r\n]*", "$1 <已隐藏>");
         text = Regex.Replace(text, @"(?i)(?:github_pat_|gh[pousr]_)[a-z0-9_-]+|\bBearer[ \t]+[a-z0-9._~+/-]+=*", "<已隐藏>");
-        text = Regex.Replace(text, @"(?im)^(.*\b(?:authorization|cookie|set-cookie|password|passwd|secret|cdk|api[_-]?key|access[_-]?token|refresh[_-]?token)\b\s*[:=]).*$", "$1 <已隐藏>");
-        text = Regex.Replace(text, @"(?i)(https?://)[^\s/@]+:[^\s/@]+@", "$1<已隐藏>@");
-        text = Regex.Replace(text, @"(?i)(https?://[^\s?""<>]+)\?[^\s""<>]*", "$1?<参数已隐藏>");
         text = Regex.Replace(text, @"(?i)(?<![a-z0-9])(?:[a-z]:[\\/]|\\\\)[^\r\n""<>|]*", "<本地路径>");
         return text;
     }
