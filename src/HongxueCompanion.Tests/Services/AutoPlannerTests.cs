@@ -210,6 +210,34 @@ public class AutoPlannerTests
     [Theory]
     [InlineData(AutoPlanStyle.SmallFirst)]
     [InlineData(AutoPlanStyle.CoreFirst)]
+    public void Route_ExcludesMissingButNotMerelyBannedAdditionalCovenants(AutoPlanStyle style)
+    {
+        var operators = Enumerable.Range(1, 8).Select(i => Op($"炎{i}", 4, ["炎"])).ToList();
+        operators.Add(Op("X", 1, ["炎"], ["精准"]));
+        var planner = Planner(operators);
+        var missing = new HashSet<string> { "精准" };
+        var request = new AutoPlanRequest
+        {
+            People = 8, ExcludeMixedBannedOperators = true,
+            BannedCovenants = new HashSet<string> { "精准" }, MissingCovenants = missing,
+            BannedOperators = new HashSet<string> { "已禁用" }
+        };
+        var candidate = planner.Plan(request).Candidates.Single(c => c.MainCovenant == "炎");
+        var route = planner.PlanRoute(candidate, style, request);
+
+        route.Route.Stages.Should().HaveCount(5);
+        route.Route.Stages.SelectMany(s => s.Operators).Should().NotContain(o => o.Name == "X");
+        request.BannedOperators.Should().Equal("已禁用");
+        request.BannedCovenants.Should().Equal("精准");
+        missing.Should().Equal("精准");
+
+        missing.Clear();
+        Stage(planner.PlanRoute(candidate, style, request), "开局").Operators.Should().Contain(o => o.Name == "X");
+    }
+
+    [Theory]
+    [InlineData(AutoPlanStyle.SmallFirst)]
+    [InlineData(AutoPlanStyle.CoreFirst)]
     public void Route_HasTheFiveStagesAndEndsInTheCandidateLineup(AutoPlanStyle style)
     {
         var planner = Planner();

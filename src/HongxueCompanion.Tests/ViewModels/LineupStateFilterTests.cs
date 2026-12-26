@@ -9,6 +9,28 @@ namespace HongxueCompanion.Tests.ViewModels;
 public class LineupStateFilterTests
 {
     [Fact]
+    public void BatchLoadRefreshesOnceAndFiltersTheNewOrderAgainstCurrentBans()
+    {
+        var (vm, _) = LineupStateFilterTestData.Create();
+        vm.SelectedAvailabilityFilter = LineupAvailabilityFilter.Pending;
+        vm.ToggleFilterCovenant("炎");
+        var rows = vm.Lineups.Reverse().Skip(1).ToArray();
+        int refreshes = 0;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.VisibleLineups)) refreshes++;
+        };
+
+        vm.LoadLineups(rows);
+
+        refreshes.Should().Be(1);
+        vm.Lineups.Should().Equal(rows);
+        vm.Recommendations.Should().HaveCount(rows.Length);
+        vm.VisibleLineups.Select(l => l.Id).Should().Equal("repair2", "fine2", "repair", "fine");
+        vm.FilteredLineups.Select(l => l.Id).Should().Equal("fine2", "fine");
+    }
+
+    [Fact]
     public void RunStatesAreDisjointAndKeepTheSavedOrder()
     {
         var (vm, _) = LineupStateFilterTestData.Create();

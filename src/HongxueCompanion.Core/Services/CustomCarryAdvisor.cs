@@ -14,7 +14,9 @@ public static class CustomCarryAdvisor
         var options = operators.Where(o => o.IsCustom && o.RosterEntry?.Tier is 5 or 6 && Available(o))
             .OrderBy(o => o.Name, StringComparer.Ordinal).ToList();
         var final = lineup.Slots.Where(s => !s.IsReserve).ToList();
-        var stages = lineup.EarlySlots.Concat(lineup.MidSlots).Concat(lineup.SupportSlots).Concat(lineup.Slots).ToList();
+        var stages = lineup.EarlySlots.Concat(lineup.MidSlots).Concat(lineup.SupportSlots).Concat(lineup.Slots)
+            .Concat((lineup.SklandGuide?.Stages ?? []).SelectMany(stage => stage.Slots))
+            .Concat((lineup.EditorStages ?? []).SelectMany(stage => stage.Slots)).ToList();
         var names = operators.Where(o => !o.IsCustom && Available(o)).Select(o => o.Name).ToHashSet();
         var baseline = final.Where(s => names.Contains(s.OperatorName)).ToList();
         foreach (var piece in operators.Where(o => o.RequiredStrategyId == PlannerStrategies.StrategyId(strategy) && names.Contains(o.Name)))

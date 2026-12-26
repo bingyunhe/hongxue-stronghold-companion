@@ -47,8 +47,14 @@ public partial class LineupViewModel : ObservableObject
 
     public void LoadLineups(IEnumerable<Lineup> lineups)
     {
-        Lineups.Clear();
-        foreach (var lineup in lineups) Lineups.Add(lineup);
+        _reordering = true;
+        try
+        {
+            Lineups.Clear();
+            foreach (var lineup in lineups) Lineups.Add(lineup);
+        }
+        finally { _reordering = false; }
+        RefreshAvailability();
     }
 
     public void RefreshAvailability() => Refresh();

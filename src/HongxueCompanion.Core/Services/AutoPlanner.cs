@@ -33,8 +33,9 @@ public sealed class AutoPlanner
     {
         _planner = planner;
         _routePlanner = routePlanner;
-        _operators = [.. operators.Where(o => o.RequiredStrategyId.Length == 0)];
-        _byName = _operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        _operators = [.. operators];
+        _byName = _operators.Where(o => o.RequiredStrategyId.Length == 0)
+            .GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         _covenants = planner.Covenants.GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
     }
 
@@ -42,7 +43,7 @@ public sealed class AutoPlanner
 
     public AutoPlanResult Plan(AutoPlanRequest request, CancellationToken cancellationToken = default)
     {
-        var pool = _operators.Where(o => o.IsAvailableForPlanning)
+        var pool = _operators.Where(o => o.RequiredStrategyId.Length == 0 && o.IsAvailableForPlanning)
             .Where(o => !request.BannedOperators.Contains(o.Name) && !CovenantBanRules.HasMissingCovenant(o, request.MissingCovenants))
             .Where(o => !request.ExcludeMixedBannedOperators || !_planner.IsExcludedByBans(o, request.BannedCovenants))
             .ToList();
@@ -224,12 +225,20 @@ public sealed class AutoPlanner
     public AutoPlanRoute PlanRoute(AutoPlanCandidate candidate, AutoPlanStyle style, AutoPlanRequest request,
         CancellationToken cancellationToken = default)
     {
+        var banned = request.BannedOperators;
+        if (request.MissingCovenants.Count > 0)
+        {
+            var excluded = new HashSet<string>(banned, StringComparer.Ordinal);
+            foreach (var op in _operators)
+                if (CovenantBanRules.HasMissingCovenant(op, request.MissingCovenants)) excluded.Add(op.Name);
+            banned = excluded;
+        }
         var route = _routePlanner.Plan(new RouteRequest
         {
             Final = candidate.Final,
             Goals = candidate.Goals,
             BannedCovenants = request.BannedCovenants,
-            BannedOperators = request.BannedOperators,
+            BannedOperators = banned,
             ExcludeMixedBannedOperators = request.ExcludeMixedBannedOperators,
             Stages = Stages(style, candidate)
         }, cancellationToken);

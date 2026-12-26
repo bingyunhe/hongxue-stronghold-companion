@@ -363,6 +363,8 @@ public class SettingsManagerTests : IDisposable
     {
         await File.WriteAllTextAsync(Path.Combine(_tempDir, "data", "deploy-pool.json"), """{"owned":["角峰"]}""");
         var state = await _manager.LoadDeployPoolAsync();
+        Assert.Equal(8, state.FieldCount);
+        Assert.Equal(PlacementMode.Balanced, state.Mode);
         Assert.False(state.AutomaticLiveField);
         state.AutomaticLiveField = true;
         await _manager.SaveDeployPoolAsync(state);
@@ -376,6 +378,9 @@ public class SettingsManagerTests : IDisposable
     [InlineData("null")]
     [InlineData("{\"owned\":null}")]
     [InlineData("{\"counts\":{\"角峰\":-1}}")]
+    [InlineData("""{"fieldCount":0}""")]
+    [InlineData("""{"fieldCount":10}""")]
+    [InlineData("""{"mode":99}""")]
     public async Task DamagedDeployPoolRestoresValidatedBackupAndPreservesOriginal(string damaged)
     {
         var path = Path.Combine(_tempDir, "data", "deploy-pool.json");
@@ -402,6 +407,8 @@ public class SettingsManagerTests : IDisposable
     [InlineData("null")]
     [InlineData("{\"owned\":null}")]
     [InlineData("truncated")]
+    [InlineData("""{"fieldCount":0}""")]
+    [InlineData("""{"mode":99}""")]
     public async Task DamagedDeployPoolWithoutValidBackupStopsLoadingWithoutOverwriting(string? backup)
     {
         var path = Path.Combine(_tempDir, "data", "deploy-pool.json");

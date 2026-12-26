@@ -182,6 +182,21 @@ public sealed class ConfigurationArchiveTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(8, PlacementMode.Combat)]
+    [InlineData(9, PlacementMode.Stacking)]
+    public async Task ImportedDeployOptionsLoadWithTheSameValues(int count, PlacementMode mode)
+    {
+        var destination = new SettingsManager(Profile("destination", 1));
+        var package = Path.Combine(_root, "deploy.zip");
+        WritePackage(package, "data/deploy-pool.json", JsonSerializer.Serialize(new { fieldCount = count, mode }));
+        ConfigurationArchive.StageImport(destination.DirectoryPath, package);
+        Assert.True(ConfigurationArchive.ApplyPending(destination.DirectoryPath)!.Succeeded);
+        var pool = await destination.LoadDeployPoolAsync();
+        Assert.Equal(count, pool.FieldCount);
+        Assert.Equal(mode, pool.Mode);
+    }
+
     [Fact]
     public void ImportAcceptsUpstreamTrackingArrayWithStringOrigins()
     {
@@ -247,6 +262,9 @@ public sealed class ConfigurationArchiveTests : IDisposable
         {"lineups":[{"id":"a","selectedStageId":"f","stages":[{"id":"f","name":"成型","isFinal":true,"startRound":1,"endRound":16}]}]}
         """)]
     [InlineData("lineups/order/lineups.json", "[null]")]
+    [InlineData("data/deploy-pool.json", """{"fieldCount":0}""")]
+    [InlineData("data/deploy-pool.json", """{"fieldCount":10}""")]
+    [InlineData("data/deploy-pool.json", """{"mode":99}""")]
     [InlineData("lineups/order/deleted-lineups.json", """[" "]""")]
     [InlineData("settings/appearance.json", """{"night":null}""")]
     [InlineData("settings/appearance.json", """{"scaleOverrides":null}""")]

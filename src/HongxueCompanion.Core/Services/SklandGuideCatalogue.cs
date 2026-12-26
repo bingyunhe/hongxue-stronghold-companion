@@ -164,8 +164,12 @@ public sealed class SklandGuideCatalogue(HttpClient http)
 
     public static SklandBrowsePage ReadPage(JsonElement data, string? cursor)
     {
-        var next = data.GetProperty("hasMore").GetBoolean() ? data.GetProperty("pageToken").GetString() : null;
-        if (next != null && (next.Length == 0 || next == cursor)) throw new InvalidDataException("森空岛返回了无效的下一页。");
+        string? next = null;
+        if (data.GetProperty("hasMore").GetBoolean())
+        {
+            next = data.TryGetProperty("pageToken", out var token) ? token.GetString() : null;
+            if (string.IsNullOrEmpty(next) || next == cursor) throw new InvalidDataException("森空岛返回了无效的下一页。");
+        }
         return new(data.GetProperty("list").EnumerateArray().Where(x => x.GetProperty("invalid").GetInt32() == 0)
             .Select(x => ReadGuide(x, ResourceFor(data, x.GetProperty("guide")))).ToArray(), next);
     }
