@@ -204,6 +204,28 @@ public class DualSourceFusionTests
         Assert.Equal(2, clears);
     }
 
+    [Theory]
+    [InlineData("loss")]
+    [InlineData("reset")]
+    [InlineData("older")]
+    [InlineData("other-match")]
+    public void OptionRefreshCannotAuthorizeAnUnrelatedSettlement(string reason)
+    {
+        using var scanner = Scanner();
+        scanner.ApplyPassiveSnapshot(Own(4) with { BattleSequence = 2 });
+        scanner.AutomaticPurchaseTracking = !scanner.AutomaticPurchaseTracking;
+        Assert.Null(scanner.CurrentEconomy);
+        if (reason == "loss") scanner.ApplyPassiveSnapshot(null);
+        if (reason == "reset") scanner.ResetEconomy();
+        scanner.ApplyPassiveSnapshot(Own(7) with
+        {
+            RunRevision = scanner.RunRevision,
+            MatchGeneration = reason == "other-match" ? 2 : 1,
+            BattleSequence = reason == "older" ? 1 : 3
+        });
+        Assert.False(scanner.RunEnded);
+    }
+
     [Fact]
     public void RegulationFollowsEachKnownSingleModeWithoutDuplicateEvents()
     {

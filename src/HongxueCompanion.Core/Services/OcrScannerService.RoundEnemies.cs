@@ -104,7 +104,11 @@ public partial class OcrScannerService
     // Read under _runLock. A manual recheck can follow dismissal of a complete preview.
     private bool NeedsEnemyPanel => Arbitration.Enemies.Needs(FrameEvidence.EnemyPanel);
     private volatile bool _automaticRoundEnemies;
-    public bool AutomaticRoundEnemies { get => _automaticRoundEnemies; set => _automaticRoundEnemies = value; }
+    public bool AutomaticRoundEnemies
+    {
+        get => _automaticRoundEnemies;
+        set { lock (_runLock) _automaticRoundEnemies = value; }
+    }
     public RoundEnemyReader? RoundEnemyReader { get; init; }
     internal Action<Guid, RecognitionSample> SaveRoundEnemySample { get; init; } = FieldFeedback.Save;
     internal Func<GameConnectionService, Point, Size, long, ClickResult> SendCapturedClick { get; init; } =
@@ -626,10 +630,11 @@ public partial class OcrScannerService
                 return;
             }
             bool stillClosed = false;
+            bool OpenCurrent() => RequestCurrent() && revision == _runRevision && !_pauseBanScreenDetection &&
+                IsCurrentCapture(connection, captureRevision) && _roundEnemyState.Info?.Round == round;
             lock (_runLock)
             {
-                if (!RequestCurrent() || revision != _runRevision || _pauseBanScreenDetection || !IsCurrentCapture(connection, captureRevision)
-                    || _roundEnemyState.Info?.Round != round || _roundEnemyState.Info.IsReading != manual
+                if (!OpenCurrent() || _roundEnemyState.Info?.IsReading != manual
                     || _bufferedPanel is { } saved && saved.Round == round && saved.Run == revision &&
                         saved.Connection == connection && saved.Capture == captureRevision) return;
                 if (confirming)
@@ -644,7 +649,7 @@ public partial class OcrScannerService
                     }
                 }
                 if (manual && !stillClosed && !_roundEnemyState.TryManualOpen()) return;
-                if (!manual && !confirming && (!AutomaticRoundEnemies || !_roundEnemyState.TryAutoOpen())) return;
+                if (!manual && !confirming && (!AutomaticRoundEnemies || _roundEnemyState.AutoAttempted)) return;
             }
             if (stillClosed)
             {
@@ -660,7 +665,9 @@ public partial class OcrScannerService
             bool reportFailure = false;
             lock (_runLock)
             {
-                if (!RequestCurrent() || !IsCurrentCapture(connection, captureRevision)) return;
+                // Hiding the markers can cancel this request. Only consume the attempt at send time.
+                if (!OpenCurrent() || !manual && !AutomaticRoundEnemies) return;
+                if (!manual && !confirming && !_roundEnemyState.TryAutoOpen()) return;
                 result = SendCapturedClick(connection, button, frame.Size, captureRevision);
                 if (!RequestCurrent() || revision != _runRevision || _roundEnemyState.Info?.Round != round) return;
                 if (result == ClickResult.Sent)

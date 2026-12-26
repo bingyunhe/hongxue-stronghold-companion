@@ -42,6 +42,9 @@ public sealed class PassiveCaptureCoordinator : IDisposable
     private readonly LocalRunTimelineStore? _store;
     private RunTimelineDraft? _pending;
     private readonly Func<(int Run, long Capture)> _revisions;
+    private readonly Func<GameCaptureSource?>? _activeSource;
+    private CaptureState _helperState;
+    private CaptureState _timelineTarget;
     private readonly Func<Action<Envelope>, CancellationToken, Task<CaptureState>> _run;
     private CancellationTokenSource? _stop;
     private Task? _worker;
@@ -52,20 +55,22 @@ public sealed class PassiveCaptureCoordinator : IDisposable
     private PassiveStatus _status = new(CaptureState.Off, 0, null, null, ViewOwnership.Unknown);
     public PassiveMatchSnapshot Current => _current;
     public PassiveRunTimelineRecorder? Timeline { get; init; }
+    public Func<int, bool>? CanContinueRun { get; init; }
     public event Action<RunTimeline>? RunCompleted;
     public event Action? RunSaveFailed;
     public event Action<PassiveMatchSnapshot>? SnapshotChanged;
     public event Action<PassiveStatus>? StatusChanged;
 
     public PassiveCaptureCoordinator(Func<(int Run, long Capture)> revisions, GarrisonRoundRouteStore? routes = null,
-        LocalRunTimelineStore? store = null)
-        : this(revisions, CaptureHost.RunAsync, store) => _routes = routes;
+        LocalRunTimelineStore? store = null, Func<GameCaptureSource?>? activeSource = null)
+        : this(revisions, CaptureHost.RunAsync, store, activeSource: activeSource) => _routes = routes;
     internal PassiveCaptureCoordinator(Func<(int Run, long Capture)> revisions,
         Func<Action<Envelope>, CancellationToken, Task<CaptureState>> run, LocalRunTimelineStore? store = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, Func<GameCaptureSource?>? activeSource = null)
     {
         _clock = clock ?? TimeProvider.System;
         _revisions = revisions;
+        _activeSource = activeSource;
         _run = run;
         _store = store;
         AccessDraft(s => _pending = s.ReadDraft());
@@ -119,6 +124,7 @@ public sealed class PassiveCaptureCoordinator : IDisposable
             lock (_gate)
             {
                 var (run, capture) = _revisions();
+                _helperState = CaptureState.Starting;
                 Publish(new() { RunRevision = run, CaptureRevision = capture,
                     MatchGeneration = Current.MatchGeneration + (Current.BattleStreamGeneration == 0 ? 0 : 1) }, CaptureState.Starting);
             }
@@ -148,6 +154,7 @@ public sealed class PassiveCaptureCoordinator : IDisposable
         {
             var snapshot = SnapshotForCurrentRun();
             if (_status.State == CaptureState.Off || _pending is not { } draft || draft.Expired(DateTimeOffset.Now) ||
+                SourceConflict(_helperState) || SourceConflict(_timelineTarget) ||
                 !snapshot.Waves.IsEmpty || !snapshot.PlannedRounds.IsEmpty || snapshot.Round.Value?.Phase is 7 or 8 ||
                 snapshot.ViewOwnership == ViewOwnership.Spectating) return false;
             if (opening.BossName != draft.Boss || !opening.EnemyTypes.SequenceEqual(draft.Training) ||
@@ -173,13 +180,32 @@ public sealed class PassiveCaptureCoordinator : IDisposable
     {
         var (run, capture) = _revisions();
         var snapshot = Current;
-        return snapshot.RunRevision == run && snapshot.CaptureRevision == capture ? snapshot :
-            new() { RunRevision = run, CaptureRevision = capture, MatchGeneration = snapshot.MatchGeneration + 1 };
+        if (snapshot.CaptureRevision == capture)
+        {
+            if (snapshot.RunRevision == run) return snapshot;
+            if (CanContinueRun?.Invoke(snapshot.RunRevision) == true) return snapshot with { RunRevision = run };
+        }
+        return new() { RunRevision = run, CaptureRevision = capture, MatchGeneration = snapshot.MatchGeneration + 1 };
     }
+
+    private bool SourceConflict(CaptureState target) => _activeSource?.Invoke() switch
+    {
+        GameCaptureSource.Adb => target is CaptureState.Pc or CaptureState.LoopbackPc,
+        GameCaptureSource.Pc => target is CaptureState.Emulator or CaptureState.LoopbackEmulator,
+        _ => false
+    };
 
     private void ApplyFrame(Envelope frame)
     {
         var snapshot = SnapshotForCurrentRun();
+        // The helper only reports changes. Keep its actual target even while publishing Conflict.
+        if (frame.Event.Kind == EventKind.Status) _helperState = frame.Event.Status;
+        if (SourceConflict(_helperState))
+        {
+            SuspendTimeline();
+            Publish(snapshot.Invalidate(true).Invalidate(false), CaptureState.Conflict);
+            return;
+        }
         if (frame.Event.Kind == EventKind.Status)
         {
             if (_status.State is CaptureState.LoopbackPc or CaptureState.LoopbackEmulator &&
@@ -201,16 +227,36 @@ public sealed class PassiveCaptureCoordinator : IDisposable
                 SuspendTimeline();
             if (frame.Event.Kind == EventKind.Opening && accepted)
                 AppLogger.Info("PassiveCapture", OpeningSummary(frame.Event));
-            if (accepted && !frame.Event.Room && Timeline != null)
+            if (accepted && Timeline != null && (!frame.Event.Room || _pending != null))
                 next = Record(frame, snapshot, next, Timeline, DateTimeOffset.Now);
-            Publish(next, _status.State, accepted);
+            Publish(next, _helperState, accepted);
         }
+    }
+
+    private void DiscardDraft(PassiveRunTimelineRecorder recorder)
+    {
+        recorder.Detach();
+        _pending = null;
+        AccessDraft(s => s.ClearDraft());
     }
 
     private PassiveMatchSnapshot Record(Envelope frame, PassiveMatchSnapshot previous, PassiveMatchSnapshot next,
         PassiveRunTimelineRecorder recorder, DateTimeOffset now)
     {
         var e = frame.Event;
+        // Check 802 while the draft is pending, before a visual restore or a roundless 328
+        // can replace the new room's evidence with the old opening.
+        if (e.Room)
+        {
+            if (_pending is { } pending && next.Bans.Freshness == DataFreshness.Complete &&
+                (!pending.Bans.ToHashSet().SetEquals(next.Bans.Value) ||
+                 pending.BanMode != byte.MaxValue && next.BanMode != byte.MaxValue && pending.BanMode != next.BanMode))
+            {
+                if (previous.MatchBans) next = next.Invalidate(false);
+                DiscardDraft(recorder);
+            }
+            return next;
+        }
         bool ended = e.Round?.Phase is 7 or 8;
         var stage = next.Round.Freshness == DataFreshness.Complete ? next.Round.Value : null;
         if (e.Kind == EventKind.Opening && (next.ViewOwnership != ViewOwnership.Own || ended || next.Round.Value?.Round is not > 0))
@@ -222,15 +268,14 @@ public sealed class PassiveCaptureCoordinator : IDisposable
             e.Kind is (EventKind.Opening or EventKind.Scene or EventKind.Preparation or EventKind.Purchase or EventKind.Movement) &&
             (stage?.Round > 0 || e.Kind == EventKind.Movement && next.ViewOwnership == ViewOwnership.Own))
         {
-            if (draft.Expired(now) || stage?.Round < (draft.Rounds.LastOrDefault(r => r.Locked)?.Round ?? 1) ||
+            if (SourceConflict(_timelineTarget) || draft.Expired(now) ||
+                stage?.Round < (draft.Rounds.LastOrDefault(r => r.Locked)?.Round ?? 1) ||
                 e.Kind == EventKind.Opening && !next.MatchesOpening(draft))
             {
                 // Remove any provisional visual/328 fields, retaining this frame's live data.
                 if (e.Kind != EventKind.Opening && previous.MatchBans)
                     next = previous.Invalidate(false).Apply(frame, _routes, recorder.Catalog);
-                recorder.Detach();
-                _pending = null;
-                AccessDraft(s => s.ClearDraft());
+                DiscardDraft(recorder);
             }
             else if (next.ViewOwnership == ViewOwnership.Own && (stage != null || !recorder.IsAttached))
             {
@@ -242,6 +287,8 @@ public sealed class PassiveCaptureCoordinator : IDisposable
         }
 
         var run = recorder.Observe(frame, next, now);
+        if (recorder.IsAttached && _helperState is CaptureState.Pc or CaptureState.LoopbackPc or CaptureState.Emulator or CaptureState.LoopbackEmulator)
+            _timelineTarget = _helperState;
         if (ended)
         {
             _pending = null;

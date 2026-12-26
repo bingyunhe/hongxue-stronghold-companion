@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using HongxueCompanion.Core.Data;
+using HongxueCompanion.Core.GameModes.GarrisonProtocol;
+using HongxueCompanion.Core.Models;
+using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.Services.PassiveCapture;
 using HongxueCompanion.Core.ViewModels;
 using static System.Buffers.Binary.BinaryPrimitives;
@@ -95,16 +98,23 @@ public class CoordinatorTests
         }, catalog);
 
     private static async Task ListenFrames(LocalRunTimelineStore store,
-        Action<PassiveCaptureCoordinator, Action<Envelope>> script, RunEffectCatalog? catalog = null)
+        Action<PassiveCaptureCoordinator, Action<Envelope>> script, RunEffectCatalog? catalog = null,
+        Func<GameCaptureSource?>? activeSource = null, OcrScannerService? scanner = null, Func<long>? captureRevision = null)
     {
         var ready = new TaskCompletionSource<Action<Envelope>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var capture = new PassiveCaptureCoordinator(() => (1, 2), (emit, token) =>
+        using var capture = new PassiveCaptureCoordinator(
+            () => (scanner?.RunRevision ?? 1, captureRevision?.Invoke() ?? 2), (emit, token) =>
         {
             var done = new TaskCompletionSource<CaptureState>(TaskCreationOptions.RunContinuationsAsynchronously);
             token.Register(() => done.TrySetResult(CaptureState.Off));
             ready.SetResult(emit);
             return done.Task;
-        }, store) { Timeline = new(catalog ?? new(new Dictionary<string, RunEffect>())) };
+        }, store, activeSource: activeSource)
+        {
+            Timeline = new(catalog ?? new(new Dictionary<string, RunEffect>())),
+            CanContinueRun = scanner == null ? null : scanner.CanContinuePassiveRun
+        };
+        if (scanner != null) capture.SnapshotChanged += scanner.ApplyPassiveSnapshot;
         capture.Start();
         var send = await ready.Task.WaitAsync(TimeSpan.FromSeconds(3));
         script(capture, send);
@@ -112,6 +122,198 @@ public class CoordinatorTests
 
     private static readonly CaptureEvent Plan = new(EventKind.Plan, Preview:
         [.. Enumerable.Range(1, 15).Select(r => new SpawnPreview(1, 2, 0, 5, (byte)r))]);
+
+    [Theory]
+    [InlineData(GameCaptureSource.Adb, CaptureState.Pc, true)]
+    [InlineData(GameCaptureSource.Adb, CaptureState.LoopbackPc, true)]
+    [InlineData(GameCaptureSource.Pc, CaptureState.Emulator, true)]
+    [InlineData(GameCaptureSource.Pc, CaptureState.LoopbackEmulator, true)]
+    [InlineData(GameCaptureSource.Pc, CaptureState.Pc, false)]
+    [InlineData(GameCaptureSource.Adb, CaptureState.LoopbackEmulator, false)]
+    [InlineData(null, CaptureState.Pc, false)]
+    public async Task OnlyMatchingHelperCanRecordBusinessFrames(GameCaptureSource? source, CaptureState helper, bool conflict)
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        await ListenFrames(store, (capture, send) =>
+        {
+            PassiveStatus? status = null;
+            capture.StatusChanged += value => status = value;
+            int completed = 0;
+            capture.RunCompleted += _ => completed++;
+            send(new(1, 1, 1, new(EventKind.Status, helper)));
+            Assert.Equal(conflict ? CaptureState.Conflict : helper, status!.State);
+            send(new(1, 1, 2, Room));
+            send(new(2, 1, 3, Opening));
+            send(new(2, 2, 4, Own with { Round = new(1, 4) }));
+            Assert.Equal(!conflict, status.Receiving);
+            Assert.Equal(!conflict, DualSourceFusion.Read(capture.Current, 1, 2).Economy != null);
+            Assert.Equal(!conflict, store.ReadDraft() != null);
+            send(new(2, 3, 5, Own with { Round = new(1, 7) }));
+            Assert.Equal(conflict ? 0 : 4, capture.Current.Events);
+            Assert.Equal(conflict ? 0 : 1, completed);
+        }, activeSource: source == null ? null : () => source);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SwitchingToAdbWithdrawsPcMatchBeforeSettlement(bool statusFirst)
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        var source = GameCaptureSource.Pc;
+        long revision = 2;
+        await ListenFrames(store, (capture, send) =>
+        {
+            capture.RunCompleted += _ => Assert.Fail("Foreign settlement");
+            send(new(1, 1, 1, new(EventKind.Status, CaptureState.Pc)));
+            send(new(2, 1, 2, Opening));
+            send(new(2, 2, 3, Own with { Round = new(1, 4) }));
+            Assert.NotNull(DualSourceFusion.Read(capture.Current, 1, revision).Economy);
+            source = GameCaptureSource.Adb;
+            if (statusFirst)
+            {
+                send(new(1, 2, 4, new(EventKind.Status, CaptureState.Pc)));
+                Assert.Null(DualSourceFusion.Read(capture.Current, 1, revision).Economy);
+                Assert.Equal(DataFreshness.Stale, capture.Current.Roster.Freshness);
+            }
+            else revision++;
+            send(new(2, 3, 5, Own with { Round = new(1, 7) }));
+            send(new(3, 1, 6, Own));
+            Assert.Equal(ViewOwnership.Unknown, capture.Current.ViewOwnership);
+            Assert.Null(DualSourceFusion.Read(capture.Current, 1, revision).Economy);
+            Assert.False(PassiveBanSync.IsCurrent(capture.Current, 1, revision));
+            Assert.False(capture.Timeline!.IsAttached);
+            Assert.True(Assert.Single(store.ReadDraft()!.Rounds).Locked);
+            Assert.Empty(store.Read());
+            send(new(1, 3, 7, new(EventKind.Status, CaptureState.Emulator)));
+            send(new(4, 1, 8, Own));
+            Assert.NotNull(DualSourceFusion.Read(capture.Current, 1, revision).Economy);
+            Assert.True(capture.Current.Diy.IsDefault);
+            Assert.False(capture.Timeline.IsAttached);
+            send(new(4, 2, 9, Own with { Round = new(4, 7) }));
+            Assert.Empty(store.Read());
+        }, activeSource: () => source, captureRevision: () => revision);
+    }
+
+    [Theory]
+    [InlineData("bans", false)]
+    [InlineData("bans", true)]
+    [InlineData("mode", true)]
+    [InlineData("matching", false)]
+    [InlineData("matching", true)]
+    public async Task RoomEvidenceGatesDraftWithoutOpening(string evidence, bool movementFirst)
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        await ListenFrames(store, (capture, send) =>
+        {
+            send(new(1, 1, 1, Opening));
+            send(new(1, 2, 2, Plan));
+            send(new(1, 3, 3, Own with { Round = new(1, 4) }));
+            send(new(1, 4, 4, new(EventKind.BattleLost)));
+            var draft = store.ReadDraft()!;
+            Assert.True(Assert.Single(draft.Rounds).Locked);
+            var room = evidence switch
+            {
+                "bans" => Room with { Bans = [0, 2] },
+                "mode" => Room with { Mode = 1 },
+                _ => Room with { Bans = [1, 0] }
+            };
+            send(new(2, 1, 5, room));
+            long sequence = 0;
+            if (movementFirst)
+            {
+                send(new(3, ++sequence, 6, new(EventKind.Movement, View: ViewOwnership.Own, Seat: 1)));
+                Assert.Equal(evidence == "matching", capture.Timeline!.IsAttached);
+            }
+            send(new(3, ++sequence, 7, Own with { Round = new(2, 3) }));
+            var current = capture.Current;
+            Assert.Equal(2, current.Round.Value!.Round);
+            Assert.Equal(Own.Economy, current.Economy.Value);
+            Assert.Equal(DataFreshness.Complete, current.Bans.Freshness);
+            if (evidence == "matching")
+            {
+                Assert.Equal(draft.Start, capture.Timeline!.Draft(DateTimeOffset.Now)!.Start);
+                Assert.Equal(15, current.PlannedRounds.Count);
+                Assert.Equal<DiySlot>(Opening.Diy, current.Diy);
+                return;
+            }
+            Assert.Equal(room.Bans.Select(i => CaptureContract.Bonds[i]), current.Bans.Value);
+            Assert.Equal(room.Mode, current.BanMode);
+            Assert.Empty(current.PlannedRounds);
+            Assert.True(current.Diy.IsDefault);
+            Assert.Null(current.MapId);
+            Assert.Null(store.ReadDraft());
+            Assert.False(capture.Timeline!.IsAttached);
+            send(new(3, ++sequence, 8, Own with { Round = new(2, 7) }));
+            Assert.Empty(store.Read());
+        });
+    }
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public async Task PurchaseToggleKeepsOnlyContinuousSettlement(int sequence, bool complete)
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        var ocr = Moq.Mock.Of<IOcrEngine>();
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(ocr, []), ocr, new(), []);
+        var runs = new List<RunTimeline>();
+        await ListenFrames(store, (capture, send) =>
+        {
+            capture.RunCompleted += runs.Add;
+            send(new(5, 1, 1, Opening));
+            send(new(5, 2, 2, Own with { Round = new(1, 4) }));
+            var before = capture.Current;
+            scanner.AutomaticPurchaseTracking = !scanner.AutomaticPurchaseTracking;
+            Assert.True(scanner.RunRevision > before.RunRevision);
+            Assert.Null(scanner.CurrentEconomy);
+            send(new(5, sequence, 3, Own with { Round = new(1, 7) }));
+            Assert.Equal(before.MatchGeneration, capture.Current.MatchGeneration);
+            Assert.Equal(complete, scanner.RunEnded);
+            if (!complete) Assert.Equal(DataFreshness.Stale, capture.Current.Round.Freshness);
+        }, scanner: scanner, captureRevision: () => 0);
+        if (!complete)
+        {
+            Assert.Empty(runs);
+            Assert.Empty(store.Read());
+            Assert.True(Assert.Single(store.ReadDraft()!.Rounds).Locked);
+            return;
+        }
+        Assert.True(Assert.Single(Assert.Single(runs).Rounds).Locked);
+        Assert.Single(store.Read());
+        Assert.Null(store.ReadDraft());
+    }
+
+    [Theory]
+    [InlineData("purchase", true)]
+    [InlineData("recognition", true)]
+    [InlineData("capture", false)]
+    [InlineData("reset", false)]
+    [InlineData("regulation", false)]
+    public async Task OnlyOptionChangesPreserveRoomSequence(string reason, bool continuous)
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        var ocr = Moq.Mock.Of<IOcrEngine>();
+        using var scanner = new OcrScannerService(() => null, new GarrisonOcrStrategy(), new ShopReader(ocr, []), ocr, new(), []);
+        long revision = 0;
+        await ListenFrames(store, (capture, send) =>
+        {
+            send(new(7, 1, 1, Room));
+            switch (reason)
+            {
+                case "capture": revision++; break;
+                case "reset": scanner.ResetEconomy(); break;
+                case "regulation": scanner.ResetRegulationLevel(); break;
+                case "recognition": scanner.AutoRecognitionEnabled = false; break;
+            }
+            scanner.AutomaticPurchaseTracking = !scanner.AutomaticPurchaseTracking;
+            send(new(7, 2, 2, Room with { Bans = [2] }));
+            Assert.Equal(scanner.RunRevision, capture.Current.RunRevision);
+            Assert.Equal(revision, capture.Current.CaptureRevision);
+            Assert.Equal(continuous, PassiveBanSync.IsCurrent(capture.Current, scanner.RunRevision, revision));
+            if (continuous) Assert.Equal("victoriaShip", Assert.Single(capture.Current.Bans.Value));
+        }, scanner: scanner, captureRevision: () => revision);
+    }
 
     [Theory]
     [InlineData(306, false)]

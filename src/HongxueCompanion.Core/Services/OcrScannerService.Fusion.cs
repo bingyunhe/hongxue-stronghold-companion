@@ -8,6 +8,7 @@ namespace HongxueCompanion.Core.Services;
 public partial class OcrScannerService
 {
     private PassiveMatchSnapshot? _passiveSnapshot;
+    private (int Run, long Capture, long Match, long Sequence)? _activeBattle;
     private volatile ShopLayout? _passiveShop;
     private string? _shopLayoutSource;
 
@@ -66,7 +67,11 @@ public partial class OcrScannerService
     public event Action? VisualEconomyChanged;
     public bool TerminalLevelRestored { get { lock (_runLock) return Fusion.Level == null && _terminalTracker.IsRestored; } }
 
-    public void ApplyPassiveSnapshot(PassiveMatchSnapshot? snapshot)
+    public void ApplyPassiveSnapshot(PassiveMatchSnapshot? snapshot) => ApplyPassiveSnapshot(snapshot, refresh: false);
+
+    public void RefreshPassiveContext() => ApplyPassiveSnapshot(null, refresh: true);
+
+    private void ApplyPassiveSnapshot(PassiveMatchSnapshot? snapshot, bool refresh)
     {
         if (snapshot is { ViewOwnership: ViewOwnership.Own, Round.Value.Phase: 7 or 8,
             Round.Freshness: DataFreshness.Complete })
@@ -85,6 +90,8 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             if (_disposed) return;
+            if (refresh && (_passiveSnapshot == null || _passiveSnapshot.RunRevision == _runRevision &&
+                _passiveSnapshot.CaptureRevision == CaptureRevision)) return;
             var before = _passiveSnapshot == null ? default : DualSourceFusion.Read(_passiveSnapshot,
                 _passiveSnapshot.RunRevision, _passiveSnapshot.CaptureRevision);
             var next = DualSourceFusion.Read(snapshot, _runRevision, CaptureRevision);
@@ -94,6 +101,11 @@ public partial class OcrScannerService
             if (next.View == ViewOwnership.Own &&
                 (next.MatchGeneration <= _endedGeneration || next.MatchGeneration < before.MatchGeneration)) return;
             _passiveSnapshot = next.View == ViewOwnership.Unknown ? null : snapshot;
+            // An option refresh clears the overlay. Keep only the identity needed to verify a
+            // settlement arriving before the next scene. A real loss clears that identity too.
+            if (!refresh)
+                _activeBattle = next.Round?.Phase == null ? null :
+                    (snapshot!.RunRevision, snapshot.CaptureRevision, next.MatchGeneration, snapshot.BattleSequence);
             if (before == next) return;
             var previous = ArbitrationFor(before);
             regulationChanged = before.MergeRegulation(_regulationLevel) != next.MergeRegulation(_regulationLevel);
@@ -361,16 +373,6 @@ public partial class OcrScannerService
             LogShopLayout(accepted.Estimated ? "passive-anchor" : _shopReader.HasLockedLayout ? "passive-locked" : "passive-measured");
         if (changed) GameStateUpdated?.Invoke(_gameState);
         return result;
-    }
-
-    public void RefreshPassiveContext()
-    {
-        lock (_runLock)
-        {
-            if (_passiveSnapshot == null || _passiveSnapshot.RunRevision == _runRevision &&
-                _passiveSnapshot.CaptureRevision == CaptureRevision) return;
-        }
-        ApplyPassiveSnapshot(null);
     }
 
     internal void ObserveTerminalLevel(int? level)

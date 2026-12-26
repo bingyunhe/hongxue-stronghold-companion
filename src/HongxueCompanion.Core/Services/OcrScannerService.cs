@@ -24,6 +24,7 @@ public partial class OcrScannerService : IDisposable
     private readonly object _runLock = new();
     private int? _regulationLevel;
     private int _runRevision;
+    private int _lastRunReset;
     private DateTime _nextRegulationRead = DateTime.MinValue;
     private readonly GameState.GameState _gameState;
     private readonly IReadOnlyList<string> _shopNames;
@@ -70,6 +71,12 @@ public partial class OcrScannerService : IDisposable
     private (long Capture, int Run, int Key)? _lastCustomFrame;
     public event Action<IReadOnlyList<string>, long, int>? PurchasesDetected;
     public int RunRevision { get { lock (_runLock) return _runRevision; } }
+
+    public bool CanContinuePassiveRun(int previousRevision)
+    {
+        lock (_runLock) return previousRevision >= _lastRunReset;
+    }
+
     private bool _automaticPurchaseTracking;
     public bool AutomaticPurchaseTracking
     {
@@ -121,7 +128,7 @@ public partial class OcrScannerService : IDisposable
     {
         lock (_runLock)
         {
-            _runRevision++;
+            _lastRunReset = ++_runRevision;
             _regulationLevel = null;
             _nextRegulationRead = DateTime.MinValue;
         }
@@ -1678,7 +1685,7 @@ public partial class OcrScannerService : IDisposable
                 var next = DualSourceFusion.Read(opening, _runRevision, CaptureRevision);
                 if (!_runEnded || next.Round?.Phase == null || next.Ended || next.MatchGeneration <= _endedGeneration) return;
             }
-            else _runRevision++;
+            else _lastRunReset = ++_runRevision;
             _runEnded = false;
             hadLevel = _regulationLevel.HasValue;
             _regulationLevel = null;
