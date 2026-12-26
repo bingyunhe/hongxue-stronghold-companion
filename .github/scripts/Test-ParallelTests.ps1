@@ -9,7 +9,26 @@ try {
     . "$PSScriptRoot/Get-TestGroups.ps1"
     $workflow = Get-Content -LiteralPath "$PSScriptRoot/../workflows/pr-tests.yml" -Raw
     $matrix = [regex]::Match($workflow, '(?m)^\s+group: \[(.+)\]').Groups[1].Value
-    if ($matrix -cne ($testGroupNames -join ', ')) { throw 'The PR matrix and test filters differ.' }
+    if ($testGroupNames.Count -ne 8 -or $matrix -cne ($testGroupNames -join ', ')) { throw 'Expected eight matching PR shards.' }
+    $modeScript = "$PSScriptRoot/Get-CiMode.ps1"
+    $allowed = @('docs/开发者文档.md', 'docs/sub/guide.md', 'AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md',
+        'SECURITY.md', 'CODE_OF_CONDUCT.md', '.github/ISSUE_TEMPLATE/bug.yml', '.github/PULL_REQUEST_TEMPLATE.md',
+        '.github/CODEOWNERS', 'data/generate.py', 'data/tests/sub/fixture.json', 'tools/helper.py',
+        'tools/helper.mjs', 'tools/helper.md', 'docs\guide.md')
+    if ((& $modeScript -Paths $allowed) -cne 'non-dotnet') { throw 'Expected the allowlisted fast path.' }
+    if ((& $modeScript -Paths @()) -cne 'dotnet' -or (& $modeScript -Paths $allowed -FullThemes) -cne 'dotnet') {
+        throw 'Empty changes and full-themes must run .NET tests.'
+    }
+    foreach ($path in @('README.md', 'CHANGELOG.md', 'RELEASE_NOTES.md', 'tools/gen_themes.py', 'tools\gen_themes.py',
+        'src/App.cs', 'src/docs/a.md', 'data/a.json', 'data/icons/a.png', 'data/template/a.py', 'data/model/a.onnx',
+        'data/maa_resource/a.json', '.github/workflows/pr-tests.yml', '.github/scripts/a.py', 'App.sln', 'App.csproj',
+        'data/tests/App.csproj', '.github/ISSUE_TEMPLATE/App.sln', 'tools/sub/a.py', 'tools/a.ps1', 'docs/a.xaml',
+        'docs/../README.md', 'docs/a.md.bak', 'unknown', '')) {
+        if ((& $modeScript -Paths $path) -cne 'dotnet' -or (& $modeScript -Paths ($allowed + $path)) -cne 'dotnet') {
+            throw "Expected .NET tests for '$path', alone and in mixed changes."
+        }
+    }
+    Write-Output 'PASS strict CI mode allowlist, mixed paths and overrides'
     $scopeScript = "$PSScriptRoot/Get-ThemeScope.ps1"
     $ordinary = @('src/Other/Styles.xaml', 'docs/CHANGELOG.md', 'src/TerminalTests.cs')
     if ((& $scopeScript -Paths $ordinary) -ne 'representative') { throw 'Ordinary PR requires one theme.' }
@@ -33,7 +52,7 @@ try {
     $plan = Get-TestGroups $names $sample
     [Array]::Reverse($names)
     $reverse = Get-TestGroups $names $sample
-    if ($plan.Count -ne 6 -or $plan['shard-3'].Terms[0] -cne 'FullyQualifiedName~Tests.Terminal.' -or
+    if ($plan.Count -ne $testGroupNames.Count -or $plan['shard-3'].Terms[0] -cne 'FullyQualifiedName~Tests.Terminal.' -or
         $plan['shard-4'].Terms[0] -cne "FullyQualifiedName=$themeClass.Foo") {
         throw 'Unexpected LPT, ordinal tie-break or initial runner load.'
     }
@@ -50,6 +69,8 @@ try {
         })
         if ($matchesFound.Count -ne 1) { throw "Expected exactly one shard term for $name" }
     }
+    $enemy = 'HongxueCompanion.Tests.Services.RoundEnemyTests'
+    if ($enemy -cnotin $splitClasses) { throw 'RoundEnemyTests must be split by method.' }
     foreach ($class in $splitClasses) {
         $split = Get-TestGroups @("$class.Foo(x: 1)", "$class.Foo(x: 2)", "$class.FooBar") $full
         $foo = @($split.Values | Where-Object { $_.Terms -ccontains "FullyQualifiedName=$class.Foo" })
@@ -62,12 +83,50 @@ try {
     if ($tiny.Count -ne 1 -or $tiny.Values[0].Count -ne 1) { throw 'Invalid small suite fallback.' }
     Write-Output 'PASS theme scope, deterministic LPT, disjoint filters and small suite'
 
+    $weightRoot = Join-Path $root 'weights'
+    $nested = [IO.Directory]::CreateDirectory((Join-Path $weightRoot 'nested')).FullName
+    $outputPath = Join-Path $weightRoot 'weights.json'
+    @"
+<TestRun><Results>
+  <UnitTestResult testName="Tests.Z.One" outcome="Passed" duration="00:00:01" />
+  <UnitTestResult testName="$enemy.Foo(x: \ud83c\udf86)" outcome="Passed" duration="00:00:00.12345" />
+  <UnitTestResult testName="$enemy.FooBar" outcome="Passed" duration="00:00:04" />
+  <UnitTestResult testName="$enemy.Foo" outcome="Failed" duration="00:00:30" />
+</Results></TestRun>
+"@ | Set-Content -LiteralPath (Join-Path $weightRoot 'tests.trx')
+    @"
+<TestRun><Results>
+  <UnitTestResult testName="Tests.Z.Two" outcome="Passed" duration="00:00:02" />
+  <UnitTestResult testName="Tests.Z.Two" outcome="Passed" duration="00:00:03" />
+  <UnitTestResult testName="$enemy.Foo(x: 🎆)" outcome="Passed" duration="00:00:00.12347" />
+  <UnitTestResult testName="Tests.Skip.One" outcome="NotExecuted" />
+</Results></TestRun>
+"@ | Set-Content -LiteralPath (Join-Path $nested 'tests.trx')
+    $update = "$PSScriptRoot/Update-TestWeights.ps1"
+    & $update -ResultsDirectory $weightRoot -OutputPath $outputPath
+    $raw = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($outputPath))
+    $weights = $raw | ConvertFrom-Json -AsHashtable
+    if ((ConvertFrom-TestDisplayName '\ud83c\udf86') -cne '🎆' -or
+        ($weights.Keys -join ',') -cne "$enemy.Foo,$enemy.FooBar,Tests.Z" -or
+        $weights["$enemy.Foo"] -ne 0.1235 -or $weights["$enemy.FooBar"] -ne 4 -or $weights['Tests.Z'] -ne 2 -or
+        $raw[0] -ne '{' -or $raw.Contains([char]13) -or $raw[-1] -ne [char]10) {
+        throw 'Incorrect TRX weight aggregation, key order or encoding.'
+    }
+    '{"Tests.Old":5,"Tests.Z":9}' | Set-Content -LiteralPath $outputPath
+    & $update -ResultsDirectory $weightRoot -OutputPath $outputPath -MergeExisting
+    $weights = Get-Content -LiteralPath $outputPath -Raw | ConvertFrom-Json -AsHashtable
+    if ($weights.Count -ne 4 -or $weights['Tests.Old'] -ne 5 -or $weights['Tests.Z'] -ne 2) {
+        throw 'Weights should retain only unmeasured prior values.'
+    }
+    Write-Output 'PASS TRX weights, method and class means, Unicode, ordering and merge'
+
     . "$PSScriptRoot/Resolve-TestGroupArtifacts.ps1"
     $firstJobs = foreach ($group in $testGroupNames) {
         @{ name = "Public tests ($group)"; run_attempt = 1; status = 'completed'; conclusion = 'success' }
     }
-    $firstArtifacts = foreach ($n in 1..6) {
-        @{ name = "test-results-1-shard-$n"; id = $n; expired = $false }
+    $ids = 1..$testGroupNames.Count
+    $firstArtifacts = foreach ($n in $ids) {
+        @{ name = "test-results-1-$($testGroupNames[$n-1])"; id = $n; expired = $false }
     }
     $selectionCases = @('first', 'partial', 'summary-only', 'double-digits', 'carried', 'failed', 'cancelled',
         'skipped', 'unfinished', 'unknown', 'invalid-attempt', 'duplicate-job', 'missing-job', 'duplicate-artifact', 'missing-artifact', 'expired')
@@ -78,17 +137,18 @@ try {
         $newArtifact = @{ name = 'test-results-2-shard-3'; id = 23; expired = $false }
         $packages = $firstArtifacts + $newArtifact
         $current = 2
-        $expectedIds = '1,2,23,4,5,6'
+        $expectedIds = $ids.Clone()
+        $expectedIds[2] = 23
         $errorPattern = $null
         switch ($case) {
-            'first' { $current = 1; $expectedIds = '1,2,3,4,5,6' }
-            'summary-only' { $byAttempt[2] = @(@{ name = 'Windows .NET tests' }); $expectedIds = '1,2,3,4,5,6' }
+            'first' { $current = 1; $expectedIds = $ids }
+            'summary-only' { $byAttempt[2] = @(@{ name = 'Windows .NET tests' }); $expectedIds = $ids }
             'double-digits' {
                 $current = 10
                 $byAttempt[10] = @($latest.Clone())
                 $byAttempt[10][0].run_attempt = 10
                 $packages += @{ name = 'test-results-10-shard-3'; id = 103; expired = $false }
-                $expectedIds = '1,2,103,4,5,6'
+                $expectedIds[2] = 103
             }
             'carried' { $byAttempt[2] += $firstJobs + @{ name = 'Public tests (shard-3) extra'; run_attempt = 2 } }
             'failed' { $latest.conclusion = 'failure'; $errorPattern = 'Invalid shard-3 attempt 2' }
@@ -98,7 +158,7 @@ try {
             'unknown' { $latest.conclusion = $null; $errorPattern = 'Invalid shard-3 attempt 2' }
             'invalid-attempt' { $latest.run_attempt = $null; $errorPattern = 'Invalid run_attempt for shard-3' }
             'duplicate-job' { $byAttempt[2] += $latest; $errorPattern = 'Duplicate jobs for shard-3' }
-            'missing-job' { $byAttempt[1] = $firstJobs[0..4]; $errorPattern = 'Missing jobs for shard-6' }
+            'missing-job' { $byAttempt[1] = $firstJobs[0..($firstJobs.Count-2)]; $errorPattern = "Missing jobs for $($testGroupNames[-1])" }
             'duplicate-artifact' { $packages += $newArtifact; $errorPattern = 'test-results-2-shard-3, found 2' }
             'missing-artifact' { $packages = $firstArtifacts; $errorPattern = 'test-results-2-shard-3, found 0' }
             'expired' { $newArtifact.expired = $true; $errorPattern = 'Expired .*test-results-2-shard-3' }
@@ -113,7 +173,7 @@ try {
             if (!$errorPattern -or $_.Exception.Message -notmatch $errorPattern) { throw }
             continue
         }
-        if ($errorPattern -or ($selection.ArtifactId -join ',') -cne $expectedIds) { throw "Wrong artifact selection: $case" }
+        if ($errorPattern -or ($selection.ArtifactId -join ',') -cne ($expectedIds -join ',')) { throw "Wrong artifact selection: $case" }
     }
     Write-Output "$($selectionCases.Count) artifact selection cases passed."
 
@@ -121,14 +181,14 @@ try {
         $LASTEXITCODE = 0
         function gh {
             if (($args -join ' ') -cne 'api --paginate --slurp mock/jobs?per_page=100') { throw 'Missing pagination' }
-            ConvertTo-Json -Depth 5 -InputObject @(@{ jobs = $firstJobs[0..2] }, @{ jobs = $firstJobs[3..5] })
+            ConvertTo-Json -Depth 5 -InputObject @(@{ jobs = $firstJobs[0..2] }, @{ jobs = $firstJobs[3..($firstJobs.Count-1)] })
         }
         $selection = Resolve-TestGroupArtifactSelection $testGroupNames 2 {
             param($number)
             if ($number -ne 2) { throw 'Unnecessary request for an earlier attempt' }
             Get-TestRunItems mock/jobs jobs | ForEach-Object { $_.run_attempt = 2; $_ }
         } { $firstArtifacts | ForEach-Object { $_.name = $_.name.Replace('results-1-', 'results-2-'); $_ } }
-        if (($selection.ArtifactId -join ',') -cne '1,2,3,4,5,6') { throw 'Missing paginated results' }
+        if (($selection.ArtifactId -join ',') -cne ($ids -join ',')) { throw 'Missing paginated results' }
     }
     Write-Output 'PASS paginated job selection and early stop'
 
@@ -168,20 +228,17 @@ try {
     foreach ($case in $cases) {
         $folder = Join-Path $root $case
         New-Item -ItemType Directory -Path $folder | Out-Null
-        $expected = @('Core.Pass', 'Core.Skip', 'Ui.A', 'Ui.B', 'Ui.C', 'Ui.D', 'Update.Pass')
-        $groups = [ordered]@{
-            'shard-1' = @(@{Name='Core.Pass'; Outcome='Passed'}, @{Name='Core.Skip'; Outcome='NotExecuted'})
-            'shard-2' = @(@{Name='Ui.A'; Outcome='Passed'})
-            'shard-3' = @(@{Name='Ui.B'; Outcome='Passed'})
-            'shard-4' = @(@{Name='Ui.C'; Outcome='Passed'})
-            'shard-5' = @(@{Name='Ui.D'; Outcome='Passed'})
-            'shard-6' = @(@{Name='Update.Pass'; Outcome='Passed'})
+        $groups = [ordered]@{}
+        foreach ($group in $testGroupNames) {
+            $groups[$group] = @(@{Name="Core.Pass$($groups.Count)"; Outcome='Passed'})
         }
+        $groups['shard-1'] += @{Name='Core.Skip'; Outcome='NotExecuted'}
+        $expected = @($groups.Values | ForEach-Object { $_.Name })
         switch ($case) {
-            'truncated-names' { $expected += 'Core.Pass'; $groups['shard-1'] += @{Name='Core.Pass'; Outcome='Passed'} }
+            'truncated-names' { $expected += 'Core.Pass0'; $groups['shard-1'] += @{Name='Core.Pass0'; Outcome='Passed'} }
             'unicode-display' { $expected[0] = 'Core.🎆'; $groups['shard-1'][0].Name = 'Core.\ud83c\udf86' }
             'missing' { $expected += 'Missing.Pass' }
-            'duplicate' { $groups['shard-3'] += @{Name='Ui.A'; Outcome='Passed'} }
+            'duplicate' { $groups['shard-3'] += $groups['shard-2'][0] }
             'unexpected' { $groups['shard-4'] += @{Name='Unexpected.Pass'; Outcome='Passed'} }
             'failed' { $groups['shard-2'][0].Outcome = 'Failed' }
             'empty-group' { $groups['shard-3'] = @() }
@@ -192,7 +249,7 @@ try {
         foreach ($group in $groups.Keys) {
             $groupFolder = Join-Path $folder $group
             New-Item -ItemType Directory -Path $groupFolder | Out-Null
-            if ($case -eq 'missing-trx' -and $group -eq 'shard-6') { continue }
+            if ($case -eq 'missing-trx' -and $group -eq $testGroupNames[-1]) { continue }
             $index = 0
             $results = $groups[$group] | ForEach-Object {
                 '<UnitTestResult testId="{0}:{1}" testName="{2}" outcome="{3}" duration="00:00:00.2500000" />' -f $group, $index++, $_.Name, $_.Outcome
@@ -206,8 +263,9 @@ try {
         if ($rejected -ne ($case -notin @('valid', 'truncated-names', 'unicode-display'))) { throw "Incorrect parallel test decision: $case" }
         if ($case -in @('valid', 'truncated-names', 'unicode-display')) {
             $report = Get-Content -LiteralPath (Join-Path $folder 'timing-summary.json') -Raw | ConvertFrom-Json
-            $extra = [int]($case -eq 'truncated-names')
-            if ($report.Executed -ne (7 + $extra) -or $report.Passed -ne (6 + $extra) -or $report.Skipped -ne 1 -or $report.Failed -ne 0) {
+            $passed = $testGroupNames.Count + [int]($case -eq 'truncated-names')
+            if (($report.Groups.Group -join ',') -cne ($testGroupNames -join ',') -or
+                $report.Executed -ne ($passed + 1) -or $report.Passed -ne $passed -or $report.Skipped -ne 1 -or $report.Failed -ne 0) {
                 throw 'Incorrect test counts in timing summary.'
             }
         }

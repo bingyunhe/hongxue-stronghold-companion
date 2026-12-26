@@ -33,6 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       theme_scope: ${{ steps.scope.outputs.theme_scope }}
+      ci_mode: ${{ steps.scope.outputs.ci_mode }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -46,10 +47,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           FULL_THEMES: ${{ contains(github.event.pull_request.labels.*.name, 'full-themes') }}
         run: |
-          $paths = @(git diff --name-only --no-renames "$env:BASE_SHA...$env:HEAD_SHA")
+          $paths = @(git -c core.quotePath=false diff --name-only --no-renames "$env:BASE_SHA...$env:HEAD_SHA")
           if ($LASTEXITCODE -ne 0) { throw 'Cannot determine changed paths' }
           $scope = ./.github/scripts/Get-ThemeScope.ps1 -Paths $paths -FullThemes:($env:FULL_THEMES -eq 'true')
+          $mode = ./.github/scripts/Get-CiMode.ps1 -Paths $paths -FullThemes:($env:FULL_THEMES -eq 'true')
           "theme_scope=$scope" | Tee-Object -FilePath $env:GITHUB_OUTPUT -Append
+          "ci_mode=$mode" | Tee-Object -FilePath $env:GITHUB_OUTPUT -Append
 
   mirror_checksum:
     if: github.event_name == 'pull_request'
@@ -63,14 +66,14 @@ jobs:
 
   groups:
     needs: [plan]
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && needs.plan.outputs.ci_mode == 'dotnet'
     name: Public tests (${{ matrix.group }})
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        group: [shard-1, shard-2, shard-3, shard-4, shard-5, shard-6]
+        group: [shard-1, shard-2, shard-3, shard-4, shard-5, shard-6, shard-7, shard-8]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -92,7 +95,7 @@ jobs:
       - name: Verify test-reuse and coverage decisions
         if: matrix.group == 'shard-1'
         shell: pwsh
-        run: |
+        run: &verify-decisions |
           ./.github/scripts/Test-ReleaseTestReuse.ps1
           ./.github/scripts/Test-ParallelTests.ps1
           python -B .github/scripts/check_public_screenshot_fixtures.py src/HongxueCompanion.Tests
@@ -100,7 +103,7 @@ jobs:
       - name: Verify incremental release packaging
         if: matrix.group == 'shard-1'
         shell: bash
-        run: RELEASE_CHECKSUM_BASH="$(cygpath -am "$BASH")" python -B .github/scripts/test_release_delta.py -v
+        run: &verify-delta RELEASE_CHECKSUM_BASH="$(cygpath -am "$BASH")" python -B .github/scripts/test_release_delta.py -v
       - name: Setup .NET
         uses: actions/setup-dotnet@v6.1.0
         with:
@@ -114,7 +117,7 @@ jobs:
       - name: Verify portable entry points
         if: matrix.group == 'shard-2'
         shell: pwsh
-        run: |
+        run: &verify-launchers |
           $out = Join-Path $env:RUNNER_TEMP 'test-results'
           New-Item -ItemType Directory -Path $out -Force | Out-Null
           ./.github/scripts/Test-PortableLauncher.ps1 | ConvertTo-Json | Set-Content (Join-Path $out 'portable-launcher.json')
@@ -179,12 +182,22 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - name: Require all groups to succeed
+      - name: Require successful checks for the planned CI mode
         shell: pwsh
+        env:
+          CI_MODE: ${{ needs.plan.outputs.ci_mode }}
         run: |
-          if ('${{ needs.plan.result }}' -ne 'success') { throw 'Theme planning failed.' }
-          if ('${{ needs.groups.result }}' -ne 'success') { throw 'A public test group failed, was cancelled, or was skipped.' }
+          if ('${{ needs.plan.result }}' -ne 'success') { throw 'CI planning failed.' }
           if ('${{ needs.mirror_checksum.result }}' -ne 'success') { throw 'Mirror package checksum tests did not succeed.' }
+          switch -CaseSensitive ($env:CI_MODE) {
+            'dotnet' {
+              if ('${{ needs.groups.result }}' -ne 'success') { throw 'All public test groups must pass.' }
+            }
+            'non-dotnet' {
+              if ('${{ needs.groups.result }}' -ne 'skipped') { throw 'Unexpected public test group execution.' }
+            }
+            default { throw "Unknown CI mode: $env:CI_MODE" }
+          }
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -202,7 +215,20 @@ jobs:
             git checkout --detach $env:PR_HEAD_SHA
             if ($LASTEXITCODE -ne 0) { throw 'Cannot check out equivalent PR head' }
           }
+      - name: Verify test-reuse and coverage decisions
+        if: needs.plan.outputs.ci_mode == 'non-dotnet'
+        shell: pwsh
+        run: *verify-decisions
+      - name: Verify incremental release packaging
+        if: needs.plan.outputs.ci_mode == 'non-dotnet'
+        shell: bash
+        run: *verify-delta
+      - name: Verify portable entry points
+        if: needs.plan.outputs.ci_mode == 'non-dotnet'
+        shell: pwsh
+        run: *verify-launchers
       - name: Collect and verify complete test coverage
+        if: needs.plan.outputs.ci_mode == 'dotnet'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -238,7 +264,7 @@ jobs:
             throw 'Every discovered public test must pass.'
           }
       - name: Upload test timings
-        if: always()
+        if: always() && needs.plan.outputs.ci_mode == 'dotnet'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: test-timings-${{ github.run_attempt }}
@@ -250,6 +276,7 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python -B -m unittest discover -s data/tests -p "test_*.py"
       - name: Record successful test evidence
+        if: needs.plan.outputs.ci_mode == 'dotnet'
         shell: pwsh
         run: |
           $sha = git rev-parse HEAD
@@ -266,6 +293,7 @@ jobs:
              suite = $suite; runnerOS = $env:RUNNER_OS } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'result.json') -Encoding utf8
       - name: Upload test evidence
+        if: needs.plan.outputs.ci_mode == 'dotnet'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: verified-tests-${{ github.run_attempt }}

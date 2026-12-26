@@ -2,13 +2,11 @@ param([Parameter(Mandatory)][string]$ResultsDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# VSTest discovery and TRX use different representations for supplementary Unicode.
-$surrogates = '\\u([dD][89aAbB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})'
-$decode = { param($match) [string][char][Convert]::ToInt32($match.Groups[1].Value, 16) + [char][Convert]::ToInt32($match.Groups[2].Value, 16) }
+. "$PSScriptRoot/Get-TestGroups.ps1"
 $expected = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
 $expectedCount = 0
 foreach ($name in Get-Content -LiteralPath (Join-Path $ResultsDirectory 'expected-tests.txt')) {
-    $name = [regex]::Replace($name, $surrogates, $decode)
+    $name = ConvertFrom-TestDisplayName $name
     if (-not $expected.ContainsKey($name)) { $expected[$name] = 0 }
     $expected[$name]++
     $expectedCount++
@@ -16,7 +14,6 @@ foreach ($name in Get-Content -LiteralPath (Join-Path $ResultsDirectory 'expecte
 if ($expectedCount -eq 0) { throw 'No public tests were discovered.' }
 $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $tests = @()
-. "$PSScriptRoot/Get-TestGroups.ps1"
 $groups = foreach ($group in $testGroupNames) {
     [xml]$trx = Get-Content -LiteralPath (Join-Path $ResultsDirectory "$group/tests.trx") -Raw
     $results = @($trx.TestRun.Results.UnitTestResult)
@@ -24,7 +21,7 @@ $groups = foreach ($group in $testGroupNames) {
     $skipped = 0
     $failed = 0
     foreach ($result in $results) {
-        $name = [regex]::Replace([string]$result.testName, $surrogates, $decode)
+        $name = ConvertFrom-TestDisplayName $result.testName
         if (-not $expected.ContainsKey($name)) { throw "Unexpected test: $name" }
         if (-not $seen.Add([string]$result.testId)) { throw "Test ran in more than one group: $name" }
         # xUnit truncates long theory arguments, so different cases can share a display name.
