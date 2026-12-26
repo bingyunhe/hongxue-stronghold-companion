@@ -3,6 +3,7 @@ using System.Text.Json;
 using HongxueCompanion.CaptureHelper;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.Services.PassiveCapture;
+using HongxueCompanion.Core.ViewModels;
 
 namespace HongxueCompanion.Tests.Services.PassiveCapture;
 
@@ -59,6 +60,47 @@ public class PassiveEnemyTests
         Emit(scene with { Kind = EventKind.Opening, Round = new(1, 3), Effects = [new(1, 10)] });
         Assert.Equal(1, Assert.Single(state.EffectStartRounds).Value);
         Assert.DoesNotContain(effect, state.EffectStartRounds.Keys);
+    }
+
+    [Fact]
+    public void SameNameBountyAndRegularWaveKeepSeparateCountsInForecastAndReplay()
+    {
+        const string key = "enemyeffect_5_1";
+        var effect = new MatchEffect(checked((byte)Array.IndexOf(CaptureContract.EffectKeys, key)), 123);
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect>
+        {
+            [key] = RunEffect.FromBounty("源石虫", "添加1只源石虫", 1)
+        });
+        var id = checked((ushort)Array.FindIndex(CaptureContract.Enemies, e => e.Key == "enemy_1007_slime"));
+        var regular = new SpawnPreview(0, id, 0, 7, 1);
+        var open = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Round: new(1, 3),
+            Preview: [regular], Waves: [new(1, 2)]);
+        var state = new PassiveMatchSnapshot().Apply(new(1, 1, 1, open));
+        Assert.Empty(state.Preview!.Bounties);
+        var choice = new CaptureEvent(EventKind.Preparation, View: ViewOwnership.Own, Round: new(1, null), Effects: [effect]);
+        var selected = state.Apply(new(1, 2, 2, choice), catalog: catalog);
+        var repeated = selected.Apply(new(1, 3, 3, choice), catalog: catalog);
+        Assert.Same(selected.Preview, repeated.Preview);
+        var both = open with { Kind = EventKind.Scene, Preview = [regular, new(1, id, 1, 1, 1)], Effects = [effect] };
+        var explicitWave = state.Apply(new(1, 2, 2, both), catalog: catalog);
+        RunEnemy[] expected = [new("源石虫", "常规", 7), new("源石虫", "悬赏", 1)];
+        foreach (var snapshot in new[] { repeated, explicitWave })
+        {
+            var enemies = RunEnemy.FromPreview(snapshot.Preview!);
+            Assert.Equal(expected, enemies);
+            var restored = RunEnemy.ToPreview(1, JsonSerializer.Deserialize<RunEnemy[]>(JsonSerializer.Serialize(enemies))!);
+            Assert.Equal(7, restored.Counts["源石虫"]);
+            Assert.Equal(1, restored.BountyCounts["源石虫"]);
+            Assert.Equal(expected, RunEnemy.FromPreview(restored));
+            var vm = new EnemyViewModel();
+            vm.UpdateForecast(snapshot, catalog);
+            Assert.Equal([new ForecastEnemy("源石虫", 7, false, false), new ForecastEnemy("源石虫", 1, false, true)],
+                Assert.Single(vm.Forecast).Enemies);
+        }
+        var more = both with { Preview = [regular, new(1, id, 1, 2, 1)] };
+        var changed = explicitWave.Apply(new(1, 3, 3, more), catalog: catalog);
+        Assert.Equal(2, changed.Preview!.BountyCounts["源石虫"]);
+        Assert.Equal(7, changed.Preview.Counts["源石虫"]);
     }
 
     [Fact]

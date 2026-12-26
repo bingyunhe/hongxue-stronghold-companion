@@ -39,6 +39,88 @@ public sealed class RunTimelineTests
     }
 
     [Fact]
+    public void LockedWaveRecordsLateBountyOnceWithoutReplayingTheBoardOrPurchases()
+    {
+        var effect = new MatchEffect(0, 123);
+        var bounty = RunEffect.FromBounty("逐腐兽", "添加1只逐腐兽", 1);
+        var catalog = new RunEffectCatalog(new Dictionary<string, RunEffect> { [CaptureContract.EffectKeys[0]] = bounty });
+        var recorder = new PassiveRunTimelineRecorder(catalog);
+        var state = new PassiveMatchSnapshot();
+        var now = DateTimeOffset.UtcNow;
+        void Step(CaptureEvent e)
+        {
+            var frame = new Envelope(1, state.BattleSequence + 1, 1, e);
+            state = state.Apply(frame, catalog: catalog);
+            recorder.Observe(frame, state, now);
+        }
+        var open = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Round: new(1, 3),
+            Preview: [new(0, 2, 0, 7, 1)], Pieces: [new(38, 0x30004)], Equips: [new(313, 0)],
+            Economy: new(25, 3, 1, 6, []), Hp: 26);
+        Step(open);
+        Step(open with { Kind = EventKind.Purchase, Economy = open.Economy! with { Money = 22 } });
+        var combat = new CaptureEvent(EventKind.Scene, View: ViewOwnership.Own, Round: new(1, 4), Preview: [], Effects: []);
+        Step(combat);
+        var locked = Assert.Single(recorder.Draft(now)!.Rounds);
+        Assert.True(locked.Locked);
+        Assert.Empty(locked.Effects);
+        Assert.Single(locked.Enemies);
+        var unit = Assert.Single(locked.Units);
+        var action = Assert.Single(locked.Actions);
+        var gear = locked.GearChanges.ToArray();
+        var late = combat with { Effects = [effect], Pieces = [], Equips = [], Economy = open.Economy, Hp = 24 };
+        Step(late);
+        Assert.True(recorder.Checkpoint);
+        Assert.Equal(24, locked.Hp);
+        Assert.Equal(bounty, Assert.Single(locked.Effects));
+        Assert.Contains(new RunEnemy("逐腐兽", "悬赏", 1), locked.Enemies);
+        var enemies = locked.Enemies;
+        Step(late);
+        Assert.False(recorder.Checkpoint);
+        Assert.Same(enemies, locked.Enemies);
+        Assert.Same(unit, Assert.Single(locked.Units));
+        Assert.Equal(action, Assert.Single(locked.Actions));
+        Assert.Equal(gear, locked.GearChanges);
+        Assert.Equal((ushort)313, Assert.Single(locked.Stored!));
+        Assert.Equal(22, locked.Balance);
+        Step(open with { Kind = EventKind.Scene, Round = new(2, 3), Preview = [new(0, 2, 0, 7, 2)], Effects = [effect] });
+        var draft = recorder.Draft(now)!;
+        Assert.Equal(effect, Assert.Single(draft.Effects));
+        Assert.Equal(bounty, Assert.Single(draft.Rounds[0].Effects));
+        Assert.Empty(draft.Rounds[1].Effects);
+        Assert.DoesNotContain(draft.Rounds[1].Enemies, e => e.Kind == "悬赏");
+        Assert.Equal(1, state.EffectStartRounds[effect]);
+        Assert.Empty(state.Preview!.Bounties);
+    }
+
+    [Fact]
+    public void LockedWaveCheckpointsIndependentEffectAndPreviewChanges()
+    {
+        var recorder = new PassiveRunTimelineRecorder(new(new Dictionary<string, RunEffect>()));
+        var state = new PassiveMatchSnapshot();
+        var now = DateTimeOffset.UtcNow;
+        void Step(CaptureEvent e)
+        {
+            var frame = new Envelope(1, state.BattleSequence + 1, 1, e);
+            state = state.Apply(frame);
+            recorder.Observe(frame, state, now);
+        }
+        var open = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Round: new(1, 104));
+        Step(open);
+        var combat = open with { Kind = EventKind.Scene, Effects = [new(1, 42)] };
+        Step(combat);
+        Assert.True(recorder.Checkpoint);
+        var id = checked((ushort)Array.FindIndex(CaptureContract.Enemies, e => e.Key == "enemy_2001_duckmi"));
+        var preview = combat with { Preview = [new(1, id, 0, 2, 1)] };
+        Step(preview);
+        Assert.True(recorder.Checkpoint);
+        Step(preview);
+        Assert.False(recorder.Checkpoint);
+        var row = Assert.Single(recorder.Draft(now)!.Rounds);
+        Assert.Single(row.Effects);
+        Assert.Equal(new RunEnemy("鸭爵", "悬赏", 2), Assert.Single(row.Enemies));
+    }
+
+    [Fact]
     public void EquipmentHealthAndShopSurviveDraftAndLateSettlement()
     {
         var path = Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N"));

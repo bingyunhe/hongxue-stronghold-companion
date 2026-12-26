@@ -1234,6 +1234,34 @@ public class OcrScannerServiceTests
     }
 
     [Fact]
+    public void DisposedScannerRejectsLateHudReadingsEvenWithTheCurrentRevision()
+    {
+        using var connection = new GameConnectionService();
+        var scanner = CreateScanner(() => null, new(), () => connection);
+        using var active = CreateScanner(() => null, new(), () => connection);
+        var run = scanner.RunRevision;
+        var capture = connection.CaptureRevision;
+        var hud = new ShopEconomy(1, 4, 5, false, "规程等级7", true);
+        int visual = 0, fused = 0, activeVisual = 0, activeFused = 0;
+        scanner.VisualEconomyChanged += () => visual++;
+        scanner.EconomyChanged += _ => fused++;
+        active.VisualEconomyChanged += () => activeVisual++;
+        active.EconomyChanged += _ => activeFused++;
+        scanner.Dispose();
+        Assert.Equal(run + 1, scanner.RunRevision);
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Null(scanner.PublishEconomyReading(hud, connection, run, capture, true));
+            Assert.Null(scanner.PublishEconomyReading(hud, connection, scanner.RunRevision, capture, true));
+            Assert.Same(hud, active.PublishEconomyReading(hud, connection, active.RunRevision, capture, true));
+        }
+        Assert.Null(scanner.VisualEconomy);
+        Assert.Equal((0, 0), (visual, fused));
+        Assert.Equal(hud, active.VisualEconomy);
+        Assert.Equal((1, 1), (activeVisual, activeFused));
+    }
+
+    [Fact]
     public async Task ShopEconomyPublishesOnlyConfirmedValuesAndResetClearsThem()
     {
         using var scanner = CreateScanner(() => _screenshot, new(), economyReader: CreateEconomyReader());

@@ -9,6 +9,7 @@ public sealed record RoundEnemyInfo(int Round, IReadOnlyList<string> Names)
 {
     public IReadOnlyDictionary<string, int> Counts { get; init; } = new Dictionary<string, int>();
     public IReadOnlyList<string> Bounties { get; init; } = [];
+    public IReadOnlyDictionary<string, int> BountyCounts { get; init; } = new Dictionary<string, int>();
     public IReadOnlyDictionary<string, string> BountyLanes { get; init; } = new Dictionary<string, string>();
     public IReadOnlyList<string> Leaders { get; init; } = [];
     public IReadOnlyList<string> RouteNames => Leaders.Count == 0 ? Names :
@@ -21,6 +22,27 @@ public sealed record RoundEnemyInfo(int Round, IReadOnlyList<string> Names)
     public string? Hint { get; init; }
     internal bool FromPreview { get; init; }
     internal bool HasCompleteList => !IsPartial && (FromPreview || Names.Count > 0 || Leaders.Count > 0);
+
+    internal RoundEnemyInfo WithBounties(Dictionary<string, int> bounties)
+    {
+        if (bounties.Count == 0) return this;
+        // Counts remains a name lookup for unambiguous enemies. Route enemies win collisions.
+        var counts = new Dictionary<string, int>(Counts);
+        foreach (var (name, count) in bounties)
+            if (!Names.Contains(name) && !Leaders.Contains(name)) counts[name] = count;
+        return this with { Bounties = [.. bounties.Keys], BountyCounts = bounties, Counts = counts };
+    }
+
+    public IEnumerable<(string Name, int Count, bool Bounty)> EnumerateEnemies()
+    {
+        foreach (var name in RouteNames) yield return (name, Counts.GetValueOrDefault(name), false);
+        foreach (var name in Bounties)
+        {
+            if (!BountyCounts.TryGetValue(name, out int count) && !Names.Contains(name) && !Leaders.Contains(name))
+                count = Counts.GetValueOrDefault(name);
+            yield return (name, count, true);
+        }
+    }
 }
 
 public partial class OcrScannerService

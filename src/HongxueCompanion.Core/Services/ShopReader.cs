@@ -566,10 +566,18 @@ public sealed class ShopReader(IOcrEngine engine, IReadOnlyList<string> catalogN
             [red, red, red, 0, 0], [green, green, green, 0, 0], [blue, blue, blue, 0, 0],
             [0, 0, 0, 1, 0], [offset, offset, offset, 0, 1]]));
         var patch = new Bitmap(bounds.Width, bounds.Height);
-        using var graphics = Graphics.FromImage(patch);
-        graphics.DrawImage(strip, new Rectangle(Point.Empty, patch.Size), bounds.X, bounds.Y,
-            bounds.Width, bounds.Height, GraphicsUnit.Pixel, attributes);
-        return patch;
+        try
+        {
+            using var graphics = Graphics.FromImage(patch);
+            graphics.DrawImage(strip, new Rectangle(Point.Empty, patch.Size), bounds.X, bounds.Y,
+                bounds.Width, bounds.Height, GraphicsUnit.Pixel, attributes);
+            return patch;
+        }
+        catch
+        {
+            patch.Dispose();
+            throw;
+        }
     }
 
     internal static (List<int> Lefts, double Pitch) DetectSlots(BmpPixels pixels, int width)

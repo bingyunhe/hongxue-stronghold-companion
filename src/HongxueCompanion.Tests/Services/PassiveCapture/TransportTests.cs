@@ -120,6 +120,53 @@ public class TransportTests
     }
 
     [Fact]
+    public void FullQueueAcceptsRetransmissionAndExtensionThenDeliversOnce()
+    {
+        var calls = new List<byte[]>();
+        var side = new TcpSide(false, new(false, false, (_, bytes, _) => calls.Add(bytes.ToArray()),
+            () => Assert.Fail()), () => Assert.Fail());
+        byte[] body = [.. Enumerable.Range(0, 129).Select(i => (byte)i)];
+        var packet = Frame(300, body);
+        side.Feed(0, true, [], 0);
+        for (int i = 0; i < 128; i++) side.Feed(9u + (uint)i, false, body.AsSpan(i, 1), 10);
+        side.Feed(9, false, body.AsSpan(0, 1), 30);
+        Assert.Equal(128, side.Buffered);
+        side.Feed(136, false, body.AsSpan(127), 40);
+        Assert.Equal(129, side.Buffered);
+        Assert.Empty(calls);
+        side.Feed(1, false, packet.AsSpan(0, 8), 50);
+        side.Feed(1, false, packet, 60);
+        Assert.Equal(body, Assert.Single(calls));
+        Assert.Equal(0, side.Buffered);
+    }
+
+    [Fact]
+    public void RetransmissionDoesNotExtendGapDeadlineOrRelaxQueueLimits()
+    {
+        int lost = 0;
+        var side = new TcpSide(false, new(false, false, (_, _, _) => Assert.Fail(), () => Assert.Fail()), () => lost++);
+        side.Feed(0, true, [], 0);
+        for (uint seq = 2; seq < 130; seq++) side.Feed(seq, false, [1], 10);
+        side.Feed(130, false, [1], 20);
+        Assert.Equal((1, 0), (lost, side.Buffered));
+
+        side.Reset();
+        var data = new byte[Frames.MaxBody + 1];
+        side.Feed(0, true, [], 30);
+        side.Feed(2, false, data.AsSpan(0, Frames.MaxBody - 1), 40);
+        side.Feed(2, false, data.AsSpan(0, Frames.MaxBody), 50);
+        side.Feed(2, false, data.AsSpan(0, Frames.MaxBody), 539);
+        Assert.Equal((1, Frames.MaxBody), (lost, side.Buffered));
+        side.Expire(540);
+        Assert.Equal((2, 0), (lost, side.Buffered));
+
+        side.Feed(0, true, [], 550);
+        side.Feed(2, false, data.AsSpan(0, Frames.MaxBody), 560);
+        side.Feed(2, false, data, 570);
+        Assert.Equal((3, 0), (lost, side.Buffered));
+    }
+
+    [Fact]
     public void MissingOrConflictingSegmentsInvalidateTheStream()
     {
         int lost = 0;

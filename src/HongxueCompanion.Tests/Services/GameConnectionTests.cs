@@ -434,6 +434,51 @@ public sealed class GameConnectionTests : IDisposable
         connection.ConnectionStatus.CaptureDetails.Should().Contain(displayId == 0 ? "雷电增强截图" : "普通 ADB");
     }
 
+    [Theory]
+    [InlineData("same")]
+    [InlineData("display")]
+    [InlineData("package")]
+    [InlineData("physical")]
+    [InlineData("focus")]
+    [InlineData("missing")]
+    [InlineData("reconnect")]
+    public async Task FailedGestureRetriesOnlyOnTheOriginalScreen(string change)
+    {
+        var screen = new AdbGameDisplay(0, null, "com.hypergryph.arknights", true);
+        AdbGameDisplay[] displays = [screen];
+        var swipes = new List<AdbInputMethods>();
+        var opens = new List<AdbInputMethods>();
+        using var connection = new GameConnectionService(ConnectionSettings(EmulatorKind.Unknown), IntPtr.Zero,
+            _ => displays, connect: (_, _, _, input, _) =>
+            {
+                opens.Add(input);
+                if (input == AdbInputMethods.AdbShell && change == "reconnect")
+                    displays = [screen with { DisplayId = 2 }];
+                return new StubGameAdbController(() => new([1], 1280, 720, 17), (_, _, _, _, _) =>
+                {
+                    swipes.Add(input);
+                    if (input == AdbInputMethods.AdbShell) return true;
+                    displays = change switch
+                    {
+                        "display" => [screen with { DisplayId = 2 }],
+                        "package" => [screen with { PackageName = "com.hypergryph.arknights.bilibili" }],
+                        "physical" => [screen with { PhysicalDisplayId = "2345" }],
+                        "focus" => [screen with { IsFocused = false }],
+                        "missing" => [],
+                        _ => [screen]
+                    };
+                    return false;
+                });
+            });
+        Assert.Equal(new byte[] { 1 }, await connection.CaptureForConnectionTestAsync(1920));
+        long revision = connection.CaptureRevision;
+        Assert.False(connection.ScrollInformationPanelDown(revision + 1));
+        Assert.Empty(swipes);
+        Assert.Equal(change == "same", connection.ScrollInformationPanelDown(revision));
+        Assert.Equal(change is "same" or "reconnect" ? 2 : 1, opens.Count);
+        swipes.Should().Equal(change == "same" ? [AdbInputMethods.Maatouch, AdbInputMethods.AdbShell] : [AdbInputMethods.Maatouch]);
+    }
+
     private const AdbScreencapMethods MainScreencapMethods = AdbScreencapMethods.Default & ~AdbScreencapMethods.EmulatorExtras;
 
     [Fact]

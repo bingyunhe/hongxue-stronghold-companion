@@ -1645,7 +1645,7 @@ public partial class OcrScannerService : IDisposable
         bool changed;
         lock (_runLock)
         {
-            if (revision != _runRevision || _pauseBanScreenDetection
+            if (_disposed || revision != _runRevision || _pauseBanScreenDetection
                 || !IsCurrentCapture(connection, captureRevision)) return null;
             if (fullHud)
             {
@@ -1964,6 +1964,7 @@ public partial class OcrScannerService : IDisposable
         lock (_runLock)
         {
             _disposed = true;
+            _runRevision++;
             _scanTimer.Stop();
             _scanTimer.Dispose();
             _panelProbeTimer.Dispose();

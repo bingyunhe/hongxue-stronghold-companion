@@ -154,7 +154,10 @@ internal sealed class TcpSide(bool outbound, Frames frames, Action lost)
         {
             // An out-of-order upload might be the middle of an authentication
             // message. Never cache it, even for a previously identified socket.
-            if (outbound || frames.Probing || delta > Frames.MaxBody || Buffered + data.Length > Frames.MaxBody || _pending.Count >= 128)
+            _pending.TryGetValue(seq, out var prior);
+            int addedBytes = Math.Max(0, data.Length - (prior?.Length ?? 0));
+            if (outbound || frames.Probing || delta > Frames.MaxBody || addedBytes > Frames.MaxBody - Buffered ||
+                prior == null && _pending.Count >= 128)
             {
                 Reset();
                 lost();
@@ -162,14 +165,10 @@ internal sealed class TcpSide(bool outbound, Frames frames, Action lost)
                 return;
             }
             if (_pending.Count == 0) _gapSince = now;
-            if (_pending.TryGetValue(seq, out var prior))
-            {
-                if (prior.Length >= data.Length) return;
-                Buffered -= prior.Length;
-                Array.Clear(prior);
-            }
+            if (addedBytes == 0) return;
+            if (prior != null) Array.Clear(prior);
             _pending[seq] = data.ToArray();
-            Buffered += data.Length;
+            Buffered += addedBytes;
             return;
         }
         Consume(seq, data, now);

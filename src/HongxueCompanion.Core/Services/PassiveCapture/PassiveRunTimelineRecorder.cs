@@ -30,21 +30,19 @@ public sealed record RunUnit(string Name, bool Elite, int Col, int Row)
 public sealed record RunEquipmentChange(string Kind, ushort EquipId, string? Operator = null);
 public sealed record RunEnemy(string Name, string Kind, int Count)
 {
-    internal static RunEnemy[] FromPreview(RoundEnemyInfo preview)
-    {
-        RunEnemy Enemy(string name, string kind) => new(name, kind, preview.Counts.GetValueOrDefault(name));
-        return [.. preview.Names.Select(n => Enemy(n, "常规")),
-            .. preview.Leaders.Select(n => Enemy(n, "领袖")), .. preview.Bounties.Select(n => Enemy(n, "悬赏"))];
-    }
+    internal static RunEnemy[] FromPreview(RoundEnemyInfo preview) =>
+        [.. preview.EnumerateEnemies().Select(e => new RunEnemy(e.Name,
+            e.Bounty ? "悬赏" : preview.Leaders.Contains(e.Name) ? "领袖" : "常规", e.Count))];
 
     internal static RoundEnemyInfo ToPreview(int round, RunEnemy[] enemies)
     {
         string[] Names(string kind) => [.. enemies.Where(e => e.Kind == kind).Select(e => e.Name)];
-        return new(round, Names("常规"))
+        Dictionary<string, int> Counts(bool bounty) => enemies.Where(e => (e.Kind == "悬赏") == bounty)
+            .GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.First().Count);
+        return new RoundEnemyInfo(round, Names("常规"))
         {
-            Leaders = Names("领袖"), Bounties = Names("悬赏"), FromPreview = true,
-            Counts = enemies.GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.First().Count)
-        };
+            Leaders = Names("领袖"), Counts = Counts(false), FromPreview = true
+        }.WithBounties(Counts(true));
     }
 }
 public sealed record RunBond(string Name, bool Active, int Count, int Layers, int Delta, bool WasActive);
@@ -214,6 +212,12 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
         if (row.Locked)
         {
             RecordHealth(row, e);
+            if (stage.Phase is 4 or 6 or 104)
+            {
+                if (!e.Effects.IsDefaultOrEmpty) Checkpoint |= RecordEffects(row, e.Effects);
+                if (snapshot.Preview is { BountyCounts.Count: > 0 } late && late.Round == row.Round)
+                    RecordNewBounties(row, late);
+            }
             return null;
         }
         // 开局准备前的 0 是占位值，不能用作首回合生命基线。
@@ -238,20 +242,10 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
         {
             if (e.Kind is EventKind.Scene or EventKind.Opening)
                 row.Enemies = RunEnemy.FromPreview(preview);
-            else if (e.Kind is EventKind.Preparation or EventKind.Purchase && stage.Phase is null or 3 or 102 &&
-                preview.Bounties.Any(name => !row.Enemies.Any(enemy => enemy.Kind == "悬赏" && enemy.Name == name &&
-                    enemy.Count == preview.Counts.GetValueOrDefault(name))))
-            {
-                row.Enemies = RunEnemy.FromPreview(preview);
-                Checkpoint = true;
-            }
+            else if (e.Kind is EventKind.Preparation or EventKind.Purchase && stage.Phase is null or 3 or 102)
+                RecordNewBounties(row, preview);
         }
-        foreach (var effect in snapshot.Effects)
-        {
-            if (!seenEffects.Add(effect)) continue;
-            effects.Add(effect);
-            row.Effects.Add(Catalog.Resolve(effect));
-        }
+        RecordEffects(row, snapshot.Effects);
 
         bool rest = stage.Phase is 3 or 102;
         if (!rest) lastAction = null;
@@ -321,6 +315,29 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
         }
         row.Units = [.. units];
         return null;
+    }
+
+    private bool RecordEffects(RunRound row, ImmutableArray<MatchEffect> incoming)
+    {
+        int before = effects.Count;
+        foreach (var effect in incoming)
+        {
+            if (!seenEffects.Add(effect)) continue;
+            effects.Add(effect);
+            row.Effects.Add(Catalog.Resolve(effect));
+        }
+        return effects.Count != before;
+    }
+
+    private void RecordNewBounties(RunRound row, RoundEnemyInfo preview)
+    {
+        foreach (var (name, count) in preview.BountyCounts)
+        {
+            if (row.Enemies.Any(enemy => enemy.Kind == "悬赏" && enemy.Name == name && enemy.Count == count)) continue;
+            row.Enemies = RunEnemy.FromPreview(preview);
+            Checkpoint = true;
+            return;
+        }
     }
 
     private static void RecordHealth(RunRound row, CaptureEvent e)

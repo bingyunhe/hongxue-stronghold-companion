@@ -143,20 +143,15 @@ public sealed record PassiveMatchSnapshot
         }
         if (required == null) return this;
 
-        List<string>? names = null;
         Dictionary<string, int>? counts = null;
         foreach (var (name, count) in required)
         {
-            int existing = preview.Counts.GetValueOrDefault(name);
-            bool listed = preview.Bounties.Contains(name);
-            if (listed && existing >= count) continue;
-            names ??= [.. preview.Bounties];
-            counts ??= new(preview.Counts);
-            if (!listed) names.Add(name);
-            counts[name] = Math.Max(existing, count);
+            if (preview.BountyCounts.GetValueOrDefault(name) >= count) continue;
+            counts ??= new(preview.BountyCounts);
+            counts[name] = count;
         }
-        if (names == null) return this;
-        var updated = preview with { Bounties = names.AsReadOnly(), Counts = counts! };
+        if (counts == null) return this;
+        var updated = preview.WithBounties(counts);
         return this with { Preview = updated, KnownRounds = KnownRounds.SetItem(stage.Round, updated) };
     }
 

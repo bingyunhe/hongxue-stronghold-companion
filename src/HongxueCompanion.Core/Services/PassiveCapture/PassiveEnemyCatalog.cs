@@ -45,8 +45,8 @@ internal static class PassiveEnemyCatalog
     private static RoundEnemyInfo Build(int round, ImmutableArray<SpawnPreview> rows,
         RoundEnemyInfo? previous, IReadOnlySet<string>? possible)
     {
-        List<string> normal = [], leaders = [], bounties = [];
-        Dictionary<string, int> counts = [];
+        List<string> normal = [], leaders = [];
+        Dictionary<string, int> counts = [], bounties = [];
         foreach (var row in rows)
         {
             var entry = CaptureContract.Enemies[row.Enemy];
@@ -54,8 +54,7 @@ internal static class PassiveEnemyCatalog
             // single-type waves, e.g. a lone 源石虫 in the tutorial.
             if (entry.Bounty != null && (entry.Normal == null || IsReward(row, entry.Normal)))
             {
-                counts[entry.Bounty] = counts.GetValueOrDefault(entry.Bounty) + row.Count;
-                if (!bounties.Contains(entry.Bounty)) bounties.Add(entry.Bounty);
+                bounties[entry.Bounty] = bounties.GetValueOrDefault(entry.Bounty) + row.Count;
                 continue;
             }
             var name = entry.Normal!;
@@ -64,12 +63,12 @@ internal static class PassiveEnemyCatalog
             if (!list.Contains(name)) list.Add(name);
         }
         if (previous?.Round == round && previous.Names.SequenceEqual(normal) &&
-            previous.Leaders.SequenceEqual(leaders) && previous.Bounties.SequenceEqual(bounties) &&
+            previous.Leaders.SequenceEqual(leaders) && previous.BountyCounts.SequenceEqual(bounties) &&
             counts.All(pair => previous.Counts.GetValueOrDefault(pair.Key) == pair.Value)) return previous;
-        return new(round, normal.AsReadOnly())
+        return new RoundEnemyInfo(round, normal.AsReadOnly())
         {
-            Counts = counts, Bounties = bounties.AsReadOnly(), Leaders = leaders.AsReadOnly(), FromPreview = true
-        };
+            Counts = counts, Leaders = leaders.AsReadOnly(), FromPreview = true
+        }.WithBounties(bounties);
 
         bool IsReward(SpawnPreview row, string name)
         {
