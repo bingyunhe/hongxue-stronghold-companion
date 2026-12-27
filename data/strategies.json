@@ -1,6 +1,6 @@
 {
-  "_modificationNotice": "Current-season strategy data extracted from PRTS game data; see NOTICE. Game assets belong to their respective owners.",
-  "source": "https://torappu.prts.wiki/gamedata/latest/excel/activity_table.json",
+  "_modificationNotice": "Current-season strategy data extracted from game data; see NOTICE. Game assets belong to their respective owners.",
+  "source": "https://github.com/Kengxxiao/ArknightsGameData/blob/HEAD/zh_CN/gamedata/excel/activity_table.json",
   "reference": "https://prts.wiki/w/卫戍协议·规程/PRTS盟约记录",
   "season": "act3autochess/V3_1_1",
   "strategies": [
