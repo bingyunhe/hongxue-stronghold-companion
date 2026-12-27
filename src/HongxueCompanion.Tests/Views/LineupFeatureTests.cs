@@ -96,6 +96,7 @@ public sealed class LineupFeatureTests(WpfTestHost ui)
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     [InlineData(GameShopTheme.Ursus, false)]
+    [InlineData(GameShopTheme.Ursus, true)]
     public Task LineupPickers(GameShopTheme theme, bool night) => ui.RunAsync(() =>
     {
         ThemeManager.Apply(theme, night);
@@ -187,12 +188,23 @@ public sealed class LineupFeatureTests(WpfTestHost ui)
         Assert.True(skills.IsVisible);
         Assert.InRange(skills.ActualHeight, 20, 24);
         Assert.InRange(skills.ActualWidth, 72, 118);
-        Assert.Equal(new CornerRadius(5), Descendants<Border>(skills).Single(b => b.Name == "frame").CornerRadius);
         var slider = Assert.Single(Descendants<ListBox>(cards[0]));
         Assert.Equal(24, slider.ActualHeight);
-        Assert.Equal(new CornerRadius(6), Assert.IsType<Border>(VisualTreeHelper.GetChild(slider, 0)).CornerRadius);
         var selected = Assert.IsType<ListBoxItem>(slider.SelectedItem);
-        Assert.Equal(new CornerRadius(4), Descendants<Border>(selected).Single(b => b.Name == "seg").CornerRadius);
+        void AssertThemeRadii()
+        {
+            var radius = Assert.IsType<CornerRadius>(Application.Current.FindResource("RowCornerRadius"));
+            Assert.Equal(radius, Descendants<Border>(skills).Single(b => b.Name == "frame").CornerRadius);
+            Assert.Equal(radius, Assert.IsType<Border>(VisualTreeHelper.GetChild(slider, 0)).CornerRadius);
+            Assert.Equal(radius, Descendants<Border>(selected).Single(b => b.Name == "seg").CornerRadius);
+        }
+        AssertThemeRadii();
+        ThemeManager.Apply(theme == GameShopTheme.Ursus ? GameShopTheme.Terminal : GameShopTheme.Ursus, !night);
+        Pump();
+        AssertThemeRadii();
+        ThemeManager.Apply(theme, night);
+        Pump();
+        AssertThemeRadii();
         Capture(custom);
         custom.Width = custom.MinWidth;
         custom.FilterToggle.IsChecked = true;
