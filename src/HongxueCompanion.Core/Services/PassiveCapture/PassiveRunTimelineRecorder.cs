@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.Core.Services.PassiveCapture;
 
@@ -25,6 +26,7 @@ public sealed class RunEffectCatalog(IReadOnlyDictionary<string, RunEffect> entr
 
 public sealed record RunUnit(string Name, bool Elite, int Col, int Row)
 {
+    public Facing? Facing { get; init; }
     public ushort[] Equipment { get; init; } = [];
 }
 public sealed record RunEquipmentChange(string Kind, ushort EquipId, string? Operator = null);
@@ -85,6 +87,8 @@ public sealed record RunTimeline(Guid Id, DateTimeOffset Start, DateTimeOffset E
 {
     public string[]? Bans { get; init; }
     public string[]? Diy { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EndEstimated { get; init; }
     [JsonIgnore] public int? FinalHp => Rounds.LastOrDefault(r => r.Hp.HasValue)?.Hp;
     [JsonIgnore] public int TotalDamage => Rounds.Sum(r => r.Damage);
     [JsonIgnore] public int? FinalLevel => Rounds.LastOrDefault(r => r.Level.HasValue)?.Level;
@@ -171,16 +175,11 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
         }
         if (e.Round?.Phase is 7 or 8)
         {
-            var completed = context;
             if (e.View == ViewOwnership.Own && rounds.LastOrDefault(r => r.Locked) is { } last)
                 RecordHealth(last, e);
+            var completed = Draft(now)!.Complete(now);
             Detach();
-            return rounds.Any(r => r.Locked)
-                ? new(Guid.NewGuid(), completed.Start, now, completed.Mode, completed.Boss, completed.HiddenBoss, [.. rounds])
-                {
-                    Bans = [.. completed.Bans.Select(b => PassiveBanSync.Names[b])],
-                    Diy = [.. completed.Diy.OrderBy(d => d.Slot).Select(d => DiyOperators.Entries[d.Operator].Name)]
-                } : null;
+            return completed;
         }
         if (snapshot.ViewOwnership != ViewOwnership.Own || snapshot.Round is not
             { Freshness: DataFreshness.Complete, Value: { Round: > 0 } stage })
@@ -311,7 +310,17 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
             if (PassiveChessCatalog.Slot(piece) is not { } slot) continue;
             var unit = PassiveChessCatalog.Resolve(piece.ChessId, snapshot.Diy);
             units.Add(new(unit?.OperatorName ?? "未知干员", unit?.IsElite ?? false, slot.Col, slot.Row)
-                { Equipment = piece.Equipment.AsSpan().ToArray() });
+            {
+                Equipment = piece.Equipment.AsSpan().ToArray(),
+                Facing = slot.Row < 0 ? null : piece.Direction switch
+                {
+                    0 => Facing.Up,
+                    1 => Facing.Right,
+                    2 => Facing.Down,
+                    3 => Facing.Left,
+                    _ => null
+                }
+            });
         }
         row.Units = [.. units];
         return null;

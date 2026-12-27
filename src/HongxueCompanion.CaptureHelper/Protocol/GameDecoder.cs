@@ -34,7 +34,8 @@ internal sealed class GameDecoder
     private Dictionary<int, ushort> _equips = [];
     private Dictionary<int, ImmutableArray<ushort>> _attached = [];
     private bool _hasDeployment;
-    private Dictionary<int, int> _positions = [];
+    private readonly record struct Placement(int Position, byte Direction);
+    private Dictionary<int, Placement> _positions = [];
     private byte? _round;
 
     internal void Reset()
@@ -153,8 +154,8 @@ internal sealed class GameDecoder
         var result = ImmutableArray.CreateBuilder<Piece>(_pieces.Count);
         foreach (var (instance, chess) in _pieces)
         {
-            if (!_positions.TryGetValue(instance, out int position)) return default;
-            result.Add(new(chess, position, _attached.GetValueOrDefault(instance)));
+            if (!_positions.TryGetValue(instance, out var placement)) return default;
+            result.Add(new(chess, placement.Position, _attached.GetValueOrDefault(instance), placement.Direction));
         }
         return result.MoveToImmutable();
     }
@@ -164,8 +165,8 @@ internal sealed class GameDecoder
         if (_equips.Count == 0) return [];
         var result = ImmutableArray.CreateBuilder<StoredEquipment>();
         foreach (var (instance, id) in _equips)
-            if (_positions.TryGetValue(instance, out int pos) && pos is <= 0 and >= -127)
-                result.Add(new(id, pos));
+            if (_positions.TryGetValue(instance, out var item) && item.Position is <= 0 and >= -127)
+                result.Add(new(id, item.Position));
         result.Sort((a, b) => b.Position.CompareTo(a.Position));
         return result.ToImmutable();
     }
@@ -299,14 +300,14 @@ internal sealed class GameDecoder
         for (int n = r.Count(); n > 0; n--) { r.Skip(); r.Take(4); }
     }
 
-    private static Dictionary<int, int> Positions(ref Reader r, out ImmutableArray<MatchBond> bonds)
+    private static Dictionary<int, Placement> Positions(ref Reader r, out ImmutableArray<MatchBond> bonds)
     {
-        var positions = new Dictionary<int, int>();
+        var positions = new Dictionary<int, Placement>();
         for (int n = r.Count(512); n > 0; n--)
         {
             int instance = r.Int(), position = r.Int();
-            r.Take(2);
-            positions[instance] = position;
+            byte direction = (byte)(r.Short() >> 8);
+            positions[instance] = new(position, position > 0 && direction <= 3 ? direction : byte.MaxValue);
         }
         var rows = ImmutableArray.CreateBuilder<MatchBond>();
         int seen = 0;
@@ -328,7 +329,7 @@ internal sealed class GameDecoder
         internal readonly Dictionary<int, ImmutableArray<ushort>> Attached = [];
     }
 
-    private static Dictionary<int, ushort> Deployment(ref Reader r, out Dictionary<int, int> positions,
+    private static Dictionary<int, ushort> Deployment(ref Reader r, out Dictionary<int, Placement> positions,
         out ImmutableArray<MatchBond> bonds, EquipmentSet? gear = null)
     {
         var pieces = new Dictionary<int, ushort>();
@@ -358,7 +359,7 @@ internal sealed class GameDecoder
     }
 
     private sealed record Player(byte Seat, byte Round, EconomyState Economy, Dictionary<int, ushort> Pieces,
-        Dictionary<int, int> Positions, Pools Pools, ImmutableArray<MatchBond> Bonds, ImmutableArray<MatchEffect> Effects,
+        Dictionary<int, Placement> Positions, Pools Pools, ImmutableArray<MatchBond> Bonds, ImmutableArray<MatchEffect> Effects,
         short Hp, EquipmentSet? Gear);
 
     private static Player Preparation(ref Reader r, byte? ownSeat = null)

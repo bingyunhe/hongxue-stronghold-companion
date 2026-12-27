@@ -151,12 +151,55 @@ public partial class SklandHistoryView
             if (unit == null) return tile;
             var op = service!.FindOperator(record, unit.Name);
             var portrait = new Avatar { Source = op?.IconPath, Text = unit.Name };
+            var facing = unit.Row >= 0 ? unit.Facing : null;
             if (unit.Elite)
-                portrait.Badge = new TextBlock { Text = "★", FontSize = 11, Foreground = ColorFor("EliteTextBrush"),
+                portrait.Badge = new TextBlock { Text = "★", FontSize = facing.HasValue ? 9 : 11,
+                    LineHeight = facing.HasValue ? 9 : double.NaN, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                    Foreground = ColorFor("EliteTextBrush"),
                     Background = ColorFor("CardBackgroundBrush"), HorizontalAlignment = HorizontalAlignment.Left,
                     VerticalAlignment = VerticalAlignment.Top };
-            tile.Child = EquipmentVisual.WithBadges(portrait, unit.Equipment, Lookup, 13);
-            tile.ToolTip = unit.Name + (unit.Elite ? " · 精锐" : "");
+            var layers = new Grid { Children = { portrait } };
+            if (unit.Equipment.Length > 0)
+            {
+                // Keep the entire edge midpoint free even when multiple items are worn.
+                var badges = EquipmentVisual.BadgeStrip(unit.Equipment, Lookup,
+                    facing is Facing.Right or Facing.Down or Facing.Left ? 9 : 13,
+                    facing == Facing.Down ? Orientation.Vertical : Orientation.Horizontal);
+                if (facing.HasValue && !unit.Elite) badges.Margin = new Thickness(1);
+                layers.Children.Add(badges);
+            }
+            string tip = unit.Name + (unit.Elite ? " · 精锐" : "");
+            if (facing is { } direction)
+            {
+                var (x, y) = PlacementCells.Vector(direction);
+                // Use the full cell so WPF doesn't clip the right and bottom strokes at the inset frame.
+                var center = new Point(size / 2, size / 2);
+                var axis = new Vector(x, y);
+                var side = new Vector(-y, x);
+                var edge = center + axis * 16.5;
+                var start = edge - side * 8;
+                var end = edge + side * 8;
+                var stripe = new Line
+                {
+                    X1 = start.X, Y1 = start.Y, X2 = end.X, Y2 = end.Y,
+                    StrokeThickness = 2.5, IsHitTestVisible = false,
+                    Margin = new Thickness(-tile.BorderThickness.Left - 1)
+                };
+                stripe.SetResourceReference(Shape.StrokeProperty, "SuccessBrush");
+                layers.Children.Add(stripe);
+                var arrow = new Polygon
+                {
+                    Points = [center + axis * 16, center + axis * 4.5 + side * 5.25, center + axis * 4.5 - side * 5.25],
+                    StrokeThickness = 1.5, StrokeLineJoin = PenLineJoin.Round, IsHitTestVisible = false,
+                    Margin = stripe.Margin
+                };
+                arrow.SetResourceReference(Shape.FillProperty, "SuccessBrush");
+                arrow.SetResourceReference(Shape.StrokeProperty, "CardBackgroundBrush");
+                layers.Children.Add(arrow);
+                tip += " · " + PlacementCells.FacingText(direction);
+            }
+            tile.Child = layers;
+            tile.ToolTip = tip;
             return tile;
         }
     }

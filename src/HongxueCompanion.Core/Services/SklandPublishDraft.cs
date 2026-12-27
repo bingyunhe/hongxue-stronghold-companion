@@ -67,6 +67,10 @@ public sealed record SklandPublishDraft(string Title, string Scope, string[] Str
         if (!stages.Any(s => s.Final && s.Operators.Length > 0)) throw new InvalidDataException("请先填写成型阵容的干员。");
         foreach (var stage in stages)
         {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var op in stage.Operators)
+                if (!names.Add(op.Name))
+                    throw new InvalidDataException($"「{stage.Name}」包含重复干员（{op.Name}），森空岛攻略同一阶段不支持重复干员，请先去重后再发布。");
             if (stage.Notes.Length > 1000) throw new InvalidDataException($"「{stage.Name}」的攻略讲解超过官网的 1000 字上限。");
             if (!stage.Final && (!stage.Start.HasValue || !stage.End.HasValue))
                 throw new InvalidDataException($"请先在阵容编辑器为「{stage.Name}」设置起止回合。");

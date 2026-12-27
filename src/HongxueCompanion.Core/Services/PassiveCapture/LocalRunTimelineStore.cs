@@ -10,13 +10,20 @@ internal sealed record RunTimelineDraft(DateTimeOffset Start, DateTimeOffset Upd
     string MapId, string Boss, string HiddenBoss, string[] Training, string[] Bans, byte BanMode,
     DiySlot[] Diy, WaveForecast[] Waves, RunRound[] Rounds, MatchEffect[] Effects, PlannedRoundDraft[]? PlannedRounds = null)
 {
-    internal bool Expired(DateTimeOffset now)
-    {
-        bool solo = CaptureContract.Modes.Any(m => m.Name == Mode &&
-            (m.Key.StartsWith("mode_single_", StringComparison.Ordinal) ||
-             m.Key.StartsWith("mode_training_", StringComparison.Ordinal)));
-        return now - UpdatedAt > (solo ? TimeSpan.FromDays(7) : TimeSpan.FromMinutes(10));
-    }
+    internal bool Solo => CaptureContract.Modes.Any(m => m.Name == Mode &&
+        (m.Key.StartsWith("mode_single_", StringComparison.Ordinal) ||
+         m.Key.StartsWith("mode_training_", StringComparison.Ordinal)));
+
+    internal bool Expired(DateTimeOffset now) =>
+        now - UpdatedAt > (Solo ? TimeSpan.FromDays(7) : TimeSpan.FromMinutes(10));
+
+    internal RunTimeline? Complete(DateTimeOffset? end) => !Rounds.Any(r => r.Locked) ? null :
+        new(Guid.NewGuid(), Start, end ?? UpdatedAt, Mode, Boss, HiddenBoss, Rounds)
+        {
+            EndEstimated = end == null,
+            Bans = [.. Bans.Select(b => PassiveBanSync.Names[b])],
+            Diy = [.. Diy.OrderBy(d => d.Slot).Select(d => DiyOperators.Entries[d.Operator].Name)]
+        };
 
     internal bool Valid()
     {
@@ -89,30 +96,72 @@ public sealed class LocalRunTimelineStore(string directory)
         catch (JsonException ex) { throw new InvalidDataException("无法读取本地复盘数据。", ex); }
     }
 
-    public void Save(RunTimeline run) => WithMutex(path, () =>
-        WriteAtomic(path, Read().Where(r => r.Id != run.Id).Prepend(run)));
-
-    internal RunTimelineDraft? ReadDraft()
+    public RunTimeline Save(RunTimeline run)
     {
-        RunTimelineDraft? draft = null;
-        WithMutex(draftPath, () =>
+        WithMutex(path, () =>
         {
-            try
+            var history = Read();
+            // Reconnects preserve Start even for old drafts. Keep the original local link on promotion.
+            var saved = history.FirstOrDefault(r => r.Start == run.Start && r.Mode == run.Mode);
+            if (saved != null && saved.Id != run.Id)
             {
-                using var file = File.OpenRead(draftPath);
-                var data = JsonSerializer.Deserialize<RunTimelineDraft>(file);
-                if (data != null && data.Valid() && !data.Expired(DateTimeOffset.Now))
+                if (!saved.EndEstimated || run.EndEstimated)
                 {
-                    draft = data;
+                    run = saved;
                     return;
                 }
+                run = run with { Id = saved.Id };
             }
-            catch (FileNotFoundException) { return; }
-            catch (DirectoryNotFoundException) { return; }
-            catch (JsonException) { /* Discard only the unreadable draft under the same lock. */ }
+            WriteAtomic(path, history.Where(r => r.Id != run.Id).Prepend(run));
+        });
+        return run;
+    }
+
+    internal RunTimelineDraft? ReadDraft(Action<RunTimeline>? onExpired = null)
+    {
+        RunTimelineDraft? draft = null;
+        RunTimeline? expired = null;
+        WithMutex(draftPath, () =>
+        {
+            draft = LoadDraft();
+            if (draft == null || !draft.Expired(DateTimeOffset.Now)) return;
+            if (draft.Solo && draft.Complete(null) is { } run) expired = Save(run);
+            File.Delete(draftPath);
+            draft = null;
+        });
+        if (expired != null) onExpired?.Invoke(expired);
+        return draft;
+    }
+
+    private RunTimelineDraft? LoadDraft()
+    {
+        try
+        {
+            using var file = File.OpenRead(draftPath);
+            var draft = JsonSerializer.Deserialize<RunTimelineDraft>(file);
+            if (draft != null && draft.Valid()) return draft;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (JsonException) { /* Discard only the unreadable draft under the same lock. */ }
+        File.Delete(draftPath);
+        return null;
+    }
+
+    public RunTimeline? PromoteMatchingDraft(IReadOnlyList<SklandHistoryRecord> history, SklandHistoryService catalogue)
+    {
+        RunTimeline? completed = null;
+        WithMutex(draftPath, () =>
+        {
+            if (LoadDraft() is not { Solo: true } draft || draft.Complete(null) is not { } run) return;
+            var match = history.Where(row => Matches(run, row, catalogue))
+                .MinBy(row => (row.StartTime!.Value - run.Start).Duration());
+            if (match == null && !draft.Expired(DateTimeOffset.Now)) return;
+            if (match?.EndTime is { } end) run = run with { End = end, EndEstimated = false };
+            completed = Save(run);
             File.Delete(draftPath);
         });
-        return draft;
+        return completed;
     }
 
     internal void SaveDraft(RunTimelineDraft draft) => WithMutex(draftPath, () => WriteAtomic(draftPath, draft));
@@ -168,8 +217,16 @@ public sealed class LocalRunTimelineStore(string directory)
 
     private static bool Matches(RunTimeline run, SklandHistoryRecord row, SklandHistoryService catalogue)
     {
-        if (SklandSeasonStatistics.Season(row) != SklandSeasonStatistics.SequenceOne || row.PlayedAt == null || row.StartTime is { } start && (start - run.Start).Duration() > TimeSpan.FromMinutes(3)
-            || row.EndTime is { } end && (end - run.End).Duration() > TimeSpan.FromMinutes(3)) return false;
+        var tolerance = TimeSpan.FromMinutes(3);
+        if (SklandSeasonStatistics.Season(row) != SklandSeasonStatistics.SequenceOne || row.PlayedAt == null ||
+            row.StartTime is { } start && (start - run.Start).Duration() > tolerance) return false;
+        if (run.EndEstimated)
+        {
+            // A solo run can be ended in the lobby hours after its last battle packet.
+            if (row.Mode != SklandHistoryMode.Solo || row.StartTime == null ||
+                row.EndTime is { } end && run.End - end > tolerance) return false;
+        }
+        else if (row.EndTime is { } end && (end - run.End).Duration() > tolerance) return false;
         if (row.Mode != SklandHistoryMode.All && Solo(run.Mode) != (row.Mode == SklandHistoryMode.Solo)) return false;
         var difficulty = row.DifficultyLabel.Replace(" ", "");
         if (difficulty.StartsWith("规程等级", StringComparison.Ordinal) && difficulty.Contains('-'))

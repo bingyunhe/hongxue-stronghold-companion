@@ -16,11 +16,12 @@ public readonly record struct ShopSlot(byte Slot, byte Price, ushort ChessId, bo
 public sealed record EconomyState(byte Money, byte Level, byte FreeRefresh, byte UpgradeCost, ImmutableArray<ShopSlot> Slots);
 public readonly record struct StoredEquipment(ushort EquipId, int Position);
 public readonly record struct EscapedEnemy(ushort Enemy, ushort Count);
-public readonly record struct Piece(ushort ChessId, int Position, ImmutableArray<ushort> Equipment = default)
+public readonly record struct Piece(ushort ChessId, int Position, ImmutableArray<ushort> Equipment = default,
+    byte Direction = byte.MaxValue)
 {
-    public bool Equals(Piece other) => ChessId == other.ChessId && Position == other.Position
+    public bool Equals(Piece other) => ChessId == other.ChessId && Position == other.Position && Direction == other.Direction
         && Equipment.AsSpan().SequenceEqual(other.Equipment.AsSpan());
-    public override int GetHashCode() => HashCode.Combine(ChessId, Position);
+    public override int GetHashCode() => HashCode.Combine(ChessId, Position, Direction);
     public bool Bench => Position <= 0;
     public int? BenchIndex => Bench ? -Position : null;
     public int? Row => Bench ? null : Position >> 16;
@@ -66,6 +67,7 @@ internal readonly record struct Envelope(long Generation, long Sequence, long Ti
 // blob, extension dictionary or arbitrary command in either direction.
 internal static partial class CaptureContract
 {
+    private const ushort Version = 2;
     internal const byte Start = 1, Stop = 2;
     internal const int HeaderSize = 32, MaxPayload = 4096;
     internal const int PlanLimit = 600;
@@ -97,12 +99,15 @@ internal static partial class CaptureContract
         100 => "等待战斗", 101 => "等待首领战斗", _ => null
     };
 
+    private static byte CheckedDirection(byte direction) =>
+        direction is <= 3 or byte.MaxValue ? direction : throw new InvalidDataException();
+
     internal static byte[] Encode(Envelope frame)
     {
         using var buffer = new MemoryStream();
         using var w = new BinaryWriter(buffer);
         var e = frame.Event;
-        w.Write((ushort)1);
+        w.Write(Version);
         w.Write((ushort)e.Kind);
         w.Write(0);
         w.Write(frame.Generation);
@@ -137,6 +142,7 @@ internal static partial class CaptureContract
             {
                 w.Write(piece.ChessId);
                 w.Write(piece.Position);
+                w.Write(CheckedDirection(piece.Direction));
                 w.Write(checked((byte)piece.Equipment.AsSpan().Length));
                 foreach (var id in piece.Equipment.AsSpan()) w.Write(id);
             }
@@ -225,7 +231,7 @@ internal static partial class CaptureContract
         var length = ReadInt32LittleEndian(header.AsSpan(4));
         long gen = ReadInt64LittleEndian(header.AsSpan(8)), sequence = ReadInt64LittleEndian(header.AsSpan(16));
         long time = ReadInt64LittleEndian(header.AsSpan(24));
-        if (ReadUInt16LittleEndian(header) != 1 || !Enum.IsDefined(kind) ||
+        if (ReadUInt16LittleEndian(header) != Version || !Enum.IsDefined(kind) ||
             length is < 9 or > MaxPayload || gen < 1 || sequence < 1 || time < 0)
             throw new InvalidDataException();
         var bytes = new byte[length];
@@ -260,12 +266,13 @@ internal static partial class CaptureContract
             {
                 ushort chess = r.ReadUInt16();
                 int position = r.ReadInt32();
+                byte direction = CheckedDirection(r.ReadByte());
                 int attached = r.ReadByte();
                 equipmentCount += attached;
                 if (equipmentCount > 128) throw new InvalidDataException();
                 var ids = ImmutableArray.CreateBuilder<ushort>(attached);
                 for (int j = 0; j < attached; j++) ids.Add(ReadEquipment());
-                list.Add(new(chess, position, ids.MoveToImmutable()));
+                list.Add(new(chess, position, ids.MoveToImmutable(), direction));
             }
             pieces = list.MoveToImmutable();
         }

@@ -17,10 +17,11 @@ internal sealed class GameFixture
     internal void Text(string value = "discard-example") { N(value.Length); B(Encoding.ASCII.GetBytes(value)); }
     internal void Move(byte seat)
     {
-        B(seat); N(2); I(20); I(-3); Zero(2); I(21); I(0x00010003); Zero(2); N(0);
+        B(seat); N(2); I(20); I(-3); N(0x0100); I(21); I(0x00010003); N(0x0300); N(0);
     }
 
     internal bool Timeline { get; set; }
+    internal byte Direction { get; init; }
     internal bool Gear { get; init; }
     internal bool RuntimeOnly { get; init; }
     internal (int First, int Second) OtherPieces { get; init; } = (42, 48);
@@ -35,7 +36,7 @@ internal sealed class GameFixture
         N(Gear ? 5 : 1); I(22); N(400);
         if (Gear) { I(23); N(352); I(24); N(seat == 2 ? 313 : 325); I(25); N(427); I(26); N(428); }
         N(0);
-        N(Gear ? 5 : 3); I(20); I(0x00020005); Zero(2); I(21); I(-1); Zero(2);
+        N(Gear ? 5 : 3); I(20); I(0x00020005); B(Direction, 3); I(21); I(-1); Zero(2);
         if (Gear) { I(24); I(-2); Zero(2); I(25); I(0); Zero(2); I(26); I(-1); Zero(2); }
         else { I(22); I(0x00020005); Zero(2); }
         if (Timeline)
@@ -298,7 +299,27 @@ public class GameDecoderTests
         f.Move(2);
         var moved = decoder.Decode(328, f.Bytes, 20)!;
         Assert.Equal(new Piece(42, -3, [400]), moved.Pieces[0]);
-        Assert.Equal(new Piece(48, 0x10003), moved.Pieces[1]);
+        Assert.Equal(new Piece(48, 0x10003, Direction: 3), moved.Pieces[1]);
+    }
+
+    [Fact]
+    public void DeploymentAndPartialMovesUseHighByteAndClearUnknownDirections()
+    {
+        var decoder = new GameDecoder();
+        foreach (var (id, direction) in new[] { (300, 0), (302, 1), (306, 2), (328, 3), (328, 4), (328, 255) })
+        {
+            var f = new GameFixture { Direction = (byte)direction };
+            if (id is 300 or 302) f.Scene(3, initial: id == 300);
+            else if (id == 306) f.Player(2, 12);
+            else
+            {
+                f.B(2); f.N(1); f.I(20); f.I(0x00030006); f.B((byte)direction, 1); f.N(0);
+            }
+            var pieces = decoder.Decode(id, f.Bytes, 0)!.Pieces;
+            Assert.Equal(new Piece(42, id == 328 ? 0x30006 : 0x20005, [400],
+                direction <= 3 ? (byte)direction : byte.MaxValue), pieces[0]);
+            Assert.Equal(new Piece(48, -1), pieces[1]);
+        }
     }
 
     [Fact]

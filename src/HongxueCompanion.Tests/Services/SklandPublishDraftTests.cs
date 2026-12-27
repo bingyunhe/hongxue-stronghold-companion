@@ -6,6 +6,27 @@ namespace HongxueCompanion.Tests.Services;
 
 public sealed class SklandPublishDraftTests
 {
+    [Theory]
+    [InlineData(true, "成型阵容")]
+    [InlineData(false, "开局")]
+    public void RejectsSameNameOnlyWithinThePublishedStage(bool final, string stage)
+    {
+        var lineup = new Lineup
+        {
+            EditorStages = [new() { Id = "early", Name = "开局", StartRound = 1, EndRound = 4 },
+                new() { Id = "final", Name = "成型阵容", IsFinal = true }],
+            EarlySlots = [new() { OperatorName = "慕斯" }],
+            Slots = [new() { OperatorName = "慕斯" }]
+        };
+        Assert.Equal(2, SklandPublishDraft.FromLineup(lineup).Tabs.Length);
+        var slots = final ? lineup.Slots : lineup.EarlySlots;
+        slots.Add(new() { OperatorName = "慕斯", IsElite = true });
+        var error = Assert.Throws<InvalidDataException>(() => SklandPublishDraft.FromLineup(lineup));
+        Assert.Contains($"「{stage}」包含重复干员（慕斯）", error.Message);
+        Assert.Contains("去重", error.Message);
+        Assert.Equal(2, slots.Count);
+    }
+
     [Fact]
     public void ExportsEditedSlotsRoundBoundariesEquipmentAndStrategyOrder()
     {

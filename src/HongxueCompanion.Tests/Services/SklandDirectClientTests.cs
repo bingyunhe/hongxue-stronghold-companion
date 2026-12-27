@@ -368,6 +368,31 @@ public sealed class SklandDirectClientTests
     }
 
     [Theory]
+    [InlineData(400, true)]
+    [InlineData(422, true)]
+    [InlineData(408, false)]
+    [InlineData(500, false)]
+    public async Task OnlyGuideParameterRefusalsAreDefinitive(int status, bool rejected)
+    {
+        int posts = 0;
+        using var http = new HttpClient(new Handler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/refresh"))
+                return Task.FromResult(Json(JsonSerializer.Serialize(new { code = 0, data = new { token = "fixture" } })));
+            if (request.Method == HttpMethod.Post) posts++;
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status));
+        }));
+        var client = new SklandDirectClient(http);
+        SklandRole role = new("u", "", "官服", false);
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.CanCreateGuideAsync("sample", role, default));
+        Task Create() => client.CreateGuideAsync("sample", role, new("阵容", "", [], []), default, default);
+        if (rejected)
+            Assert.Contains($"HTTP {status}", (await Assert.ThrowsAsync<SklandGuideRejectedException>(Create)).Message);
+        else await Assert.ThrowsAsync<InvalidDataException>(Create);
+        Assert.Equal(1, posts);
+    }
+
+    [Theory]
     [InlineData(401, false)]
     [InlineData(10000, false)]
     [InlineData(403, false)]

@@ -9,15 +9,13 @@ namespace HongxueCompanion.App.Controls;
 
 internal static class EquipmentVisual
 {
-    internal static UIElement WithBadges(UIElement portrait, IReadOnlyList<ushort> ids,
-        Func<string, Equipment?> lookup, double size)
+    internal static Viewbox BadgeStrip(IReadOnlyList<ushort> ids,
+        Func<string, Equipment?> lookup, double size, Orientation orientation)
     {
-        if (ids.Count == 0) return portrait;
-        var strip = new StackPanel { Orientation = Orientation.Horizontal };
+        var strip = new StackPanel { Orientation = orientation };
         foreach (var id in ids) strip.Children.Add(Item(id, lookup, size, false));
-        var box = new Viewbox { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+        return new Viewbox { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
             StretchDirection = StretchDirection.DownOnly, Child = strip };
-        return new Grid { Children = { portrait, box } };
     }
 
     internal static void FillRack(WrapPanel rack, IReadOnlyList<ushort> ids, Func<string, Equipment?> lookup)
