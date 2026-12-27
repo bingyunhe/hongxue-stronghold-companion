@@ -375,7 +375,7 @@ public class SettingsManager
         }
     }
 
-    private async Task<bool> LoadOptionalSwitchAsync(string file)
+    private async Task<bool> LoadOptionalSwitchAsync(string file, bool defaultValue = false)
     {
         try
         {
@@ -383,14 +383,27 @@ public class SettingsManager
         }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            return false;
+            return defaultValue;
         }
         catch (JsonException)
         {
-            AppLogger.Warn("Settings", $"{file} 设置无效，恢复默认关闭");
+            AppLogger.Warn("Settings", $"{file} 设置无效，已关闭");
             return false;
         }
     }
+
+    public async Task<bool> LoadHotDataUpdateAsync()
+    {
+        try { return await LoadOptionalSwitchAsync("hot-data-update.json", defaultValue: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLogger.Warn("HotData", $"无法读取自动更新设置，本次关闭自动检查（{ex.GetType().Name}）");
+            return false;
+        }
+    }
+
+    public Task SaveHotDataUpdateAsync(bool enabled) =>
+        SavePreferenceAsync("hot-data-update.json", JsonSerializer.Serialize(enabled));
 
     public Task<bool> LoadAutomaticGameThemeAsync() => LoadOptionalSwitchAsync("game-theme-auto.json");
 

@@ -1013,6 +1013,35 @@
                                         </StackPanel>
                                     </Grid>
                                 </Border>
+                                <Border x:Name="HotDataCard" Style="{StaticResource SettingsCard}" Margin="0,6,0,0">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="CheckHotDataButton" DockPanel.Dock="Right" Content="检查数据" Tag="accent"
+                                                    Style="{StaticResource SmallActionButton}" Margin="6,0,0,0" Click="OnCheckHotData" />
+                                            <StackPanel>
+                                                <TextBlock Text="游戏数据热更新" FontSize="12" FontWeight="Bold" TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock x:Name="HotDataVersion" FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                           Foreground="{DynamicResource TextSecondaryBrush}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <DockPanel Margin="0,8,0,0">
+                                            <CheckBox x:Name="HotDataToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
+                                                      AutomationProperties.Name="启动与后台自动更新游戏数据" IsChecked="True"
+                                                      VerticalAlignment="Center" Click="OnToggleHotData" />
+                                            <TextBlock Text="启动与后台自动更新游戏数据" FontSize="12" TextWrapping="Wrap" Margin="0,0,6,0"
+                                                       VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </DockPanel>
+                                        <TextBlock x:Name="HotDataStatusText" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <WrapPanel>
+                                            <Button x:Name="ApplyHotDataButton" Content="立即应用" Click="OnApplyHotData" Visibility="Collapsed"
+                                                    Style="{StaticResource SmallActionButton}" Margin="0,6,6,0" />
+                                            <Button x:Name="ResetHotDataButton" Content="回退内置" Click="OnResetHotData" Visibility="Collapsed"
+                                                    Style="{StaticResource SmallActionButton}" Margin="0,6,0,0" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
                                 <TextBlock Text="更新与网络" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>

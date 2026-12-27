@@ -46,6 +46,7 @@ public partial class App : Application
     private ScreenCaptureService? _captureService;
     private System.Windows.Threading.DispatcherTimer? _connectionStatusTimer;
     private System.Windows.Threading.DispatcherTimer? _memoryTimer;
+    private System.Windows.Threading.DispatcherTimer? _hotDataTimer;
     private readonly SemaphoreSlim _informationScanGate = new(1, 1);
     private List<HongxueCompanion.Core.Models.ShopItem> _lastShopItems = [];
     private List<TrackingEntry> _shopTrackingEntries = [];
@@ -1140,6 +1141,9 @@ public partial class App : Application
                 RefreshShopPool();
             }, () => _informationScanGate.CurrentCount == 0 || !sidePanel.ConfigurationControls.IsEnabled);
 
+        sidePanel.InitHotData(GameDataReload, new HotDataUpdateService(hotData, appVersion),
+            await _settingsManager.LoadHotDataUpdateAsync(), hotData.FellBackAtStartup);
+
         // Show windows and start services
         if (passiveEnabled) passive.Start();
         _shopTrackingEntries = trackingVm.ShopTrackingEntries;
@@ -1167,6 +1171,13 @@ public partial class App : Application
 
         // Start background update check
         _ = _sidePanel.StartUpdateCheckAsync();
+        _hotDataTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
+        _hotDataTimer.Tick += async (_, _) =>
+        {
+            _hotDataTimer.Interval = TimeSpan.FromHours(6);
+            await sidePanel.CheckHotDataAsync(manual: false);
+        };
+        _hotDataTimer.Start();
         return true;
     }
 
@@ -1184,6 +1195,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         AppLogger.Info("App", "Shutting down");
+        _hotDataTimer?.Stop();
         GameDataReload?.Dispose();
         _passiveCapture?.Dispose();
         _assistantTray?.Dispose();

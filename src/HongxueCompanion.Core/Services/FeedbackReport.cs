@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services.PassiveCapture;
 
@@ -63,12 +64,19 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
         Volatile.Write(ref _latestConnectionFailure, message);
     }
 
-    public static FeedbackReport Prepare(OverlaySnapshot? overlay = null, PassiveCaptureSnapshot? passive = null)
+    public static FeedbackReport Prepare(OverlaySnapshot? overlay = null, PassiveCaptureSnapshot? passive = null,
+        DataAssetResolver? current = null, DataAssetResolver? pending = null, bool fellBack = false)
     {
         RecognitionSample[] samples = [..FieldFeedback.LoadGames(), ..RecognitionDiagnostics.Samples.Freeze()];
         var snapshot = RecognitionDiagnostics.Latest;
         var version = Assembly.GetEntryAssembly()!.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         var details = $"程序版本：{version}\n系统：{RuntimeInformation.OSDescription}\n架构：{RuntimeInformation.ProcessArchitecture}\n运行时：{RuntimeInformation.FrameworkDescription}\n生成时间：{DateTimeOffset.Now:O}";
+        if (current?.ActiveManifest is { } active)
+        {
+            var source = current.IsHotDataActive ? $"热更新，内置 {current.BuiltinVersion}" : fellBack ? "已回退内置" : "内置";
+            details += $"\n游戏数据版本：{active.DataVersion}（{source}）";
+            if (pending?.ActiveManifest is { } next) details += $"，待生效 {next.DataVersion}";
+        }
         if (overlay is not null) details += "\n\n" + overlay.Format();
         if (passive is not null) details += "\n\n" + passive.Format();
         var logs = "本次运行未找到可读取的日志。";

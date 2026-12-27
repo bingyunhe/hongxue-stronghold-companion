@@ -58,7 +58,7 @@ public sealed class GameDataHotReloadTests(WpfTestHost ui)
         return new(1, "2099.1.1.1", Version, [.. files.Select(path => HotDataAndSnapshotTests.Asset(directory, path))], []);
     }
 
-    private static void PumpUntil(Func<bool> done)
+    internal static void PumpUntil(Func<bool> done)
     {
         var frame = new DispatcherFrame();
         var deadline = DateTime.UtcNow.AddSeconds(20);
@@ -70,7 +70,7 @@ public sealed class GameDataHotReloadTests(WpfTestHost ui)
         Assert.True(done(), "等待热切换超时");
     }
 
-    private static void Run(Func<Task> test)
+    internal static void Run(Func<Task> test)
     {
         var context = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());

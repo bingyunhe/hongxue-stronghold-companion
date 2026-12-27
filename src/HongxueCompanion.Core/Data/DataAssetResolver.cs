@@ -12,6 +12,7 @@ public sealed class DataAssetResolver
     private readonly FrozenSet<string> _deleted;
     private readonly string? _overlayDirectory;
     public string BuiltinDirectory { get; }
+    public string? BuiltinVersion => _builtinManifest?.DataVersion;
     public DataManifest? ActiveManifest { get; }
     public bool IsHotDataActive => _overlayDirectory != null;
 

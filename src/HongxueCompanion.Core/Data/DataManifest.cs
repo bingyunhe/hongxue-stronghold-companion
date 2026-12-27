@@ -18,9 +18,11 @@ public sealed record DataManifest(int SchemaVersion, string DataVersion, string 
     {
         RejectLinkedRoot(directory);
         using var file = File.OpenRead(SafePath(directory, Filename));
-        return JsonSerializer.Deserialize<DataManifest>(file, Json)
-            ?? throw new InvalidDataException("数据清单为空");
+        return Read(file);
     }
+
+    internal static DataManifest Read(Stream file) =>
+        JsonSerializer.Deserialize<DataManifest>(file, Json) ?? throw new InvalidDataException("数据清单为空");
 
     // Normalize omitted build/revision numbers, e.g. assembly 1.13.3.0 == manifest 1.13.3.
     internal static Version ParseVersion(string version)
@@ -31,12 +33,17 @@ public sealed record DataManifest(int SchemaVersion, string DataVersion, string 
         return new(value.Major, value.Minor, Math.Max(0, value.Build), Math.Max(0, value.Revision));
     }
 
-    public void Validate(string appVersion)
+    internal bool Supports(string appVersion)
     {
         var app = ParseVersion(appVersion);
+        return SchemaVersion == 1 && app >= ParseVersion(MinAppVersion)
+            && (MaxAppVersion == null || app <= ParseVersion(MaxAppVersion));
+    }
+
+    public void Validate(string appVersion)
+    {
         _ = ParseVersion(DataVersion);
-        if (SchemaVersion != 1 || app < ParseVersion(MinAppVersion)
-            || MaxAppVersion != null && app > ParseVersion(MaxAppVersion))
+        if (!Supports(appVersion))
             throw new InvalidDataException("数据包与客户端版本不兼容");
         if (Files.IsDefault || Deleted.IsDefault)
             throw new InvalidDataException("清单缺少 files 或 deleted");
