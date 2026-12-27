@@ -58,6 +58,10 @@
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Tag="{StaticResource IconClose}" ToolTip="关闭" AutomationProperties.Name="关闭更新日志"
                             Click="OnClose" Style="{StaticResource DialogCloseButton}" />
+                    <Button x:Name="OpenHighlights" DockPanel.Dock="Right" Visibility="Collapsed" Content="本版亮点"
+                            Click="OnOpenHighlights" Style="{StaticResource DialogSecondaryButton}" Height="26" MinWidth="0"
+                            Padding="9,0" FontSize="11" Background="{DynamicResource TitleChipBrush}"
+                            BorderBrush="{DynamicResource TitleChipBorderBrush}" Foreground="{DynamicResource TitleTextBrush}" />
                     <TextBlock x:Name="TitleText" Text="更新日志" Style="{StaticResource DialogTitleText}" />
                 </DockPanel>
             </Border>

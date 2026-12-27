@@ -190,7 +190,7 @@ public partial class SidePanelWindow : Window
         SyncUiScaleControls();
         ApplyUiScale();
         UiScaleSlider.ValueChanged += OnUiScaleValueChanged;
-        CurrentVersionText.Text = $"v{typeof(SidePanelWindow).Assembly.GetName().Version!.ToString(3)}";
+        CurrentVersionText.Text = $"v{AppVersion.ToString(3)}";
         RefreshMirrorChyanCdkStatus();
         RefreshGitHubTokenStatus();
         GameThemeSelector.SelectedIndex = (int)gameTheme;

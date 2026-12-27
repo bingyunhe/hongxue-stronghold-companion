@@ -6,10 +6,17 @@ namespace HongxueCompanion.App.Windows;
 
 public partial class UpdateHistoryWindow : Window
 {
-    public UpdateHistoryWindow(IReadOnlyList<UpdateHistoryEntry> entries)
+    private readonly Action? _onOpenHighlights;
+
+    public UpdateHistoryWindow(IReadOnlyList<UpdateHistoryEntry> entries, Action? onOpenHighlights = null)
     {
         InitializeComponent();
         WindowUiScale.PrepareCentered(this);
+        if (onOpenHighlights != null && UpdateHistory.FindCurrent(entries, SidePanelWindow.AppVersion)?.Highlights is { Length: > 0 })
+        {
+            _onOpenHighlights = onOpenHighlights;
+            OpenHighlights.Visibility = Visibility.Visible;
+        }
         HistoryItems.ItemsSource = entries.Select((entry, index) => new HistoryRow(entry, index == 0)).ToArray();
     }
 
@@ -23,6 +30,12 @@ public partial class UpdateHistoryWindow : Window
     {
         if (sender is System.Windows.Controls.StackPanel { DataContext: HistoryRow row } panel)
             ReleaseNoteLinks.RenderBlocks(panel, row.Entry.Content, ReleaseNoteLinks.Open, message => HintText.Text = message);
+    }
+
+    private void OnOpenHighlights(object sender, RoutedEventArgs e)
+    {
+        Close();
+        _onOpenHighlights?.Invoke();
     }
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();
