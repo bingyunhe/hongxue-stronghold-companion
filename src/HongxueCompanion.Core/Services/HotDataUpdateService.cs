@@ -7,7 +7,7 @@ namespace HongxueCompanion.Core.Services;
 
 public enum HotDataStatus { UpToDate, BadVersion, RequiresAppUpdate, Staged }
 
-public sealed class HotDataUpdateService
+public sealed partial class HotDataUpdateService
 {
     public const string FeedOverrideVariable = "ASPA_HOTDATA_FEED";
     internal const string Cdn = "https://cdn.jsdelivr.net/gh/bingyunhe/hongxue-stronghold-companion@data-channel/";
@@ -24,13 +24,17 @@ public sealed class HotDataUpdateService
     private readonly HotDataStore _store;
     private readonly string _appVersion;
 
-    public HotDataUpdateService(HotDataStore store, string appVersion) : this(store, appVersion, Shared) { }
+    public HotDataUpdateService(HotDataStore store, string appVersion, Func<Task<string?>>? loadMirrorChyanCdk = null)
+        : this(store, appVersion, Shared, loadMirrorChyanCdk, DirectMirror) { }
 
-    internal HotDataUpdateService(HotDataStore store, string appVersion, HttpClient http)
+    internal HotDataUpdateService(HotDataStore store, string appVersion, HttpClient http,
+        Func<Task<string?>>? loadMirrorChyanCdk = null, HttpClient? mirrorHttp = null)
     {
         _store = store;
         _appVersion = appVersion;
         _http = http;
+        _loadMirrorChyanCdk = loadMirrorChyanCdk;
+        _mirrorHttp = mirrorHttp ?? http;
     }
 
     private static string[] Sources()
@@ -62,8 +66,24 @@ public sealed class HotDataUpdateService
     private async Task<(HotDataStatus Status, DirectoryInfo? Stage, DataManifest Manifest)> FetchAsync(
         DataAssetResolver current, CancellationToken ct)
     {
-        var sources = Sources();
         var version = DataManifest.ParseVersion(current.ActiveManifest!.DataVersion);
+        if (_loadMirrorChyanCdk != null)
+        {
+            try
+            {
+                var cdk = await _loadMirrorChyanCdk();
+                if (!string.IsNullOrWhiteSpace(cdk))
+                    return await FetchMirrorAsync(current, version, cdk, ct);
+            }
+            catch (Exception ex) when (MirrorFailure(ex))
+            {
+                // Never propagate HTTP exception messages, signed URLs or remote error text.
+                ct.ThrowIfCancellationRequested();
+                AppLogger.Warn("HotData", $"Mirror酱不可用，切换匿名数据源（{ex.GetType().Name}）");
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        var sources = Sources();
         for (int i = 0; ; i++)
         {
             var source = sources[i];
@@ -80,9 +100,7 @@ public sealed class HotDataUpdateService
                     return (HotDataStatus.BadVersion, null, remote);
                 if (!compatible)
                     return (HotDataStatus.RequiresAppUpdate, null, remote);
-                if (remote.Files.IsEmpty || remote.Files.Any(f => f.Size > FileLimit)
-                    || remote.Files.Sum(f => f.Size) > 256 * MiB)
-                    throw new InvalidDataException("数据包大小无效");
+                CheckSize(remote);
                 var stage = Directory.CreateTempSubdirectory("hxc-hotdata-");
                 try
                 {
@@ -113,11 +131,18 @@ public sealed class HotDataUpdateService
     private static bool SourceFailure(Exception ex) => ex is HttpRequestException or OperationCanceledException
         or IOException or JsonException or InvalidDataException or UpdateIntegrityException or UriFormatException;
 
-    private async Task<MemoryStream> DownloadAsync(string address, int limit, CancellationToken ct)
+    private static void CheckSize(DataManifest remote)
+    {
+        if (remote.Files.IsEmpty || remote.Files.Any(f => f.Size > FileLimit)
+            || remote.Files.Sum(f => f.Size) > 256 * MiB)
+            throw new InvalidDataException("数据包大小无效");
+    }
+
+    private async Task<MemoryStream> DownloadAsync(string address, int limit, CancellationToken ct, HttpClient? direct = null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        using var response = await _http.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(limit > FileLimit ? 120 : 15));
+        using var response = await (direct ?? _http).GetAsync(address, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("下载内容超限");
         using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
