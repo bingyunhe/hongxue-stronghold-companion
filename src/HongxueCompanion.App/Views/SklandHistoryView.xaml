@@ -677,7 +677,7 @@
                                                            RenderOptions.BitmapScalingMode="HighQuality"/>
                                                     <Control x:Name="Mark" Style="{StaticResource StrategyTower}" IsHitTestVisible="False"
                                                              HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0"
-                                                             Background="#DD0E121A" Foreground="#F59E0B"/>
+                                                             Background="#DD0E121A" Foreground="{DynamicResource StrategyTowerBrush}"/>
                                                 </Grid>
                                             </Border>
                                             <DataTemplate.Triggers>

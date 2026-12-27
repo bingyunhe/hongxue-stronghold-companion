@@ -28,13 +28,17 @@
                 </Button.Tag>
                 <Button.Template>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="Tile" CornerRadius="{DynamicResource RowCornerRadius}" Background="#25363A"
-                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="2" Padding="1">
-                            <Image Source="{Binding Portrait}" Stretch="Uniform" />
-                        </Border>
+                        <Grid>
+                            <Border x:Name="Tile" CornerRadius="{DynamicResource RowCornerRadius}" Background="{DynamicResource SectionBackgroundBrush}"
+                                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="2" Padding="1">
+                                <Image Source="{Binding Portrait}" Stretch="Uniform" />
+                            </Border>
+                            <Rectangle x:Name="FocusRing" Margin="-1" Stroke="{DynamicResource TextPrimaryBrush}"
+                                       StrokeDashArray="2 2" Visibility="Collapsed" IsHitTestVisible="False" />
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="Tag" Value="on"><Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentBrush}" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="FocusRing" Property="Visibility" Value="Visible" /></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Button.Template>

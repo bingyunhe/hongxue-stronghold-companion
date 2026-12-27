@@ -1805,9 +1805,9 @@ public partial class SidePanelWindow : Window
             PassiveCaptureIndicator.Visibility = Visibility.Collapsed;
             return;
         }
-        string brush = status.Receiving ? "CaptureConnectedLight" :
-            status.Waiting ? "CaptureWaitingLight" : "CaptureFallbackLight";
-        PassiveCaptureLight.Fill = (System.Windows.Media.Brush)FindResource(brush);
+        string brush = status.Receiving ? "SuccessBrush" :
+            status.Waiting ? "WarningBrush" : "DangerBrush";
+        PassiveCaptureLight.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, brush);
         PassiveCaptureIndicator.Visibility = Visibility.Visible;
     }
 

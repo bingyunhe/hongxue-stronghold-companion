@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
-using System.Windows.Media;
 using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.App.Windows;
@@ -22,7 +21,12 @@ public partial class LineupEditorWindow
             var label = new TextBlock { TextWrapping = TextWrapping.Wrap };
             label.Inlines.Add(new Run(name));
             int count = _vm.FilledCount(phase);
-            if (count > 0) label.Inlines.Add(new Run($" {count}") { FontFamily = (FontFamily)FindResource("NumberFontFamily"), FontSize = 11 });
+            if (count > 0)
+            {
+                var number = new Run($" {count}") { FontSize = 11 };
+                number.SetResourceReference(Run.FontFamilyProperty, "NumberFontFamily");
+                label.Inlines.Add(number);
+            }
             var button = new Button { Content = label, Style = (Style)FindResource("PhaseSegment"), DataContext = phase,
                 Tag = phase == _vm.CurrentPhase ? "active" : null };
             button.SetBinding(MaxWidthProperty, new System.Windows.Data.Binding(nameof(ActualWidth)) { Source = PhaseTabs });

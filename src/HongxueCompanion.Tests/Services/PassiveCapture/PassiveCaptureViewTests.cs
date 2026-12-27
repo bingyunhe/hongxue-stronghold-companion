@@ -68,12 +68,12 @@ public sealed class PassiveCaptureViewTests(WpfTestHost ui)
             Assert.Equal(4, buttons.Length);
             var originalButtons = buttons.Select(Bounds).ToArray();
             var chipWidth = panel.StatusChip.ActualWidth;
-            void CheckLight(PassiveStatus current, string color)
+            void CheckLight(PassiveStatus current, string brushKey)
             {
                 panel.ShowPassiveCaptureStatus(current);
                 panel.UpdateLayout();
                 Assert.True(lamp.IsVisible);
-                Assert.Equal(color, Assert.IsType<SolidColorBrush>(dot.Fill).Color.ToString());
+                Assert.Same(panel.FindResource(brushKey), Assert.IsType<SolidColorBrush>(dot.Fill));
                 Assert.Equal(current.Summary, status.Text);
                 Assert.Equal(current.Summary, tip.Text);
                 Assert.Equal(current.Summary, AutomationProperties.GetHelpText(lamp));
@@ -99,8 +99,21 @@ public sealed class PassiveCaptureViewTests(WpfTestHost ui)
                 if (enabled)
                 {
                     Assert.Equal(Visibility.Visible, lamp.Visibility);
-                    Assert.Equal("#FFFFCA50", Assert.IsType<SolidColorBrush>(dot.Fill).Color.ToString());
-                    CheckLight(new(CaptureState.Emulator, 12345, 14, 104, ViewOwnership.Spectating), "#FF50E6A0");
+                    Assert.Same(panel.FindResource("WarningBrush"), Assert.IsType<SolidColorBrush>(dot.Fill));
+                    CheckLight(new(CaptureState.Emulator, 12345, 14, 104, ViewOwnership.Spectating), "SuccessBrush");
+                    foreach (var theme in new[] { GameShopTheme.Terminal, GameShopTheme.Ursus, GameShopTheme.Closure })
+                    {
+                        ThemeManager.Apply(theme, night);
+                        Assert.Same(panel.FindResource("SuccessBrush"), Assert.IsType<SolidColorBrush>(dot.Fill));
+                        // Each title bar has its own decoration thickness. Compare against its unlit layout.
+                        panel.ShowPassiveCaptureStatus(new(CaptureState.Off, 0, null, null, ViewOwnership.Unknown));
+                        panel.UpdateLayout();
+                        originalButtons = buttons.Select(Bounds).ToArray();
+                        chipWidth = panel.StatusChip.ActualWidth;
+                        CheckLight(new(CaptureState.Unavailable, 0, null, null, ViewOwnership.Unknown), "DangerBrush");
+                        CheckLight(new(CaptureState.Waiting, 0, null, null, ViewOwnership.Unknown), "WarningBrush");
+                        CheckLight(new(CaptureState.Emulator, 12345, 14, 104, ViewOwnership.Spectating), "SuccessBrush");
+                    }
                 }
                 else
                 {
@@ -130,26 +143,26 @@ public sealed class PassiveCaptureViewTests(WpfTestHost ui)
                 if (enabled)
                 {
                     foreach (var state in new[] { CaptureState.Starting, CaptureState.Waiting })
-                        CheckLight(new(state, 0, null, null, ViewOwnership.Unknown), "#FFFFCA50");
+                        CheckLight(new(state, 0, null, null, ViewOwnership.Unknown), "WarningBrush");
                     Save("waiting");
                     foreach (var state in new[] { CaptureState.Pc, CaptureState.Emulator, CaptureState.LoopbackPc, CaptureState.LoopbackEmulator })
                     {
                         var connected = new PassiveStatus(state, 0, null, null, ViewOwnership.Unknown);
-                        CheckLight(connected, "#FFFFCA50");
+                        CheckLight(connected, "WarningBrush");
                         Assert.Equal("已检测到连接 · 等待明文数据包", tip.Text);
                         if (state == CaptureState.Pc) Save("zero");
-                        CheckLight(connected with { DataTimedOut = true }, "#FFFF6B78");
+                        CheckLight(connected with { DataTimedOut = true }, "DangerBrush");
                         Assert.Contains("路由/虚拟网卡模式，如雷神模式 3", tip.Text);
                         if (state == CaptureState.Pc) Save("timeout");
-                        CheckLight(connected with { Events = 1 }, "#FF50E6A0");
+                        CheckLight(connected with { Events = 1 }, "SuccessBrush");
                         Assert.Contains("已连接", tip.Text);
                     }
-                    CheckLight(new(CaptureState.Pc, 32, 1, 3, ViewOwnership.Own), "#FF50E6A0");
+                    CheckLight(new(CaptureState.Pc, 32, 1, 3, ViewOwnership.Own), "SuccessBrush");
                     Assert.Contains("ETW", tip.Text);
-                    CheckLight(new(CaptureState.Pc, 51, 2, 4, ViewOwnership.Own), "#FF50E6A0");
+                    CheckLight(new(CaptureState.Pc, 51, 2, 4, ViewOwnership.Own), "SuccessBrush");
                     foreach (var state in new[] { CaptureState.LoopbackPc, CaptureState.LoopbackEmulator })
                     {
-                        CheckLight(new(state, 72, 4, 3, ViewOwnership.Own), "#FF50E6A0");
+                        CheckLight(new(state, 72, 4, 3, ViewOwnership.Own), "SuccessBrush");
                         Assert.Contains("本地回环", status.Text);
                         Assert.Contains(state == CaptureState.LoopbackPc ? "PC" : "模拟器", status.Text);
                         Assert.DoesNotContain("ETW", status.Text);
@@ -159,7 +172,7 @@ public sealed class PassiveCaptureViewTests(WpfTestHost ui)
                         CaptureState.IdentityFailed, CaptureState.JobFailed, CaptureState.Interrupted, CaptureState.Busy,
                         CaptureState.CleanupFailed, CaptureState.Proxy })
                     {
-                        CheckLight(new(state, 0, null, null, ViewOwnership.Unknown), "#FFFF6B78");
+                        CheckLight(new(state, 0, null, null, ViewOwnership.Unknown), "DangerBrush");
                         Assert.Contains("沿用视觉识别", status.Text);
                     }
                     Assert.True(status.ActualHeight > status.FontSize);
@@ -167,7 +180,7 @@ public sealed class PassiveCaptureViewTests(WpfTestHost ui)
                     Save("proxy");
                     panel.ShowPassiveCaptureStatus(new(CaptureState.Off, 0, null, null, ViewOwnership.Unknown));
                     Assert.Equal(Visibility.Collapsed, lamp.Visibility);
-                    CheckLight(new(CaptureState.Waiting, 0, null, null, ViewOwnership.Unknown), "#FFFFCA50");
+                    CheckLight(new(CaptureState.Waiting, 0, null, null, ViewOwnership.Unknown), "WarningBrush");
                 }
                 void Save(string name)
                 {

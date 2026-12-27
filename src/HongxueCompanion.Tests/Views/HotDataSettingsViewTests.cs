@@ -58,8 +58,12 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
         finally { root.Delete(true); }
     }
 
-    [Fact]
-    public Task ManualUpdateChecksDataOnlyWhenAppIsCurrent() => ui.RunAsync(() => Run(async () =>
+    [Theory]
+    [InlineData("normal")]
+    [InlineData("concurrent")]
+    [InlineData("pending-reset")]
+    [InlineData("bad-package")]
+    public Task ManualUpdateChecksDataOnlyWhenAppIsCurrent(string scenario) => ui.RunAsync(() => Run(async () =>
     {
         const string app = "1.13.3";
         var root = Directory.CreateTempSubdirectory("hxc-update-card-");
@@ -84,7 +88,8 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
             var next = new DataManifest(1, "2099.12.27.1", app,
                 [data.ActiveManifest!.Files.Single(f => f.Path == "bosses.json")], []);
             DataManifest? remote = next;
-            var handler = new DataChannelHandler(_ => remote == null ? null : HotDataUpdateServiceTests.Json(remote));
+            var handler = new DataChannelHandler(url => url.EndsWith("/files/operators.json")
+                ? "{"u8.ToArray() : remote == null ? null : Json(remote));
             using var http = new HttpClient(handler);
             bool busy = false;
             using var reload = new GameDataReloadCoordinator(store, app, data, (_, reader) =>
@@ -93,11 +98,62 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
                 return true;
             }, _ => { }, () => busy);
             panel.Height = 580;
-            panel.InitHotData(reload, new HotDataUpdateService(store, app, http), enabled: false, fellBack: false);
+            var gate = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            panel.InitHotData(reload, new HotDataUpdateService(store, app, http,
+                scenario == "concurrent" ? () => gate.Task : null), enabled: false, fellBack: false);
             panel.Show();
             Click(panel.SettingsButton);
             panel.SettingsCategoryList.SelectedIndex = 3;
             await Task.Delay(350);
+            if (scenario == "concurrent")
+            {
+                var inFlight = panel.CheckHotDataAsync(manual: true);
+                try
+                {
+                    Check();
+                    Assert.False(inFlight.IsCompleted);
+                    Assert.False(panel.CheckHotDataButton.IsEnabled);
+                    Assert.Equal("已是最新版本，正在检查游戏数据…", panel.UpdateStatusText.Text);
+                    Assert.Equal("正在检查游戏数据…", panel.HotDataStatusText.Text);
+                }
+                finally { gate.SetResult(null); }
+                Assert.Equal(HotDataStatus.Staged, await inFlight);
+                Assert.Single(handler.Requests);
+                Assert.True(panel.CheckHotDataButton.IsEnabled);
+                Assert.Equal("已是最新", panel.HotDataStatusText.Text);
+                return;
+            }
+            if (scenario == "pending-reset")
+            {
+                Check();
+                busy = true;
+                Click(panel.ResetHotDataButton);
+                PumpUntil(() => panel.ApplyHotDataButton.IsEnabled && reload.PendingSnapshot != null);
+                Assert.False(reload.PendingSnapshot!.IsHotDataActive);
+                Check();
+                Assert.Single(handler.Requests);
+                Assert.Equal("已是最新版本，将在局末回退至内置游戏数据", panel.UpdateStatusText.Text);
+                Assert.Equal("内置数据 将在局末或关闭编辑、发布窗口后生效", panel.HotDataStatusText.Text);
+                Assert.False(panel.ResetHotDataButton.IsEnabled);
+                Assert.Equal(next.DataVersion, reload.Current.DataVersion);
+                return;
+            }
+            if (scenario == "bad-package")
+            {
+                File.WriteAllText(Path.Combine(root.FullName, "operators.json"), "{");
+                remote = next with { Files = [Data.HotDataAndSnapshotTests.Asset(root.FullName, "operators.json")] };
+                Check();
+                Assert.Equal("已是最新版本（游戏数据检查失败，详见下方状态）", panel.UpdateStatusText.Text);
+                Assert.Equal("检查失败（数据校验或加载失败）", panel.HotDataStatusText.Text);
+                Assert.True(store.IsBadVersion(next.DataVersion));
+                Check();
+                Assert.Equal("已是最新版本，已跳过校验失败的数据版本", panel.UpdateStatusText.Text);
+                Assert.Equal("已跳过校验失败的数据版本", panel.HotDataStatusText.Text);
+                Assert.Single(handler.Requests, url => url.EndsWith("/files/operators.json"));
+                Assert.Same(data, reload.Current);
+                return;
+            }
+
             await panel.CheckForUpdatesAsync(isManual: false);
             Assert.Equal("当前已是最新版本", panel.UpdateStatusText.Text);
             Assert.Empty(handler.Requests);
@@ -179,7 +235,7 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
             CodexBounty.Apply(oldBounties);
             root.Delete(true);
         }
-    }), nameof(ManualUpdateChecksDataOnlyWhenAppIsCurrent));
+    }), $"{nameof(ManualUpdateChecksDataOnlyWhenAppIsCurrent)}-{scenario}");
 
     [Fact]
     public Task SavedCdkAppliesMirrorDataWithoutRestart() => ui.RunAsync(() => Run(async () =>
