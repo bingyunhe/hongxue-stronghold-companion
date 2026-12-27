@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net.Http;
+using System.Reflection;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -55,6 +56,129 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
         }
         finally { root.Delete(true); }
     }
+
+    [Fact]
+    public Task ManualUpdateChecksDataOnlyWhenAppIsCurrent() => ui.RunAsync(() => Run(async () =>
+    {
+        const string app = "1.13.3";
+        var root = Directory.CreateTempSubdirectory("hxc-update-card-");
+        var store = new HotDataStore(DataAssetResolver.Builtin.BuiltinDirectory, root.FullName);
+        var panel = UpdateAndTrayTests.CreatePanel(new SettingsManager(root.FullName));
+        var oldIndex = SearchMatch.Current;
+        var oldCatalog = EnemyCatalog.Default;
+        var oldBounties = CodexBounty.Load();
+        var oldFeed = Environment.GetEnvironmentVariable(UpdateService.FeedOverrideVariable);
+        var oldDataFeed = Environment.GetEnvironmentVariable(HotDataUpdateService.FeedOverrideVariable);
+        LiveFieldReader? activeReader = null;
+        try
+        {
+            Environment.SetEnvironmentVariable(UpdateService.FeedOverrideVariable, "http://127.0.0.1:12345/latest");
+            Environment.SetEnvironmentVariable(HotDataUpdateService.FeedOverrideVariable, "http://127.0.0.1:12345/data/");
+            var currentRelease = JsonSerializer.SerializeToUtf8Bytes(new { tag_name = "v" + app });
+            byte[]? release = currentRelease;
+            using var updates = new HttpClient(new DataChannelHandler(_ => release));
+            typeof(SidePanelWindow).GetField("_updateService", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(panel, new UpdateService(updates, Version.Parse(app)));
+            var data = await Task.Run(() => store.LoadAtStartupAsync(app, r => GameDataSnapshot.LoadAsync(r)));
+            var next = new DataManifest(1, "2099.12.27.1", app,
+                [data.ActiveManifest!.Files.Single(f => f.Path == "bosses.json")], []);
+            DataManifest? remote = next;
+            var handler = new DataChannelHandler(_ => remote == null ? null : HotDataUpdateServiceTests.Json(remote));
+            using var http = new HttpClient(handler);
+            bool busy = false;
+            using var reload = new GameDataReloadCoordinator(store, app, data, (_, reader) =>
+            {
+                activeReader = reader;
+                return true;
+            }, _ => { }, () => busy);
+            panel.Height = 580;
+            panel.InitHotData(reload, new HotDataUpdateService(store, app, http), enabled: false, fellBack: false);
+            panel.Show();
+            Click(panel.SettingsButton);
+            panel.SettingsCategoryList.SelectedIndex = 3;
+            await Task.Delay(350);
+            await panel.CheckForUpdatesAsync(isManual: false);
+            Assert.Equal("当前已是最新版本", panel.UpdateStatusText.Text);
+            Assert.Empty(handler.Requests);
+
+            release = null;
+            Check();
+            Assert.Contains("检查失败", panel.UpdateStatusText.Text);
+            Assert.Empty(handler.Requests);
+
+            release = currentRelease;
+            Assert.False(panel.HotDataToggle.IsChecked);
+            Check();
+            Assert.Single(handler.Requests);
+            Assert.Equal(next.DataVersion, reload.Current.DataVersion);
+            Assert.Equal($"已是最新版本，游戏数据已更新至 {next.DataVersion}", panel.UpdateStatusText.Text);
+            Assert.Equal("已是最新", panel.HotDataStatusText.Text);
+            Assert.Equal($"{next.DataVersion}（热更新）", panel.HotDataVersion.Text);
+            CaptureUpdate("active");
+
+            Check();
+            Assert.Equal(2, handler.Requests.Count);
+            Assert.Equal("已是最新版本，游戏数据已是最新", panel.UpdateStatusText.Text);
+            remote = null;
+            Check();
+            Assert.Equal("已是最新版本（游戏数据检查失败，详见下方状态）", panel.UpdateStatusText.Text);
+            Assert.Contains("检查失败", panel.HotDataStatusText.Text);
+            CaptureUpdate("failed");
+
+            release = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                tag_name = "v99.9.9",
+                assets = new[] { new { name = "test-win-x64.zip", browser_download_url = "http://127.0.0.1:12345/app.zip" } }
+            });
+            Check();
+            Assert.Contains("发现新版本 v99.9.9", panel.UpdateStatusText.Text);
+            Assert.True(panel.UpdateBanner.IsVisible);
+            Assert.Equal(3, handler.Requests.Count);
+
+            release = currentRelease;
+            remote = next with { DataVersion = "2099.12.27.2", MinAppVersion = "99.0" };
+            Check();
+            Assert.Equal("已是最新版本，但发现新版数据需更新主程序", panel.UpdateStatusText.Text);
+            busy = true;
+            remote = remote with { MinAppVersion = app };
+            Check();
+            Assert.Equal(remote.DataVersion, reload.PendingSnapshot?.DataVersion);
+            Assert.Equal("已是最新版本，新游戏数据将在局末生效", panel.UpdateStatusText.Text);
+            Check();
+            Assert.Equal(5, handler.Requests.Count);
+            Assert.Equal("已是最新版本，新游戏数据将在局末生效", panel.UpdateStatusText.Text);
+            Assert.Contains("局末", panel.HotDataStatusText.Text);
+
+            void Check()
+            {
+                Click(panel.CheckUpdateButton);
+                PumpUntil(() => panel.CheckUpdateButton.IsEnabled);
+            }
+
+            void CaptureUpdate(string state)
+            {
+                foreach (var night in new[] { false, true })
+                foreach (int width in new[] { 280, 310, 400 })
+                {
+                    ThemeManager.Apply(GameShopTheme.Closure, night);
+                    panel.Width = width;
+                    Capture(panel, $"update-{state}-{(night ? "Dark" : "Light")}-{width}", about: true);
+                }
+            }
+        }
+        finally
+        {
+            panel.Close();
+            Environment.SetEnvironmentVariable(UpdateService.FeedOverrideVariable, oldFeed);
+            Environment.SetEnvironmentVariable(HotDataUpdateService.FeedOverrideVariable, oldDataFeed);
+            activeReader?.Dispose();
+            LocalPathToImageConverter.UseResolver(DataAssetResolver.Builtin, []);
+            SearchMatch.Apply(oldIndex);
+            EnemyCatalog.SetDefault(oldCatalog);
+            CodexBounty.Apply(oldBounties);
+            root.Delete(true);
+        }
+    }), nameof(ManualUpdateChecksDataOnlyWhenAppIsCurrent));
 
     [Fact]
     public Task CheckApplyResetAndSwitchOpenThemes() => ui.RunAsync(() => Run(async () =>
@@ -199,9 +323,9 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
         button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     }
 
-    private static void Capture(SidePanelWindow panel, string label)
+    private static void Capture(SidePanelWindow panel, string label, bool about = false)
     {
-        var card = panel.HotDataCard;
+        var card = about ? (Border)panel.AboutSettingsPage.Children[0] : panel.HotDataCard;
         UiVisualAssertions.EnsureVisibleForContrast(card, panel.SettingsScroll);
         var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "hot-data"));
         var originalDpi = VisualTreeHelper.GetDpi(panel);
@@ -212,7 +336,11 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
                 VisualTreeHelper.SetRootDpi(panel, new DpiScale(dpi / 96d, dpi / 96d));
                 panel.UpdateLayout();
                 Assert.Equal(dpi, VisualTreeHelper.GetDpi(card).PixelsPerInchX, 2);
-                VerifyLayout(panel);
+                if (about)
+                    Assert.True(panel.UpdateStatusText.TranslatePoint(new Point(panel.UpdateStatusText.ActualWidth, 0),
+                        panel.UpdateHistoryButton).X <= -7);
+                else
+                    VerifyLayout(panel);
                 var bitmap = new RenderTargetBitmap((int)Math.Ceiling(card.ActualWidth * dpi / 96),
                     (int)Math.Ceiling(card.ActualHeight * dpi / 96), dpi, dpi, PixelFormats.Pbgra32);
                 var drawing = new DrawingVisual();
@@ -225,7 +353,7 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
                 UiVisualAssertions.Save(bitmap, Path.Combine(folder.FullName, $"{label}-{dpi}.png"));
                 if (dpi != 96) continue;
                 var ratios = new Dictionary<string, double>();
-                foreach (var text in new[] { panel.HotDataStatusText, panel.HotDataVersion })
+                foreach (var text in about ? new[] { panel.UpdateStatusText } : new[] { panel.HotDataStatusText, panel.HotDataVersion })
                     UiVisualAssertions.VerifyContrast(ratios, text.Name, bitmap, text, card, text.Foreground, new Point(-3, 4));
                 File.WriteAllText(Path.Combine(folder.FullName, $"contrast-{label}.json"), JsonSerializer.Serialize(ratios));
             }

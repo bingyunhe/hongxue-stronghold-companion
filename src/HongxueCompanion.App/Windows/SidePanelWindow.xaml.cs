@@ -584,10 +584,10 @@ public partial class SidePanelWindow : Window
 
     private async void OnCheckHotData(object sender, RoutedEventArgs e) => await CheckHotDataAsync(manual: true);
 
-    internal async Task CheckHotDataAsync(bool manual)
+    internal async Task<HotDataStatus?> CheckHotDataAsync(bool manual)
     {
-        if (_hotDataBusy || _dataReload is not { PendingSnapshot: null } reload || _hotDataService == null) return;
-        if (!manual && (HotDataToggle.IsChecked != true || _updateService.IsDevBuild)) return;
+        if (_hotDataBusy || _dataReload is not { PendingSnapshot: null } reload || _hotDataService == null) return null;
+        if (!manual && (HotDataToggle.IsChecked != true || _updateService.IsDevBuild)) return null;
         var previous = HotDataStatusText.Text;
         _hotDataBusy = true;
         _automaticDataCheck = !manual;
@@ -603,6 +603,7 @@ public partial class SidePanelWindow : Window
                 HotDataStatus.RequiresAppUpdate => "有新版数据，请先更新主程序",
                 _ => null
             });
+            return result;
         }
         catch (OperationCanceledException) when (check.IsCancellationRequested) { RefreshHotData(previous); }
         catch (Exception ex)
@@ -625,6 +626,30 @@ public partial class SidePanelWindow : Window
             _hotDataBusy = false;
             RefreshHotData();
         }
+        return null;
+    }
+
+    private async Task CheckHotDataAfterUpdateAsync(GameDataReloadCoordinator reload)
+    {
+        UpdateStatusText.Text = "已是最新版本，正在检查游戏数据…";
+        var result = await CheckHotDataAsync(manual: true);
+        if (_dataReload != reload) return;
+        if (reload.PendingSnapshot is { } pending)
+        {
+            UpdateStatusText.Text = pending.IsHotDataActive
+                ? "已是最新版本，新游戏数据将在局末生效"
+                : "已是最新版本，将在局末回退至内置游戏数据";
+            return;
+        }
+        if (_hotDataBusy) return;
+        UpdateStatusText.Text = result switch
+        {
+            HotDataStatus.Staged => $"已是最新版本，游戏数据已更新至 {reload.Current.DataVersion}",
+            HotDataStatus.UpToDate => "已是最新版本，游戏数据已是最新",
+            HotDataStatus.BadVersion => "已是最新版本，已跳过校验失败的数据版本",
+            HotDataStatus.RequiresAppUpdate => "已是最新版本，但发现新版数据需更新主程序",
+            _ => "已是最新版本（游戏数据检查失败，详见下方状态）"
+        };
     }
 
     private void OnApplyHotData(object sender, RoutedEventArgs e)
@@ -692,6 +717,8 @@ public partial class SidePanelWindow : Window
                     : _updateService.GitHubAccessNotice ?? $"检查失败：{_updateService.LastError}，请稍后重试";
                 if (_updateService.LastError is not null)
                     AppLogger.Warn("Update", $"Update check failed: {FeedbackReport.Sanitize(_updateService.LastError)}");
+                else if (isManual && _dataReload is { } reload && _hotDataService != null)
+                    await CheckHotDataAfterUpdateAsync(reload);
                 return;
             }
 
