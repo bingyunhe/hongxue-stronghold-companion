@@ -5,10 +5,11 @@ import argparse
 import json
 import re
 import time
-import urllib.request
+import upstream
 from pathlib import Path
 
-from fetch_spdatabase import get_prts_media_url, strip_rich_text
+from fetch_spdatabase import download_image, get_prts_media_url, strip_rich_text
+from output_batch import validate_paths
 
 SEASON = 'V3_1_1'
 
@@ -53,29 +54,36 @@ def build_strategies(activity: dict, unlock_requirements: dict[str, str]) -> lis
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('activity_table', type=Path, help='PRTS activity_table.json 路径')
+    parser.add_argument('activity_table', type=Path, nargs='?', help='activity_table.json 路径')
+    upstream.add_source(parser)
+    parser.add_argument("--skip-icons", action="store_true")
+    parser.add_argument('--output', type=Path, default=upstream.DATA)
     args = parser.parse_args()
-    data_dir = Path(__file__).resolve().parent
+    if args.activity_table and (args.gamedata or args.torappu):
+        parser.error('活动表只可指定一次')
+    data_dir = args.output
     existing = json.loads((data_dir / 'strategies.json').read_text(encoding='utf-8'))
     unlock_requirements = {entry['id']: entry['unlockRequirement'] for entry in existing['strategies']}
-    strategies = build_strategies(json.loads(args.activity_table.read_text(encoding='utf-8')), unlock_requirements)
+    activity = (json.loads(args.activity_table.read_bytes()) if args.activity_table
+                else upstream.table(upstream.source(args), "activity_table"))
+    strategies = build_strategies(activity, unlock_requirements)
     (data_dir / 'icons' / 'strategies').mkdir(parents=True, exist_ok=True)
+    validate_paths(data_dir, [item["iconPath"] for item in strategies])
     for strategy in strategies:
         path = data_dir / strategy['iconPath']
         # 支持下载中断后续跑，已有头像不重复请求。
         if path.is_file():
             continue
+        if args.skip_icons:
+            raise FileNotFoundError(f"本地策略图标缺失: {path.name}")
         filename = f"卫戍协议：盟约_策略发起人_{strategy['initiator']}.png"
-        request = urllib.request.Request(get_prts_media_url(filename), headers={'User-Agent': 'HongxueCompanion-Data/1.0'})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            content = response.read()
-        if not content.startswith(b'\x89PNG\r\n\x1a\n'):
-            raise ValueError(f'头像不是 PNG：{filename}')
-        path.write_bytes(content)
+        content = download_image(get_prts_media_url(filename), path)
+        if content is not None:
+            path.write_bytes(content)
         time.sleep(0.2)
     (data_dir / 'strategies.json').write_text(json.dumps({
-        '_modificationNotice': 'Current-season strategy data extracted from PRTS game data; see NOTICE. Game assets belong to their respective owners.',
-        'source': 'https://torappu.prts.wiki/gamedata/latest/excel/activity_table.json',
+        '_modificationNotice': 'Current-season strategy data extracted from game data; see NOTICE. Game assets belong to their respective owners.',
+        'source': upstream.TORAPPU if args.torappu else upstream.ACTIVITY_SOURCE,
         'reference': 'https://prts.wiki/w/卫戍协议·规程/PRTS盟约记录',
         'season': f'act3autochess/{SEASON}',
         'strategies': strategies,

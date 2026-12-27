@@ -78,3 +78,80 @@ def select_activity(activity_table: dict, target: SeasonTarget, *, version_overr
     if version not in versions:
         raise ValueError(f"{target.season_code} 缺少版本 {version}，可用版本: {list(versions)}")
     return versions[version]
+
+
+def detect_changes(table, resource):
+    """Fail closed before selecting a known version, even when the old version still exists."""
+    cfg = SP_SEASONS[1]
+    code, version = cfg["seasonCode"], cfg["versionId"]
+    reasons = []
+    seasons = table["activity"]["AUTOCHESS"]
+    for other in sorted(seasons.keys() - {code}):
+        reasons.append(f"new_season:{other}")
+    versions = seasons.get(code, {})
+    for other in sorted(versions.keys() - cfg["versions"].keys()):
+        reasons.append(f"new_version:{other}")
+    if version not in versions:
+        reasons.append(f"missing_version:{code}/{version}")
+    schedule = table["autoChessData"]["versionInfoDict"]
+    latest = max(schedule.values(), key=lambda entry: entry["startTime"])
+    if resource["code"] != 0:
+        raise ValueError(f"官方接口返回错误码 {resource['code']}")
+    official = resource["data"]["versionInfo"]
+    for season_id, version_id in ((latest["activityId"], latest["versionId"]),
+                                  (official["seasonId"], official["versionId"])):
+        if season_id != code:
+            reasons.append(f"new_season:{season_id}")
+        if version_id != version:
+            reasons.append(f"new_version:{version_id}")
+    return reasons
+
+
+# V3_1_1 的赛季表结构。新增区块可能代表新的玩法或新的数据依赖。
+SEASON_FIELDS = frozenset("""
+    modeDataDict modeGroupDataDict chessNormalIdLookupDict diyChessDict diyChessInfoDict
+    shopLevelDisplayDataDict stageDatasDict enemyInfoDict specialEnemyRandomTypeDict enemyRewardTypeDict
+    enemyRewardTextFormatDict milestoneList periodicalRewards modeFactorInfo difficultyFactorInfo
+    playerTitleDataDict shopCharChessInfoData constData seasonShop bandDataListDict bondInfoDict
+    garrisonDataDict effectDescParamDataDict effectInfoDataDict skillInfoDataDict effectBuffInfoDataDict
+    shopLevelDataDict charChessDataDict charShopChessDatas trapChessDataDict trapShopChessDatas
+    effectChoiceInfoDict battleDataDict bossInfoDict specialEnemyInfoDict trainingNpcList trainingData
+""".split())
+
+
+def classify_changes(table, resource, categories, known_bonds, *, validation_errors):
+    """Machine-readable decision for a completed run. Report input errors as review reasons."""
+    reasons = list(validation_errors)
+    try:
+        version_changes = detect_changes(table, resource)
+        reasons.extend(version_changes)
+        if not version_changes:
+            season = select_activity(table, resolve_target())
+            reasons.extend(f"unknown_field:{key}" for key in season.keys() - SEASON_FIELDS)
+            reasons.extend(f"missing_field:{key}" for key in SEASON_FIELDS - season.keys())
+            bonds = season["bondInfoDict"]
+            if not bonds or not season["trapShopChessDatas"] or not resource["data"]["chars"]:
+                reasons.append("empty_catalogue")
+            for key, bond in bonds.items():
+                if bond["name"] not in known_bonds or not isinstance(bond["activeCount"], int):
+                    reasons.append(f"unknown_covenant:{key}/{bond['name']}")
+            if set(bonds) != {bond["bondId"] for bond in resource["data"]["bonds"]}:
+                reasons.append("covenant_roster_mismatch")
+            for bond in resource["data"]["bonds"]:
+                if bond["bondId"] not in bonds or bond["name"] != bonds[bond["bondId"]]["name"]:
+                    reasons.append(f"unknown_covenant:{bond['name']}")
+            for char in resource["data"]["chars"]:
+                for bond in char["bonds"]:
+                    if bond["name"] not in known_bonds or bond["bondType"] not in (1, 2):
+                        reasons.append(f"unknown_covenant:{bond['name']}")
+            for key, item in season["trapShopChessDatas"].items():
+                if item["itemType"] != "EQUIP":
+                    continue
+                chess = season["trapChessDataDict"][key]
+                name = season["effectInfoDataDict"][chess["effectId"]]["effectName"]
+                if not categories.get(name):
+                    reasons.append(f"unclassified_equipment:{name}")
+    except (KeyError, AttributeError, ValueError, TypeError) as exc:
+        reasons.append(f"invalid_input:{exc}")
+    return {"classification": "needs_review" if reasons else "auto_publish",
+            "reasons": sorted(set(reasons))}

@@ -26,6 +26,9 @@ PNG = base64.b64decode(
 
 def setUpModule():
     network = patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network request"))
+    revision = patch.object(fetch.upstream, "revision", return_value="a" * 40)
+    revision.start()
+    unittest.addModuleCleanup(revision.stop)
     network.start()
     unittest.addModuleCleanup(network.stop)
 
@@ -291,7 +294,7 @@ class EnemyFetchTests(EnemyFixture):
                 self.assertEqual(download.call_count, 4)
                 self.assertIn("activity_table", download.call_args_list[0].args[0])
                 self.assertIn("character_table", download.call_args_list[1].args[0])
-                self.assertEqual(download.call_args_list[2].args[0], fetch.ARKGAMEDATA_HANDBOOK_URL)
+                self.assertEqual(download.call_args_list[2].args[0], fetch.upstream.game_url("a" * 40) + "/excel/enemy_handbook_table.json")
             self.assertEqual(json.loads((destination / "operators.json").read_text(encoding="utf-8")),
                              {"operators": [{"name": "测试干员"}, *retired]})
             self.assertEqual(json.loads((destination / "equipment.json").read_text(encoding="utf-8"))["equipment"],
@@ -327,10 +330,12 @@ class FullFetchFixture(EnemyFixture):
                                   "elite": {"upgradeChessId": None}},
             "charShopChessDatas": {"a": {"charId": "char_test", "chessLevel": 2, "isHidden": False}},
             "garrisonDataDict": {},
-            "trapShopChessDatas": {key: {"itemType": "EQUIP", "itemLevel": 1} for key in ("x", "y")},
-            "trapChessDataDict": {"x": {"giveBondId": "core", "effectId": "x"},
-                                  "y": {"giveBondId": "extra", "effectId": "y"}},
-            "effectInfoDataDict": {"x": {"effectName": "刀"}, "y": {"effectName": "镜"}},
+            "trapShopChessDatas": {key: {"itemType": "EQUIP", "itemLevel": 1, "shopLevelSortId": i}
+                                    for i, key in enumerate(("x", "y"))},
+            "trapChessDataDict": {"x": {"giveBondId": "core", "effectId": "x", "purchasePrice": 1},
+                                  "y": {"giveBondId": "extra", "effectId": "y", "purchasePrice": 2}},
+            "effectInfoDataDict": {"x": {"effectName": "刀", "effectDesc": "攻击"},
+                                   "y": {"effectName": "镜", "effectDesc": "防御"}},
         })
         self.skins = {"charSkins": {"one": {"charId": "char_test", "avatarId": "char_test#1"}}}
         self.legacy = deepcopy(self.season)
@@ -339,11 +344,11 @@ class FullFetchFixture(EnemyFixture):
             "activity": {"AUTOCHESS": {"act3autochess": self.versions}},
             "autoChessData": self.metadata,
         }
-        base = fetch.TORAPPU_ENDPOINT + "/gamedata/latest"
+        base = fetch.upstream.game_url("a" * 40)
         self.responses = {
             base + "/excel/activity_table.json": self.activity,
             base + "/excel/character_table.json": self.chars,
-            fetch.ARKGAMEDATA_HANDBOOK_URL: self.book,
+            fetch.upstream.game_url("a" * 40) + "/excel/enemy_handbook_table.json": self.book,
             base + "/levels/enemydata/enemy_database.json": self.db,
             base + "/excel/skin_table.json": self.skins,
         }
@@ -380,6 +385,8 @@ class FullFetchFixture(EnemyFixture):
             if url in self.responses:
                 self.requested.append(filename)
                 return io.BytesIO(json.dumps(self.responses[url]).encode())
+            if url.startswith(fetch.upstream.art_url("a" * 40, "")):
+                raise fetch.urllib.error.HTTPError(url, 404, "missing upstream icon", {}, None)
             if filename.endswith(".png") and url.startswith((
                     fetch.TORAPPU_ENDPOINT + "/assets/", fetch.YUANYAN_ENEMY_BASE_URL + "/",
                     fetch.MEDIA_ENDPOINT + "/")):

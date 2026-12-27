@@ -1,4 +1,4 @@
-"""Export BUFF_GAIN choices from a V3_1_1 version directory."""
+"""Export BUFF_GAIN choices from activity_table or local effects and choices."""
 import argparse
 import json
 import re
@@ -6,12 +6,16 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from . import effect_order, output_batch
+    from . import effect_order, output_batch, season_config, upstream
+    from .fetch_spdatabase import strip_rich_text
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         import effect_order
         import output_batch
+        import season_config
+        import upstream
+        from fetch_spdatabase import strip_rich_text
     finally:
         sys.path.pop(0)
 
@@ -35,6 +39,22 @@ SUPPLY = {
 def build(source: Path, *, expected_ids=None, disallowed_ids=None):
     effects = json.loads((source / "effects.json").read_bytes())
     cards = json.loads((source / "choices.json").read_bytes())["cards"]["tactic"]
+    return build_cards(effects, cards, expected_ids, disallowed_ids)
+
+
+def build_activity(activity, expected_ids, disallowed_ids):
+    season = season_config.select_activity(activity, season_config.resolve_target())
+    effects = {k: {"effectType": e["effectType"], "name": e["effectName"],
+                   "desc": strip_rich_text(e["effectDesc"])}
+               for k, e in season["effectInfoDataDict"].items() if e["effectType"] == "BUFF_GAIN"}
+    sharing = {"icon_team_buff": True, "icon_player_buff": False}
+    cards = [{"effectId": e["effectId"], "name": e["effectName"], "desc": strip_rich_text(e["effectDesc"]),
+              "team": sharing[e["effectDecoIconId"]]}
+             for e in season["effectInfoDataDict"].values() if e["effectType"] == "BUFF_GAIN"]
+    return build_cards(effects, cards, expected_ids, disallowed_ids)
+
+
+def build_cards(effects, cards, expected_ids, disallowed_ids):
     buffs = {key: value for key, value in effects.items() if value["effectType"] == "BUFF_GAIN"}
     rows = []
     seen = set()
@@ -79,7 +99,8 @@ def build(source: Path, *, expected_ids=None, disallowed_ids=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path)
+    parser.add_argument("source", type=Path, nargs="?")
+    parser.add_argument("--gamedata", type=Path)
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent)
     parser.add_argument("--effect-keys", type=Path, default=effect_order.DEFAULT_EFFECT_KEYS_PATH)
     parser.add_argument("--bounties", type=Path)
@@ -87,7 +108,12 @@ def main(argv=None):
 
     keys = effect_order.read_effect_order(args.effect_keys)
     tactic_ids, bounty_ids = effect_order.split_effect_keys(keys)
-    rows = build(args.source, expected_ids=tactic_ids, disallowed_ids=bounty_ids)
+    if bool(args.gamedata) == bool(args.source):
+        parser.error("请指定 --gamedata 或本地战术目录")
+    if args.gamedata:
+        rows = build_activity(upstream.table(args.gamedata, "activity_table"), tactic_ids, bounty_ids)
+    else:
+        rows = build(args.source, expected_ids=tactic_ids, disallowed_ids=bounty_ids)
     bounties = effect_order.read_companion(args.bounties, args.output, "bounties.json")
     effect_order.verify_combined_order(rows, bounties["entries"], keys)
     payload = (json.dumps(rows, ensure_ascii=False, indent=2) + "\n").encode("utf-8")

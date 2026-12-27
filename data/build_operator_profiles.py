@@ -21,12 +21,11 @@ import argparse
 import json
 import re
 import sys
-import urllib.request
+import upstream
 from pathlib import Path
 
 from fetch_spdatabase import strip_rich_text
 
-GAMEDATA_URL = "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/master/zh_CN/gamedata/excel/{}.json"
 SEASON = ("act3autochess", "V3_1_1")
 TABLES = ["activity_table", "character_table", "char_patch_table", "skill_table", "uniequip_table", "range_table"]
 
@@ -42,15 +41,6 @@ OVERRIDES: dict[str, dict] = {
 }
 
 DATA_DIR = Path(__file__).resolve().parent
-
-
-def load_table(name: str, gamedata: Path | None) -> dict:
-    if gamedata:
-        return json.loads((gamedata / f"{name}.json").read_text(encoding="utf-8"))
-    url = GAMEDATA_URL.format(name)
-    print(f"  下载 {url}", file=sys.stderr)
-    with urllib.request.urlopen(url, timeout=120) as resp:
-        return json.loads(resp.read().decode("utf-8"))
 
 
 def render(description: str, blackboard: list[dict]) -> str:
@@ -186,19 +176,21 @@ def stack_info(traits: list[dict], own: list[str], covenant_names: set[str]) -> 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--gamedata", type=Path)
+    upstream.add_source(parser)
+    parser.add_argument("--output", type=Path, default=DATA_DIR)
     args = parser.parse_args()
-    tables = {name: load_table(name, args.gamedata) for name in TABLES}
+    root = upstream.source(args)
+    tables = {name: upstream.table(root, name) for name in TABLES}
 
     seasons = tables["activity_table"]["activity"]["AUTOCHESS"][SEASON[0]]
     season = seasons[SEASON[1]]
     chars, skills = tables["character_table"], tables["skill_table"]
     patch_chars = tables["char_patch_table"]["patchChars"]
     subprof = {k: v["subProfessionName"] for k, v in tables["uniequip_table"]["subProfDict"].items()}
-    operators = json.loads((DATA_DIR / "operators.json").read_text(encoding="utf-8-sig"))["operators"]
+    operators = json.loads((args.output / "operators.json").read_text(encoding="utf-8-sig"))["operators"]
     by_name = {o["name"]: o for o in operators}
     rotated = {o["name"] for o in operators if o.get("isRotatedOut")}
-    covenant_names = {c["name"] for c in json.loads((DATA_DIR / "covenants.json").read_text(encoding="utf-8-sig"))["covenants"]}
+    covenant_names = {c["name"] for c in json.loads((args.output / "covenants.json").read_text(encoding="utf-8-sig"))["covenants"]}
 
     profiles: dict[str, dict] = {}
     used_ranges: set[str] = set()
@@ -274,7 +266,7 @@ def main() -> None:
 
     missing = sorted(set(by_name) - set(profiles))
     if missing:
-        print(f"警告：{len(missing)} 名干员没有匹配到游戏数据：{missing}", file=sys.stderr)
+        raise ValueError(f"{len(missing)} 名干员没有匹配到游戏数据：{missing}")
     out = {
         "_modificationNotice": "Generated for ASP Assistant Arknights; see NOTICE.",
         "_notice": "由 build_operator_profiles.py 从 ArknightsGameData 生成；角色标签供规划器使用，可在脚本 OVERRIDES 中手工修正；攻击范围见 ranges（不含天赋和模组带来的范围变化）。",
@@ -282,9 +274,9 @@ def main() -> None:
         "operators": dict(sorted(profiles.items())),
         # 攻击范围格子：[前方格数, 横向格数]，按朝右摆放；朝其他方向时整体旋转
         "ranges": {rid: sorted([g["col"], g["row"]] for g in tables["range_table"][rid]["grids"])
-                   for rid in sorted(used_ranges) if rid in tables["range_table"]},
+                   for rid in sorted(used_ranges)},
     }
-    (DATA_DIR / "operator_profiles.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n",
+    (args.output / "operator_profiles.json").write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n",
                                                      encoding="utf-8", newline="\n")
     print(f"已写入 {len(profiles)} 名干员", file=sys.stderr)
 
