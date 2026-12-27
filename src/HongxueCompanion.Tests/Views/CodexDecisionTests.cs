@@ -52,6 +52,7 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
     [InlineData(GameShopTheme.Ursus, false)]
+    [InlineData(GameShopTheme.Ursus, true)]
     public Task CatalogueAt376(GameShopTheme theme, bool night) => ui.RunAsync(() =>
     {
         var store = new JsonDataStore(Data);
@@ -134,7 +135,22 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
             Capture("strategy", panel.ReferenceHost);
             var strategy = Assert.IsType<ReferenceCatalogueView>(panel.ReferenceHost.Content);
             Assert.Equal(5, Descendants<UniformGrid>(strategy.Entries).First().Columns);
-            CheckEdges(Descendants<Button>(strategy.Entries).Where(b => strategy.Entries.Items.Contains(b.DataContext)));
+            var portraits = Descendants<Button>(strategy.Entries).Where(b => strategy.Entries.Items.Contains(b.DataContext)).ToArray();
+            CheckEdges(portraits);
+            var portrait = portraits[0];
+            var tile = Assert.IsType<Border>(portrait.Template.FindName("Tile", portrait));
+            Assert.Same(panel.FindResource("SectionBackgroundBrush"), tile.Background);
+            strategy.Entries.Tag = portrait.DataContext;
+            Pump();
+            Assert.Same(panel.FindResource("AccentBrush"), tile.BorderBrush);
+            var ring = Assert.IsType<System.Windows.Shapes.Rectangle>(portrait.Template.FindName("FocusRing", portrait));
+            Assert.NotEmpty(ring.StrokeDashArray);
+            Assert.True(portrait.Focus());
+            Pump();
+            Assert.True(ring.IsVisible);
+            Assert.Same(panel.FindResource("AccentBrush"), tile.BorderBrush);
+            Capture("strategy-focus", panel.ReferenceHost);
+            strategy.Entries.Tag = null;
             Button[] CheckRows(ReferenceCatalogueView view, bool arrow)
             {
                 var rows = Descendants<Button>(view.Entries).Where(b => view.Entries.Items.Contains(b.DataContext)).ToArray();

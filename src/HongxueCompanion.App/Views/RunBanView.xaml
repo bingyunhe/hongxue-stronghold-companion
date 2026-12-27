@@ -15,11 +15,7 @@
                     <Button x:Name="ManualScanButton" Content="截屏录入" Height="26" Padding="8,0"
                             Style="{StaticResource SmallActionButton}" Tag="accent"
                             ToolTip="打开游戏内的本局信息页后点击，录入 Ban 位、盟约和敌人（Ctrl+Shift+/）"
-                            Click="OnManualScanClicked">
-                        <Button.Resources>
-                            <CornerRadius x:Key="RowCornerRadius">6</CornerRadius>
-                        </Button.Resources>
-                    </Button>
+                            Click="OnManualScanClicked" />
                     <Button x:Name="ClearHighlightsButton" Style="{StaticResource RowIconButton}" Width="24" Height="24"
                             Margin="4,0,0,0" Tag="{StaticResource IconClose}" Click="OnClearHighlightsClicked"
                             ToolTip="清除录入：清除本局盟约录入及规划限制" AutomationProperties.Name="清除录入" />

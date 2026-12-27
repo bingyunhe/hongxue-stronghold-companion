@@ -11,7 +11,6 @@
     <Window.Resources>
         <converters:InverseBoolToVisibilityConverter x:Key="InverseBoolToVis" />
         <Style x:Key="SkillChoice" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
-            <Style.Resources><CornerRadius x:Key="RowCornerRadius">5</CornerRadius></Style.Resources>
             <Setter Property="Height" Value="22" />
             <Setter Property="FontSize" Value="10" />
             <Setter Property="Padding" Value="6,1,20,1" />
@@ -21,11 +20,9 @@
             <Setter Property="HorizontalAlignment" Value="Left" />
         </Style>
         <Style x:Key="TierSegment" TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
-            <Style.Resources><CornerRadius x:Key="RowCornerRadius">4</CornerRadius></Style.Resources>
             <Setter Property="Padding" Value="7,2" />
         </Style>
         <Style x:Key="TierSelection" TargetType="ListBox" BasedOn="{StaticResource SegmentedListBox}">
-            <Style.Resources><CornerRadius x:Key="RowCornerRadius">6</CornerRadius></Style.Resources>
             <Setter Property="Height" Value="24" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="ItemContainerStyle" Value="{StaticResource TierSegment}" />

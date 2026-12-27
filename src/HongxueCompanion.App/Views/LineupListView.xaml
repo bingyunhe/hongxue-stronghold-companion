@@ -197,7 +197,7 @@
                                         <controls:Avatar x:Name="av" Text="{Binding Name}" Source="{Binding IconPath}" />
                                         <Border x:Name="ban" Width="13" Height="13" CornerRadius="7" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                                 Margin="0,0,-3,-3" Visibility="Collapsed" Background="{DynamicResource DangerBrush}">
-                                            <Path Data="M 3.5 3.5 L 9.5 9.5 M 9.5 3.5 L 3.5 9.5" Stroke="White" StrokeThickness="1.6"
+                                            <Path Data="M 3.5 3.5 L 9.5 9.5 M 9.5 3.5 L 3.5 9.5" Stroke="{DynamicResource CardBackgroundBrush}" StrokeThickness="1.6"
                                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Border>
                                     </Grid>

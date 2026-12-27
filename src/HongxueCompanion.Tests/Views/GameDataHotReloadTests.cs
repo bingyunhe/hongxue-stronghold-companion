@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
@@ -81,6 +82,90 @@ public sealed class GameDataHotReloadTests(WpfTestHost ui)
             task.GetAwaiter().GetResult();
         }
         finally { SynchronizationContext.SetSynchronizationContext(context); }
+    }
+
+    [Fact]
+    public Task RepeatedReloadsReleaseRetiredSnapshotsAndReaders() => ui.RunAsync(() => Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("hxc-retired-");
+        var store = new HotDataStore(DataAssetResolver.Builtin.BuiltinDirectory, root.FullName);
+        var oldIndex = SearchMatch.Current;
+        var oldCatalog = EnemyCatalog.Default;
+        var oldBounties = CodexBounty.Load();
+        var panel = UpdateAndTrayTests.CreatePanel(new SettingsManager(root.FullName));
+        try
+        {
+            panel.Height = 580;
+            var stage = root.CreateSubdirectory("stage").FullName;
+            var delta = BuildDelta(stage);
+            var (reload, scanner, passive) = await CreateSessionAsync(store, panel);
+            using (scanner)
+            using (passive)
+            using (reload)
+            {
+                panel.InitHotData(reload, new HotDataUpdateService(store, Version), false, false);
+                panel.Show();
+                var retired = new List<(WeakReference Snapshot, WeakReference Reader)>();
+                for (int i = 0; i < 3; i++)
+                {
+                    retired.Add(CurrentReferences(reload, scanner));
+                    await reload.StageAndActivateAsync(stage, delta);
+                    Assert.True(reload.Current.IsHotDataActive);
+                    Assert.NotNull(LocalPathToImageConverter.LoadCached(Icon));
+                    retired.Add(CurrentReferences(reload, scanner));
+                    await reload.ResetToBuiltinAsync();
+                    Assert.False(reload.Current.IsHotDataActive);
+                    Assert.NotNull(LocalPathToImageConverter.LoadCached(Icon));
+                }
+
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                }
+                Assert.All(retired, pair =>
+                {
+                    Assert.False(pair.Snapshot.IsAlive, "旧 GameDataSnapshot 仍被引用");
+                    Assert.False(pair.Reader.IsAlive, "旧 LiveFieldReader 仍被引用");
+                });
+                Assert.Equal($"{reload.Current.DataVersion}（内置）", panel.HotDataVersion.Text);
+                Assert.NotNull(scanner.LiveReader);
+            }
+        }
+        finally
+        {
+            panel.Close();
+            LocalPathToImageConverter.UseResolver(DataAssetResolver.Builtin, [Icon]);
+            SearchMatch.Apply(oldIndex);
+            EnemyCatalog.SetDefault(oldCatalog);
+            CodexBounty.Apply(oldBounties);
+            root.Delete(true);
+        }
+    }), nameof(RepeatedReloadsReleaseRetiredSnapshotsAndReaders));
+
+    // Keep the initial Prepared and each strong target out of the collecting stack frame.
+    private static async Task<(GameDataReloadCoordinator, OcrScannerService, PassiveCaptureCoordinator)> CreateSessionAsync(
+        HotDataStore store, SidePanelWindow panel)
+    {
+        var baseline = await Task.Run(() => store.LoadAtStartupAsync(Version,
+            resolver => GameDataReloadCoordinator.PrepareAsync(resolver, null)));
+        GameDataReloadCoordinator.Publish(baseline);
+        var ocr = Mock.Of<IOcrEngine>();
+        var scanner = new OcrScannerService(() => null, new GarrisonProtocolMode().OcrStrategy,
+            new(ocr, baseline.Data.ShopNames), ocr, new(), baseline.Data.ShopNames) { LiveReader = baseline.Reader };
+        var passive = new PassiveCaptureCoordinator(() => (scanner.RunRevision, 0));
+        var reload = new GameDataReloadCoordinator(store, Version, baseline.Data,
+            (next, reader) => passive.TryReloadGameData(next, scanner, reader), panel.ReloadGameData, () => false);
+        return (reload, scanner, passive);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference, WeakReference) CurrentReferences(GameDataReloadCoordinator reload, OcrScannerService scanner)
+    {
+        Assert.NotNull(scanner.LiveReader);
+        return (new(reload.Current), new(scanner.LiveReader));
     }
 
     [Theory]

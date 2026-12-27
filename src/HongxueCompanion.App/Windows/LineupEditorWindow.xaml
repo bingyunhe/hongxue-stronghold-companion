@@ -459,7 +459,7 @@
                                                 <Button x:Name="DeleteUpgradeButton" Content="删除" Foreground="{DynamicResource TextPrimaryBrush}" Style="{StaticResource EditorLinkButton}" Click="OnDeleteUpgradeReminder" />
                                                 <Button x:Name="CancelUpgradeReminderButton" Content="取消" Foreground="{DynamicResource TextPrimaryBrush}" Style="{StaticResource EditorLinkButton}" Click="OnCancelUpgradeReminder" />
                                                 <Button x:Name="SaveUpgradeReminderButton" Content="确定" Padding="12,4" FontSize="11" Style="{StaticResource DialogPrimaryButton}"
-                                                        Background="{DynamicResource PrimaryActionBrush}" BorderBrush="{DynamicResource PrimaryActionBrush}" Foreground="White" Click="OnSaveUpgradeReminder" />
+                                                        Click="OnSaveUpgradeReminder" />
                                             </StackPanel>
                                             <TextBlock x:Name="UpgradeReminderError" FontSize="10.5" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource DangerBrush}" />
                                         </DockPanel>

@@ -26,7 +26,7 @@ internal static class ConfigurationViewTests
         var panel = new SidePanelWindow(new(), new(), new(), new(), new(), new(),
             new(new LineupStore(Path.Combine(folder, "lineups"), calculator.EquipmentRules), calculator),
             new(calculator.EquipmentRules, Path.Combine(folder, "share")), [], [], [], settings, theme, new())
-            { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Height = 700, Width = 280 };
+            { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000, Height = 600, Width = 280 };
         var output = Path.Combine(TestOutput.Directory, "configuration"); Directory.CreateDirectory(output);
         try
         {
@@ -96,6 +96,31 @@ internal static class ConfigurationViewTests
                 ratio.Should().BeGreaterThanOrEqualTo(4.5);
                 File.WriteAllText(Path.Combine(output, $"contrast-{theme}-{night}.json"), JsonSerializer.Serialize(new { Confirmation = ratio }));
                 Save(dialog, Path.Combine(output, $"{theme}-{night}-confirm.png"));
+            }
+            finally { dialog.Close(); }
+
+            var message = string.Join("\n", Enumerable.Range(1, 100).Select(i => $"第 {i} 项配置将覆盖同名文件。"));
+            dialog = new ConfirmDialog("导入配置", message)
+                { Owner = panel, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
+            try
+            {
+                dialog.Show(); Pump();
+                WindowUiScale.ScaleOf(dialog).Should().BeApproximately(1.5, .001);
+                var scroll = dialog.MessageScroll;
+                scroll.ScrollableHeight.Should().BePositive();
+                scroll.ComputedVerticalScrollBarVisibility.Should().Be(Visibility.Visible);
+                var client = (FrameworkElement)dialog.Content;
+                foreach (var button in new[] { dialog.CancelButton, dialog.OkButton })
+                {
+                    button.IsVisible.Should().BeTrue();
+                    var bounds = button.TransformToAncestor(client).TransformBounds(new Rect(button.RenderSize));
+                    new Rect(client.RenderSize).Contains(bounds).Should().BeTrue();
+                    bounds.Top.Should().BeGreaterThanOrEqualTo(scroll.TranslatePoint(new Point(0, scroll.ActualHeight), client).Y);
+                }
+                scroll.ScrollToEnd();
+                Pump();
+                scroll.VerticalOffset.Should().BeApproximately(scroll.ScrollableHeight, 1);
+                Save(dialog, Path.Combine(output, $"{theme}-{night}-confirm-long.png"));
             }
             finally { dialog.Close(); }
         }

@@ -1117,12 +1117,12 @@ public partial class DeployView : UserControl
     private static string ShortNote(string note) =>
         note.StartsWith("在整备区也生效") ? "整备区生效" : note.StartsWith("整备区也算") ? "凑盟约" : note.Length > 6 ? note[..6] : note;
 
-    private static Brush Tint(Brush brush, double opacity)
+    private Brush Tint(Brush brush, double opacity)
     {
-        var c = brush is SolidColorBrush sc ? sc.Color : Colors.Gray;
-        var b = new SolidColorBrush(Color.FromArgb((byte)(255 * opacity), c.R, c.G, c.B));
-        b.Freeze();
-        return b;
+        var source = brush as SolidColorBrush ?? (SolidColorBrush)FindResource("TextSecondaryBrush");
+        var tint = source.Clone();
+        tint.Opacity = opacity;
+        return tint;
     }
 
     private void RefreshPlanList()
@@ -1165,13 +1165,13 @@ public partial class DeployView : UserControl
                 Background = (Brush)FindResource("CardBackgroundBrush"),
                 BorderBrush = (Brush)FindResource("LineBrush"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = (CornerRadius)FindResource("RowCornerRadius"),
                 Margin = new Thickness(0, 0, 4, 4),
                 Height = 40,
                 Cursor = Cursors.Hand,
                 ClipToBounds = true,
                 ToolTip = string.Join("\n", p.Notes.DefaultIfEmpty("点开看站位理由")),
             };
+            card.SetResourceReference(Border.CornerRadiusProperty, "RowCornerRadius");
             var grid = new Grid();
             grid.Children.Add(new Rectangle { Width = 3, Fill = brush, HorizontalAlignment = HorizontalAlignment.Left });
             var dock = new DockPanel { Margin = new Thickness(9, 0, 6, 0) };
@@ -1260,10 +1260,9 @@ public partial class DeployView : UserControl
         head.Children.Add(titles);
         DetailBody.Children.Add(head);
 
-        DetailBody.Children.Add(new Border
+        var hint = new Border
         {
             Background = (Brush)FindResource("SectionBackgroundBrush"),
-            CornerRadius = (CornerRadius)FindResource("RowCornerRadius"),
             Padding = new Thickness(8, 6, 8, 6),
             Margin = new Thickness(0, 8, 0, 0),
             Child = new TextBlock
@@ -1271,7 +1270,9 @@ public partial class DeployView : UserControl
                 Text = "在小地图上拖动干员换位置。点「固定在这里」后，其余没固定的干员会以此为前提重新排。",
                 FontSize = 10.5, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("TextSecondaryBrush"),
             },
-        });
+        };
+        hint.SetResourceReference(Border.CornerRadiusProperty, "RowCornerRadius");
+        DetailBody.Children.Add(hint);
 
         DetailBody.Children.Add(Text(moved ? $"放在 {PlacementCells.Code(v.Cell)} 会怎样" : "为什么站这里", 11, "TextPrimaryBrush", bold: true, margin: new Thickness(0, 10, 0, 3)));
         foreach (var note in p.Notes.DefaultIfEmpty("这个位置没有特别的加成或问题"))
@@ -1647,7 +1648,7 @@ public partial class DeployView : UserControl
             shown += items.Count;
             var header = new DockPanel { Margin = new Thickness(2, PoolGroups.Children.Count == 0 ? 2 : 10, 2, 5) };
             var count = Text($"{g.Items.Count(i => i.Owned)}/{g.Items.Count}", 11, "AccentBrush", bold: true);
-            count.FontFamily = (FontFamily)FindResource("NumberFontFamily");
+            count.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
             DockPanel.SetDock(count, Dock.Right);
             header.Children.Add(count);
             header.Children.Add(Text(g.Title, 11.5, "TextPrimaryBrush", bold: true));
@@ -1719,7 +1720,7 @@ public partial class DeployView : UserControl
         string fg = tier is >= 1 and <= 6 ? $"Tier{tier}Brush" : "TextSecondaryBrush";
         string bg = tier is >= 1 and <= 6 ? $"Tier{tier}TintBrush" : "SectionBackgroundBrush";
         var t = Text($"{tier} 阶", 11, fg, bold: true);
-        t.FontFamily = (FontFamily)FindResource("NumberFontFamily");
+        t.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
         return new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 1, 7, 1), Background = (Brush)FindResource(bg), Child = t };
     }
 

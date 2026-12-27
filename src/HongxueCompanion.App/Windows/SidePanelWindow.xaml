@@ -25,9 +25,6 @@
             <EventSetter Event="Click" Handler="OnMoveNavigation" />
         </Style>
         <CornerRadius x:Key="StatusChipCornerRadius">11</CornerRadius>
-        <SolidColorBrush x:Key="CaptureConnectedLight" Color="#50E6A0" />
-        <SolidColorBrush x:Key="CaptureWaitingLight" Color="#FFCA50" />
-        <SolidColorBrush x:Key="CaptureFallbackLight" Color="#FF6B78" />
         <Style x:Key="UpdatePasswordBox" TargetType="PasswordBox">
             <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}" />
@@ -72,7 +69,7 @@
                             <Label.ToolTip>
                                 <TextBlock x:Name="PassiveCaptureTip" MaxWidth="260" TextWrapping="Wrap" />
                             </Label.ToolTip>
-                            <Ellipse x:Name="PassiveCaptureLight" Width="8" Height="8" Stroke="#60100D1D" StrokeThickness="0.6" />
+                            <Ellipse x:Name="PassiveCaptureLight" Width="8" Height="8" Stroke="{DynamicResource TitleTextBrush}" StrokeThickness="0.6" />
                         </Label>
                         <ToggleButton x:Name="PinTopmostButton" Tag="{StaticResource IconPin}"
                                       IsChecked="{Binding IsChecked, ElementName=ForceTopmostToggle, Mode=TwoWay}"

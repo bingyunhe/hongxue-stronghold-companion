@@ -147,19 +147,12 @@ public sealed class UiDesignGuardTests
             ("White", 1), ("#6EE7B7", 1), ("#5EEAD4", 1), ("#93C5FD", 1), ("#D8B4FE", 1), ("#A7F3D0", 1),
             ("#BAE6FD", 1), ("#E9D5FF", 1), ("#F2FFFFFF", 1), ("#7399F6E4", 1), ("#00C4B5FD", 1),
             ("#FFFFFF", 1), ("#DF0E121A", 1));
-        // 地图角色与地形、透明命中区、着色回退
+        // 地图角色与地形、透明命中区
         Add("Views/DeployView.xaml.cs",
             ("Color.FromRgb(0x4C,0x8D,0xFF)", 1), ("Color.FromRgb(0xB0,0x7C,0xFF)", 1),
             ("Color.FromArgb(0x38,0x4C,0x8D,0xFF)", 1), ("Color.FromRgb(0x39,0xD0,0xFF)", 1),
             ("Color.FromRgb(0x00,0x7E,0xAC)", 1), ("Color.FromRgb(0xE8,0xC0,0x60)", 1),
-            ("Brushes.Transparent", 6), ("Colors.Gray", 1));
-        // 移除图标
-        Add("Views/LineupListView.xaml",
-            ("White", 1));
-        // 角标对比字
-        // 图鉴图块深底
-        Add("Views/ReferenceCatalogueView.xaml",
-            ("#25363A", 1));
+            ("Brushes.Transparent", 6));
         // 商店自选色上的对比描边与图文
         Add("Views/ShopMarkerBadge.cs",
             ("Brushes.White", 3));
@@ -170,12 +163,9 @@ public sealed class UiDesignGuardTests
         // 商店规则默认值
         Add("Views/ShopMarkerSettingsCard.xaml.cs",
             ("#2365C4", 1));
-        // 战绩角标及透明度蒙版
+        // 战绩深底及透明度蒙版
         Add("Views/SklandHistoryView.xaml",
-            ("#DD0E121A", 1), ("#F59E0B", 1), ("Black", 1));
-        // 主按钮对比字
-        Add("Windows/LineupEditorWindow.xaml",
-            ("White", 1));
+            ("#DD0E121A", 1), ("Black", 1));
         // 编辑器命中区和空槽
         Add("Windows/LineupEditorWindow.xaml.cs",
             ("Brushes.Transparent", 5));
@@ -189,9 +179,9 @@ public sealed class UiDesignGuardTests
             ("Color.FromArgb(0xCC,0xFF,0x98,0x00)", 2), ("Color.FromArgb(0x99,0x00,0x00,0x00)", 1),
             ("Color.FromRgb(0xCC,0xCC,0xCC)", 1), ("Color.FromArgb(1,0,0,0)", 1),
             ("Color.FromArgb(0xE6,0x00,0x00,0x00)", 1), ("Color.FromRgb(0xD3,0x2F,0x2F)", 1));
-        // 采集灯、操作文字、跨主题预览色样与遮罩
+        // 跨主题预览色样与遮罩
         Add("Windows/SidePanelWindow.xaml",
-            ("#50E6A0", 1), ("#FFCA50", 1), ("#FF6B78", 1), ("#60100D1D", 1), ("#FF0D1114", 1),
+            ("#FF0D1114", 1),
             ("#FF24383A", 2), ("#FF080B0D", 1), ("#FF3CCFC0", 2), ("#FF131A1D", 1), ("#FFD8CFBE", 1),
             ("#FFB5A88F", 2), ("#FF1C1B19", 1), ("#FFC8372A", 1), ("#FFF2EDE3", 1), ("#FF24211D", 1),
             ("#FFF5F3FA", 1), ("#FFD8D1EA", 2), ("#FF251E3E", 1), ("#FFE58AB8", 1), ("#FFFFFFFF", 1),

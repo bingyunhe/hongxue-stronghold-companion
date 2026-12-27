@@ -278,9 +278,7 @@
                     </ListBox>
                     <Grid>
                         <TextBox x:Name="Search" Style="{StaticResource CompactSingleLineTextBox}" Height="27" MinHeight="27"
-                                 TextChanged="OnSearch" AutomationProperties.Name="搜索攻略标题">
-                            <TextBox.Resources><CornerRadius x:Key="RowCornerRadius">7</CornerRadius></TextBox.Resources>
-                        </TextBox>
+                                 TextChanged="OnSearch" AutomationProperties.Name="搜索攻略标题" />
                         <TextBlock x:Name="SearchHint" Text="搜索攻略标题" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{DynamicResource TextSecondaryBrush}">
                             <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                         </TextBlock>

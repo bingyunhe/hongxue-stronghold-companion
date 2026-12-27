@@ -29,8 +29,11 @@
                     <Button x:Name="OkButton" Style="{StaticResource DialogPrimaryButton}" Content="确定" Click="OnOkClick" IsDefault="True" />
                 </StackPanel>
             </Border>
-            <TextBlock x:Name="MessageText" Margin="16,14,16,16" FontSize="12" LineHeight="19" TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextPrimaryBrush}" />
+            <ScrollViewer x:Name="MessageScroll" MaxHeight="280" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <TextBlock x:Name="MessageText" Margin="16,14,16,16" FontSize="12" LineHeight="19" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+            </ScrollViewer>
         </DockPanel>
     </Border>
 </Window>
