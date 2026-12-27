@@ -158,21 +158,8 @@
                         <!-- Action button: "查看更新" or "立即重启" -->
                         <Button x:Name="UpdateActionButton" DockPanel.Dock="Right"
                                 Click="OnBannerAction"
-                                Padding="8,3" FontSize="11" Cursor="Hand"
-                                BorderThickness="0" Background="{DynamicResource SuccessBrush}" Foreground="White">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border x:Name="bg" Background="{TemplateBinding Background}"
-                                            CornerRadius="{DynamicResource RowCornerRadius}" Padding="{TemplateBinding Padding}">
-                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="bg" Property="Background" Value="{DynamicResource SuccessHoverBrush}" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
+                                Style="{StaticResource DialogPrimaryButton}"
+                                Height="Auto" MinWidth="0" Padding="8,3" FontSize="11" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="UpdateActionIcon" Text="↑ " FontWeight="Bold" />
                                 <TextBlock x:Name="UpdateActionText" Text="查看更新" />

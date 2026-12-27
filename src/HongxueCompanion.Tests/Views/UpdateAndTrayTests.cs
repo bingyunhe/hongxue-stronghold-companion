@@ -181,6 +181,7 @@ internal static class UpdateAndTrayTests
         var folder = Path.Combine(Path.GetTempPath(), "update-tray-ui-" + Guid.NewGuid().ToString("N"));
         var settings = new SettingsManager(folder);
         var panel = CreatePanel(settings);
+        panel.Height = 600;
         var overlay = new Window { ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Left = -20000, Top = -20000 };
         var oldFeed = Environment.GetEnvironmentVariable(UpdateService.FeedOverrideVariable);
         try
@@ -319,10 +320,12 @@ internal static class UpdateAndTrayTests
             ((TextBlock)panel.FindName("UpdateStatusText")).Text.Should().Contain("选择下载");
             var bannerAction = Descendants<Button>(panel).Single(b => Descendants<TextBlock>(b).Any(t => t.Name == "UpdateActionText"));
             var requestServed = false;
+            Assert.True(panel.UpdateBanner.IsVisible);
+            VerifyBannerColors(panel);
             ((Button)panel.FindName("SkipVersionButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var skipSave = settings.LoadSkippedVersionAsync();
-            Await(skipSave);
-            Pump();
+            // The click handler collapses the banner only after the write finishes.
+            AwaitWhen(() => panel.UpdateBanner.Visibility == Visibility.Collapsed);
+            Assert.Equal("v99.9.9", Await(settings.LoadSkippedVersionAsync()));
             ((Border)panel.FindName("UpdateBanner")).Visibility.Should().Be(Visibility.Collapsed);
             server.Pending().Should().BeFalse("skipping the version must not download");
             panel.PresentAvailableUpdate(new UpdateInfo("v99.9.9", "99.9.9", "测试版本说明", address + "/package.zip", "test-win-x64.zip", address + "/checksums"));
@@ -432,6 +435,34 @@ internal static class UpdateAndTrayTests
             panel.Close();
             overlay.Close();
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+    }
+
+    private static void VerifyBannerColors(SidePanelWindow panel)
+    {
+        var hover = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey",
+            BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var action = panel.UpdateActionButton;
+        var root = (FrameworkElement)panel.Content;
+        var ratios = new Dictionary<string, double>();
+        foreach (var theme in Enum.GetValues<GameShopTheme>())
+        foreach (var night in new[] { false, true })
+        {
+            ThemeManager.Apply(theme, night);
+            foreach (var over in new[] { true, false })
+            {
+                action.SetValue(hover, over);
+                Pump();
+                var bg = Assert.IsType<Border>(action.Template.FindName("bg", action));
+                Assert.Same(panel.FindResource("PrimaryActionBrush"), bg.Background);
+                Assert.True(panel.SkipVersionButton.TranslatePoint(new Point(panel.SkipVersionButton.ActualWidth, 0), action).X <= 0);
+                Assert.True(action.TranslatePoint(new Point(action.ActualWidth, 0), root).X <= root.ActualWidth);
+                var key = $"update-{theme}-{night}-{over}";
+                var bottom = panel.UpdateBanner.TranslatePoint(new Point(0, panel.UpdateBanner.ActualHeight), root).Y;
+                var image = Save(root, key, new Size(root.ActualWidth, bottom));
+                UiVisualAssertions.VerifyContrast(ratios, key, image, bg, root, panel.UpdateActionText.Foreground,
+                    new Point(4, bg.ActualHeight / 2));
+            }
         }
     }
 
@@ -624,7 +655,7 @@ internal static class UpdateAndTrayTests
             foreach (var item in Descendants<T>(child)) yield return item;
         }
     }
-    private static void Save(FrameworkElement view, string name, Size? viewport = null)
+    private static BitmapSource Save(FrameworkElement view, string name, Size? viewport = null)
     {
         var folder = Path.Combine(TestOutput.Directory, "update-tray-previews");
         Directory.CreateDirectory(folder);
@@ -635,6 +666,7 @@ internal static class UpdateAndTrayTests
         encoder.Frames.Add(BitmapFrame.Create(image));
         using var output = File.Create(Path.Combine(folder, name + ".png"));
         encoder.Save(output);
+        return image;
     }
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]

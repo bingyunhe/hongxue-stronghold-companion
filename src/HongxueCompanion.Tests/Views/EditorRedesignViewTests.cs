@@ -192,7 +192,7 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
                 dialog.Left = dialog.Top = -20000;
                 dialog.Opacity = 0;
                 dialog.ShowActivated = dialog.ShowInTaskbar = false;
-                if (night) dialog.Width = dialog.MinWidth;
+                SetTestSize(dialog, !night);
             };
             OperatorPickerTests.RaiseMouse((UIElement)editor.SlotsHost.Items[2], Mouse.MouseUpEvent);
             Pump();
@@ -208,6 +208,8 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
             var labels = Descendants<TextBlock>(row).Where(t => t.IsVisible).Select(t => t.Text).ToArray();
             Assert.Contains("自选 · 未加入", labels);
             Assert.DoesNotContain("自选", labels);
+            var name = Descendants<TextBlock>(row).Single(t => t.Text == candidate.Name);
+            Assert.True(name.ActualWidth >= name.FontSize * candidate.Name.Length);
             var badge = Descendants<TextBlock>(row).Single(t => t.Text == "自选 · 未加入");
             Assert.True(badge.TranslatePoint(new Point(badge.ActualWidth, 0), row).X <= row.ActualWidth);
             Save(picker, $"{theme}-{night}-custom-picker");
@@ -278,12 +280,27 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
                 editor.UpdateLayout(); Pump();
                 ((TextBox)editor.FindName("LineupNameBox")).ActualWidth.Should().BeGreaterThan(100);
                 ((FrameworkElement)((ItemsControl)editor.FindName("SlotsHost")).Items[0]).ActualWidth.Should().BeGreaterThanOrEqualTo(200);
+                var first = (FrameworkElement)editor.SlotsHost.Items[0];
+                var second = (FrameworkElement)editor.SlotsHost.Items[1];
+                Assert.True(first.TranslatePoint(new Point(first.ActualWidth, 0), second).X <= 0.5);
+                Assert.Equal(0, first.TranslatePoint(default, second).Y, 1);
+                Assert.True(editor.EditorStageScroll.ViewportHeight > 0);
+                Assert.Equal(wide, editor.CovenantPanel.ActualWidth == 236);
                 Descendants<CheckBox>(editor).Should().Contain(c => Equals(c.Content, "精锐") && c.IsChecked == true);
                 var stuntRow = Descendants<DockPanel>((StackPanel)editor.FindName("CovenantList"))
                     .Single(row => PanelToolTip.GetCovenant(row) == "绝技");
                 Descendants<TextBlock>(stuntRow).Where(t => t.IsVisible && t.Text.Length > 0)
                     .Select(t => t.Text).Should().BeEquivalentTo("绝技", "I");
                 Save(editor, prefix + "-editor");
+                if (!wide)
+                {
+                    editor.Width = 1024 / 1.5;
+                    second.BringIntoView();
+                    Pump();
+                    Assert.Equal(0, first.TranslatePoint(default, second).Y, 1);
+                    Assert.True(second.TranslatePoint(new Point(second.ActualWidth, 0), editor.EditorStageScroll).X <= editor.EditorStageScroll.ActualWidth);
+                    Save(editor, prefix + "-editor-150", 1.5);
+                }
                 ((Button)editor.FindName("SaveButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             });
             editor.Result.Should().NotBeNull();
@@ -297,6 +314,25 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
             var picker = new OperatorPickerWindow(operators, "", new HashSet<string>());
             Run(picker, wide, () =>
             {
+                var candidates = picker.OperatorsList;
+                Assert.True(VirtualizingPanel.GetIsVirtualizing(candidates));
+                Assert.Equal(VirtualizationMode.Recycling, VirtualizingPanel.GetVirtualizationMode(candidates));
+                var left = Assert.IsType<ListBoxItem>(candidates.ItemContainerGenerator.ContainerFromIndex(0));
+                var right = Assert.IsType<ListBoxItem>(candidates.ItemContainerGenerator.ContainerFromIndex(1));
+                Assert.Equal(0, left.TranslatePoint(default, right).Y, 1);
+                Assert.True(left.TranslatePoint(new Point(left.ActualWidth, 0), right).X <= 0.5);
+                Assert.True(right.TranslatePoint(new Point(right.ActualWidth, 0), candidates).X <= candidates.ActualWidth);
+                Assert.True(right.ActualWidth >= 180);
+                Assert.Null(candidates.ItemContainerGenerator.ContainerFromIndex(candidates.Items.Count - 1));
+                Save(picker, prefix + "-roster");
+                if (!wide)
+                {
+                    picker.Width = 1024 / 1.5;
+                    Pump();
+                    Assert.True(right.TranslatePoint(new Point(right.ActualWidth, 0), candidates).X <= candidates.ActualWidth);
+                    Save(picker, prefix + "-roster-150", 1.5);
+                    picker.Width = picker.MinWidth;
+                }
                 var search = (TextBox)picker.FindName("SearchBox");
                 var chosen = operators.First(o => !o.IsCustom && o.RequiredStrategyId.Length == 0 && SearchMatch.InitialsOf(o.Name).Length > 0);
                 search.Text = SearchMatch.InitialsOf(chosen.Name).ToUpperInvariant();
@@ -490,10 +526,14 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
         var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var strategies = data.LoadStrategiesAsync().GetAwaiter().GetResult();
         ThemeManager.Apply(GameShopTheme.Closure, night);
-        WindowUiScale.Initialize(new SidebarAppearance { UiScale = 1.2 });
+        const double scale = 1.2;
+        WindowUiScale.Initialize(new SidebarAppearance { UiScale = scale });
         foreach (var wide in new[] { true, false })
         {
-            var dialog = new StrategyPickerWindow(strategies, []);
+            var dialog = new StrategyPickerWindow(strategies, [])
+            {
+                Width = Math.Floor(800 / scale), Height = Math.Floor(600 / scale)
+            };
             Run(dialog, wide, () =>
             {
                 var list = dialog.ItemsList;
@@ -580,7 +620,7 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
             var card = (Border)editor.SlotsHost.Items[0];
             var menu = Assert.Single(card.ContextMenu.Items.OfType<MenuItem>(), item => Equals(item.Header, "持续追踪"));
             Assert.True(menu.IsChecked);
-            Save(editor, $"duplicate-Closure-{night}-760");
+            Save(editor, $"duplicate-Closure-{night}-{editor.ActualWidth}");
             editor.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         });
         var reopened = new LineupEditorViewModel(editor.Result!, operators, [], calculator);
@@ -591,35 +631,51 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
         Assert.False(reopened.Slots[0].AlwaysTrack);
     }, $"{nameof(DuplicatePickerAndAlwaysTrackAtMinimumWidth)}-{night}");
 
+    private static void SetTestSize(Window dialog, bool wide)
+    {
+        dialog.Width = wide ? Math.Min(dialog.Width, 800) : dialog.MinWidth;
+        dialog.Height = Math.Min(dialog.Height, !wide && dialog is LineupEditorWindow or OperatorPickerWindow ? 460 : 600);
+    }
+
     internal static void Run(Window dialog, bool wide, Action action)
     {
         dialog.ShowActivated = false; dialog.ShowInTaskbar = false; dialog.Opacity = 0;
         dialog.WindowStartupLocation = WindowStartupLocation.Manual; dialog.Left = -20000; dialog.Top = -20000;
-        if (!wide) dialog.Width = dialog.MinWidth;
+        SetTestSize(dialog, wide);
         var operation = dialog.Dispatcher.InvokeAsync(() =>
         {
-            try { Pump(); action(); }
+            try
+            {
+                Pump();
+                Assert.InRange(dialog.ActualWidth, 1, 800);
+                Assert.InRange(dialog.ActualHeight, 1, 600);
+                action();
+            }
             finally { if (dialog.IsVisible) dialog.Close(); }
         }, DispatcherPriority.ApplicationIdle);
         dialog.ShowDialog();
         operation.Task.GetAwaiter().GetResult();
     }
 
-    private static void Save(Window dialog, string name)
+    private static void Save(Window dialog, string name, double scale = 1)
     {
         Pump();
         var content = (FrameworkElement)dialog.Content;
         var output = Path.Combine(TestOutput.Directory, "editor-redesign");
         Directory.CreateDirectory(output);
-        var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth * scale),
+            (int)Math.Ceiling(content.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bitmap.Render(content);
         var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = File.Create(Path.Combine(output, name + ".png")); png.Save(file);
-        foreach (var button in Descendants<Button>(content).Where(b => b.IsVisible && (b.Name is "SaveButton" or "ConfirmButton" || Equals(b.Content, "完成"))))
+        foreach (var button in Descendants<Button>(content).Where(b => b.IsVisible &&
+            (b.Name is "SaveButton" or "ConfirmButton" or "ClearSlotButton" || b.Content is "完成" or "清空本阶段")))
         {
             var bounds = button.TransformToAncestor(content).TransformBounds(new Rect(0, 0, button.ActualWidth, button.ActualHeight));
             bounds.Left.Should().BeGreaterThanOrEqualTo(0);
             bounds.Right.Should().BeLessThanOrEqualTo(content.ActualWidth + 0.5);
+            bounds.Top.Should().BeGreaterThanOrEqualTo(0);
+            bounds.Bottom.Should().BeLessThanOrEqualTo(content.ActualHeight + 0.5);
         }
     }
 

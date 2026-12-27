@@ -116,7 +116,18 @@ internal static class WindowUiScale
         {
             if (window.WindowState == WindowState.Normal) window.Dispatcher.BeginInvoke(() => Apply(state, true));
         };
-        Apply(state, state.ContentHeight);
+        var fitWorkArea = window is SklandReportWindow or SklandDirectLoginWindow or LineupEditorWindow or OperatorPickerWindow;
+        if (fitWorkArea)
+        {
+            // Moving between monitors with equal DPI does not raise DpiChanged.
+            window.LocationChanged += (_, _) =>
+            {
+                if (state.Updating || window.WindowState != WindowState.Normal) return;
+                var hwnd = new WindowInteropHelper(window).Handle;
+                if (!WorkArea(hwnd).Equals(state.WorkArea)) Apply(state, true);
+            };
+        }
+        Apply(state, state.ContentHeight || fitWorkArea);
     }
 
     private static double Effective(State state)
@@ -141,6 +152,12 @@ internal static class WindowUiScale
             if (States.TryGetValue(window, out var state) && ReferenceEquals(state.Appearance, appearance)) Apply(state, false);
     }
 
+    private static RECT WorkArea(IntPtr hwnd)
+    {
+        var bounds = User32.ReadWindowRect(hwnd);
+        return User32.GetMonitorGeometry(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2).WorkArea;
+    }
+
     private static void Apply(State state, bool force)
     {
         if (!state.Window.IsLoaded || state.Window.WindowState == WindowState.Minimized) return;
@@ -148,9 +165,11 @@ internal static class WindowUiScale
         if (scale == state.Scale && !force) return;
         var window = state.Window;
         var hwnd = new WindowInteropHelper(window).Handle;
-        var bounds = User32.ReadWindowRect(hwnd);
-        var work = User32.GetMonitorGeometry(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2).WorkArea;
+        var work = WorkArea(hwnd);
         var dpi = User32.GetWindowDpiScale(hwnd);
+        if (window is SklandReportWindow && state.WorkArea.Height == 0)
+            state.Height = Math.Min(state.Height, work.Height / dpi * 0.88);
+        state.WorkArea = work;
         state.Updating = true;
         try
         {
@@ -158,7 +177,6 @@ internal static class WindowUiScale
             if (state.ContentHeight)
             {
                 // The inner scroll viewer takes the work-area limit while WPF remeasures visible sections.
-                state.ContentWork = work;
                 window.SizeToContent = SizeToContent.Manual;
                 window.MinHeight = 0;
                 window.MaxHeight = Math.Floor(work.Height / dpi);
@@ -218,7 +236,7 @@ internal static class WindowUiScale
         if (!User32.IsWindow(hwnd) || window.WindowState != WindowState.Normal) return;
         var bounds = User32.ReadWindowRect(hwnd);
         var work = User32.GetMonitorGeometry(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2).WorkArea;
-        if (!work.Equals(state.ContentWork))
+        if (!work.Equals(state.WorkArea))
         {
             Apply(state, true);
             return;
@@ -276,7 +294,7 @@ internal static class WindowUiScale
         public double MaxHeight { get; } = window.MaxHeight;
         public SizeToContent SizeToContent { get; } = window.SizeToContent;
         public bool ContentHeight { get; } = window is GameConnectionWindow or UpdateDialog;
-        public RECT ContentWork { get; set; }
+        public RECT WorkArea { get; set; }
         public double Scale { get; set; } = 1;
         public double ExpectedWidth { get; set; } = window.ActualWidth;
         public double ExpectedHeight { get; set; } = window.ActualHeight;

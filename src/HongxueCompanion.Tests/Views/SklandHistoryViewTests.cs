@@ -1178,7 +1178,14 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 Assert.Equal(680, dialog.MinWidth);
                 Assert.Equal(460, dialog.MinHeight);
                 Assert.Equal(new Thickness(5), System.Windows.Shell.WindowChrome.GetWindowChrome(dialog).ResizeBorderThickness);
-                var initial = Math.Clamp(SystemParameters.WorkArea.Height * 0.88, 460, 760);
+                var handle = new System.Windows.Interop.WindowInteropHelper(dialog).Handle;
+                var windowRect = Core.Interop.User32.ReadWindowRect(handle);
+                var work = Core.Interop.User32.GetMonitorGeometry(windowRect.Left + windowRect.Width / 2,
+                    windowRect.Top + windowRect.Height / 2).WorkArea;
+                var dpi = Core.Interop.User32.GetWindowDpiScale(handle);
+                Assert.Equal(work.Width / dpi, dialog.MaxWidth, 1);
+                Assert.Equal(work.Height / dpi, dialog.MaxHeight, 1);
+                var initial = Math.Clamp(work.Height / dpi * 0.88, 460, 760);
                 Assert.InRange(Math.Abs(dialog.ActualHeight - initial), 0, 1);
                 Rect Bounds(FrameworkElement element) =>
                     element.TransformToAncestor(content).TransformBounds(new Rect(element.RenderSize));
@@ -1292,6 +1299,35 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 Assert.InRange(Math.Abs(scroll.ViewportHeight - initialViewport), 0, 1);
                 AssertWithin(content, dialog.Radar);
                 Save(Render(content, dialog.Background), Path.Combine(folder.FullName, $"report-narrow-{theme}.png"));
+                Assert.Equal(1, Grid.GetRow(dialog.TitleColumn));
+                Assert.Equal(2, Grid.GetRow(dialog.Playstyle.Children[2]));
+                Assert.True(dialog.TitleColumn.TranslatePoint(default, dialog.RadarCard).Y >= dialog.RadarCard.ActualHeight);
+                if (badgeCount == 1)
+                {
+                    ThemeManager.Apply(GameShopTheme.Ursus, !night);
+                    Pump(dialog);
+                    var palette = night ? "Day" : "Night";
+                    Assert.Same(dialog.Resources[palette + "Banner"], dialog.Banner.Background);
+                    Assert.Same(dialog.Resources[palette + "MasterBadge"], dialog.MasterBadge.Background);
+                    Assert.Same(dialog.FindResource("MasterBadgeTextBrush"), dialog.StrategyBadgeText.Foreground);
+                    Save(Render(content, dialog.Background), Path.Combine(folder.FullName, $"report-switched-{theme}.png"));
+                    var switched = dialog.RenderShareImage();
+                    Assert.True(switched.IsFrozen);
+                    Assert.Equal(rendering, dialog.ReportBody.ReadLocalValue(TextOptions.TextRenderingModeProperty));
+                    Assert.Equal(formatting, dialog.ReportBody.ReadLocalValue(TextOptions.TextFormattingModeProperty));
+                    Save(switched, Path.Combine(folder.FullName, $"export-switched-{theme}.png"));
+                    ThemeManager.Apply(GameShopTheme.Closure, night);
+                    dialog.Width = 720;
+                    Pump(dialog);
+                    Assert.Same(dialog.Resources[night ? "NightBanner" : "DayBanner"], dialog.Banner.Background);
+                    Assert.Same(dialog.Resources[night ? "NightMasterBadge" : "DayMasterBadge"], dialog.MasterBadge.Background);
+                    if (dialog.ReportBody.ActualWidth >= 680)
+                    {
+                        Assert.Equal(0, Grid.GetRow(dialog.TitleColumn));
+                        Assert.Equal(2, Grid.GetColumn(dialog.Playstyle.Children[2]));
+                        Assert.Equal(1, Grid.GetColumnSpan(dialog.RadarCard));
+                    }
+                }
             }
             finally { dialog.Close(); }
         }, DispatcherPriority.ApplicationIdle);
@@ -1747,6 +1783,42 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         var content = (FrameworkElement)login.Content;
         AssertWithin(content, login.Qr);
         Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-{night}.png"));
+        Assert.Equal(SizeToContent.Manual, login.SizeToContent);
+        Assert.Equal(ResizeMode.CanResize, login.ResizeMode);
+        login.Height = 400;
+        login.Width = 400;
+        login.Hint.Text = string.Concat(Enumerable.Repeat("获取角色失败，请检查网络后重新尝试。", 30));
+        Pump(login);
+        Assert.Equal(new Size(225, 225), login.Qr.RenderSize);
+        Assert.True(login.BodyScroll.ScrollableHeight > 0);
+        void CheckVisible(FrameworkElement viewport, FrameworkElement control)
+        {
+            AssertWithin(viewport, control);
+            var bounds = control.TransformToAncestor(viewport).TransformBounds(new Rect(control.RenderSize));
+            Assert.InRange(bounds.Top, -0.5, viewport.ActualHeight);
+            Assert.InRange(bounds.Bottom, 0, viewport.ActualHeight + 0.5);
+        }
+        CheckVisible(login.BodyScroll, login.Qr);
+        // An existing account also keeps the logout action visible during a retry.
+        login.Actions.Visibility = Visibility.Visible;
+        login.Height = login.MinHeight;
+        login.Qr.BringIntoView();
+        Pump(login);
+        CheckVisible(login.BodyScroll, login.Qr);
+        CheckVisible(content, login.Logout);
+        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-short-{night}.png"));
+        var refresh = Descendants<Button>(login).Single(b => Equals(b.Content, "刷新二维码"));
+        refresh.BringIntoView();
+        Pump(login);
+        CheckVisible(login.BodyScroll, refresh);
+        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-error-{night}.png"));
+        login.BodyScroll.ScrollToBottom();
+        Pump(login);
+        Assert.InRange(login.Hint.TranslatePoint(new Point(0, login.Hint.ActualHeight), login.BodyScroll).Y,
+            1, login.BodyScroll.ActualHeight);
+        CheckVisible(content, login.Logout);
+        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-error-bottom-{night}.png"));
+        login.BodyScroll.ScrollToTop();
         login.Methods.SelectedIndex = 1;
         Pump(login);
         Assert.Null(login.Qr.Source);
@@ -1756,6 +1828,9 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         WaitFor(() => login.Finish.IsEnabled);
         Pump(login);
         Assert.Single(login.Roles.Items);
+        CheckVisible(content, login.Finish);
+        CheckVisible(content, login.Logout);
+        Assert.True(login.BodyScroll.TranslatePoint(new Point(0, login.BodyScroll.ActualHeight), login.Actions).Y <= 0);
         Save(Render(content, login.Background), Path.Combine(folder.FullName, $"roles-{night}.png"));
         login.Close();
         fixture.MalformedHistory = true;

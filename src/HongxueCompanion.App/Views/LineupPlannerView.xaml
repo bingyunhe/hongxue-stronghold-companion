@@ -391,9 +391,9 @@
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsHarmony}" Value="True">
                     <Setter TargetName="badge" Property="Visibility" Value="Visible" />
-                    <Setter TargetName="badge" Property="Background" Value="{DynamicResource SuccessBrush}" />
+                    <Setter TargetName="badge" Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
                     <Setter TargetName="badgeText" Property="Text" Value="+1" />
-                    <Setter TargetName="badgeText" Property="Foreground" Value="White" />
+                    <Setter TargetName="badgeText" Property="Foreground" Value="{DynamicResource SuccessTextBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsTransformed}" Value="True">
                     <Setter TargetName="badge" Property="Visibility" Value="Visible" />
@@ -441,9 +441,9 @@
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsHarmony}" Value="True">
                     <Setter TargetName="badge" Property="Visibility" Value="Visible" />
-                    <Setter TargetName="badge" Property="Background" Value="{DynamicResource SuccessBrush}" />
+                    <Setter TargetName="badge" Property="Background" Value="{DynamicResource CardBackgroundBrush}" />
                     <Setter TargetName="badgeText" Property="Text" Value="+1" />
-                    <Setter TargetName="badgeText" Property="Foreground" Value="White" />
+                    <Setter TargetName="badgeText" Property="Foreground" Value="{DynamicResource SuccessTextBrush}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsTransformed}" Value="True">
                     <Setter TargetName="badge" Property="Visibility" Value="Visible" />

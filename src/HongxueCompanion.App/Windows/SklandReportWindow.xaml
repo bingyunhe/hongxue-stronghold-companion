@@ -178,7 +178,7 @@
             </Border>
             <ScrollViewer x:Name="ReportScroll" Grid.Row="1" Style="{StaticResource SidePanelScrollViewer}"
                           Background="{DynamicResource PanelBackgroundBrush}" CanContentScroll="False">
-                <Border x:Name="ReportBody" VerticalAlignment="Top" Background="{DynamicResource PanelBackgroundBrush}" Padding="12">
+                <Border x:Name="ReportBody" SizeChanged="OnReportSizeChanged" VerticalAlignment="Top" Background="{DynamicResource PanelBackgroundBrush}" Padding="12">
                     <StackPanel x:Name="ReportContent">
                         <Border x:Name="Banner" CornerRadius="8" Padding="14,13" Margin="0,0,0,10" TextElement.Foreground="#F8F6FC">
                             <StackPanel>
@@ -228,6 +228,9 @@
                             </StackPanel>
                         </Border>
                         <Grid x:Name="Playstyle" Margin="0,0,0,10">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1.25*"/>
                             </Grid.ColumnDefinitions>
@@ -320,6 +323,9 @@
                             </DockPanel>
                         </Border>
                         <Grid x:Name="Overview">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="1.08*"/>
                                 <ColumnDefinition Width="*"/>

@@ -779,7 +779,9 @@ public partial class LineupEditorWindow : Window
                 row.Children.Add(pill);
             }
             var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            info.Children.Add(Text(strategy?.Name ?? slot.StrategyId, 12, "TextPrimaryBrush", bold: true));
+            var name = Text(strategy?.Name ?? slot.StrategyId, 12, "TextPrimaryBrush", bold: true);
+            name.TextWrapping = TextWrapping.Wrap;
+            info.Children.Add(name);
             info.Children.Add(Text(strategy?.Initiator ?? "", 10, "TextSecondaryBrush"));
             row.Children.Add(info);
             StrategyList.Children.Add(row);
