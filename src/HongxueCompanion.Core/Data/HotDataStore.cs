@@ -21,6 +21,8 @@ public sealed class HotDataStore(string builtinDirectory, string profileDirector
     private string Package(Guid id) => Metadata(id.ToString("N"));
     private const string Pointer = "active.json";
     private const string Bad = "bad-versions.json";
+    public bool FellBackAtStartup { get; private set; }
+    internal bool IsBadVersion(string version) => Read<HashSet<string>>(Bad)?.Contains(version) == true;
 
     private DataManifest Baseline(string appVersion)
     {
@@ -73,7 +75,7 @@ public sealed class HotDataStore(string builtinDirectory, string profileDirector
     {
         manifest.Validate(appVersion);
         if (DataManifest.ParseVersion(manifest.DataVersion) <= DataManifest.ParseVersion(baseline.DataVersion)
-            || Read<HashSet<string>>(Bad)?.Contains(manifest.DataVersion) == true)
+            || IsBadVersion(manifest.DataVersion))
             throw new InvalidDataException("数据包已过期或已标记为损坏");
     }
 
@@ -92,6 +94,7 @@ public sealed class HotDataStore(string builtinDirectory, string profileDirector
         try
         {
             var baseline = Baseline(appVersion);
+            FellBackAtStartup = false;
             Active? active = null;
             try
             {
@@ -114,6 +117,7 @@ public sealed class HotDataStore(string builtinDirectory, string profileDirector
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                FellBackAtStartup = true;
                 if (active?.DataVersion != null) MarkBad(active.DataVersion, ex);
                 else AppLogger.Warn("HotData", $"热更记录不可用：{ex.Message}");
                 BestEffort(() => File.Delete(Metadata(Pointer)));

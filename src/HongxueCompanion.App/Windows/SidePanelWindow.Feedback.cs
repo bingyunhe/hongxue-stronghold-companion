@@ -61,7 +61,10 @@ public partial class SidePanelWindow
             var store = HistoryView.TimelineStore;
             var passive = new PassiveCaptureSnapshot(PassiveCaptureToggle.IsChecked == true, _passiveStatus,
                 store?.HasLocalTimeline == true, store?.HasLocalDraft == true, EnemyVm.PlannedRoundCount);
-            var report = await Task.Run(() => FeedbackReport.Prepare(overlay, passive));
+            var current = _dataReload?.Current.Resolver;
+            var pending = _dataReload?.PendingSnapshot?.Resolver;
+            var fellBack = _dataFellBack;
+            var report = await Task.Run(() => FeedbackReport.Prepare(overlay, passive, current, pending, fellBack));
             new FeedbackWindow(report) { Owner = this }.ShowFeedbackDialog(DesktopScanner?.Invoke());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -599,7 +599,7 @@ internal static class UpdateAndTrayTests
         finally { panel.Close(); folder.Delete(true); }
     }
 
-    private static SidePanelWindow CreatePanel(SettingsManager settings, SidebarAppearance? appearance = null)
+    internal static SidePanelWindow CreatePanel(SettingsManager settings, SidebarAppearance? appearance = null)
     {
         var folder = settings.DirectoryPath;
         var calculator = new CovenantCalculator([], [], new Dictionary<string, string>());

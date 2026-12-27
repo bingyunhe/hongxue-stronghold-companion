@@ -229,7 +229,8 @@ public static class ConfigurationArchive
         else if (path is "navigation-visibility.json" or "settings.json") _ = JsonSerializer.Deserialize<NavigationVisibility>(bytes, JsonOptions)
             ?? throw new JsonException("导航栏设置为空");
         else if (path is "auto-recognition.json" or "automatic-current-run-filters.json" or "automatic-purchases.json" or "automatic-round-enemies.json"
-            or "board-overlay.json" or "enemy-route-overlay.json" or "startup-information.json" or "game-theme-auto.json" or "light-theme.json" or "multiple-lineups.json") _ = JsonSerializer.Deserialize<bool>(bytes);
+            or "board-overlay.json" or "enemy-route-overlay.json" or "startup-information.json" or "game-theme-auto.json"
+            or "hot-data-update.json" or "light-theme.json" or "multiple-lineups.json") _ = JsonSerializer.Deserialize<bool>(bytes);
         else if (path == "update-proxy.json") _ = SettingsManager.ParseUpdateProxy(JsonSerializer.Deserialize<string>(bytes));
         else if (path == "appearance.json") SettingsManager.ValidateSidebarAppearance(JsonSerializer.Deserialize<SidebarAppearance>(bytes, JsonOptions)!);
         else if (path == "game-connection.json") _ = JsonSerializer.Deserialize<GameConnectionSettings>(bytes, JsonOptions);

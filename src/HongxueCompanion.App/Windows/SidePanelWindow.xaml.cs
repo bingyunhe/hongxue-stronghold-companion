@@ -68,6 +68,12 @@ public partial class SidePanelWindow : Window
     private bool _isCheckingForUpdates;
     private bool _hasCheckedForUpdates;
     private readonly SettingsManager _settingsManager;
+    private GameDataReloadCoordinator? _dataReload;
+    private HotDataUpdateService? _hotDataService;
+    private bool _dataFellBack;
+    private bool _hotDataBusy;
+    private CancellationTokenSource? _dataCheck;
+    private bool _automaticDataCheck;
     internal SklandAccountSession SklandAccount { get; }
     private SidePanelPositionSettings _positionSettings;
     private RECT? _lastGameRect;
@@ -526,6 +532,123 @@ public partial class SidePanelWindow : Window
     private async void OnCheckUpdate(object sender, RoutedEventArgs e)
     {
         await CheckForUpdatesAsync(isManual: true);
+    }
+
+    internal void InitHotData(GameDataReloadCoordinator reload, HotDataUpdateService service, bool enabled, bool fellBack)
+    {
+        _dataReload = reload;
+        _hotDataService = service;
+        _dataFellBack = fellBack;
+        HotDataToggle.IsChecked = enabled;
+        reload.SnapshotChanged += OnDataChanged;
+        Closed += (_, _) =>
+        {
+            reload.SnapshotChanged -= OnDataChanged;
+            _dataCheck?.Cancel();
+            _dataReload = null;
+        };
+        RefreshHotData(fellBack ? "热更新数据不可用，已回退内置" : "空闲");
+    }
+
+    private void OnDataChanged(GameDataSnapshot data)
+    {
+        _dataFellBack = false;
+        RefreshHotData(data.IsHotDataActive ? "已是最新" : "已回退内置");
+        ShowToast(data.IsHotDataActive ? $"游戏数据已更新至 {data.DataVersion}" : "游戏数据已回退内置");
+    }
+
+    private void RefreshHotData(string? status = null)
+    {
+        if (_dataReload is not { } reload) return;
+        var current = reload.Current;
+        HotDataVersion.Text = $"{current.DataVersion}（{(current.IsHotDataActive ? "热更新" : "内置")}）";
+        var pending = reload.PendingSnapshot;
+        CheckHotDataButton.IsEnabled = !_hotDataBusy && pending == null;
+        ApplyHotDataButton.Visibility = pending != null ? Visibility.Visible : Visibility.Collapsed;
+        ApplyHotDataButton.IsEnabled = !_hotDataBusy;
+        ResetHotDataButton.Visibility = current.IsHotDataActive ? Visibility.Visible : Visibility.Collapsed;
+        ResetHotDataButton.IsEnabled = !_hotDataBusy && pending?.IsHotDataActive != false;
+        if (pending != null)
+            HotDataStatusText.Text = (pending.IsHotDataActive ? $"新数据 {pending.DataVersion}" : "内置数据") +
+                " 将在局末或关闭编辑、发布窗口后生效";
+        else if (status != null)
+            HotDataStatusText.Text = status;
+    }
+
+    private async void OnToggleHotData(object sender, RoutedEventArgs e)
+    {
+        bool enabled = HotDataToggle.IsChecked == true;
+        if (!enabled && _automaticDataCheck) _dataCheck?.Cancel();
+        await SavePreferenceAsync(() => _settingsManager.SaveHotDataUpdateAsync(enabled), HotDataToggle);
+    }
+
+    private async void OnCheckHotData(object sender, RoutedEventArgs e) => await CheckHotDataAsync(manual: true);
+
+    internal async Task CheckHotDataAsync(bool manual)
+    {
+        if (_hotDataBusy || _dataReload is not { PendingSnapshot: null } reload || _hotDataService == null) return;
+        if (!manual && (HotDataToggle.IsChecked != true || _updateService.IsDevBuild)) return;
+        var previous = HotDataStatusText.Text;
+        _hotDataBusy = true;
+        _automaticDataCheck = !manual;
+        using var check = _dataCheck = new CancellationTokenSource();
+        RefreshHotData("正在检查游戏数据…");
+        try
+        {
+            var result = await _hotDataService.CheckAsync(reload.Current.Resolver, reload.StageAndActivateAsync, check.Token);
+            RefreshHotData(result switch
+            {
+                HotDataStatus.UpToDate => "已是最新",
+                HotDataStatus.BadVersion => "已跳过校验失败的数据版本",
+                HotDataStatus.RequiresAppUpdate => "有新版数据，请先更新主程序",
+                _ => null
+            });
+        }
+        catch (OperationCanceledException) when (check.IsCancellationRequested) { RefreshHotData(previous); }
+        catch (Exception ex)
+        {
+            var reason = ex switch
+            {
+                OperationCanceledException => "请求超时，请稍后重试",
+                HttpRequestException { StatusCode: { } code } => $"服务器返回 {(int)code}，请稍后重试",
+                HttpRequestException => "无法连接，请检查网络或代理",
+                UriFormatException => "数据源地址无效",
+                IOException or UnauthorizedAccessException => "读写失败，请检查磁盘空间和权限",
+                _ => "数据校验或加载失败"
+            };
+            AppLogger.Warn("HotData", $"检查失败（{ex.GetType().Name}）：{reason}");
+            RefreshHotData(manual ? $"检查失败（{reason}）" : previous);
+        }
+        finally
+        {
+            _dataCheck = null;
+            _hotDataBusy = false;
+            RefreshHotData();
+        }
+    }
+
+    private void OnApplyHotData(object sender, RoutedEventArgs e)
+    {
+        if (!_hotDataBusy && _dataReload?.TryApplyPending() == false)
+            ShowToast("当前仍在使用游戏数据，空闲后将自动应用");
+    }
+
+    private async void OnResetHotData(object sender, RoutedEventArgs e)
+    {
+        if (_hotDataBusy || _dataReload is not { Current.IsHotDataActive: true } reload) return;
+        _hotDataBusy = true;
+        RefreshHotData("正在回退内置数据…");
+        try { await reload.ResetToBuiltinAsync(); }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("HotData", $"回退失败（{ex.GetType().Name}）");
+            RefreshHotData("回退失败，请检查内置数据和目录权限");
+        }
+        finally
+        {
+            _hotDataBusy = false;
+            RefreshHotData();
+        }
     }
 
     internal async Task CheckForUpdatesAsync(bool isManual)
