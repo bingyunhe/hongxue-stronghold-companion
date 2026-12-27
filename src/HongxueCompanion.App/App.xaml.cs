@@ -222,6 +222,7 @@ public partial class App : Application
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             Environment.GetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR"));
         var settingsDir = _settingsManager.DirectoryPath;
+        var hadExistingProfile = await Task.Run(() => WhatsNewStateStore.HasExistingProfile(_settingsManager));
         // Program's named mutex excludes another app instance; the short-lived root launcher has the same file name.
         var configurationImport = ConfigurationArchive.ApplyPending(settingsDir);
         // Maa starts external ADB processes internally. Set the inherited directory once before loading it.
@@ -1148,6 +1149,7 @@ public partial class App : Application
         if (passiveEnabled) passive.Start();
         _shopTrackingEntries = trackingVm.ShopTrackingEntries;
         MainWindow = _sidePanel;
+        await sidePanel.InitWhatsNew(hadExistingProfile);
         _sidePanel.Show();
         if (_settingsManager.DeployPoolRecoveryNotice is { } recoveryNotice)
             ConfirmDialog.Tell(_sidePanel, "已恢复干员拥有状态", recoveryNotice);

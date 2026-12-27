@@ -1,0 +1,86 @@
+<Window x:Class="HongxueCompanion.App.Windows.WhatsNewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="新版亮点" Width="434" Height="494" MinWidth="280" MinHeight="252"
+        WindowStyle="None" ResizeMode="CanResize" WindowStartupLocation="CenterOwner" Loaded="OnLoaded"
+        ShowInTaskbar="False" Background="{DynamicResource PanelBackgroundBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}" Icon="{StaticResource AspaLogo}"
+        FocusVisualStyle="{x:Null}">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0" />
+    </WindowChrome.WindowChrome>
+    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+        <DockPanel>
+            <Border DockPanel.Dock="Top" Style="{StaticResource DialogTitleBar}" MouseLeftButtonDown="OnTitleBarDrag">
+                <DockPanel LastChildFill="False">
+                    <Button x:Name="CloseButton" DockPanel.Dock="Right" Tag="{StaticResource IconClose}" ToolTip="关闭并全部已读"
+                            AutomationProperties.Name="关闭并全部已读" Click="OnReadAll" IsCancel="True" Style="{StaticResource DialogCloseButton}" />
+                    <TextBlock x:Name="Heading" Text="新版亮点" Style="{StaticResource DialogTitleText}" Padding="14,0,8,0" />
+                    <Border CornerRadius="6" Padding="7,2" BorderThickness="1" VerticalAlignment="Center"
+                            Background="{DynamicResource TitleChipBrush}" BorderBrush="{DynamicResource TitleChipBorderBrush}">
+                        <TextBlock x:Name="VersionBadge" FontSize="12" FontWeight="Bold" FontFamily="{DynamicResource NumberFontFamily}"
+                                   Foreground="{DynamicResource TitleTextBrush}" />
+                    </Border>
+                </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Bottom" Style="{StaticResource DialogFooter}">
+                <DockPanel>
+                    <Button x:Name="ReadAll" DockPanel.Dock="Right" Content="全部已读" Style="{StaticResource DialogPrimaryButton}"
+                            Click="OnReadAll" Padding="10,0" />
+                    <Button x:Name="ViewHistory" Content="查看完整更新日志" Style="{StaticResource DialogSecondaryButton}"
+                            Click="OnViewHistory" HorizontalAlignment="Left" Padding="10,0" />
+                </DockPanel>
+            </Border>
+            <ScrollViewer x:Name="HighlightScroll" Style="{StaticResource SidePanelScrollViewer}" Margin="14,12,4,4">
+                <ItemsControl x:Name="HighlightList" FocusVisualStyle="{x:Null}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource SettingsCard}" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Ellipse x:Name="UnreadDot" Width="7" Height="7" Margin="0,0,6,0"
+                                                 Fill="{DynamicResource AccentSolidBrush}" />
+                                        <TextBlock x:Name="ReadLabel" DockPanel.Dock="Right" Text="已看" Visibility="Collapsed" Margin="6,0,0,0"
+                                                   FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        <TextBlock x:Name="ItemTitle" Text="{Binding Item.Title}" TextWrapping="Wrap" FontSize="14"
+                                                   Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="Bold" />
+                                    </DockPanel>
+                                    <TextBlock x:Name="Summary" Text="{Binding Item.Summary}" Margin="0,5,0,8" FontSize="12"
+                                               LineHeight="18" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    <DockPanel>
+                                        <Button x:Name="ActionButton" DockPanel.Dock="Right" Style="{StaticResource DialogSecondaryButton}"
+                                                Content="前往 →" Click="OnHighlight" MinWidth="60" Height="26" Padding="8,0" Margin="6,0,0,0" />
+                                        <Border x:Name="PathPill" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="7,2"
+                                                Background="{DynamicResource AccentSoftBrush}" CornerRadius="6">
+                                            <TextBlock x:Name="PathHint" Text="{Binding Item.PathHint}" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Border>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Read}" Value="True">
+                                    <Setter TargetName="UnreadDot" Property="Visibility" Value="Collapsed" />
+                                    <Setter TargetName="ReadLabel" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding HasPath}" Value="False">
+                                    <Setter TargetName="PathPill" Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding CanNavigate}" Value="False">
+                                    <Setter TargetName="ActionButton" Property="Content" Value="知道了" />
+                                </DataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding CanNavigate}" Value="False" />
+                                        <Condition Binding="{Binding Read}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter TargetName="ActionButton" Property="Content" Value="已了解" />
+                                </MultiDataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
+</Window>

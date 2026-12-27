@@ -677,6 +677,9 @@ public class SettingsManager
     private Task SaveHotkeyAsync(string fileName, AssistantHotkey? hotkey)
         => SavePreferenceAsync(fileName, JsonSerializer.Serialize(hotkey, JsonOptions));
 
+    internal Task SaveWhatsNewProgressAsync(string content)
+        => SavePreferenceAsync(WhatsNewStateStore.FileName, content);
+
     private Task SavePreferenceAsync(string fileName, string content)
         => SaveFileAsync(_preferenceLock, Path.Combine(PreferencesDirectory, fileName), content);
 

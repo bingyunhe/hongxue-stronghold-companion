@@ -202,6 +202,36 @@
                 </StackPanel>
             </Border>
 
+            <Border x:Name="WhatsNewBanner" DockPanel.Dock="Top" Padding="10,4,6,4"
+                    Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="0,0,0,1">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding Visibility, ElementName=UpdateBanner}" Value="Collapsed" />
+                                    <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <DockPanel>
+                    <Button x:Name="DismissWhatsNew" DockPanel.Dock="Right" Content="✕" Width="26" Height="24"
+                            Style="{StaticResource DialogSecondaryButton}" MinWidth="0" Padding="0" Margin="4,0,0,0"
+                            Background="Transparent" BorderBrush="Transparent" ToolTip="本版全部已读"
+                            AutomationProperties.Name="关闭并标记本版全部已读" Click="OnDismissWhatsNew" />
+                    <Button x:Name="OpenWhatsNew" DockPanel.Dock="Right" Content="查看" Height="24" MinWidth="0"
+                            Style="{StaticResource DialogPrimaryButton}" Padding="9,0" FontSize="11" Click="OnOpenWhatsNew" />
+                    <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentSolidBrush}" Margin="0,0,6,0" />
+                    <TextBlock x:Name="WhatsNewText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0"
+                               TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                               Foreground="{DynamicResource TextPrimaryBrush}" />
+                </DockPanel>
+            </Border>
+
             <!-- Fullscreen warning banner -->
             <Border x:Name="FullscreenBanner" DockPanel.Dock="Top"
                     Background="{DynamicResource WarningTintBrush}"
@@ -555,7 +585,7 @@
                                 <TextBlock Text="追踪与自动识别" Style="{StaticResource SettingsCaption}" />
                                 <Border Style="{StaticResource SettingsCard}">
                                     <StackPanel>
-                                        <DockPanel>
+                                        <DockPanel x:Name="AutoRecognitionRow">
                                             <CheckBox x:Name="AutoRecognitionToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
                                                       VerticalAlignment="Center" AutomationProperties.Name="自动识别总开关" IsChecked="True" />
                                             <StackPanel Margin="0,0,8,0">
@@ -564,7 +594,7 @@
                                             </StackPanel>
                                         </DockPanel>
                                         <Border Height="1" Margin="-10,10" Background="{DynamicResource LineBrush}" />
-                                        <DockPanel>
+                                        <DockPanel x:Name="PassiveCaptureRow">
                                             <CheckBox x:Name="PassiveCaptureToggle" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
                                                       VerticalAlignment="Center" AutomationProperties.Name="旁路实时监听（实验）" />
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
@@ -952,7 +982,7 @@
 
                                 </StackPanel>
                                 <StackPanel x:Name="AboutSettingsPage" Visibility="Collapsed">
-                                <Border Style="{StaticResource SettingsCard}" Margin="0,10,0,0" Padding="0" ClipToBounds="True"
+                                <Border x:Name="UpdateCard" Style="{StaticResource SettingsCard}" Margin="0,10,0,0" Padding="0" ClipToBounds="True"
                                         BorderBrush="{DynamicResource AccentBorderBrush}">
                                     <Grid>
                                         <Border Height="86" VerticalAlignment="Top" IsHitTestVisible="False"
@@ -1040,7 +1070,7 @@
                                     </StackPanel>
                                 </Border>
                                 <TextBlock Text="更新与网络" Style="{StaticResource SettingsCaption}" />
-                                <Border Style="{StaticResource SettingsCard}">
+                                <Border x:Name="NetworkCard" Style="{StaticResource SettingsCard}">
                                     <StackPanel>
                                         <TextBlock Text="MirrorChyan CDK（选填）" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
