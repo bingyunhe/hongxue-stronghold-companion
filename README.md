@@ -2,6 +2,7 @@
   <img src="docs/images/hongxue-logo-large.png" width="180" alt="鸿雪·卫戍助手图标"/>
   <h1>鸿雪·卫戍助手</h1>
   <p>Hongxue Stronghold Companion</p>
+  <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
   <p>《明日方舟》卫戍协议侧边辅助工具，基于 MaaFramework 提供实时画面识别。</p>
   <p>
     <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square" alt="Windows x64"/>

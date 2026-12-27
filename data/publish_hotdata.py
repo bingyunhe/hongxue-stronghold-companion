@@ -72,6 +72,38 @@ def candidate_files(candidate):
     return required | {name for name in names if name.startswith("icons/")}, report, lock
 
 
+def channel_readme(manifest, file_count):
+    versions = [f"- `dataVersion` — `{manifest['dataVersion']}`",
+                f"- `minAppVersion` — `{manifest['minAppVersion']}`"]
+    if manifest.get("maxAppVersion") is not None:
+        versions.append(f"- `maxAppVersion` — `{manifest['maxAppVersion']}`")
+    metadata = "\n".join(versions)
+    return f"""# Hongxue Stronghold Companion · 游戏数据热更新 / Game data updates
+
+**请勿手动编辑本分支或向此分支提交 PR。** 查看源码、反馈问题或参与贡献，请前往 [main](https://github.com/bingyunhe/hongxue-stronghold-companion/tree/main)。
+
+**Do not edit this branch manually or open pull requests against it.** Visit [main](https://github.com/bingyunhe/hongxue-stronghold-companion/tree/main) for source code, issues and contributions.
+
+`data-channel` 是滚动孤儿分支，由 `.github/workflows/data-hot-update.yml` 自动维护和推送。每次更新都会替换上一份快照。
+
+`data-channel` is a rolling orphan branch. The `.github/workflows/data-hot-update.yml` workflow automatically builds and pushes a new snapshot to replace the previous one.
+
+## 当前版本 / Current version
+
+{metadata}
+- 受管文件数 / Managed files — {file_count}
+
+## 目录 / Contents
+
+| 路径 / Path | 说明 | Description |
+| --- | --- | --- |
+| `{MANIFEST}` | 版本、文件校验值与删除清单 | Versions, file checksums and deletions |
+| `{BUNDLE}` | JSON 数据包 | Bundled JSON data |
+| `files/` | 全部受管文件 | All managed files |
+| `sync-summary.json` | 本次同步的变更摘要 | Summary of changes in this update |
+"""
+
+
 def build_channel(output, *, candidate=None, previous_manifest=None, min_app_version=None, dry_run=False):
     now = datetime.now(timezone(timedelta(hours=8)))
     for root in (DATA, candidate, previous_manifest, output):
@@ -143,6 +175,7 @@ def build_channel(output, *, candidate=None, previous_manifest=None, min_app_ver
         if lock:
             write_json(output / "upstream-lock.json", lock)
         write_json(output / MANIFEST, manifest)
+        (output / "README.md").write_text(channel_readme(manifest, len(current)), encoding="utf-8", newline="\n")
     write_json(output / "sync-summary.json", summary)
     return summary
 
