@@ -6,7 +6,7 @@
         xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
         xmlns:viewModels="clr-namespace:HongxueCompanion.Core.ViewModels;assembly=HongxueCompanion.Core"
         xmlns:local="clr-namespace:HongxueCompanion.App.Windows"
-        Title="选择干员" Width="840" Height="690" MinWidth="680" MinHeight="520"
+        Title="选择干员" Width="840" Height="690" MinWidth="640" MinHeight="460"
         WindowStartupLocation="CenterOwner" WindowStyle="None" ResizeMode="CanResizeWithGrip"
         Background="{DynamicResource PanelBackgroundBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
         Icon="{StaticResource AspaLogo}">
@@ -50,8 +50,8 @@
             </Border>
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="232" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="32*" MaxWidth="232" />
+                    <ColumnDefinition Width="68*" />
                 </Grid.ColumnDefinitions>
 
                 <!-- Filter rail -->
@@ -173,9 +173,9 @@
                                 <DataTemplate>
                                     <DockPanel>
                                         <Border x:Name="bar" DockPanel.Dock="Left" Width="3" Background="{DynamicResource BorderBrush}" />
-                                        <controls:Avatar DockPanel.Dock="Left" Width="36" Height="36" Margin="9,0,9,0" VerticalAlignment="Center"
+                                        <controls:Avatar x:Name="portrait" DockPanel.Dock="Left" Width="36" Height="36" Margin="9,0,9,0" VerticalAlignment="Center"
                                                          Text="{Binding Name}" Source="{Binding IconPath}" />
-                                        <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <StackPanel x:Name="details" VerticalAlignment="Center" Margin="0,0,10,0">
                                             <DockPanel>
                                                 <TextBlock x:Name="effect" DockPanel.Dock="Right" Margin="6,0,0,0" FontSize="10" VerticalAlignment="Center"
                                                            DataContext="{Binding Name, Converter={x:Static local:OperatorPickerWindow.EffectOf}}"
@@ -227,6 +227,17 @@
                                         </StackPanel>
                                     </DockPanel>
                                     <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={x:Static local:OperatorPickerWindow.CompactRow}}" Value="True">
+                                            <Setter TargetName="portrait" Property="Margin" Value="4,0" />
+                                            <Setter TargetName="details" Property="Margin" Value="0,0,4,0" />
+                                            <Setter TargetName="unselectedBadge" Property="Padding" Value="3,1" />
+                                            <Setter TargetName="effect" Property="DockPanel.Dock" Value="Bottom" />
+                                            <Setter TargetName="effect" Property="Margin" Value="0" />
+                                            <Setter TargetName="rowCovenants" Property="Margin" Value="0,1,0,0" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Text, ElementName=effect}" Value="">
+                                            <Setter TargetName="effect" Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding IsEnabled, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="False">
                                             <Setter TargetName="effect" Property="Visibility" Value="Collapsed"/>
                                             <Setter TargetName="rowCovenants" Property="Visibility" Value="Collapsed"/>

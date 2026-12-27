@@ -17,34 +17,12 @@ public partial class SklandReportWindow : Window
         SklandCareerSummary? career, SklandReport report, SklandHistoryRecord[] records)
     {
         InitializeComponent();
-        MaxWidth = SystemParameters.WorkArea.Width;
-        MaxHeight = SystemParameters.WorkArea.Height;
-        Height = Math.Min(760, MaxHeight * 0.88);
+        WindowUiScale.PrepareCentered(this);
         // Keep the track flush with the header and clear of the resize border.
         ReportScroll.ApplyTemplate();
         var scrollBar = (ScrollBar)ReportScroll.Template.FindName("PART_VerticalScrollBar", ReportScroll);
         scrollBar.Margin = new Thickness(0, 0, 5, 0);
-        if (MaxWidth < 690)
-        {
-            Playstyle.ColumnDefinitions.Clear();
-            for (int i = 0; i < Playstyle.Children.Count; i++)
-            {
-                Playstyle.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                var card = (Border)Playstyle.Children[i];
-                Grid.SetColumn(card, 0);
-                Grid.SetRow(card, i);
-                card.Margin = new Thickness(0, i == 0 ? 0 : 8, 0, 0);
-            }
-            Overview.ColumnDefinitions.Clear();
-            Overview.RowDefinitions.Add(new RowDefinition());
-            Overview.RowDefinitions.Add(new RowDefinition());
-            Grid.SetRow(TitleColumn, 1);
-            Grid.SetColumn(TitleColumn, 0);
-            RadarCard.Margin = new Thickness(0, 0, 0, 8);
-        }
-
         Subtitle.Text = $"{nickname} · {season} · 本地归档 {records.Length} 局";
-        Banner.Background = (Brush)Resources[ThemeManager.IsNight ? "NightBanner" : "DayBanner"];
         DoctorAvatar.Show(nickname, avatar);
         DoctorName.Text = nickname;
         Progress.Text = profile.Length > 0 ? $"{profile} · {report.Progress}" : report.Progress;
@@ -71,6 +49,41 @@ public partial class SklandReportWindow : Window
         ActivityGrid.SetData(activity);
         ActivityTotals.Text = $"总时长 {SklandSeasonStatistics.FormatDuration(activity.Duration)} · 最活跃单日 {activity.PeakGames} 局";
         ActivitySummary.Text = $"共 {activity.TotalGames} 局 · 最长连续 {activity.LongestStreak} 天 · 活跃 {activity.ActiveDays} 天";
+
+        void UpdateTheme()
+        {
+            Banner.Background = (Brush)Resources[ThemeManager.IsNight ? "NightBanner" : "DayBanner"];
+            if (report.Strategy is { HasSpecialBadge: true, IsMaster: true })
+                MasterBadge.Background = (Brush)Resources[ThemeManager.IsNight ? "NightMasterBadge" : "DayMasterBadge"];
+        }
+        SourceInitialized += (_, _) =>
+        {
+            UpdateTheme();
+            ThemeManager.Changed += UpdateTheme;
+        };
+        Closed += (_, _) => ThemeManager.Changed -= UpdateTheme;
+    }
+
+    private void OnReportSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged) return;
+        var narrow = e.NewSize.Width < 680;
+        if (narrow == (Grid.GetRow(TitleColumn) == 1)) return;
+
+        for (int i = 0; i < Playstyle.Children.Count; i++)
+        {
+            var card = (Border)Playstyle.Children[i];
+            Grid.SetRow(card, narrow ? i : 0);
+            Grid.SetColumn(card, narrow ? 0 : i);
+            Grid.SetColumnSpan(card, narrow ? 3 : 1);
+            card.Margin = narrow ? new Thickness(0, i == 0 ? 0 : 8, 0, 0)
+                : new Thickness(0, 0, i == 2 ? 0 : 9, 0);
+        }
+        Grid.SetRow(TitleColumn, narrow ? 1 : 0);
+        Grid.SetColumn(TitleColumn, narrow ? 0 : 1);
+        Grid.SetColumnSpan(TitleColumn, narrow ? 2 : 1);
+        Grid.SetColumnSpan(RadarCard, narrow ? 2 : 1);
+        RadarCard.Margin = narrow ? new Thickness(0, 0, 0, 8) : new Thickness(0, 0, 10, 0);
     }
 
     private static string Count(int? value) => value?.ToString() ?? "—";
@@ -87,7 +100,6 @@ public partial class SklandReportWindow : Window
                 StrategyBadgeText.Text = strategy.IsMaster ? "镀层标识" : "策略标识";
                 if (strategy.IsMaster)
                 {
-                    MasterBadge.Background = (Brush)Resources[ThemeManager.IsNight ? "NightMasterBadge" : "DayMasterBadge"];
                     MasterBadge.SetResourceReference(Border.BorderBrushProperty, "MasterBadgeBorderBrush");
                     StrategyBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "MasterBadgeTextBrush");
                 }

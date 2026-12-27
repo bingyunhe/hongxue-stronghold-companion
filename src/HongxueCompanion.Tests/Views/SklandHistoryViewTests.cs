@@ -80,6 +80,38 @@ public partial class ThemeAndHighlightTests
 public sealed class SklandHistoryViewTests(WpfTestHost ui)
 {
     [Fact]
+    public Task OfficialSoloHistoryPromotesAndDisplaysSuspendedRounds() => ui.RunAsync(() =>
+    {
+        using var fixture = new SidebarFixture();
+        var view = fixture.Panel.HistoryView;
+        var store = view.TimelineStore = new LocalRunTimelineStore(fixture.DirectoryPath);
+        var end = DateTimeOffset.Now;
+        var start = end.AddHours(-4);
+        var official = fixture.Cache.Read("fixture").Single(r => r.Id == "solo") with
+        {
+            StartTime = start, EndTime = end, PassRound = 1
+        };
+        fixture.Cache.MergeAndSave("fixture", [official]);
+        store.SaveDraft(new(start, start.AddMinutes(6), "规程等级3", "palace", "“萨米的意志”", "", [], [],
+            byte.MaxValue, [], [], [new() { Round = 1, Locked = true, Units = [new("角峰", true, 1, 1)] },
+                new() { Round = 2 }], []));
+        using var capture = new PassiveCaptureCoordinator(() => (1, 1), store: store);
+        view.TimelineCapture = capture;
+        fixture.OpenHistory();
+        view.RefreshLocalRuns();
+        Pump(fixture.Panel);
+        Assert.False(store.HasLocalDraft);
+        var run = Assert.Single(store.Read());
+        Assert.Equal(end, run.End);
+        Assert.Equal([true, false], run.Rounds.Select(r => r.Locked));
+        Assert.Equal(2, view.Cards.Items.Count);
+        Click(MatchCards(view).First());
+        Pump(fixture.Panel);
+        Assert.True(view.DetailTabs.IsVisible);
+        Assert.Equal("逐回合复盘 (2)", view.ReplayTab.Content);
+    }, nameof(OfficialSoloHistoryPromotesAndDisplaysSuspendedRounds));
+
+    [Fact]
     public void TimelineMergesOnlyAdjacentActionsWithTheSameTarget()
     {
         RunAction[] actions = [new("买入", "摆渡人", -2), new("买入", "摆渡人", -2), new("买入", "角峰", -3),
@@ -127,17 +159,25 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             ActiveMs = 15000, Operations = 6,
             Actions = [new("获取", "", 24), new("买入", "角峰", -3), new("卖出", "角峰", 1), new("刷新", "", -18)],
             Enemies = [new("妖怪", "常规", 2), new("心虚设计师", "悬赏", 1)],
-            Bonds = [new("坚守", true, 2, 9, 9, false)], Effects = [new("自愈", "我方单位每次受到伤害时回复50点生命值", false)],
+            Bonds = [new("炎", false, 1, 0, 0, false), new("乌萨斯", true, 3, 22, 0, true),
+                new("迅捷", false, 1, 0, -2, true), new("坚守", true, 2, 33, 33, false)],
+            Effects = [new("自愈", "我方单位每次受到伤害时回复50点生命值", false)],
             Level = 4, Upgraded = true, Balance = 18, PaidRefreshes = 2, FreeRefreshes = 1,
             StartHp = 26, Hp = 20, HpCost = 6, Escaped = [new("妖怪", "漏怪", 2)],
             Stored = [313, 402], GearChanges = [new("获得", 313), new("合成精锐", 352), new("穿戴", 352, "角峰")],
-            Units = [new("角峰", true, 3, 1) { Equipment = [352, 321] }, new("角峰", false, 9, -1) { Equipment = [313] }]
+            Units = [new("角峰", true, 3, 1) { Equipment = [352, 321], Facing = Facing.Down },
+                new("蓝毒", true, 2, 1) { Facing = Facing.Right, Equipment = [313] },
+                new("黍", true, 3, 2) { Facing = Facing.Left, Equipment = [313, 321] },
+                new("黑键", true, 4, 2) { Facing = Facing.Up },
+                new("角峰", false, 9, -1) { Equipment = [313], Facing = Facing.Up }]
         };
         var run = new RunTimeline(Guid.NewGuid(), now.AddMinutes(-20), now, "规程等级16", "假想敌：铳", "假想敌：管",
             [initial, sample, .. Enumerable.Range(3, 13).Select(n => new RunRound { Round = n, Locked = true, Boss = n >= 14,
                 MapId = "palace", Enemies = n == 14 ? [new("假想敌：铳", "领袖", 1)] : [],
                 Level = n >= 8 ? 6 : 5, Upgraded = n is 3 or 8, Hp = 20, StartHp = 20, Balance = 6,
-                Units = sample.Units, Bonds = [new("乌萨斯", true, 3, 22, 2, true)] })])
+                Units = n == 14 ? [.. sample.Units.Select(u => u with { Equipment = [352, 321, 313] }),
+                    new("蓝毒", false, 0, 0) { Facing = Facing.Right, Equipment = [352, 321, 313] }] : sample.Units,
+                Bonds = [new("乌萨斯", true, 3, 22, 2, true)] })])
             { Bans = ["炎", "萨尔贡", "迅捷"], Diy = ["令", "伊内丝"] };
         store.Save(run);
         fixture.OpenHistory();
@@ -176,6 +216,10 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         }
         CaptureCard(cards[0], "round1");
         Assert.Equal(2, Descendants<Avatar>(cards[0]).Count());
+        var legacy = Descendants<Border>(cards[0]).Where(b => Equals(b.ToolTip, "角峰")).ToArray();
+        Assert.Equal(2, legacy.Length);
+        Assert.All(legacy, tile => Assert.Empty(Descendants<System.Windows.Shapes.Polygon>(tile)));
+        Assert.All(legacy, tile => Assert.Empty(Descendants<System.Windows.Shapes.Line>(tile)));
         var terrain = Descendants<System.Windows.Shapes.Rectangle>(cards[0]).Where(t => t.Tag is BoardCellType).ToArray();
         Assert.Equal(36, terrain.Length);
         Assert.Single(terrain, t => t.Tag is BoardCellType.Defense);
@@ -192,9 +236,20 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         cards[0].IsExpanded = false;
         cards[1].IsExpanded = true;
         CaptureCard(cards[1], "damage");
+        CheckFacing(cards[1]);
+        CheckBonds();
+        ThemeManager.Apply(GameShopTheme.Closure, !night);
+        Pump(panel);
+        CheckFacing(cards[1]);
+        CheckBonds();
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        Pump(panel);
         var replayBench = Assert.Single(Descendants<UniformGrid>(cards[1]));
         Assert.Equal(10, replayBench.Children.Count);
         Assert.Single(Descendants<Avatar>(replayBench.Children[9]));
+        Assert.Equal("角峰", ((Border)replayBench.Children[9]).ToolTip);
+        Assert.Empty(Descendants<System.Windows.Shapes.Polygon>(replayBench));
+        Assert.Empty(Descendants<System.Windows.Shapes.Line>(replayBench));
         Assert.Empty(Descendants<Avatar>(replayBench.Children[0]));
         Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text.Contains("妖怪 ×2") && l.Text.Contains("漏怪"));
         Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text == "虚线为候选路线");
@@ -205,17 +260,34 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         var rack = Descendants<WrapPanel>(cards[1]).Single(p => p.Children.OfType<StackPanel>().Any(b => b.Tag is ushort));
         rack.BringIntoView();
         Capture("position");
-        CheckIcons(cards[1], 5);
+        CheckIcons(cards[1], 8);
         AssertWithin(root, rack);
         cards[13].IsExpanded = true;
         CaptureCard(cards[13], "boss-board");
         Assert.True(Descendants<Canvas>(cards[13]).Single().Width > Descendants<Canvas>(cards[0]).Single().Width);
+        foreach (var theme in new[] { GameShopTheme.Terminal, GameShopTheme.Ursus, GameShopTheme.Closure })
+        {
+            ThemeManager.Apply(theme, night);
+            CaptureCard(cards[1], $"{theme}-formation");
+            CheckFacing(cards[1]);
+            panel.Width = 310;
+            CaptureCard(cards[13], $"{theme}-boss");
+            CheckFacing(cards[13], boss: true);
+            var canvas = Assert.Single(Descendants<Canvas>(cards[13]));
+            Save(Render(canvas, panel.Background, useLayoutBounds: true),
+                Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{theme}-boss-native.png"));
+            panel.Width = 376;
+        }
         view.DetailTabs.SelectedIndex = 0;
         Pump(panel);
         Assert.True(view.LocalOverview.IsVisible);
+        CheckFacing(view.LocalOverview);
+        Capture("local-formation");
         Assert.False(view.TimelinePanel.IsVisible);
         Click(view.BackButton);
         var official = fixture.Cache.Read("fixture").Single(r => r.Id == "solo");
+        // Match the linked record's smaller squad while the local run retains all four directions.
+        run.Rounds[^1].Units = [sample.Units[0], sample.Units[^1]];
         store.Save(run with { Id = Guid.NewGuid(), Start = official.StartTime!.Value, End = official.EndTime!.Value,
             Mode = "规程等级3", Boss = "“萨米的意志”", Diy = [] });
         view.RefreshLocalRuns();
@@ -236,6 +308,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         final.IsExpanded = true;
         Pump(panel);
         var settlement = Descendants<TextBlock>(final).Single(x => x.Text.Contains("森空岛结算 30 层"));
+        CheckChange(settlement, "（战斗 +8）", "SuccessTextBrush");
         settlement.BringIntoView();
         Capture("merged");
         AssertWithin(root, settlement);
@@ -572,6 +645,91 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             CheckIcons(deploy.BoardCard, 0);
             Save(Render(deploy.MapContent, panel.Background, useLayoutBounds: true),
                 Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{name}.png"));
+        }
+
+        void CheckFacing(FrameworkElement parent, bool boss = false)
+        {
+            var positions = new List<(string, int, int)> { ("角峰 · 精锐 · 朝下", 17, 33), ("蓝毒 · 精锐 · 朝右", 33, 17),
+                ("黍 · 精锐 · 朝左", 1, 17), ("黑键 · 精锐 · 朝上", 17, 1) };
+            if (boss) positions.Add(("蓝毒 · 朝右", 33, 17));
+            foreach (var (tip, x, y) in positions)
+            {
+                var tile = Assert.Single(Descendants<Border>(parent), b => Equals(b.ToolTip, tip));
+                var arrow = Assert.Single(Descendants<System.Windows.Shapes.Polygon>(tile));
+                Assert.Equal(new Point(x, y), arrow.TransformToAncestor(tile).Transform(arrow.Points[0]));
+                var stripe = Assert.Single(Descendants<System.Windows.Shapes.Line>(tile));
+                Assert.Same(view.FindResource("SuccessBrush"), stripe.Stroke);
+                Assert.Same(view.FindResource("SuccessBrush"), arrow.Fill);
+                Assert.Same(view.FindResource("CardBackgroundBrush"), arrow.Stroke);
+                Assert.True(DependencyPropertyHelper.GetValueSource(stripe, System.Windows.Shapes.Shape.StrokeProperty).IsExpression);
+                Assert.True(DependencyPropertyHelper.GetValueSource(arrow, System.Windows.Shapes.Shape.FillProperty).IsExpression);
+                Assert.True(DependencyPropertyHelper.GetValueSource(arrow, System.Windows.Shapes.Shape.StrokeProperty).IsExpression);
+                Assert.Equal(1.5, arrow.StrokeThickness);
+                Assert.InRange(stripe.StrokeThickness, 2.5, 3);
+                Assert.False(stripe.IsHitTestVisible);
+                Assert.False(arrow.IsHitTestVisible);
+                var bounds = arrow.TransformToAncestor(tile).TransformBounds(arrow.RenderedGeometry.Bounds);
+                bounds.Inflate(arrow.StrokeThickness / 2, arrow.StrokeThickness / 2);
+                var stroke = stripe.RenderedGeometry.GetRenderBounds(new Pen(stripe.Stroke, stripe.StrokeThickness));
+                Assert.True(new Rect(stripe.RenderSize).Contains(stroke), $"{tip} 边条被裁剪 {stroke}");
+                var edge = stripe.TransformToAncestor(tile).TransformBounds(stroke);
+                bool vertical = x != 17;
+                Assert.InRange(vertical ? edge.Height : edge.Width, 16, 18);
+                Assert.Equal(17, vertical ? edge.Y + edge.Height / 2 : edge.X + edge.Width / 2, 3);
+                Assert.True(edge.Contains(new Point(x, y)), $"{tip} 边条偏离箭头 {edge}");
+                var cell = new Rect(-1, -1, tile.ActualWidth + 2, tile.ActualHeight + 2);
+                Assert.True(cell.Contains(bounds) && cell.Contains(edge), $"{tip} 越界 {bounds} / {edge}");
+                var badges = Descendants<Viewbox>(tile).Cast<FrameworkElement>().ToList();
+                if (boss)
+                {
+                    var strip = Assert.IsType<StackPanel>(Assert.IsType<Viewbox>(Assert.Single(badges)).Child);
+                    Assert.Equal(3, strip.Children.Count);
+                    Assert.Equal(y == 33 ? Orientation.Vertical : Orientation.Horizontal, strip.Orientation);
+                }
+                if (tip.Contains("精锐")) badges.Add(Assert.Single(Descendants<TextBlock>(tile), t => t.Text == "★"));
+                foreach (var badge in badges)
+                {
+                    var badgeBounds = badge.TransformToAncestor(tile).TransformBounds(new Rect(badge.RenderSize));
+                    foreach (var marker in new[] { bounds, edge })
+                    {
+                        var overlap = Rect.Intersect(marker, badgeBounds);
+                        Assert.True(overlap.IsEmpty || overlap.Width <= 0.01 || overlap.Height <= 0.01, $"{tip} 角标重叠 {overlap}");
+                    }
+                }
+            }
+        }
+
+        void CheckBonds()
+        {
+            var labels = Descendants<TextBlock>(Assert.IsType<StackPanel>(cards[1].Content)).ToArray();
+            var statuses = labels.Where(t => t.Text is "新激活" or "取消激活" or "激活" or "未激活").ToArray();
+            Assert.Equal(["新激活", "取消激活", "激活", "未激活"], statuses.Select(t => t.Text));
+            foreach (var (i, foreground, background) in new[] { (0, "SuccessTextBrush", "SuccessTintBrush"),
+                (1, "DangerBrush", "DangerTintBrush"), (2, "AccentBrush", "AccentTintBrush") })
+            {
+                var pill = Assert.IsType<Border>(statuses[i].Parent);
+                Assert.Same(view.FindResource("HistoryPill"), pill.Style);
+                Assert.Same(view.FindResource(foreground), statuses[i].Foreground);
+                Assert.Same(view.FindResource(background), pill.Background);
+            }
+            Assert.Same(view.FindResource("TextSecondaryBrush"), statuses[3].Foreground);
+            Assert.Null(Assert.IsType<Border>(statuses[3].Parent).Background);
+            Assert.DoesNotContain(labels, l => l.Text.Contains("（0）") || l.Text.Contains("(0)"));
+            foreach (string name in new[] { "坚守", "迅捷", "乌萨斯", "炎" })
+            {
+                var title = Assert.Single(labels, l => l.Text == name);
+                Assert.Equal(name == "炎" ? FontWeights.Normal : FontWeights.SemiBold, title.FontWeight);
+                Assert.Same(view.FindResource(name == "炎" ? "TextSecondaryBrush" : "TextPrimaryBrush"), title.Foreground);
+                if (name == "坚守") CheckChange(title, "（+33）", "SuccessTextBrush");
+                if (name == "迅捷") CheckChange(title, "（-2）", "DangerBrush");
+            }
+        }
+
+        void CheckChange(TextBlock details, string text, string brush)
+        {
+            var change = Assert.Single(Descendants<TextBlock>(details.Parent), r => r.Text == text);
+            Assert.Equal(FontWeights.SemiBold, change.FontWeight);
+            Assert.Same(view.FindResource(brush), change.Foreground);
         }
 
         void CheckIcons(FrameworkElement parent, int count)
@@ -1020,7 +1178,14 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 Assert.Equal(680, dialog.MinWidth);
                 Assert.Equal(460, dialog.MinHeight);
                 Assert.Equal(new Thickness(5), System.Windows.Shell.WindowChrome.GetWindowChrome(dialog).ResizeBorderThickness);
-                var initial = Math.Clamp(SystemParameters.WorkArea.Height * 0.88, 460, 760);
+                var handle = new System.Windows.Interop.WindowInteropHelper(dialog).Handle;
+                var windowRect = Core.Interop.User32.ReadWindowRect(handle);
+                var work = Core.Interop.User32.GetMonitorGeometry(windowRect.Left + windowRect.Width / 2,
+                    windowRect.Top + windowRect.Height / 2).WorkArea;
+                var dpi = Core.Interop.User32.GetWindowDpiScale(handle);
+                Assert.Equal(work.Width / dpi, dialog.MaxWidth, 1);
+                Assert.Equal(work.Height / dpi, dialog.MaxHeight, 1);
+                var initial = Math.Clamp(work.Height / dpi * 0.88, 460, 760);
                 Assert.InRange(Math.Abs(dialog.ActualHeight - initial), 0, 1);
                 Rect Bounds(FrameworkElement element) =>
                     element.TransformToAncestor(content).TransformBounds(new Rect(element.RenderSize));
@@ -1134,6 +1299,35 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 Assert.InRange(Math.Abs(scroll.ViewportHeight - initialViewport), 0, 1);
                 AssertWithin(content, dialog.Radar);
                 Save(Render(content, dialog.Background), Path.Combine(folder.FullName, $"report-narrow-{theme}.png"));
+                Assert.Equal(1, Grid.GetRow(dialog.TitleColumn));
+                Assert.Equal(2, Grid.GetRow(dialog.Playstyle.Children[2]));
+                Assert.True(dialog.TitleColumn.TranslatePoint(default, dialog.RadarCard).Y >= dialog.RadarCard.ActualHeight);
+                if (badgeCount == 1)
+                {
+                    ThemeManager.Apply(GameShopTheme.Ursus, !night);
+                    Pump(dialog);
+                    var palette = night ? "Day" : "Night";
+                    Assert.Same(dialog.Resources[palette + "Banner"], dialog.Banner.Background);
+                    Assert.Same(dialog.Resources[palette + "MasterBadge"], dialog.MasterBadge.Background);
+                    Assert.Same(dialog.FindResource("MasterBadgeTextBrush"), dialog.StrategyBadgeText.Foreground);
+                    Save(Render(content, dialog.Background), Path.Combine(folder.FullName, $"report-switched-{theme}.png"));
+                    var switched = dialog.RenderShareImage();
+                    Assert.True(switched.IsFrozen);
+                    Assert.Equal(rendering, dialog.ReportBody.ReadLocalValue(TextOptions.TextRenderingModeProperty));
+                    Assert.Equal(formatting, dialog.ReportBody.ReadLocalValue(TextOptions.TextFormattingModeProperty));
+                    Save(switched, Path.Combine(folder.FullName, $"export-switched-{theme}.png"));
+                    ThemeManager.Apply(GameShopTheme.Closure, night);
+                    dialog.Width = 720;
+                    Pump(dialog);
+                    Assert.Same(dialog.Resources[night ? "NightBanner" : "DayBanner"], dialog.Banner.Background);
+                    Assert.Same(dialog.Resources[night ? "NightMasterBadge" : "DayMasterBadge"], dialog.MasterBadge.Background);
+                    if (dialog.ReportBody.ActualWidth >= 680)
+                    {
+                        Assert.Equal(0, Grid.GetRow(dialog.TitleColumn));
+                        Assert.Equal(2, Grid.GetColumn(dialog.Playstyle.Children[2]));
+                        Assert.Equal(1, Grid.GetColumnSpan(dialog.RadarCard));
+                    }
+                }
             }
             finally { dialog.Close(); }
         }, DispatcherPriority.ApplicationIdle);
@@ -1589,6 +1783,42 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         var content = (FrameworkElement)login.Content;
         AssertWithin(content, login.Qr);
         Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-{night}.png"));
+        Assert.Equal(SizeToContent.Manual, login.SizeToContent);
+        Assert.Equal(ResizeMode.CanResize, login.ResizeMode);
+        login.Height = 400;
+        login.Width = 400;
+        login.Hint.Text = string.Concat(Enumerable.Repeat("获取角色失败，请检查网络后重新尝试。", 30));
+        Pump(login);
+        Assert.Equal(new Size(225, 225), login.Qr.RenderSize);
+        Assert.True(login.BodyScroll.ScrollableHeight > 0);
+        void CheckVisible(FrameworkElement viewport, FrameworkElement control)
+        {
+            AssertWithin(viewport, control);
+            var bounds = control.TransformToAncestor(viewport).TransformBounds(new Rect(control.RenderSize));
+            Assert.InRange(bounds.Top, -0.5, viewport.ActualHeight);
+            Assert.InRange(bounds.Bottom, 0, viewport.ActualHeight + 0.5);
+        }
+        CheckVisible(login.BodyScroll, login.Qr);
+        // An existing account also keeps the logout action visible during a retry.
+        login.Actions.Visibility = Visibility.Visible;
+        login.Height = login.MinHeight;
+        login.Qr.BringIntoView();
+        Pump(login);
+        CheckVisible(login.BodyScroll, login.Qr);
+        CheckVisible(content, login.Logout);
+        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-short-{night}.png"));
+        var refresh = Descendants<Button>(login).Single(b => Equals(b.Content, "刷新二维码"));
+        refresh.BringIntoView();
+        Pump(login);
+        CheckVisible(login.BodyScroll, refresh);
+        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-error-{night}.png"));
+        login.BodyScroll.ScrollToBottom();
+        Pump(login);
+        Assert.InRange(login.Hint.TranslatePoint(new Point(0, login.Hint.ActualHeight), login.BodyScroll).Y,
+            1, login.BodyScroll.ActualHeight);
+        CheckVisible(content, login.Logout);
+        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-error-bottom-{night}.png"));
+        login.BodyScroll.ScrollToTop();
         login.Methods.SelectedIndex = 1;
         Pump(login);
         Assert.Null(login.Qr.Source);
@@ -1598,6 +1828,9 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         WaitFor(() => login.Finish.IsEnabled);
         Pump(login);
         Assert.Single(login.Roles.Items);
+        CheckVisible(content, login.Finish);
+        CheckVisible(content, login.Logout);
+        Assert.True(login.BodyScroll.TranslatePoint(new Point(0, login.BodyScroll.ActualHeight), login.Actions).Y <= 0);
         Save(Render(content, login.Background), Path.Combine(folder.FullName, $"roles-{night}.png"));
         login.Close();
         fixture.MalformedHistory = true;
@@ -2229,6 +2462,76 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
     }, nameof(ReenteringSelectedGuideTabLoadsOnlyAfterAccountChange));
 
     [Fact]
+    public Task DuplicateGuideOperatorsAreBlockedBeforeLoginOrPost() => ui.RunAsync(() =>
+    {
+        using var fixture = new SidebarFixture();
+        using var direct = fixture.SetDirect(Task.CompletedTask, saved: false);
+        var panel = fixture.Panel;
+        var source = fixture.Cache.Read("fixture").Single(r => r.Id == "solo");
+        fixture.Cache.MergeAndSave("fixture", [source with { Operators = [source.Operators[0], source.Operators[0] with { IsElite = false }] }]);
+        fixture.OpenHistory();
+        Click(CardAction(panel.HistoryView, "发布到森空岛"));
+        Assert.Contains("「成型阵容」包含重复干员（角峰）", panel.ToastText.Text);
+        Assert.Empty(panel.OwnedWindows.OfType<SklandDirectLoginWindow>());
+        Assert.Empty(panel.OwnedWindows.OfType<SklandPublishWindow>());
+        Assert.Equal(0, fixture.Submissions);
+        Assert.False(Directory.Exists(Path.Combine(panel.SklandAccount.DataDirectory, "SklandSubmissions")));
+    }, nameof(DuplicateGuideOperatorsAreBlockedBeforeLoginOrPost));
+
+    [Theory]
+    [InlineData("400")]
+    [InlineData("422")]
+    [InlineData("timeout")]
+    [InlineData("network")]
+    [InlineData("500")]
+    [InlineData("replaced")]
+    public Task GuideReceiptTracksOnlyUncertainSubmissions(string outcome) => ui.RunAsync(() =>
+    {
+        using var fixture = new SidebarFixture();
+        using var direct = fixture.SetDirect(Task.CompletedTask);
+        var session = fixture.Panel.SklandAccount;
+        Complete(session.LoadAsync());
+        var lineup = new Lineup { Name = "阵容", Id = "test", Slots = [new() { OperatorName = "角峰" }] };
+        string directory = Path.Combine(session.DataDirectory, "SklandSubmissions");
+        const string submitted = """{"state":"submitted","guideId":"older"}""";
+        fixture.OnSubmit = () =>
+        {
+            var path = Assert.Single(Directory.GetFiles(directory, "*.json"));
+            Assert.Contains("pending", File.ReadAllText(path));
+            if (outcome == "replaced") File.WriteAllText(path, submitted);
+            return outcome switch
+            {
+                "timeout" => throw new TimeoutException(),
+                "network" => throw new HttpRequestException(),
+                "500" => new(HttpStatusCode.InternalServerError),
+                "422" => new(HttpStatusCode.UnprocessableEntity),
+                _ => new(HttpStatusCode.BadRequest)
+            };
+        };
+        var preview = new SklandPublishWindow(lineup, [], session, fixture.Panel.LineupVm.Calculator)
+            { Owner = fixture.Panel, Height = 600, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
+        preview.Show();
+        WaitFor(() => preview.Submit.IsEnabled);
+        preview.Original.IsChecked = true;
+        Click(preview.Submit);
+        WaitFor(() => preview.Status.Text.Contains("HTTP") || preview.Status.Text.Contains("待核对"));
+        Assert.Equal(1, fixture.Submissions);
+        if (outcome is "400" or "422" or "replaced")
+        {
+            Assert.DoesNotContain("待核对", preview.Status.Text);
+            Assert.Contains(outcome == "422" ? "HTTP 422" : "HTTP 400", preview.Status.Text);
+            if (outcome == "replaced") Assert.Equal(submitted, File.ReadAllText(Assert.Single(Directory.GetFiles(directory))));
+            else Assert.Empty(Directory.GetFiles(directory));
+        }
+        else
+        {
+            Assert.Contains("待核对", preview.Status.Text);
+            Assert.Contains("pending", File.ReadAllText(Assert.Single(Directory.GetFiles(directory))));
+        }
+        preview.Close();
+    }, $"{nameof(GuideReceiptTracksOnlyUncertainSubmissions)}-{outcome}");
+
+    [Fact]
     public Task SubmittedGuideReceiptPreventsDuplicatePost() => ui.RunAsync(() =>
     {
         using var fixture = new SidebarFixture();
@@ -2467,6 +2770,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         public string DirectoryPath => folder.FullName;
         public int HistoryRequests { get; private set; }
         public int Submissions { get; private set; }
+        public Func<HttpResponseMessage>? OnSubmit { get; set; }
         public int GuideRequests { get; private set; }
         public bool RejectDirect { get; set; }
         public bool MalformedHistory { get; set; }
@@ -2490,6 +2794,8 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             }
             if (nestedResources)
                 operators = [.. operators, .. all.Where(o => o.Name is "薇薇安娜" or "艾雅法拉")];
+            if (timelineGear)
+                operators = [.. operators, .. all.Where(o => o.Name is "蓝毒" or "黍" or "黑键")];
             if (extraMatches > 0)
                 operators = [.. operators, .. all.Where(o => o.Name is "烛煌" or "引星棘刺" or "纯烬艾雅法拉" or "黍" or "黑键" or "艾雅法拉" or "蓝毒")];
             var calculator = new CovenantCalculator(operators,
@@ -2591,6 +2897,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                             """);
                     case "/web/v1/game/garrison/guide/create":
                         Submissions++;
+                        if (OnSubmit != null) return OnSubmit();
                         return SklandDirectClientTests.Json("""{"code":0,"data":{"guideId":"new"}}""");
                     case "/api/ms/game/arknights/garrison/info":
                         HistoryRequests++;

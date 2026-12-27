@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 常见问题与排查
+    url: https://github.com/bingyunhe/hongxue-stronghold-companion/blob/main/docs/问题排查指南.md
+    about: 查看识别、旁路监听和更新等常见问题的排查步骤，了解如何安全地提供日志。
+  - name: 使用交流与一般提问
+    url: https://github.com/bingyunhe/hongxue-stronghold-companion/discussions
+    about: 在 GitHub Discussions 提问、交流用法或分享经验。
+  - name: QQ 交流反馈群（1104531618）
+    url: https://qm.qq.com/q/x5Z2uPdJRK
+    about: 加入 QQ 群，与其他玩家交流使用体验。请勿在群内发送凭据或未脱敏的日志。

@@ -1,0 +1,16 @@
+# 受保护的文档与许可
+/README.md @bingyunhe
+/NOTICE @bingyunhe
+/LICENSE @bingyunhe
+/LICENSE.upstream @bingyunhe
+
+# 旁路采集与进程间通信
+/src/HongxueCompanion.CaptureHelper/ @bingyunhe
+/src/HongxueCompanion.Core/Services/PassiveCapture/ @bingyunhe
+
+# 自动更新与便携包启动
+/src/HongxueCompanion.Core/Services/UpdateService.cs @bingyunhe
+/src/HongxueCompanion.Launcher/ @bingyunhe
+
+# 工作流、打包脚本与仓库配置
+/.github/ @bingyunhe

@@ -107,6 +107,44 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
     }, nameof(SavedRouteEditor));
 
     [Fact]
+    public Task HarmonyBadgesUseOpaqueReadableColors() => ui.RunAsync(() =>
+    {
+        var view = new LineupPlannerView();
+        var item = new PlannerOperatorItem { Name = "蓝毒", IconPath = "icons/operators/蓝毒.png", IsHarmony = true };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.SetResourceReference(Panel.BackgroundProperty, "PanelBackgroundBrush");
+        foreach (var template in new[] { "PlannedAvatarTemplate", "PlannedOperatorTemplate" })
+            row.Children.Add(new ContentPresenter
+            {
+                Content = item, ContentTemplate = (DataTemplate)view.FindResource(template),
+                Width = 128, Margin = new Thickness(6), VerticalAlignment = VerticalAlignment.Center
+            });
+        foreach (var theme in Enum.GetValues<GameShopTheme>())
+        foreach (var night in new[] { false, true })
+        {
+            ThemeManager.Apply(theme, night);
+            row.Measure(new Size(280, 60));
+            row.Arrange(new Rect(0, 0, 280, 60));
+            Pump();
+            var badges = Descendants<Border>(row).Where(b => b.Name == "badge").ToArray();
+            Assert.Equal(2, badges.Length);
+            foreach (var badge in badges)
+            {
+                var label = Assert.IsType<TextBlock>(badge.Child);
+                Assert.Equal("+1", label.Text);
+                Assert.Same(view.FindResource("SuccessTextBrush"), label.Foreground);
+                var surface = Assert.IsType<SolidColorBrush>(badge.Background).Color;
+                Assert.Equal(255, surface.A);
+                var bg = Luminance(surface);
+                var fg = Luminance(((SolidColorBrush)label.Foreground).Color);
+                Assert.True((Math.Max(fg, bg) + .05) / (Math.Min(fg, bg) + .05) >= 4.5);
+                Assert.InRange(badge.TranslatePoint(new Point(badge.ActualWidth, 0), row).X, 1, row.ActualWidth);
+            }
+            Save(row, $"harmony-{theme}-{night}");
+        }
+    }, nameof(HarmonyBadgesUseOpaqueReadableColors));
+
+    [Fact]
     public Task PlannerTierHandlesLongNamesAndMissingOperators() => ui.RunAsync(() =>
     {
         var view = new LineupPlannerView();

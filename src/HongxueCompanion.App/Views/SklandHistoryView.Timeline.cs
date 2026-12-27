@@ -12,6 +12,7 @@ namespace HongxueCompanion.App.Views;
 public partial class SklandHistoryView
 {
     internal LocalRunTimelineStore? TimelineStore { get; set; }
+    internal PassiveCaptureCoordinator? TimelineCapture { get; set; }
     private Dictionary<string, RunTimeline> timelines = [];
 
     private static bool IsLocal(SklandHistoryRecord record) => record.Id.StartsWith("local-", StringComparison.Ordinal);
@@ -19,7 +20,12 @@ public partial class SklandHistoryView
     private void ReadTimelines()
     {
         if (TimelineStore == null || service == null) return;
-        try { timelines = LocalRunTimelineStore.Associate(TimelineStore.Read(), records, service); }
+        try
+        {
+            if (TimelineCapture != null) TimelineCapture.ReconcileHistory(records, service);
+            else TimelineStore.PromoteMatchingDraft(records, service);
+            timelines = LocalRunTimelineStore.Associate(TimelineStore.Read(), records, service);
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             timelines = [];
@@ -185,6 +191,46 @@ public partial class SklandHistoryView
         return label;
     }
 
+    private void AddBondChanges(StackPanel panel, RunTimeline run, RunRound round, SklandHistoryRecord record)
+    {
+        int before = panel.Children.Count;
+        foreach (var bond in round.Bonds.OrderByDescending(b => b.Active != b.WasActive).ThenByDescending(b => b.Active))
+        {
+            int? final = LocalRunTimelineStore.FinalLayer(run, round, bond, record);
+            if (!bond.Active && !bond.WasActive && bond.Layers == 0 && bond.Count == 0 && bond.Delta == 0 && !(final > 0))
+                continue;
+
+            FrameworkElement status = (bond.Active, bond.WasActive) switch
+            {
+                (true, false) => Pill("新激活", "SuccessTextBrush", "SuccessTintBrush"),
+                (false, true) => Pill("取消激活", "DangerBrush", "DangerTintBrush"),
+                (true, true) => Pill("激活"),
+                _ => Label("未激活", "TextSecondaryBrush", 10.5)
+            };
+            status.HorizontalAlignment = HorizontalAlignment.Left;
+            status.VerticalAlignment = VerticalAlignment.Top;
+            bool prominent = bond.Active || bond.WasActive;
+            var name = Label(bond.Name, prominent ? "TextPrimaryBrush" : "TextSecondaryBrush", bold: prominent);
+            name.Margin = new Thickness(0, 2, 8, 1);
+            var details = new WrapPanel { Children = { name, Label($"{bond.Count} 人 · {bond.Layers} 层", "TextSecondaryBrush") } };
+            if (bond.Delta != 0) details.Children.Add(Change(bond.Delta, $"（{bond.Delta:+0;-0}）"));
+            panel.Children.Add(new DockPanel { Children = { new Border { Width = 60, Child = status }, details } });
+            if (final is int layers)
+            {
+                var settlement = new WrapPanel { Margin = new Thickness(60, 0, 0, 2),
+                    Children = { Label($"→ 森空岛结算 {layers} 层", "TextSecondaryBrush") } };
+                int gain = layers - bond.Layers;
+                if (gain != 0) settlement.Children.Add(Change(gain, $"（战斗 {gain:+0;-0}）"));
+                panel.Children.Add(settlement);
+            }
+        }
+        if (panel.Children.Count == before)
+            panel.Children.Add(Label(round.Locked ? "暂无盟约变化" : "未收到开战记录", "TextSecondaryBrush"));
+
+        static TextBlock Change(int value, string text) =>
+            Label(text, value > 0 ? "SuccessTextBrush" : "DangerBrush", bold: true);
+    }
+
     private StackPanel RoundDetails(RunTimeline run, RunRound round, SklandHistoryRecord record)
     {
         var panel = new StackPanel();
@@ -205,17 +251,7 @@ public partial class SklandHistoryView
             }
         }
         Section("盟约变化");
-        if (!round.Bonds.Any(b => b.Active || b.WasActive || b.Layers != 0 || b.Count != 0))
-            panel.Children.Add(Label(round.Locked ? "暂无盟约变化" : "未收到开战记录", "TextSecondaryBrush"));
-        foreach (var b in round.Bonds)
-        {
-            int? final = LocalRunTimelineStore.FinalLayer(run, round, b, record);
-            if (!b.Active && !b.WasActive && b.Layers == 0 && b.Count == 0 && !(final > 0)) continue;
-            string change = b.Active ? b.WasActive ? "激活" : "新激活" : b.WasActive ? "取消激活" : "未激活";
-            string end = final.HasValue ? $" → 森空岛结算 {final} 层（战斗 {final - b.Layers:+0;-0;0}）" : "";
-            panel.Children.Add(Label($"{b.Name}  {change} · {b.Count} 人 · {b.Layers} 层（{b.Delta:+0;-0;0}）{end}",
-                b.Active ? "TextPrimaryBrush" : "TextSecondaryBrush"));
-        }
+        AddBondChanges(panel, run, round, record);
         Section($"操作与流水 · {round.Operations} 次 · 有效休整 {round.ActiveMs / 1000d:0.#} 秒");
         if (round.FreeRefreshes is int free && round.PaidRefreshes is int paid && free + paid > 0)
             panel.Children.Add(Label($"刷店 {free + paid} 次 · 付费 {paid} 次 · 免费 {free} 次", "TextSecondaryBrush"));

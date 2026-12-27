@@ -131,11 +131,31 @@ public partial class SklandPublishWindow : Window
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(receipt)!);
+            var pending = JsonSerializer.SerializeToUtf8Bytes(new { title, state = "pending", attempt = Guid.NewGuid() });
             using (var file = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                JsonSerializer.Serialize(file, new { title, state = "pending" });
+                file.Write(pending);
             recorded = true;
-            var id = await session.Client.CreateGuideAsync(credential.Cred, credential.Role,
-                draft with { Title = title, Scope = Scope.Text.Trim() }, resource, default);
+            string id;
+            try
+            {
+                id = await session.Client.CreateGuideAsync(credential.Cred, credential.Role,
+                    draft with { Title = title, Scope = Scope.Text.Trim() }, resource, default);
+            }
+            catch (SklandGuideRejectedException ex)
+            {
+                Status.Text = ex.Message;
+                try
+                {
+                    if (File.ReadAllBytes(receipt).AsSpan().SequenceEqual(pending)) File.Delete(receipt);
+                }
+                catch (FileNotFoundException) { /* The attempt no longer has a receipt. */ }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+                {
+                    AppLogger.Warn("Skland", $"清理本次发布回执失败: {cleanup.GetType().Name}");
+                    Status.Text += " 未能清理本次回执，请检查目录权限。";
+                }
+                return;
+            }
             var pendingFile = receipt + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {

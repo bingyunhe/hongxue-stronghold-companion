@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using HongxueCompanion.CaptureHelper;
+using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.Services.PassiveCapture;
 
@@ -221,6 +222,27 @@ public sealed class RunTimelineTests
     }
 
     [Fact]
+    public void CombatLockPersistsOnlyKnownBoardFacings()
+    {
+        var recorder = new PassiveRunTimelineRecorder(new(new Dictionary<string, RunEffect>()));
+        var state = new PassiveMatchSnapshot();
+        var now = DateTimeOffset.Now;
+        var opening = new CaptureEvent(EventKind.Opening, View: ViewOwnership.Own, Seat: 1, Round: new(1, 3),
+            Pieces: [new(38, 0x30003, Direction: 0), new(38, 0x30004, Direction: 1),
+                new(38, 0x30005, Direction: 2), new(38, 0x30006, Direction: 3), new(38, 0x30007), new(38, -1, Direction: 1)]);
+        var start = new Envelope(1, 1, 0, opening);
+        state = state.Apply(start);
+        recorder.Observe(start, state, now);
+        var combat = new Envelope(1, 2, 1, new(EventKind.Scene, View: ViewOwnership.Own, Seat: 1, Round: new(1, 4)));
+        recorder.Observe(combat, state.Apply(combat), now);
+        var round = Assert.Single(recorder.Draft(now)!.Rounds);
+        var copy = JsonSerializer.Deserialize<RunRound>(JsonSerializer.Serialize(round))!;
+        Assert.Equal<Facing?>([Facing.Up, Facing.Right, Facing.Down, Facing.Left, null, null],
+            copy.Units.Select(unit => unit.Facing));
+        Assert.Equal(-1, copy.Units[^1].Row);
+    }
+
+    [Fact]
     public void LegacyArchiveAndDraftWithoutNewFieldsStillLoad()
     {
         var dir = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
@@ -232,6 +254,7 @@ public sealed class RunTimelineTests
         Assert.Null(old.FinalHp);
         Assert.Null(old.Bans);
         Assert.Empty(old.Rounds[0].Units[0].Equipment);
+        Assert.Null(old.Rounds[0].Units[0].Facing);
         var time = DateTimeOffset.Now.ToString("O");
         File.WriteAllText(Path.Combine(dir.FullName, "run-timeline-draft.json"),
             $$"""{"Start":"{{time}}","UpdatedAt":"{{time}}","Mode":"极速模拟","Boss":"","HiddenBoss":"","MapId":"","Training":[],"Waves":[],"Effects":[],"Bans":[],"Diy":[],"Rounds":{{rounds}}}""");
@@ -239,6 +262,75 @@ public sealed class RunTimelineTests
         Assert.True(draft.Valid());
         Assert.Null(draft.PlannedRounds);
         Assert.Empty(Assert.Single(draft.Rounds).GearChanges);
+        var service = new SklandHistoryService([], [], [], new([], [], new Dictionary<string, string>()), new Dictionary<string, string>());
+        var result = SklandHistoryServiceTests.Row("finished", "SINGLE") with
+        {
+            StartTime = draft.Start, EndTime = draft.Start.AddHours(4), Difficulty = "FAST",
+            Operators = [new("风絮", false, "", "")]
+        };
+        var promoted = store.PromoteMatchingDraft([result], service)!;
+        Assert.Equal(result.EndTime, promoted.End);
+        Assert.Null(store.ReadDraft());
+        Assert.Equal(2, store.Read().Length);
+        Assert.Null(store.PromoteMatchingDraft([result], service));
+        store.Save(draft.Complete(draft.UpdatedAt)!);
+        Assert.Equal(promoted.Id, Assert.Single(store.Read(), r => r.Start == draft.Start).Id);
+    }
+
+    [Fact]
+    public void SoloDraftRequiresMatchingStartModeBossSquadAndPlausibleEnd()
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        var now = DateTimeOffset.Now;
+        var draft = new RunTimelineDraft(now.AddHours(-1), now, "规程等级3", "", "假想敌：茧", "", [], ["yanShip"],
+            byte.MaxValue, [new(0, 9)], [], [new() { Round = 1, Locked = true, Units = [new("余", true, 1, 1)] },
+                new() { Round = 2 }], []);
+        store.SaveDraft(draft);
+        var service = new SklandHistoryService([], [], [], new([], [], new Dictionary<string, string>()), new Dictionary<string, string>());
+        var result = SklandHistoryServiceTests.Row("finished", "SINGLE") with
+        {
+            StartTime = draft.Start.AddMinutes(3), EndTime = now.AddHours(5), Difficulty = "FUNNY",
+            Operators = [new("余", true, "", "")], Bosses = [new("boss_12", true)]
+        };
+        foreach (var other in new[] { result with { StartTime = null }, result with { StartTime = draft.Start.AddSeconds(-181) },
+            result with { EndTime = now.AddSeconds(-181) }, result with { ModeType = "MULTI" },
+            result with { Difficulty = "ABYSS" }, result with { Bosses = [new("boss_11", true)] },
+            result with { Operators = [new("角峰", true, "", "")] } })
+            Assert.Null(store.PromoteMatchingDraft([other], service));
+        Assert.Equal(draft.Start, store.ReadDraft()!.Start);
+        Assert.Empty(store.Read());
+        var run = store.PromoteMatchingDraft([result], service)!;
+        Assert.Equal(result.EndTime, run.End);
+        Assert.False(run.EndEstimated);
+        Assert.Equal(["炎"], run.Bans!);
+        Assert.Equal(["令"], run.Diy!);
+        Assert.Equal([true, false], run.Rounds.Select(r => r.Locked));
+        Assert.Equal("finished", LocalRunTimelineStore.Associate(store.Read(), [result], service).Single().Key);
+        Assert.False(store.HasLocalDraft);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExpiredSoloDraftArchivesLockedRoundsBeforeDeletion(bool locked)
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        var updated = DateTimeOffset.Now.AddDays(-8);
+        var draft = new RunTimelineDraft(updated.AddMinutes(-15), updated, "规程等级3", "", "", "", [], [], byte.MaxValue,
+            [], [], [new() { Round = 1, Locked = locked, Units = [new("余", true, 1, 1)] }], []);
+        store.SaveDraft(draft);
+        Assert.Null(store.ReadDraft());
+        Assert.False(store.HasLocalDraft);
+        if (!locked) { Assert.Empty(store.Read()); return; }
+        var run = Assert.Single(store.Read());
+        Assert.Equal(updated, run.End);
+        Assert.True(run.EndEstimated);
+        var service = new SklandHistoryService([], [], [], new([], [], new Dictionary<string, string>()), new Dictionary<string, string>());
+        var result = SklandHistoryServiceTests.Row("finished", "SINGLE") with
+        {
+            StartTime = draft.Start, EndTime = updated.AddHours(6), Difficulty = "FUNNY", Operators = [new("余", true, "", "")]
+        };
+        Assert.Equal("finished", LocalRunTimelineStore.Associate([run], [result], service).Single().Key);
     }
 
     [Fact]

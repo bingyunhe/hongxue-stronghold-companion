@@ -30,13 +30,32 @@ public class ProtocolBoundaryTests
     [Fact]
     public async Task VersionIsCheckedIndependentlyOfEventKind()
     {
-        foreach (ushort version in new ushort[] { 0, 1, 2, 65535 })
+        foreach (ushort version in new ushort[] { 0, 1, 2, 3, 65535 })
         {
             var bytes = Encode(View);
             WriteUInt16LittleEndian(bytes, version);
             Assert.Equal(4, ReadUInt16LittleEndian(bytes.AsSpan(2)));
-            if (version == 1) Assert.Equal(EventKind.View, (await Read(bytes)).Event.Kind);
+            if (version == 2) Assert.Equal(EventKind.View, (await Read(bytes)).Event.Kind);
             else await RejectHeader(bytes);
+        }
+    }
+
+    [Fact]
+    public async Task PieceDirectionIsWhitelistedOnBothSidesOfPipe()
+    {
+        foreach (byte direction in new byte[] { 0, 1, 2, 3, 255 })
+        {
+            var piece = new Piece(42, 0x30005, [400], direction);
+            var bytes = Encode(Movement with { Pieces = [piece] });
+            Assert.Equal(direction, bytes[CaptureContract.HeaderSize + 13]);
+            Assert.Equal(piece, Assert.Single((await Read(bytes)).Event.Pieces));
+        }
+        var valid = Encode(Movement with { Pieces = [new(42, 0x30005)] });
+        for (byte direction = 4; direction < byte.MaxValue; direction++)
+        {
+            Assert.Throws<InvalidDataException>(() => Encode(Movement with { Pieces = [new(42, 0x30005, Direction: direction)] }));
+            valid[CaptureContract.HeaderSize + 13] = direction;
+            await Reject(valid);
         }
     }
 
@@ -100,13 +119,14 @@ public class ProtocolBoundaryTests
         Equips = [.. Enumerable.Range(0, 128).Select(i => new StoredEquipment(312, -i))],
         Preview = [.. Enumerable.Repeat(new SpawnPreview(1, 0, 0, 1, 1), 255)],
         Effects = [.. Enumerable.Repeat(new MatchEffect(0, 1), 128)],
+        Escaped = [new(0, 1)],
         TeammatePresets = [.. Enumerable.Range(0, presets).Select(i => new PresetCount((ushort)i, 1))]
     };
 
     [Fact]
     public async Task Exactly4096PayloadBytesRoundTripWithoutTruncation()
     {
-        var scene = FullScene(81);
+        var scene = FullScene(37);
         var bytes = Encode(scene);
         Assert.Equal(4128, bytes.Length);
         Assert.Equal(4096, ReadInt32LittleEndian(bytes.AsSpan(4)));
@@ -115,6 +135,7 @@ public class ProtocolBoundaryTests
         Assert.Equal(scene.Equips.ToArray(), copy.Equips);
         Assert.Equal(scene.Preview.ToArray(), copy.Preview);
         Assert.Equal(scene.Effects.ToArray(), copy.Effects);
+        Assert.Equal(scene.Escaped.ToArray(), copy.Escaped);
         Assert.Equal(scene.TeammatePresets.ToArray(), copy.TeammatePresets);
     }
 
@@ -122,7 +143,7 @@ public class ProtocolBoundaryTests
     public void EncoderRejectsOneExtraByteAndCannotNarrow256Pieces()
     {
         // Replace one three-byte preset with a four-byte escape.
-        var oversized = FullScene(80) with { Escaped = [new(0, 1)] };
+        var oversized = FullScene(36) with { Escaped = [new(0, 1), new(1, 1)] };
         Assert.Throws<InvalidDataException>(() => Encode(oversized));
         var many = SceneEvent with { Pieces = [.. Enumerable.Repeat(new Piece(1, 0), 256)] };
         Assert.Throws<OverflowException>(() => Encode(many));

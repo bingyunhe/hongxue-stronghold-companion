@@ -3,7 +3,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="编辑阵容"
-        Width="980" Height="680" MinWidth="760" MinHeight="520"
+        Width="980" Height="680" MinWidth="640" MinHeight="460"
         WindowStartupLocation="CenterOwner"
         WindowStyle="None"
         ResizeMode="CanResizeWithGrip"
@@ -406,8 +406,8 @@
             </ScrollViewer>
             <Grid x:Name="LineupPage">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="236" />
+                    <ColumnDefinition Width="2*" MinWidth="476" />
+                    <ColumnDefinition Width="*" MaxWidth="236" />
                 </Grid.ColumnDefinitions>
 
                 <DockPanel x:Name="SlotsPanel" Margin="16,14,16,12">

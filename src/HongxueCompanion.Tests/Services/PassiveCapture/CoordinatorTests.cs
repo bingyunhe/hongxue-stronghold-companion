@@ -664,6 +664,146 @@ public class CoordinatorTests
     }
 
     [Fact]
+    public async Task OfficialSoloResultOnlyPromotesDetachedDraftAndClearsPending()
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        var service = new SklandHistoryService([], [], [], new([], [], new Dictionary<string, string>()), new Dictionary<string, string>());
+        await ListenFrames(store, (capture, send) =>
+        {
+            var completed = new List<RunTimeline>();
+            capture.RunCompleted += completed.Add;
+            send(new(1, 1, 1, Opening with { Mode = 6 }));
+            send(new(1, 2, 2, Own with { Round = new(1, 4), Pieces = [new(168, 0x30005, Direction: 1)] }));
+            send(new(1, 3, 3, Own with { Round = new(2, 3) }));
+            var result = SklandHistoryServiceTests.Row("official", "SINGLE") with
+            {
+                StartTime = store.ReadDraft()!.Start, EndTime = DateTimeOffset.Now.AddHours(3), Difficulty = "FUNNY",
+                Bosses = [new("boss_12", false)], Operators = [new("摆渡人", false, "", "")]
+            };
+            capture.ReconcileHistory([result], service);
+            Assert.Empty(store.Read());
+            Assert.True(capture.Timeline!.IsAttached);
+            send(new(1, 4, 4, new(EventKind.BattleLost)));
+            capture.ReconcileHistory([result with { ModeType = "MULTI" }], service);
+            Assert.True(store.HasLocalDraft);
+            capture.ReconcileHistory([result], service);
+            capture.ReconcileHistory([result], service);
+            var run = Assert.Single(store.Read());
+            Assert.Equal(result.EndTime, run.End);
+            Assert.Equal([true, false], run.Rounds.Select(r => r.Locked));
+            Assert.Equal(Facing.Right, Assert.Single(run.Rounds[0].Units).Facing);
+            Assert.Equal(run.Id, Assert.Single(completed).Id);
+            Assert.False(store.HasLocalDraft);
+            send(new(2, 1, 5, Own with { Round = new(2, 3) }));
+            Assert.False(capture.Timeline.IsAttached);
+            send(new(2, 2, 6, Own with { Round = new(2, 7) }));
+            send(new(3, 1, 7, Room with { Bans = [2] }));
+            Assert.Single(completed);
+            Assert.Single(store.Read());
+        });
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task NewRoomOrOpeningArchivesOnlyLockedSoloDrafts(bool room, bool locked)
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        await ListenFrames(store, (capture, send) =>
+        {
+            var completed = new List<RunTimeline>();
+            capture.RunCompleted += completed.Add;
+            send(new(1, 1, 1, Opening with { Mode = 6 }));
+            send(new(1, 2, 2, Own with { Round = new(1, (byte)(locked ? 4 : 3)) }));
+            send(new(1, 3, 3, new(EventKind.BattleLost)));
+            var draft = store.ReadDraft()!;
+            send(new(2, 1, 4, room ? Room with { Mode = 7 } : Opening with { Mode = 7 }));
+            Assert.Equal(locked ? 1 : 0, completed.Count);
+            Assert.Equal(locked ? 1 : 0, store.Read().Length);
+            if (locked)
+            {
+                var run = Assert.Single(store.Read());
+                Assert.Equal(draft.Start, run.Start);
+                Assert.Equal(draft.UpdatedAt, run.End);
+                Assert.Equal(run.Id, completed[0].Id);
+            }
+            if (room) Assert.Null(store.ReadDraft());
+            else Assert.Equal("规程等级2", store.ReadDraft()!.Mode);
+        });
+    }
+
+    [Fact]
+    public async Task SpectatorSettlementAndVisualMismatchDoNotLoseSuspendedSolo()
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        await ListenFrames(store, (capture, send) =>
+        {
+            send(new(1, 1, 1, Opening with { Mode = 6 }));
+            send(new(1, 2, 2, Own with { Round = new(1, 4) }));
+            send(new(1, 3, 3, new(EventKind.BattleLost)));
+            var draft = store.ReadDraft()!;
+            send(new(2, 1, 4, new(EventKind.Scene, View: ViewOwnership.Spectating, Round: new(3, 7))));
+            Assert.Empty(store.Read());
+            Assert.Equal(draft.Start, store.ReadDraft()!.Start);
+        });
+        await ListenFrames(store, (capture, send) =>
+        {
+            var draft = store.ReadDraft()!;
+            var other = PassiveEnemyCatalog.Opening(Opening)! with { BossName = "假想敌：管" };
+            Assert.False(capture.TryRestoreFromVisual(other, new HashSet<string>()));
+            send(new(3, 1, 6, new(EventKind.Movement, View: ViewOwnership.Own, Seat: 1)));
+            Assert.False(capture.Timeline!.IsAttached);
+            Assert.Empty(store.Read());
+            send(new(4, 1, 7, Opening with { Mode = 7 }));
+            Assert.Equal(draft.Start, Assert.Single(store.Read()).Start);
+            Assert.Equal("规程等级2", store.ReadDraft()!.Mode);
+        });
+    }
+
+    [Fact]
+    public async Task FailedSoloArchiveDoesNotOverwriteDraftWithNextOpening()
+    {
+        var directory = Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N"));
+        var store = new LocalRunTimelineStore(directory);
+        await ListenFrames(store, (capture, send) =>
+        {
+            int failed = 0;
+            capture.RunSaveFailed += () => failed++;
+            capture.RunCompleted += _ => Assert.Fail("Uncommitted timeline");
+            send(new(1, 1, 1, Opening with { Mode = 6 }));
+            send(new(1, 2, 2, Own with { Round = new(1, 4) }));
+            send(new(1, 3, 3, new(EventKind.BattleLost)));
+            var draft = store.ReadDraft()!;
+            File.WriteAllText(Path.Combine(directory, "run-timelines.json"), "{");
+            send(new(2, 1, 4, Room with { Mode = 7 }));
+            send(new(3, 1, 5, Opening with { Mode = 7 }));
+            Assert.True(failed > 0);
+            Assert.Equal(draft.Start, store.ReadDraft()!.Start);
+            Assert.True(Assert.Single(store.ReadDraft()!.Rounds).Locked);
+        });
+    }
+
+    [Fact]
+    public void StartupNotifiesOnceForExpiredSoloDraft()
+    {
+        var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
+        var updated = DateTimeOffset.Now.AddDays(-8);
+        store.SaveDraft(new(updated.AddMinutes(-5), updated, "极速模拟", "", "", "", [], [], byte.MaxValue,
+            [], [], [new() { Round = 1, Locked = true }], []));
+        using var capture = new PassiveCaptureCoordinator(() => (1, 2), (_, _) => Task.FromResult(CaptureState.Off), store);
+        var completed = new List<RunTimeline>();
+        capture.RunCompleted += completed.Add;
+        capture.Start();
+        capture.Stop();
+        capture.Start();
+        capture.Stop();
+        Assert.Equal(Assert.Single(store.Read()).Id, Assert.Single(completed).Id);
+        Assert.False(store.HasLocalDraft);
+    }
+
+    [Fact]
     public async Task MatchingOpeningAtLastLockedRoundResumesAfterBattleLoss()
     {
         var store = new LocalRunTimelineStore(Path.Combine(TestOutput.Directory, Guid.NewGuid().ToString("N")));
@@ -1039,7 +1179,7 @@ public class CoordinatorTests
         await client.ReadExactlyAsync(command, stop.Token);
         Assert.Equal(CaptureContract.Start, command[0]);
         var data = CaptureContract.Encode(new(9, 4, 17, Own));
-        Assert.Equal(1, ReadUInt16LittleEndian(data));
+        Assert.Equal(2, ReadUInt16LittleEndian(data));
         Assert.Equal(302, ReadUInt16LittleEndian(data.AsSpan(2)));
         Assert.Equal(data.Length - CaptureContract.HeaderSize, ReadInt32LittleEndian(data.AsSpan(4)));
         var read = CaptureContract.ReadAsync(server, stop.Token);
@@ -1059,7 +1199,7 @@ public class CoordinatorTests
     }
 
     [Theory]
-    [InlineData(0, 2)]
+    [InlineData(0, 1)]
     [InlineData(2, 977)]
     [InlineData(4, 4097)]
     [InlineData(4, -1)]

@@ -158,21 +158,8 @@
                         <!-- Action button: "查看更新" or "立即重启" -->
                         <Button x:Name="UpdateActionButton" DockPanel.Dock="Right"
                                 Click="OnBannerAction"
-                                Padding="8,3" FontSize="11" Cursor="Hand"
-                                BorderThickness="0" Background="{DynamicResource SuccessBrush}" Foreground="White">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border x:Name="bg" Background="{TemplateBinding Background}"
-                                            CornerRadius="{DynamicResource RowCornerRadius}" Padding="{TemplateBinding Padding}">
-                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="bg" Property="Background" Value="{DynamicResource SuccessHoverBrush}" />
-                                        </Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
+                                Style="{StaticResource DialogPrimaryButton}"
+                                Height="Auto" MinWidth="0" Padding="8,3" FontSize="11" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="UpdateActionIcon" Text="↑ " FontWeight="Bold" />
                                 <TextBlock x:Name="UpdateActionText" Text="查看更新" />
@@ -1093,7 +1080,7 @@
                                                            RequestNavigate="OnProjectAddressNavigate" Foreground="{DynamicResource AccentBrush}">获取 Token</Hyperlink>
                                             </TextBlock>
                                             <TextBlock FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       Text="仅在检查更新请求 GitHub API 时附带，用于规避匿名限流；本机加密保存，不随配置导出。" />
+                                                       Text="检查更新或下载回退时，仅在查询 GitHub 版本信息的 API 请求中附带，用于规避匿名限流。本机加密保存，不随配置导出。" />
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>

@@ -73,7 +73,18 @@ public sealed class PassiveCaptureCoordinator : IDisposable
         _activeSource = activeSource;
         _run = run;
         _store = store;
-        AccessDraft(s => _pending = s.ReadDraft());
+    }
+
+    public void ReconcileHistory(IReadOnlyList<SklandHistoryRecord> records, SklandHistoryService catalogue)
+    {
+        lock (_gate)
+        {
+            // Checkpoints of a live recorder are resumable, even if an old result looks similar.
+            if (Timeline?.IsAttached == true) return;
+            if (_store?.PromoteMatchingDraft(records, catalogue) is not { } run) return;
+            if (_pending?.Start == run.Start && _pending.Mode == run.Mode) _pending = null;
+            RunCompleted?.Invoke(run);
+        }
     }
 
     // Start and Stop are called by the UI owner. The worker never invokes the
@@ -81,6 +92,8 @@ public sealed class PassiveCaptureCoordinator : IDisposable
     public void Start()
     {
         if (_stop != null) return;
+        lock (_gate)
+            AccessDraft(s => _pending = s.ReadDraft(RunCompleted));
         _stop = new();
         var cancellation = _stop.Token;
         _worker = Task.Run(() => ListenAsync(cancellation));
@@ -227,23 +240,46 @@ public sealed class PassiveCaptureCoordinator : IDisposable
                 SuspendTimeline();
             if (frame.Event.Kind == EventKind.Opening && accepted)
                 AppLogger.Info("PassiveCapture", OpeningSummary(frame.Event));
-            if (accepted && Timeline != null && (!frame.Event.Room || _pending != null))
+            if (accepted && Timeline != null)
                 next = Record(frame, snapshot, next, Timeline, DateTimeOffset.Now);
             Publish(next, _helperState, accepted);
         }
     }
 
-    private void DiscardDraft(PassiveRunTimelineRecorder recorder)
+    private bool DiscardDraft(PassiveRunTimelineRecorder recorder)
     {
+        var run = _pending is { Solo: true } draft ? draft.Complete(null) : null;
         recorder.Detach();
         _pending = null;
-        AccessDraft(s => s.ClearDraft());
+        return FinishTimeline(run);
+    }
+
+    private bool FinishTimeline(RunTimeline? run)
+    {
+        try
+        {
+            if (run != null && _store != null) run = _store.Save(run);
+            _store?.ClearDraft();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            AppLogger.Warn("Timeline", $"保存本地复盘失败：{ex.Message}");
+            RunSaveFailed?.Invoke();
+            return false;
+        }
+        if (run != null) RunCompleted?.Invoke(run);
+        return true;
     }
 
     private PassiveMatchSnapshot Record(Envelope frame, PassiveMatchSnapshot previous, PassiveMatchSnapshot next,
         PassiveRunTimelineRecorder recorder, DateTimeOffset now)
     {
         var e = frame.Event;
+        // A visual mismatch prevents provisional resume but does not prove the solo run ended.
+        // Recheck its saved draft before a confirmed room/opening can replace it.
+        if (_pending == null && !recorder.IsAttached && e.Kind is EventKind.Bans or EventKind.Opening &&
+            !AccessDraft(s => { if (s.ReadDraft(RunCompleted) is { Solo: true } saved) _pending = saved; }))
+            return next;
         // Check 802 while the draft is pending, before a visual restore or a roundless 328
         // can replace the new room's evidence with the old opening.
         if (e.Room)
@@ -259,8 +295,23 @@ public sealed class PassiveCaptureCoordinator : IDisposable
         }
         bool ended = e.Round?.Phase is 7 or 8;
         var stage = next.Round.Freshness == DataFreshness.Complete ? next.Round.Value : null;
-        if (e.Kind == EventKind.Opening && (next.ViewOwnership != ViewOwnership.Own || ended || next.Round.Value?.Round is not > 0))
+        if (e.Kind == EventKind.Opening && _pending == null && recorder.Draft(now) is { Solo: true } active)
         {
+            _pending = active;
+            recorder.Detach();
+        }
+        if (_pending is { Solo: true } && (next.ViewOwnership != ViewOwnership.Own || SourceConflict(_timelineTarget)))
+        {
+            recorder.Detach();
+            return next;
+        }
+        if (e.Kind == EventKind.Opening && (next.ViewOwnership != ViewOwnership.Own || ended || stage?.Round is not > 0))
+        {
+            if (_pending is { Solo: true } solo)
+            {
+                if (ended) recorder.Restore(solo, next.MatchGeneration);
+                else if (next.MatchesOpening(solo) || !DiscardDraft(recorder)) return next;
+            }
             _pending = null;
             if (next.ViewOwnership != ViewOwnership.Own) AccessDraft(s => s.ClearDraft());
         }
@@ -275,7 +326,7 @@ public sealed class PassiveCaptureCoordinator : IDisposable
                 // Remove any provisional visual/328 fields, retaining this frame's live data.
                 if (e.Kind != EventKind.Opening && previous.MatchBans)
                     next = previous.Invalidate(false).Apply(frame, _routes, recorder.Catalog);
-                DiscardDraft(recorder);
+                if (!DiscardDraft(recorder)) return next;
             }
             else if (next.ViewOwnership == ViewOwnership.Own && (stage != null || !recorder.IsAttached))
             {
@@ -286,6 +337,7 @@ public sealed class PassiveCaptureCoordinator : IDisposable
             }
         }
 
+        if (ended && !recorder.IsAttached && _pending == null && e.Kind != EventKind.Opening) return next;
         var run = recorder.Observe(frame, next, now);
         if (recorder.IsAttached && _helperState is CaptureState.Pc or CaptureState.LoopbackPc or CaptureState.Emulator or CaptureState.LoopbackEmulator)
             _timelineTarget = _helperState;
@@ -293,31 +345,25 @@ public sealed class PassiveCaptureCoordinator : IDisposable
         {
             _pending = null;
             recorder.Detach();
-            if (run != null)
-            {
-                try { _store?.Save(run); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-                {
-                    AppLogger.Warn("Timeline", $"保存本地复盘失败：{ex.Message}");
-                    RunSaveFailed?.Invoke();
-                    return next;
-                }
-            }
-            AccessDraft(s => s.ClearDraft());
-            if (run != null) RunCompleted?.Invoke(run);
+            FinishTimeline(run);
         }
         else if (recorder.Checkpoint && _store != null && recorder.Draft(now) is { } checkpoint)
             AccessDraft(s => s.SaveDraft(checkpoint));
         return next;
     }
 
-    private void AccessDraft(Action<LocalRunTimelineStore> action)
+    private bool AccessDraft(Action<LocalRunTimelineStore> action)
     {
-        if (_store == null) return;
-        try { action(_store); }
+        if (_store == null) return true;
+        try
+        {
+            action(_store);
+            return true;
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             AppLogger.Warn("Timeline", $"访问本地复盘草稿失败：{ex.Message}");
+            return false;
         }
     }
 

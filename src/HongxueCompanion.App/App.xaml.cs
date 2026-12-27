@@ -455,6 +455,7 @@ public partial class App : Application
             CanContinueRun = _ocrScanner.CanContinuePassiveRun,
             Timeline = new(effectCatalog)
         };
+        sidePanel.HistoryView.TimelineCapture = passive;
         passive.RunCompleted += _ => Dispatcher.InvokeAsync(sidePanel.HistoryView.RefreshLocalRuns);
         passive.RunSaveFailed += () => Dispatcher.InvokeAsync(() => sidePanel.ShowToast("本地复盘保存失败，请检查数据目录"));
         passive.StatusChanged += status => Dispatcher.InvokeAsync(() => sidePanel.ShowPassiveCaptureStatus(status));

@@ -21,6 +21,9 @@ public sealed record SklandRole(string Uid, string Nickname, string Server, bool
 
 public enum SklandScanState { Waiting, Scanned, Expired, Authorized }
 
+public sealed class SklandGuideRejectedException(HttpStatusCode status)
+    : Exception($"森空岛拒绝了攻略参数（HTTP {(int)status}），请检查阵容和攻略内容后再提交。");
+
 public sealed class SklandDirectClient
 {
     private const string Account = "https://as.hypergryph.com";
@@ -252,6 +255,8 @@ public sealed class SklandDirectClient
             using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 AppLogger.Warn("Skland", $"{endpoint} failed: HTTP {(int)response.StatusCode}");
+            if (url == Guide + "create" && response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity)
+                throw new SklandGuideRejectedException(response.StatusCode);
             if (response.StatusCode == HttpStatusCode.Unauthorized) throw Rejected(InvalidLogin);
             if (response.StatusCode == HttpStatusCode.NotFound && url == Skland + "/api/v1/auth/refresh")
                 return await SendAsync(Skland + "/web/v1/auth/refresh", ct, cred: cred).ConfigureAwait(false);

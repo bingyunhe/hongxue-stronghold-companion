@@ -37,6 +37,8 @@ public partial class OperatorPickerWindow : Window
     public static readonly IValueConverter EffectOf = new FuncConverter(v => v is string n && _effects.TryGetValue(n, out var e) ? e : null);
     public static readonly IValueConverter EffectUp = new FuncConverter(v => v is string n && _effects.TryGetValue(n, out var e) && e.Up);
 
+    public static readonly IValueConverter CompactRow = new FuncConverter(v => v is double width && width < 220);
+
     private readonly OperatorBrowseViewModel _filters;
     private readonly IReadOnlySet<string> _strategies;
     private readonly OperatorPickerContext? _context;
