@@ -1,0 +1,257 @@
+name: Data hot update
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Select the data source or run without publishing
+        type: choice
+        required: true
+        default: dry-run
+        options: [dry-run, sync-upstream, publish-from-main]
+      min_app_version:
+        description: Minimum compatible app version
+        type: string
+        required: false
+
+concurrency:
+  group: data-hot-update
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: '1'
+  MODE: ${{ inputs.mode || 'sync-upstream' }}
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      status: ${{ steps.check.outputs.status }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'schedule'
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /data/*.py
+      - id: check
+        if: github.event_name == 'schedule'
+        # A missing lock or a failed probe must never be interpreted as unchanged.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ref = git ls-remote --heads origin refs/heads/data-channel
+          if (!$ref) { return }
+          $sha = $ref.Split()[0]
+          $repo = "repos/$env:GITHUB_REPOSITORY"
+          $paths = gh api "$repo/git/trees/$sha" --jq '.tree[].path'
+          if ($paths -notcontains 'upstream-lock.json') { return }
+          $lock = Join-Path $env:RUNNER_TEMP 'previous-lock.json'
+          gh api "$repo/contents/upstream-lock.json?ref=$sha" -H 'Accept: application/vnd.github.raw+json' > $lock
+          $probe = python3 -B data/sync_upstream.py --check-upstream-lock $lock | ConvertFrom-Json
+          if ($probe.status -ceq 'unchanged') { 'status=unchanged' >> $env:GITHUB_OUTPUT }
+
+  validate:
+    needs: probe
+    if: needs.probe.outputs.status != 'unchanged'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Read published baseline and expected branch tips
+        id: tips
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          "ASPASSISTANT_SETTINGS_DIR=$env:RUNNER_TEMP/hotdata-settings" >> $env:GITHUB_ENV
+          "ASPASSISTANT_TEST_RESULTS_DIR=$env:RUNNER_TEMP/ui" >> $env:GITHUB_ENV
+          "CHANNEL=$env:RUNNER_TEMP/channel" >> $env:GITHUB_ENV
+          "CANDIDATE=$env:RUNNER_TEMP/candidate" >> $env:GITHUB_ENV
+          $channel = git ls-remote --heads origin refs/heads/data-channel
+          $bot = git ls-remote --heads origin refs/heads/bot/data-sync
+          if ($channel) {
+            $sha = $channel.Split()[0]
+            $manifest = Join-Path $env:RUNNER_TEMP 'previous.json'
+            gh api "repos/$env:GITHUB_REPOSITORY/contents/data-manifest.json?ref=$sha" -H 'Accept: application/vnd.github.raw+json' > $manifest
+            "channel=$sha" >> $env:GITHUB_OUTPUT
+          }
+          if ($bot) { "bot=$($bot.Split()[0])" >> $env:GITHUB_OUTPUT }
+
+      - name: Generate isolated candidate
+        id: sync
+        if: env.MODE != 'publish-from-main'
+        continue-on-error: true
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --only-binary=:all: Pillow
+          python -B data/sync_upstream.py --output-dir $env:CANDIDATE
+
+      - name: Build channel
+        id: build
+        if: env.MODE == 'publish-from-main' || steps.sync.outcome == 'success'
+        continue-on-error: true
+        env:
+          MIN_APP: ${{ inputs.min_app_version }}
+          PREVIOUS: ${{ steps.tips.outputs.channel }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $options = @('--output-dir', $env:CHANNEL)
+          if ($env:MODE -ne 'publish-from-main') { $options += @('--candidate-dir', $env:CANDIDATE) }
+          if ($env:MODE -eq 'dry-run') { $options += '--dry-run' }
+          if ($env:MIN_APP) { $options += "--min-app-version=$env:MIN_APP" }
+          if ($env:PREVIOUS) { $options += @('--previous-manifest', "$env:RUNNER_TEMP/previous.json") }
+          python -B data/publish_hotdata.py @options
+          $result = Get-Content "$env:CHANNEL/sync-summary.json" -Raw | ConvertFrom-Json
+          if ($result.status -cnotin @('changed','unchanged')) { throw 'Invalid build status' }
+          "status=$($result.status)" >> $env:GITHUB_OUTPUT
+
+      - name: Python data tests
+        id: python
+        continue-on-error: true
+        run: python -B -m unittest discover -s data/tests
+
+      - name: Verify Data tests and activate both staging layouts
+        id: dotnet
+        continue-on-error: true
+        env:
+          STATUS: ${{ steps.build.outputs.status }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:STATUS -eq 'changed') { $env:HOTDATA_CHANNEL_DIR = $env:CHANNEL }
+          $filter = '(FullyQualifiedName~HongxueCompanion.Tests.Data.|FullyQualifiedName~GameDataHotReloadTests)&Category!=LocalScreenshot'
+          dotnet test src/HongxueCompanion.Tests/HongxueCompanion.Tests.csproj -c Release --filter $filter --results-directory $env:RUNNER_TEMP --logger 'trx;LogFileName=data.trx'
+          [xml]$trx = Get-Content "$env:RUNNER_TEMP/data.trx" -Raw
+          $tests = $trx.TestRun.Results.UnitTestResult
+          $interop = $tests | Where-Object testName -like '*.HotDataChannelInteropTests.*'
+          if (!$interop -or ($tests | Where-Object outcome -ne 'Passed')) { throw 'Incomplete data gate' }
+          if ($env:STATUS -eq 'changed' -and $interop.Output.StdOut -notmatch 'mixed .* files=') {
+            throw 'Missing mixed staging verification'
+          }
+
+      - name: Decide publication and write review report
+        id: decide
+        env:
+          SYNC: ${{ steps.sync.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          PYTHON_TESTS: ${{ steps.python.outcome }}
+          DOTNET_TESTS: ${{ steps.dotnet.outcome }}
+        run: |
+          $errors = @()
+          if ($env:MODE -ne 'publish-from-main' -and $env:SYNC -ne 'success') { $errors += 'sync_failed' }
+          if ($env:BUILD -ne 'success') { $errors += 'build_failed' }
+          if ($env:PYTHON_TESTS -ne 'success') { $errors += 'python_tests_failed' }
+          if ($env:DOTNET_TESTS -ne 'success') { $errors += 'dotnet_tests_failed' }
+          $summary = $null
+          $sync = $null
+          if ($env:BUILD -eq 'success') { $summary = Get-Content "$env:CHANNEL/sync-summary.json" -Raw | ConvertFrom-Json }
+          if (Test-Path "$env:CANDIDATE/sync-report.json") {
+            $sync = Get-Content "$env:CANDIDATE/sync-report.json" -Raw | ConvertFrom-Json
+          }
+          $reasons = @($errors) + @($sync.reasons | Where-Object { $_ })
+          $review = $errors.Count -gt 0 -or $summary.classification -cne 'auto_publish' -or $reasons.Count -gt 0
+          $action = 'none'
+          if ($env:MODE -eq 'sync-upstream' -and $review) { $action = 'review' }
+          elseif ($env:MODE -in @('publish-from-main','sync-upstream') -and !$review -and $summary.status -eq 'changed') {
+            $action = 'publish'
+          }
+          $body = @(
+            '## 卫戍协议数据同步'
+            "本次模式为 $env:MODE，执行结果为 $action。"
+            "分级为 $(if ($review) { 'needs_review' } else { 'auto_publish' })，原因为 $(if ($reasons) { $reasons -join ', ' } else { '无异常' })。"
+            if ($summary) {
+              "数据版本 $($summary.dataVersion)，共 $($summary.fileCount) 个文件。相对上次发布或首次内置基线，新增 $($summary.counts.added)、修改 $($summary.counts.modified)、删除 $($summary.counts.deleted)。"
+            } else { '本次未生成可校验的发布树。' }
+            if ($sync.changes) {
+              $diff = $sync.changes.psobject.Properties | Where-Object Value -gt 0 | ForEach-Object { "$($_.Name)（$($_.Value) 项）" }
+              if ($diff) { "相对 main 的 JSON 内容变化包括 $($diff -join '、')。" }
+            }
+            "Python 校验 $env:PYTHON_TESTS，.NET 加载校验 $env:DOTNET_TESTS。"
+            "详见 $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID 的报告。"
+          )
+          if ($action -eq 'review') {
+            $body += '请确认赛季与版本、装备分类、盟约、识别签名及路线差异，修复异常后复跑门禁。'
+            if ($errors.Count -gt 0) { $body += '仅提交诊断报告，未纳入未通过校验的数据。请勿合并此报告。' }
+          }
+          $body -join "`n`n" | Set-Content "$env:RUNNER_TEMP/review.md" -Encoding utf8NoBOM
+          "action=$action" >> $env:GITHUB_OUTPUT
+          "failed=$($errors.Count -gt 0)" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: data-sync-report
+          path: |
+            ${{ runner.temp }}/review.md
+            ${{ runner.temp }}/channel/sync-summary.json
+            ${{ runner.temp }}/candidate/*-diff.json
+            ${{ runner.temp }}/candidate/icon-coverage.json
+            ${{ runner.temp }}/candidate/sync-report.json
+
+      - name: Replace channel with one parentless commit
+        if: steps.decide.outputs.action == 'publish'
+        env:
+          EXPECTED: ${{ steps.tips.outputs.channel }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:GIT_INDEX_FILE = Join-Path $env:RUNNER_TEMP 'channel-index'
+          git read-tree --empty
+          git -c core.autocrlf=false --work-tree="$env:CHANNEL" add -f -A -- .
+          $tree = git write-tree
+          $commit = git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit-tree $tree -m 'Publish verified data'
+          git push "--force-with-lease=refs/heads/data-channel:$env:EXPECTED" origin "${commit}:refs/heads/data-channel"
+
+      - name: Update review branch and reuse its open PR
+        if: steps.decide.outputs.action == 'review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ steps.tips.outputs.bot }}
+          FAILED: ${{ steps.decide.outputs.failed }}
+          STATUS: ${{ steps.build.outputs.status }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $review = Join-Path $env:RUNNER_TEMP 'review.md'
+          $treeDir = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/review-tree"
+          $env:GIT_INDEX_FILE = Join-Path $env:RUNNER_TEMP 'review-index'
+          git read-tree HEAD
+          if ($env:FAILED -eq 'False' -and $env:STATUS -eq 'changed') {
+            Copy-Item "$env:CHANNEL/files" "$treeDir/data" -Recurse
+            git --work-tree="$treeDir" add --ignore-removal -f -- data
+          }
+          $tree = git write-tree
+          if ($tree -eq (git rev-parse 'HEAD^{tree}')) {
+            Copy-Item $review "$treeDir/data-sync-review.md"
+            git --work-tree="$treeDir" add -- data-sync-review.md
+          } else {
+            # Rebuild the packaged baseline from LF-normalized blobs in the isolated review tree.
+            Copy-Item data/build_manifest.py,data/output_batch.py -Destination "$treeDir/data"
+            $version = (Get-Content "$env:CHANNEL/data-manifest.json" -Raw | ConvertFrom-Json).dataVersion
+            $script = Get-Content "$treeDir/data/build_manifest.py" -Raw
+            $script = $script -replace '(?m)^DATA_VERSION = "[0-9.]+"', ('DATA_VERSION = "' + $version + '"')
+            Set-Content "$treeDir/data/build_manifest.py" $script -Encoding utf8NoBOM -NoNewline
+            python -B "$treeDir/data/build_manifest.py"
+            git --work-tree="$treeDir" add -- data/build_manifest.py data/data-manifest.json
+          }
+          $tree = git write-tree
+          $commit = git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit-tree $tree -p HEAD -m 'Review upstream data'
+          git push "--force-with-lease=refs/heads/bot/data-sync:$env:EXPECTED" origin "${commit}:refs/heads/bot/data-sync"
+          $pr = gh pr list --base main --head bot/data-sync --state open --json number,isCrossRepository --jq 'map(select(.isCrossRepository == false))[0].number // empty'
+          if ($pr) { gh pr edit $pr --body-file $review }
+          else { gh pr create --base main --head bot/data-sync --title '审阅上游游戏数据变更' --body-file $review }
+
+      - name: Fail the run on generation or validation errors
+        if: steps.decide.outputs.failed == 'True'
+        run: throw 'Data validation failed. See data-sync-report.'
