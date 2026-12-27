@@ -71,8 +71,10 @@ public partial class OcrScannerService
         }
         return (match, image);
     }
-    public LiveFieldReader? LiveReader { get; init; }
-    public IReadOnlyDictionary<string, int> FieldTiers { get; init; } = new Dictionary<string,int>();
+    private LiveFieldReader? _liveReader;
+    public LiveFieldReader? LiveReader { get => _liveReader; init => _liveReader = value; }
+    private IReadOnlyDictionary<string, int> _fieldTiers = new Dictionary<string,int>();
+    public IReadOnlyDictionary<string, int> FieldTiers { get => _fieldTiers; init => _fieldTiers = value; }
     private LiveFieldState? _liveState;
     private (BmpPixels Frame, BoardMatch Board, LiveRoster Roster, IReadOnlyList<FieldMark> Marks)? _reviewBoard, _observedBoard;
     private int _manualField;
@@ -175,11 +177,10 @@ public partial class OcrScannerService
         }
     }
 
-    private readonly IReadOnlySet<string>? _rotatedOutFieldOperators;
-    public IReadOnlySet<string>? RotatedOutFieldOperators
-    {
-        init => _reviewExcluded = _globalReviewExcluded = _rotatedOutFieldOperators = value is { Count: > 0 } ? value : null;
-    }
+    private IReadOnlySet<string>? _rotatedOutFieldOperators;
+    public IReadOnlySet<string>? RotatedOutFieldOperators { init => SetRotatedOut(value); }
+    private void SetRotatedOut(IReadOnlySet<string>? value) =>
+        _reviewExcluded = _globalReviewExcluded = _rotatedOutFieldOperators = value is { Count: > 0 } ? value : null;
 
     private IReadOnlySet<string>? _reviewExcluded;
     private IReadOnlySet<string>? _globalReviewExcluded;

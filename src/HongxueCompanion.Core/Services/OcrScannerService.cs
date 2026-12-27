@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Buffers.Binary;
 using System.Runtime;
 using System.Timers;
+using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.GameModes;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services.PassiveCapture;
@@ -17,8 +18,8 @@ public partial class OcrScannerService : IDisposable
     private readonly Func<byte[]?> _captureScreen;
     private readonly Func<GameConnectionService>? _getConnection;
     private readonly OcrRegionDefinition _banTitle;
-    private readonly ShopReader _shopReader;
-    private readonly ShopReader _shopCheckReader;
+    private ShopReader _shopReader;
+    private ShopReader _shopCheckReader;
     private readonly IOcrEngine _ocrEngine;
     private readonly RegulationLevelReader _regulationReader;
     private readonly object _runLock = new();
@@ -27,7 +28,7 @@ public partial class OcrScannerService : IDisposable
     private int _lastRunReset;
     private DateTime _nextRegulationRead = DateTime.MinValue;
     private readonly GameState.GameState _gameState;
-    private readonly IReadOnlyList<string> _shopNames;
+    private IReadOnlyList<string> _shopNames;
     private readonly Timer _scanTimer;
     private readonly int _normalScanIntervalMs;
     private bool _purchaseShopOpen;
@@ -68,12 +69,61 @@ public partial class OcrScannerService : IDisposable
     private ShopEconomy? _purchaseEconomy;
     private int _purchaseEconomyRun;
     public (DateTimeOffset OfferedAt, int? Round, IReadOnlyList<ShopPurchase> Cards) LastPurchase { get; private set; }
-    public Func<IReadOnlySet<string>>? PurchaseTargets { get; init; }
+    private Func<IReadOnlySet<string>>? _purchaseTargets;
+    public Func<IReadOnlySet<string>>? PurchaseTargets { get => _purchaseTargets; init => _purchaseTargets = value; }
     public CustomRosterReader? CustomRosterReader { get; set; }
     public event Action<CustomRosterReading, long, int>? CustomOpeningRead;
     private (long Capture, int Run, int Key)? _lastCustomFrame;
     public event Action<IReadOnlyList<string>, long, int>? PurchasesDetected;
     public int RunRevision { get { lock (_runLock) return _runRevision; } }
+
+    public GameShopTheme ShopTheme
+    {
+        get => _shopReader.Theme;
+        set => _shopReader.Theme = value;
+    }
+
+    // Called with the passive gate held (same ordering as publishing a passive frame).
+    // Never wait for a scan: it may itself be awaiting the dispatcher.
+    internal bool TryReloadGameData(GameDataSnapshot data, LiveFieldReader reader, out LiveFieldReader? retired)
+    {
+        retired = null;
+        lock (_runLock)
+        {
+            if (_disposed || _capturingShop || _probeBusy || _manualField != 0 || _banScreenActive || (DesktopDialogEpoch & 1) != 0 ||
+                _pauseBanScreenDetection || _roundEnemyState.ManualPending ||
+                !_runEnded && (_informationState.IsConsumed || _board.Current != null || _boardView != null ||
+                    _purchaseShopOpen || _gameState.ShopItems.Count > 0 || EffectiveEconomy?.Round > 0 ||
+                    _liveState?.Roster.Round > 0 || Fusion is { Round: not null, Ended: false }) ||
+                Interlocked.CompareExchange(ref _scanning, 1, 0) != 0) return false;
+            try
+            {
+                _shopNames = data.ShopNames;
+                _shopReader = new(_ocrEngine, _shopNames) { Theme = _shopReader.Theme };
+                _shopCheckReader = new(_ocrEngine, _shopNames);
+                var targets = _shopNames.ToHashSet(StringComparer.Ordinal);
+                _purchaseTargets = () => targets;
+                _roundEnemyReader = new(_ocrEngine, data.RoundRoutes, data.Bounties.Select(b => b.Title).ToHashSet(StringComparer.Ordinal));
+                CustomRosterReader = new(_ocrEngine, data.Operators.Where(o => o.IsCustom).ToList());
+                _themeDetector = data.ThemeDetector;
+                _manualBoardView = _boardView = _passiveBoardView = null;
+                _mapSearch = new(data.BoardData);
+                _staticBoard = null;
+                _checkedFrame = null;
+                _namedShelf = null;
+                _shopFrames.Clear();
+                _shopReadRun = -1;
+                _lastCustomFrame = null;
+                retired = LiveReader;
+                _liveReader = reader;
+                _fieldTiers = data.Operators.Where(o => !o.IsRotatedOut).GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First().Tier);
+                SetRotatedOut(data.Operators.Where(o => o.IsRotatedOut).Select(o => o.Name).ToHashSet(StringComparer.Ordinal));
+                _runRevision++;
+                return true;
+            }
+            finally { Interlocked.Exchange(ref _scanning, 0); }
+        }
+    }
 
     public bool CanContinuePassiveRun(int previousRevision)
     {
@@ -170,7 +220,7 @@ public partial class OcrScannerService : IDisposable
 
     /// <summary>Recognises the preparation board (map + camera) for the deployment overlay; optional.</summary>
     // Automatic probes and full roster reads validate fresh frames against the confirmed map.
-    private readonly BoardRecognizer? _mapSearch;
+    private BoardRecognizer? _mapSearch;
     private volatile BoardRecognizer? _boardView;
     private volatile BoardRecognizer? _manualBoardView;
     private volatile BoardRecognizer? _passiveBoardView;
@@ -280,7 +330,8 @@ public partial class OcrScannerService : IDisposable
     }
 
     public Func<GameShopTheme>? ThemeProvider { get; init; }
-    public GameShopThemeDetector? ThemeDetector { get; init; }
+    private GameShopThemeDetector? _themeDetector;
+    public GameShopThemeDetector? ThemeDetector { get => _themeDetector; init => _themeDetector = value; }
     public event Action<GameShopTheme>? GameThemeDetected;
     private volatile bool _automaticGameTheme;
     public bool AutomaticGameTheme { get => _automaticGameTheme; set => _automaticGameTheme = value; }

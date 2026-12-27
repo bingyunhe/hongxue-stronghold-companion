@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.IO;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,37 +13,6 @@ using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.ViewModels;
 
 namespace HongxueCompanion.App.Views;
-
-public sealed record CodexBounty(string Id, string Title, string Subtitle, string Text, string Tag,
-    int Amount, int Rounds, string Condition, string Icon, string Mechanism)
-{
-    public string? RewardText => TooltipTextFormatter.BountyReward(Amount, Text) is int reward ? $"+{reward} 资金" : null;
-
-    public (List<string> Tags, List<string> Descriptions) SplitMechanisms()
-    {
-        var tags = new List<string>();
-        var descriptions = new List<string>();
-        foreach (var line in Mechanism.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (line.Length <= 10 && line.IndexOfAny(['，', '。', '：']) < 0) tags.Add(line);
-            else descriptions.Add(line);
-        }
-        return (tags, descriptions);
-    }
-
-    public string DurationLabel => Rounds switch { 1 => "下场", 2 => "两场", _ => "每场" };
-    public string RewardLabel => Condition switch { "击杀" => "击倒得", "完美" => "完美得", _ => "无奖励" };
-
-    private static readonly Lazy<CodexBounty[]> Entries = new(ReadEntries);
-    public static CodexBounty[] Load() => Entries.Value;
-
-    private static CodexBounty[] ReadEntries()
-    {
-        using var file = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "data", "bounties.json"));
-        using var json = JsonDocument.Parse(file);
-        return json.RootElement.GetProperty("entries").Deserialize<CodexBounty[]>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
-    }
-}
 
 internal sealed class BossDetails(BossInfo boss)
 {
@@ -119,12 +87,14 @@ public partial class ReferenceCatalogueView : UserControl
             Strategy = s,
             Category = s.BandType switch { "GENERAL" => "泛用型策略", "BONDRELEVANT" => "盟约型策略", _ => "未分类策略" }
         }));
-        Entries.GroupStyle.Add((GroupStyle)FindResource("StrategyGroups"));
+        if (Entries.GroupStyle.Count == 0) Entries.GroupStyle.Add((GroupStyle)FindResource("StrategyGroups"));
         Entries.Items.GroupDescriptions.Add(new PropertyGroupDescription(nameof(Entry.Category)));
-        var portraits = await Task.Run(() => _rows.Select(row => LocalPathToImageConverter.LoadCached(row.Icon)).ToArray()).ConfigureAwait(false);
+        var rows = _rows;
+        var portraits = await Task.Run(() => rows.Select(row => LocalPathToImageConverter.LoadCached(row.Icon)).ToArray()).ConfigureAwait(false);
         await Dispatcher.InvokeAsync(() =>
         {
-            for (int i = 0; i < portraits.Length; i++) _rows[i].SetPortrait(portraits[i]);
+            if (rows != _rows) return;
+            for (int i = 0; i < portraits.Length; i++) rows[i].SetPortrait(portraits[i]);
         });
     }
 
@@ -222,6 +192,7 @@ public partial class ReferenceCatalogueView : UserControl
         DecisionSegment.Visibility = Visibility.Visible;
         PinBadge.CornerRadius = new CornerRadius(10);
         SetBounties(bounties);
+        DecisionSegment.SelectionChanged -= OnDecisionChanged;
         DecisionSegment.SelectionChanged += OnDecisionChanged;
     }
 
@@ -253,7 +224,7 @@ public partial class ReferenceCatalogueView : UserControl
         _bountyRows = bounties.Select(b =>
             new Entry(b.Title, b.Subtitle, b.Text, b.Icon, "敌人机制", b.Mechanism) { Bounty = b }).ToArray();
         StrategyMetadata.Visibility = Visibility.Collapsed;
-        ShowDecisionPage(false);
+        ShowDecisionPage(DecisionSegment.SelectedIndex == 1);
     }
 
     private void OnDecisionChanged(object sender, SelectionChangedEventArgs e)
@@ -287,6 +258,7 @@ public partial class ReferenceCatalogueView : UserControl
 
     internal void SetBosses(IReadOnlyList<BossInfo> bosses, EnemyViewModel runEnemy)
     {
+        if (_runEnemy != null) PropertyChangedEventManager.RemoveHandler(_runEnemy, OnRunModeChanged, nameof(EnemyViewModel.CurrentMode));
         _runEnemy = runEnemy;
         PropertyChangedEventManager.AddHandler(runEnemy, OnRunModeChanged, nameof(EnemyViewModel.CurrentMode));
         DetailsCard.Style = (Style)FindResource("ReferenceDetailsFrame");
@@ -319,7 +291,9 @@ public partial class ReferenceCatalogueView : UserControl
     {
         SearchHint.Text = hint;
         _rows = rows as Entry[] ?? rows.ToArray();
-        Entries.ItemsSource = _rows;
+        if (SearchBox.Text.Length == 0 && !_filters.Any(g => g.Options.Any(chip => chip.IsSelected)))
+            Entries.ItemsSource = _rows;
+        else ApplyFilters();
     }
 
     private sealed record FilterGroup(string Label, FilterChip[] Options, Func<Entry, string, bool> Matches);
@@ -333,7 +307,11 @@ public partial class ReferenceCatalogueView : UserControl
 
     private void SetFilters(params FilterGroup[][] rows)
     {
+        var selected = _filters.SelectMany(g => g.Options).Where(c => c.IsSelected).Select(c => c.Value).ToHashSet();
         _filters = rows.SelectMany(row => row).ToArray();
+        _resetting = true;
+        foreach (var chip in _filters.SelectMany(g => g.Options)) chip.IsSelected = selected.Contains(chip.Value);
+        _resetting = false;
         FilterRows.ItemsSource = rows;
         FilterBar.Visibility = Visibility.Visible;
         ResetFilters.Visibility = Visibility.Collapsed;

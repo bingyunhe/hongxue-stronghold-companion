@@ -1,3 +1,4 @@
+using HongxueCompanion.Core.Data;
 // Per-cell badge recognition adapted from LBEILC/StrongholdAssistant (Apache-2.0).
 using System.Collections.Immutable;
 using System.Drawing;
@@ -46,15 +47,17 @@ public sealed partial class LiveFieldReader : IDisposable
     }
     private readonly CityFieldReference _cityField;
     private readonly (string Name, double[] Head)[] _reviewHeads;
-    public LiveFieldReader(string directory, GarrisonBoardData maps)
+    public LiveFieldReader(string directory, GarrisonBoardData maps) : this(new DataAssetResolver(directory), maps) { }
+
+    public LiveFieldReader(DataAssetResolver resolver, GarrisonBoardData maps)
     {
-        Embedding = new(Path.Combine(directory, "model", "field"));
+        Embedding = new(Path.Combine(resolver.BuiltinDirectory, "model", "field"));
         _maps = maps;
-        using var boardFile = File.OpenRead(Path.Combine(directory, "template", "field-board-appearances.json"));
+        using var boardFile = File.OpenRead(resolver.RequirePath("template/field-board-appearances.json"));
         var appearances = System.Text.Json.JsonSerializer.Deserialize<BoardAppearance[]>(boardFile)!;
         _boardAppearances = appearances.Where(a => !a.Bench).ToArray();
         _benchAppearances = appearances.Where(a => a.Bench).ToArray();
-        using var cityFile = File.OpenRead(Path.Combine(directory, "template", "city-expanded-field.json"));
+        using var cityFile = File.OpenRead(resolver.RequirePath("template/city-expanded-field.json"));
         _cityField = System.Text.Json.JsonSerializer.Deserialize<CityFieldReference>(cityFile)!;
         _reviewHeads = _cityField.ReviewHeads.Select(entry =>
         {
@@ -64,18 +67,18 @@ public sealed partial class LiveFieldReader : IDisposable
             NormalizeHead(head);
             return (entry.Key, head);
         }).ToArray();
-        _purchasePoses = new(() => LoadPurchasePoses(Path.Combine(directory, "template", "field-purchase-poses.json")));
-        _sprites = new(() => new FieldSpriteLibrary(Path.Combine(directory, "template", "field-sprites.bin")));
-        _shapes = new(() => new FieldShapeLibrary(Path.Combine(directory, "template", "field-shapes.bin")));
+        _purchasePoses = new(() => LoadPurchasePoses(resolver.RequirePath("template/field-purchase-poses.json")));
+        _sprites = new(() => new FieldSpriteLibrary(resolver.RequirePath("template/field-sprites.bin")));
+        _shapes = new(() => new FieldShapeLibrary(resolver.RequirePath("template/field-shapes.bin")));
         var templates = new List<BadgeTemplate>();
         for (int tier = 1; tier <= 6; tier++)
         {
-            using var image = new Bitmap(Path.Combine(directory, "template", $"field-tier-{tier}.png"));
+            using var image = new Bitmap(resolver.RequirePath($"template/field-tier-{tier}.png"));
             // IV/VI 原图是暗框图标；复用共用亮框，将原字形还原到场上角标比例。
             if (tier is 4 or 6)
             {
                 using var glyph = (Bitmap)image.Clone();
-                using var border = new Bitmap(Path.Combine(directory, "template", "field-tier-3.png"));
+                using var border = new Bitmap(resolver.RequirePath("template/field-tier-3.png"));
                 using var g = Graphics.FromImage(image);
                 g.DrawImage(border, new Rectangle(0, 0, border.Width, border.Height), new Rectangle(0, 0, border.Width, border.Height), GraphicsUnit.Pixel);
                 g.DrawImage(glyph, new Rectangle(5, 5, 30, 30), new Rectangle(8, 8, 24, 24), GraphicsUnit.Pixel);
@@ -95,6 +98,13 @@ public sealed partial class LiveFieldReader : IDisposable
         }
         _templates = templates.GroupBy(t => t.Size).ToDictionary(group => group.Key, group => group.ToImmutableArray());
     }
+    public void ValidateTemplates()
+    {
+        _ = _purchasePoses.Value;
+        _ = _sprites.Value;
+        _ = _shapes.Value;
+    }
+
     private Dictionary<FieldSlot, FieldMark> _previous = [];
     private HashSet<string>? _previousExcluded;
     private HashSet<string>? _previousKnown;

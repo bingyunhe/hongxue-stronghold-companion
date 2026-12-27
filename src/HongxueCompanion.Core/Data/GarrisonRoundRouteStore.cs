@@ -106,13 +106,30 @@ public sealed class GarrisonRoundRouteStore
 
     private GarrisonRoundRouteStore(Dataset data) => _data = data;
 
-    public static async Task<GarrisonRoundRouteStore?> LoadAsync(string dataDirectory)
+    public static Task<GarrisonRoundRouteStore?> LoadAsync(string dataDirectory) => LoadAsync(new DataAssetResolver(dataDirectory));
+
+    public static async Task<GarrisonRoundRouteStore?> LoadAsync(DataAssetResolver resolver)
     {
         string json;
-        try { json = await File.ReadAllTextAsync(Path.Combine(dataDirectory, "garrison_round_routes.json")); }
+        try { json = await File.ReadAllTextAsync(resolver.RequirePath("garrison_round_routes.json")); }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
         var data = JsonSerializer.Deserialize<Dataset>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
             ?? throw new JsonException("本回合路线数据为空");
+        if (resolver.IsHotDataActive)
+        {
+            if (data.Modes is not { Count: > 0 } || data.Levels is not { Count: > 0 } ||
+                data.Paths == null || data.Grids == null || data.BountyMotion == null)
+                throw new InvalidDataException("回合路线缺少模式、关卡或路径索引");
+            foreach (var mode in data.Modes.Values)
+                if (mode.Rounds is not { Count: > 0 } || mode.Maps == null || mode.Inactive == null ||
+                    mode.Rounds.Values.SelectMany(ids => ids).Any(id => !data.Levels.ContainsKey(id)))
+                    throw new InvalidDataException("回合路线引用未知关卡");
+            foreach (var level in data.Levels.Values)
+                foreach (var board in level.Maps.Values)
+                    if (board.Grid is int grid && (uint)grid >= data.Grids.Length ||
+                        board.Routes.Values.Any(index => (uint)index >= data.Paths.Length))
+                        throw new InvalidDataException("回合路线的棋盘或路径索引越界");
+        }
         return new(data);
     }
 

@@ -30,11 +30,11 @@ public sealed class BanScreenAnalyzer
     private readonly Func<Task<byte[]?>> _captureInformationScreen;
     private readonly IOcrEngine _ocr;
     private readonly IOcrStrategy _ocrStrategy;
-    private readonly EnemyRecognizer _enemyRecognizer;
+    private EnemyRecognizer _enemyRecognizer;
     private readonly InformationScreenDetector _informationDetector;
-    private readonly IReadOnlyList<Operator> _operators;
-    private readonly IReadOnlyList<string> _coreCovenantNames;
-    private readonly IReadOnlyList<string> _additionalCovenantNames;
+    private IReadOnlyList<Operator> _operators;
+    private IReadOnlyList<string> _coreCovenantNames;
+    private IReadOnlyList<string> _additionalCovenantNames;
 
     /// <summary>
     /// Raised when a full analysis pass completes successfully.
@@ -97,6 +97,15 @@ public sealed class BanScreenAnalyzer
         _operators = operators;
         _coreCovenantNames = coreCovenantNames;
         _additionalCovenantNames = additionalCovenantNames;
+    }
+
+    public void ReloadCatalog(HongxueCompanion.Core.Data.GameDataSnapshot data)
+    {
+        _enemyRecognizer = new EnemyRecognizer(_ocr, _ocrStrategy, data.Bosses);
+        _operators = data.Operators;
+        _coreCovenantNames = data.CoreNames;
+        _additionalCovenantNames = data.AdditionalNames;
+        _lastShotHash = null;
     }
 
     // ── Public entry point ────────────────────────────────────────────────────

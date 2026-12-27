@@ -31,7 +31,8 @@ public class LineupShareService
         SystemProxyHttpClient.Create(TimeSpan.FromSeconds(15), "HongxueCompanion-LineupShare/1.0");
 
     private readonly HttpClient _http;
-    private readonly LineupEquipmentService _equipmentRules;
+    private volatile LineupEquipmentService _equipmentRules;
+    public void UpdateEquipmentRules(LineupEquipmentService rules) => _equipmentRules = rules;
     private readonly string _cacheDirectory;
     private readonly SemaphoreSlim _exportGate = new(1, 1);
 

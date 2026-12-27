@@ -12,7 +12,8 @@ public class LineupStore
 {
     internal const string DeletedIdsFileName = "deleted-lineups.json";
     private readonly string _dir;
-    private readonly LineupEquipmentService _equipmentRules;
+    private volatile LineupEquipmentService _equipmentRules;
+    public void UpdateEquipmentRules(LineupEquipmentService rules) => _equipmentRules = rules;
     private readonly SemaphoreSlim _orderLock = new(1, 1);
 
     private static readonly JsonSerializerOptions JsonOptions = new()

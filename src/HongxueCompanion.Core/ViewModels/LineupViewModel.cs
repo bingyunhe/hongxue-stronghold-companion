@@ -16,7 +16,15 @@ public partial class LineupViewModel : ObservableObject
 {
     private readonly LineupStore _store;
     private bool _reordering;
-    public CovenantCalculator Calculator { get; }
+    public CovenantCalculator Calculator { get; private set; }
+
+    public void ReloadCalculator(CovenantCalculator calculator)
+    {
+        Calculator = calculator;
+        _store.UpdateEquipmentRules(calculator.EquipmentRules);
+        OnPropertyChanged(nameof(Calculator));
+        Refresh();
+    }
 
     public ObservableCollection<Lineup> Lineups { get; } = [];
 

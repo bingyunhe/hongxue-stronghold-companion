@@ -447,41 +447,29 @@ public partial class LineupPlannerViewModel : ObservableObject
         public bool HasCarryInfo { get; }
     }
 
-    private PlanningPool _pool;
-    private readonly IReadOnlyList<Operator> _sourceOperators;
+    private PlanningPool _pool = null!;
+    private IReadOnlyList<Operator> _sourceOperators = null!;
     private LineupPlanner _planner => _pool.Planner;
-    private readonly CovenantCalculator _repairCalculator;
+    private CovenantCalculator _repairCalculator = null!;
     private CancellationTokenSource? _routeCts;
     private readonly BanViewModel _banVm;
     private IReadOnlyList<Operator> _operators => _pool.Operators;
-    private readonly IReadOnlyList<Operator> _strategyOperators;
+    private IReadOnlyList<Operator> _strategyOperators = null!;
     private Dictionary<string, Operator> _operatorByName => _pool.ByName;
-    private readonly Dictionary<string, string> _allOperatorIcons;
+    private Dictionary<string, string> _allOperatorIcons = null!;
     private IReadOnlySet<string> _availableCovenants = new HashSet<string>();
     private PlannerResult? _lastResult;
     private CancellationTokenSource? _cts;
     private bool _dirty;
     private bool _isActive;
 
-    private readonly LineupEquipmentService _equipmentRules;
+    private LineupEquipmentService _equipmentRules = null!;
 
     public LineupPlannerViewModel(LineupPlanner planner, IReadOnlyList<Operator> operators, BanViewModel banVm, LineupEquipmentService equipmentRules)
     {
         LockCovenants = new(_ => OnLockSearchTextChanged(LockSearchText));
-        _equipmentRules = equipmentRules;
-        _repairCalculator = new CovenantCalculator(operators, planner.Covenants,
-            equipmentRules.EquipmentToCovenant.ToDictionary(p => p.Key, p => p.Value));
         _banVm = banVm;
-        // Strategy-only pieces (“暴躁铁皮”) never appear in the shop pool, so neither planner uses them.
-        _sourceOperators = operators.Where(o => o.RequiredStrategyId.Length == 0).ToList();
-        _pool = new(_sourceOperators, planner.Covenants, OnlyCurrentRun);
-        _strategyOperators = operators.Where(o => o.RequiredStrategyId.Length > 0).ToList();
-        _autoCatalogStamp = AutoRouteArchive.CatalogStamp(operators, planner.Covenants);
-        _allOperatorIcons = operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First().IconPath, StringComparer.Ordinal);
-        CovenantDetails = planner.Covenants.Select(c => new PlannerCovenantItem(c, OnToggleLevel,
-            _equipmentRules.CanTransformInto(c.Name) && !LineupPlanner.NoTransform.Contains(c.Name))).ToList();
-        foreach (var item in CovenantDetails.Where(c => c.UsesNativeMembers))
-            (item.IsCore ? CoreCovenants : ExtraCovenants).Add(item);
+        SetCatalog(planner, operators, equipmentRules);
         foreach (var p in PeopleOptions)
             foreach (var t in TransformOptions)
                 VariantCells.Add(new PlannerVariantCell { People = p, Transforms = t });
@@ -494,6 +482,44 @@ public partial class LineupPlannerViewModel : ObservableObject
         banVm.BansChanged += OnBansChanged;
         ApplyBans();
         UpdateStatus();
+    }
+
+    private void SetCatalog(LineupPlanner planner, IReadOnlyList<Operator> operators, LineupEquipmentService equipmentRules)
+    {
+        _equipmentRules = equipmentRules;
+        _repairCalculator = new CovenantCalculator(operators, planner.Covenants,
+            equipmentRules.EquipmentToCovenant.ToDictionary(p => p.Key, p => p.Value));
+        // Strategy-only pieces (“暴躁铁皮”) never appear in the shop pool, so neither planner uses them.
+        _sourceOperators = operators.Where(o => o.RequiredStrategyId.Length == 0).ToList();
+        _pool = new(_sourceOperators, planner.Covenants, OnlyCurrentRun);
+        _strategyOperators = operators.Where(o => o.RequiredStrategyId.Length > 0).ToList();
+        _autoCatalogStamp = AutoRouteArchive.CatalogStamp(operators, planner.Covenants);
+        _allOperatorIcons = operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First().IconPath, StringComparer.Ordinal);
+        CovenantDetails = planner.Covenants.Select(c => new PlannerCovenantItem(c, OnToggleLevel,
+            _equipmentRules.CanTransformInto(c.Name) && !LineupPlanner.NoTransform.Contains(c.Name))).ToList();
+        foreach (var item in CovenantDetails.Where(c => c.UsesNativeMembers))
+            (item.IsCore ? CoreCovenants : ExtraCovenants).Add(item);
+    }
+
+    public void ReloadCatalog(LineupPlanner planner, IReadOnlyList<Operator> operators, LineupEquipmentService rules)
+    {
+        PauseAutoPlanning();
+        _autoKey = null;
+        _routeCts?.Cancel();
+        _cts?.Cancel();
+        var levels = CovenantDetails.ToDictionary(item => item.Name, item => item.Level);
+        CoreCovenants.Clear();
+        ExtraCovenants.Clear();
+        SetCatalog(planner, operators, rules);
+        foreach (var item in CovenantDetails)
+        {
+            item.Level = Math.Min(item.HasSecond ? 2 : 1, levels.GetValueOrDefault(item.Name));
+            item.IsAvailable = _availableCovenants.Contains(item.Name);
+        }
+        OnPropertyChanged(nameof(CovenantDetails));
+        RestoreLocks(LockedOperators.Select(item => item.Name).ToArray());
+        OnLockSearchTextChanged(LockSearchText);
+        OnBansChanged();
     }
 
     /// <summary>Delay before a search starts after the last change. Tests set 0.</summary>
@@ -515,7 +541,7 @@ public partial class LineupPlannerViewModel : ObservableObject
     public ObservableCollection<PlannerLineupItem> VisibleLineups { get; } = [];
     public ObservableCollection<PlannerGoalPill> GoalChips { get; } = [];
 
-    public IReadOnlyList<PlannerCovenantItem> CovenantDetails { get; }
+    public IReadOnlyList<PlannerCovenantItem> CovenantDetails { get; private set; } = [];
     public IEnumerable<PlannerCovenantItem> AllCovenants => CoreCovenants.Concat(ExtraCovenants);
 
     /// <summary>Raised when the player saves a candidate as a lineup.</summary>

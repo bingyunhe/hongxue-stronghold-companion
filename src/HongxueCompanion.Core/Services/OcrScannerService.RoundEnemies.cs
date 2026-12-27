@@ -131,7 +131,8 @@ public partial class OcrScannerService
         get => _automaticRoundEnemies;
         set { lock (_runLock) _automaticRoundEnemies = value; }
     }
-    public RoundEnemyReader? RoundEnemyReader { get; init; }
+    private RoundEnemyReader? _roundEnemyReader;
+    public RoundEnemyReader? RoundEnemyReader { get => _roundEnemyReader; init => _roundEnemyReader = value; }
     internal Action<Guid, RecognitionSample> SaveRoundEnemySample { get; init; } = FieldFeedback.Save;
     internal Func<GameConnectionService, Point, Size, long, ClickResult> SendCapturedClick { get; init; } =
         static (connection, point, size, revision) => connection.ClickCapturedPoint(point, size.Width, size.Height, revision);

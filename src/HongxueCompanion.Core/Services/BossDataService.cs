@@ -1,6 +1,7 @@
 ﻿// Modified for ASP Assistant Regulation on 2026-11-09; see NOTICE.
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.Core.Services;
@@ -30,10 +31,12 @@ public sealed class BossDataService
     /// Loads <c>bosses.json</c> from the given data directory.
     /// Safe to call from a background thread; the result is written atomically.
     /// </summary>
-    public async Task LoadAsync(string dataDirectory)
+    public Task LoadAsync(string dataDirectory) => LoadAsync(new DataAssetResolver(dataDirectory));
+
+    public async Task LoadAsync(DataAssetResolver resolver)
     {
-        var path = Path.Combine(dataDirectory, "bosses.json");
-        if (!File.Exists(path))
+        var path = resolver.TryResolvePath("bosses.json");
+        if (path == null)
         {
             AppLogger.Warn("BossData", $"bosses.json not found at {path}");
             _byName = [];
@@ -86,7 +89,7 @@ public sealed class BossDataService
             AppLogger.Info("BossData",
                 $"Loaded {_byName.Count} boss lookup keys, {_bossOcrMatchPairs.Count} OCR match keys from {path} ({bosses.Count} entries)");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!resolver.IsHotDataActive)
         {
             AppLogger.Warn("BossData", $"Failed to load bosses.json: {ex.Message}");
             _byName = [];

@@ -115,7 +115,7 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
     private long generation;
     internal bool Checkpoint { get; private set; }
     internal bool IsAttached => context != null;
-    internal RunEffectCatalog Catalog { get; } = catalog;
+    internal RunEffectCatalog Catalog { get; set; } = catalog;
 
     internal RunTimelineDraft? Draft(DateTimeOffset now) => context is null ? null :
         context with { UpdatedAt = now, Rounds = [.. rounds], Effects = [.. effects] };

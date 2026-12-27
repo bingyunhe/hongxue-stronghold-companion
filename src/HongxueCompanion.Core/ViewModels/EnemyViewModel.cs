@@ -72,6 +72,20 @@ public partial class EnemyViewModel : BossHealthViewModel
     private int? _currentRound;
     private readonly Dictionary<int, RoundEnemyInfo> _visualRounds = [];
 
+    public void ReloadCatalog(GameDataSnapshot data)
+    {
+        ConfigureForecast(data.RoundRoutes, data.EnemyTypes);
+        if (_opening is { } opening)
+            Update(opening, data.Bosses.Lookup(opening.BossName),
+                opening.EnemyTypes.Select(name => data.EnemyTypes.LookupByTypeName(name.Split('·').Last()))
+                    .ToList(), data.Bosses.Lookup(opening.HiddenBossName));
+        if (_displayedForecast is { } snapshot)
+        {
+            _displayedForecast = null;
+            UpdateForecast(snapshot, data.EffectCatalog);
+        }
+    }
+
     public void ConfigureForecast(GarrisonRoundRouteStore? routes, EnemyTypeDataService types)
     {
         _routes = routes;

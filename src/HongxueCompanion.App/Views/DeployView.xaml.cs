@@ -161,6 +161,22 @@ public partial class DeployView : UserControl
         ScheduleReplan();
     }
 
+    internal void ReloadGameData(GameDataSnapshot data)
+    {
+        _operators = data.Operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First());
+        _planner = new PlacementPlanner(_operators, data.Covenants);
+        _planCts?.Cancel();
+        _board = data.BoardData;
+        _automaticMap = _automaticMap == null ? null : _board.Find(_automaticMap.Id);
+        _lastSeen = _lastSeen == null ? null : _board.Find(_lastSeen.Id);
+        _roundRouteStore = data.RoundRoutes;
+        if (!_ready) return;
+        _liveScanner?.SetReviewExclusions(PersonalScannerExclusions(), _runExcluded);
+        BuildMapChoices();
+        RefreshAll();
+        ScheduleReplan();
+    }
+
     /// <summary>Recognition result from the shop / board reader.</summary>
     /// <remarks>
     /// The board is not visible all the time (shop menus, battle effects, operators standing on cells), so the
@@ -556,6 +572,7 @@ public partial class DeployView : UserControl
 
     private static BitmapImage? Thumbnail(string mapId)
     {
+        if (Converters.LocalPathToImageConverter.LoadCached($"icons/maps/{mapId}.jpg") is { } updated) return updated;
         if (Thumbs.TryGetValue(mapId, out var cached)) return cached;
         BitmapImage? img = null;
         try { img = new BitmapImage(new Uri($"pack://application:,,,/HongxueCompanion;component/Resources/MapThumbs/{mapId}.jpg")); }
