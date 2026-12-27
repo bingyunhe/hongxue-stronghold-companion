@@ -1080,7 +1080,7 @@
                                                            RequestNavigate="OnProjectAddressNavigate" Foreground="{DynamicResource AccentBrush}">获取 Token</Hyperlink>
                                             </TextBlock>
                                             <TextBlock FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       Text="仅在检查更新请求 GitHub API 时附带，用于规避匿名限流；本机加密保存，不随配置导出。" />
+                                                       Text="检查更新或下载回退时，仅在查询 GitHub 版本信息的 API 请求中附带，用于规避匿名限流。本机加密保存，不随配置导出。" />
                                         </DockPanel>
                                     </StackPanel>
                                 </Border>
