@@ -2,6 +2,7 @@
 
 Online: python data/sync_upstream.py --output-dir OUT --snapshot-dir SNAP
 Replay: python data/sync_upstream.py --snapshot-dir SNAP --dry-run
+Probe: python data/sync_upstream.py --check-upstream-lock PREVIOUS/upstream-lock.json
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +30,17 @@ OUTPUTS = ("operators", "custom_operators", "equipment", "covenants", "strategie
 
 def read(path):
     return json.loads(path.read_bytes())
+
+
+def check_upstream_lock(path):
+    lock = read(path)
+    game = upstream.revision(upstream.GAME)
+    art = upstream.revision(upstream.ART)
+    official = sha256(upstream.fetch(upstream.OFFICIAL)).hexdigest()
+    unchanged = (game == lock["gameCommit"] and art == lock["artCommit"]
+                 and official == lock["sha256"]["official.json"])
+    return {"status": "unchanged" if unchanged else "changed", "gameCommit": game,
+            "artCommit": art, "officialSha256": official}
 
 
 def level_files(season):
@@ -141,6 +153,12 @@ def generate(folder, out, lock, assets):
     run("../tools/fetch_skill_module_icons.py", *common, *art)
     run("build_custom_skills.py", "--gamedata", game, folder / "assets/skills", "--data", out)
     run("build_search_keys.py", "--output", out)
+    # Keep Windows-generated JSON identical to Git's LF checkout and the reviewed manifest.
+    for name in OUTPUTS:
+        path = out / (name + ".json")
+        raw = path.read_bytes()
+        if b"\r\n" in raw:
+            path.write_bytes(raw.replace(b"\r\n", b"\n"))
 
 
 def differences(before, after, path=""):
@@ -265,10 +283,13 @@ def sync(args, folder, out):
     for row in missing:
         if previous[row["kind"]].get(row["id"], {}).get("iconPath") or row["id"] not in previous[row["kind"]]:
             errors.append("missing_art:" + row["id"])
-    for diff in changes["custom_skills.json"]:
-        if diff["path"].endswith("/signature"):
-            errors.append("recognition_signature_changes")
-            break
+    # A whole added/removed operator or skill has no leaf diff ending in /signature.
+    def signatures(root):
+        return {name: [(skill["id"], skill["signature"]) for skill in skills]
+                for name, skills in read(root / "custom_skills.json").items()}
+
+    if signatures(DATA) != signatures(out):
+        errors.append("recognition_signature_changes")
     decision = season_config.classify_changes(
         upstream.table(folder / "gamedata", "activity_table"), read(folder / "official.json"),
         read(DATA / "equipment_categories.json")["categories"],
@@ -283,8 +304,12 @@ def main(argv=None):
     upstream.add_art(parser)
     parser.add_argument("--snapshot-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--check-upstream-lock", type=Path, help="仅查询两个 HEAD 和官方响应哈希")
     parser.add_argument("--dry-run", action="store_true", help="临时生成，指定 --output-dir 时仅保留报告")
     args = parser.parse_args(argv)
+    if args.check_upstream_lock:
+        print(json.dumps(check_upstream_lock(args.check_upstream_lock)))
+        return
     if not args.output_dir and not args.dry_run:
         parser.error("指定 --output-dir 或 --dry-run")
     with TemporaryDirectory() as tmp:
