@@ -21,6 +21,12 @@ try:
 finally:
     sys.path.pop(0)
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / ".github/scripts"))
+try:
+    import prepare_mirror_data_package
+finally:
+    sys.path.pop(0)
+
 
 class VersionTests(unittest.TestCase):
     def test_calendar_and_numeric_order(self):
@@ -78,6 +84,35 @@ class PublishTests(unittest.TestCase):
                 self.assertEqual(self.files[info.filename], archive.read(info))
         with self.assertRaises(ValueError):
             publish.build_channel(self.out)
+
+    def test_channel_readme_is_deterministic_and_excluded_from_packages(self):
+        for output in (self.out, self.other):
+            result = publish.build_channel(output, min_app_version="1.9.2")
+            self.assertEqual("changed", result["status"])
+        readme = self.out / "README.md"
+        self.assertEqual(readme.read_bytes(), (self.other / "README.md").read_bytes())
+        text = readme.read_text(encoding="utf-8")
+        self.assertIn("`dataVersion` — `2098.01.02.10`", text)
+        self.assertIn("`minAppVersion` — `1.9.2`", text)
+        self.assertNotIn("maxAppVersion", text)
+        self.assertIn(f"Managed files — {len(self.files)}", text)
+        self.assertIn("请勿手动编辑本分支或向此分支提交 PR", text)
+        self.assertIn("Do not edit this branch manually or open pull requests against it", text)
+        self.assertIn("https://github.com/bingyunhe/hongxue-stronghold-companion/tree/main", text)
+        self.assertNotIn("README.md", self.previous.read_text(encoding="utf-8"))
+        with ZipFile(self.out / publish.BUNDLE) as archive:
+            self.assertNotIn("README.md", archive.namelist())
+
+        package = self.root / "mirror-data.zip"
+        prepare_mirror_data_package.prepare(self.out, package)
+        with ZipFile(package) as archive:
+            self.assertEqual(sorted([publish.MANIFEST, *self.files]), archive.namelist())
+
+    def test_channel_readme_includes_optional_max_app_version(self):
+        baseline = self.data / publish.MANIFEST
+        upstream.write_json(baseline, {**publish.read(baseline), "maxAppVersion": "2.0.0"})
+        publish.build_channel(self.out)
+        self.assertIn("`maxAppVersion` — `2.0.0`", (self.out / "README.md").read_text(encoding="utf-8"))
 
     def test_tombstone_persists_until_restore_and_no_empty_publish(self):
         publish.build_channel(self.out)
