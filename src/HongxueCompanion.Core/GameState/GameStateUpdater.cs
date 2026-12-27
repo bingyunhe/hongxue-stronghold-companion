@@ -24,7 +24,7 @@ public static class GameStateUpdater
 
     public static Dictionary<string, int> ComputeCovenantCounts(
         List<(string Name, int Count)> ownedOperators,
-        List<Operator> operatorDatabase)
+        IReadOnlyList<Operator> operatorDatabase)
     {
         var counts = new Dictionary<string, int>();
         var dbLookup = operatorDatabase

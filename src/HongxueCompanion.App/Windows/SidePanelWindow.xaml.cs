@@ -29,7 +29,8 @@ public partial class SidePanelWindow : Window
 {
     public OperatorBrowseViewModel OperatorBrowseVm { get; }
     public EquipmentBrowseViewModel EquipmentBrowseVm { get; }
-    internal EquipmentProviderIndex EquipmentProviderIndex { get; }
+    internal EquipmentProviderIndex EquipmentProviderIndex { get; private set; }
+    private Dictionary<string, Operator> _guideOperators;
     internal Func<string, bool> IsOperatorUnavailable { get; }
     public TrackingViewModel TrackingVm { get; }
     public GameStateViewModel GameStateVm { get; }
@@ -54,11 +55,11 @@ public partial class SidePanelWindow : Window
     }
 
     private readonly LineupShareService _lineupShareService;
-    private readonly IReadOnlyList<Operator> _allOperators;
-    private readonly IReadOnlyList<Equipment> _allEquipment;
-    private readonly IReadOnlyList<Strategy> _allStrategies;
-    private readonly LineupPlanner _lineupPlanner;
-    private readonly IReadOnlyList<CovenantInfo> _covenants;
+    private IReadOnlyList<Operator> _allOperators;
+    private IReadOnlyList<Equipment> _allEquipment;
+    private IReadOnlyList<Strategy> _allStrategies;
+    private LineupPlanner _lineupPlanner;
+    private IReadOnlyList<CovenantInfo> _covenants;
     private readonly DispatcherTimer _toastHideTimer;
 
     private readonly UpdateService _updateService = new();
@@ -297,22 +298,22 @@ public partial class SidePanelWindow : Window
             () => _codexBosses, () => PlannerVm.CovenantDetails, OpenEditorAsync, PublishLineupToSklandAsync);
         LineupView.DataContext = lineupVm;
         LineupView.SetTracking(trackingVm);
-        bool CovenantBlocked(string name) => allOperators.Any(op => op.Name == name &&
+        bool CovenantBlocked(string name) => _allOperators.Any(op => op.Name == name &&
             (CovenantBanRules.HasMissingCovenant(op, banVm.MissingCovenants) || CovenantBanRules.IsExcluded(op, banVm.BannedCovenants)));
         bool Unavailable(string name) => banVm.IsBanned(name) || CovenantBlocked(name);
         EquipmentProviderIndex = new(allOperators, allEquipment);
         IsOperatorUnavailable = Unavailable;
         operatorVm.SetBanChecker(Unavailable);
-        var guideOperators = allOperators.GroupBy(op => op.Name).ToDictionary(group => group.Key, group => group.First());
+        _guideOperators = allOperators.GroupBy(op => op.Name).ToDictionary(group => group.Key, group => group.First());
         SklandView.Configure(SklandAccount, _lineupShareService.CreateGuideCatalogue(), () => GameStateVm.CurrentRound,
-            (guide, stage) => SklandGuideFit.Analyze(guide, stage, guideOperators, BanVm,
+            (guide, stage) => SklandGuideFit.Analyze(guide, stage, _guideOperators, BanVm,
                 PlannerVm.Strategy, LineupVm.HasRunInfo, _customRun), guide =>
         {
             var result = SklandGuideImporter.ParseLineup(guide.Item, guide.Resources, _allOperators, _allStrategies);
             return OpenEditorAsync(result.Lineup, result.Notice);
         }, (kind, key) => kind switch
         {
-            "Operator" => guideOperators.GetValueOrDefault(key),
+            "Operator" => _guideOperators.GetValueOrDefault(key),
             "Equipment" => _allEquipment.FirstOrDefault(e => e.Name == key),
             "Strategy" => _allStrategies.FirstOrDefault(s => s.Id == key || s.Name == key),
             "Covenant" => PlannerVm.CovenantDetails.FirstOrDefault(c => c.Name == key),
@@ -1171,7 +1172,7 @@ public partial class SidePanelWindow : Window
     private UiScaleTarget? _scaleEditorTarget;
 
     internal SidebarAppearance Appearance => _appearance;
-    internal LoadoutIconIndex? LoadoutIcons { get; init; }
+    internal LoadoutIconIndex? LoadoutIcons { get; set; }
     internal string? DefaultOperatorSkill(string name) => _appearance.DefaultOperatorSkills.GetValueOrDefault(name);
 
     internal Task SetDefaultOperatorSkillAsync(string name, string skillId, Button button)
@@ -1986,6 +1987,43 @@ public partial class SidePanelWindow : Window
     private IReadOnlyList<BossInfo> _codexBosses = [];
     private IReadOnlyList<CodexTactic> _codexTactics = [];
 
+    internal void ReloadGameData(GameDataSnapshot data)
+    {
+        _allOperators = data.Operators;
+        _allEquipment = data.Equipment;
+        _allStrategies = data.Strategies;
+        _covenants = data.Covenants;
+        _guideOperators = _allOperators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First());
+        LoadoutIcons = data.LoadoutIcons;
+        EquipmentProviderIndex = new(_allOperators, _allEquipment);
+        _lineupPlanner = new(_allOperators, _covenants);
+        _lineupShareService.UpdateEquipmentRules(data.CovenantCalculator.EquipmentRules);
+        LineupVm.ReloadCalculator(data.CovenantCalculator);
+        OperatorBrowseVm.LoadOperators([.. _allOperators]);
+        EquipmentBrowseVm.LoadEquipment([.. _allEquipment], data.Operators
+            .SelectMany(o => o.CoreCovenants.Concat(o.AdditionalCovenants)).Distinct(),
+            data.ManualJobChangeEquipments, data.JobChangeEquipmentToCovenant);
+        PlannerVm.ReloadCatalog(_lineupPlanner, _allOperators, data.CovenantCalculator.EquipmentRules);
+        TrackingView.SetOperators(_allOperators);
+        TrackingView.SetEquipment(_allEquipment);
+        TrackingView.SetCovenantCalculator(data.CovenantCalculator);
+        TrackingView.DeployPage.ReloadGameData(data);
+        EnemyVm.ReloadCatalog(data);
+        SetCodexBosses(data.Bosses.Bosses);
+        SetCodexTactics(data.Tactics);
+        HistoryView.ReloadGameData(data);
+        ((ListBoxItem)CodexSegment.Items[0]).Tag = _allOperators.Count(o => !o.IsRotatedOut);
+        ((ListBoxItem)CodexSegment.Items[1]).Tag = _allEquipment.Count;
+        ((ListBoxItem)CodexSegment.Items[2]).Tag = _allStrategies.Count;
+        foreach (var (index, page) in _referencePages)
+        {
+            page.CloseDetails();
+            _ = PopulateReferenceAsync(index, page);
+        }
+        UpdateLineupRunInfo();
+        RefreshVisibleCarryAdvice();
+    }
+
     public void SetCodexTactics(IReadOnlyList<CodexTactic> tactics)
     {
         _codexTactics = tactics;
@@ -2003,6 +2041,17 @@ public partial class SidePanelWindow : Window
     private void OnCodexWidthChanged(object sender, SizeChangedEventArgs e)
         => ((ListBox)sender).Tag = e.NewSize.Width < 245;
 
+    private Task PopulateReferenceAsync(int index, ReferenceCatalogueView page)
+    {
+        switch (index)
+        {
+            case 2: return page.SetStrategiesAsync(_allStrategies);
+            case 3: page.SetBosses(_codexBosses, EnemyVm); break;
+            case 4: page.SetDecisions(CodexBounty.Load(), _codexTactics, TrackingVm, _allOperators, IsOperatorUnavailable); break;
+        }
+        return Task.CompletedTask;
+    }
+
     private async void OnCodexSegmentChanged(object sender, SelectionChangedEventArgs e)
     {
         e.Handled = true;
@@ -2018,12 +2067,7 @@ public partial class SidePanelWindow : Window
             {
                 page = new ReferenceCatalogueView();
                 _referencePages.Add(index, page);
-                switch (index)
-                {
-                    case 2: portraitsReady = page.SetStrategiesAsync(_allStrategies); break;
-                    case 3: page.SetBosses(_codexBosses, EnemyVm); break;
-                    case 4: page.SetDecisions(CodexBounty.Load(), _codexTactics, TrackingVm, _allOperators, IsOperatorUnavailable); break;
-                }
+                portraitsReady = PopulateReferenceAsync(index, page);
             }
             ReferenceHost.Content = page;
         }

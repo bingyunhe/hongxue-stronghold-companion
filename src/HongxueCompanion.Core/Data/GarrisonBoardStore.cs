@@ -9,13 +9,15 @@ namespace HongxueCompanion.Core.Data;
 /// </summary>
 public static class GarrisonBoardStore
 {
-    public static async Task<GarrisonBoardData?> LoadAsync(string dataDirectory)
+    public static Task<GarrisonBoardData?> LoadAsync(string dataDirectory) => LoadAsync(new DataAssetResolver(dataDirectory));
+
+    public static async Task<GarrisonBoardData?> LoadAsync(DataAssetResolver resolver)
     {
-        var mapsPath = Path.Combine(dataDirectory, "garrison_maps.json");
-        if (!File.Exists(mapsPath)) return null;
+        var mapsPath = resolver.TryResolvePath("garrison_maps.json");
+        if (mapsPath == null) return null;
         using var maps = JsonDocument.Parse(await File.ReadAllTextAsync(mapsPath));
-        var refsPath = Path.Combine(dataDirectory, "garrison_map_refs.json");
-        using var refs = File.Exists(refsPath) ? JsonDocument.Parse(await File.ReadAllTextAsync(refsPath)) : null;
+        var refsPath = resolver.TryResolvePath("garrison_map_refs.json");
+        using var refs = refsPath != null ? JsonDocument.Parse(await File.ReadAllTextAsync(refsPath)) : null;
         return Parse(maps.RootElement, refs?.RootElement);
     }
 

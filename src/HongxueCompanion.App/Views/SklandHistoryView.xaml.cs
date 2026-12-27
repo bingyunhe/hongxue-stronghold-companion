@@ -99,24 +99,30 @@ public partial class SklandHistoryView : UserControl
         };
     }
 
+    private GameDataSnapshot? _gameData;
+
+    internal void ReloadGameData(GameDataSnapshot data)
+    {
+        _gameData = data;
+        loadout = data.LoadoutIcons;
+        Boards = data.BoardData;
+        Routes = data.RoundRoutes;
+        if (service == null) return;
+        service = createService(data.SkinAvatarMap);
+        if (initialization?.IsCompletedSuccessfully == true) RefreshPage(preserveDetails: true);
+    }
+
     private async Task LoadLocalAsync()
     {
-        var directory = Path.Combine(AppContext.BaseDirectory, "data");
-        Dictionary<string, string> avatarNames;
-        try
+        if (_gameData == null)
         {
-            var data = new JsonDataStore(directory);
-            avatarNames = await data.LoadSkinAvatarMapAsync();
+            var resolver = DataAssetResolver.Builtin;
+            var names = await new JsonDataStore(resolver).LoadSkinAvatarMapAsync();
+            var icons = await LoadoutIconIndex.LoadAsync(resolver);
+            loadout = _gameData?.LoadoutIcons ?? icons;
+            service = createService(_gameData?.SkinAvatarMap ?? names);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-        {
-            AppLogger.Warn("Skland", $"加载头像索引失败: {ex.GetType().Name}");
-            avatarNames = [];
-        }
-        try { loadout = await LoadoutIconIndex.LoadAsync(directory); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
-        { AppLogger.Warn("Skland", $"加载技能与模组图标索引失败: {ex.GetType().Name}"); }
-        service = createService(avatarNames);
+        else service = createService(_gameData.SkinAvatarMap);
         await accountSession.LoadAsync();
         LoadArchive(credential?.ArchiveKey);
         if (accountSession.LoadError != null)

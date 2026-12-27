@@ -6,7 +6,7 @@ namespace HongxueCompanion.Core.Data;
 
 public class JsonDataStore
 {
-    private readonly string _dataDirectory;
+    private readonly DataAssetResolver _assets;
     private readonly Lazy<Task<Dictionary<string, OperatorDetails>>> _details;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -14,12 +14,14 @@ public class JsonDataStore
         PropertyNameCaseInsensitive = true
     };
 
-    public JsonDataStore(string dataDirectory)
+    public JsonDataStore(string dataDirectory) : this(new DataAssetResolver(dataDirectory)) { }
+
+    public JsonDataStore(DataAssetResolver resolver)
     {
-        _dataDirectory = dataDirectory;
+        _assets = resolver;
         _details = new(async () =>
         {
-            await using var file = File.OpenRead(Path.Combine(_dataDirectory, "operator_details.json"));
+            await using var file = resolver.OpenRead("operator_details.json");
             return await JsonSerializer.DeserializeAsync<Dictionary<string, OperatorDetails>>(file, JsonOptions)
                 ?? throw new JsonException("干员详情不能为空");
         });
@@ -27,8 +29,8 @@ public class JsonDataStore
 
     public async Task<List<Operator>> LoadOperatorsAsync()
     {
-        var path = Path.Combine(_dataDirectory, "operators.json");
-        if (!File.Exists(path))
+        var path = _assets.TryResolvePath("operators.json");
+        if (path == null)
             return [];
 
         var json = await File.ReadAllTextAsync(path);
@@ -40,12 +42,12 @@ public class JsonDataStore
 
     public async Task<List<Operator>> LoadCustomOperatorsAsync()
     {
-        var json = await File.ReadAllTextAsync(Path.Combine(_dataDirectory, "custom_operators.json"));
+        var json = await File.ReadAllTextAsync(_assets.RequirePath("custom_operators.json"));
         var wrapper = JsonSerializer.Deserialize<OperatorDataFile>(json, JsonOptions)
             ?? throw new JsonException("自选干员目录不能为空");
         await ApplyOperatorProfilesAsync(wrapper.Operators, "custom_operator_profiles.json");
         var skills = JsonSerializer.Deserialize<Dictionary<string, List<CustomSkillOption>>>(
-            await File.ReadAllTextAsync(Path.Combine(_dataDirectory, "custom_skills.json")), JsonOptions)!;
+            await File.ReadAllTextAsync(_assets.RequirePath("custom_skills.json")), JsonOptions)!;
         foreach (var op in wrapper.Operators) op.SkillOptions = skills[op.Name];
         return wrapper.Operators;
     }
@@ -57,8 +59,8 @@ public class JsonDataStore
     /// </summary>
     private async Task ApplyOperatorProfilesAsync(List<Operator> operators, string filename)
     {
-        var path = Path.Combine(_dataDirectory, filename);
-        if (!File.Exists(path))
+        var path = _assets.TryResolvePath(filename);
+        if (path == null)
             return;
 
         var json = await File.ReadAllTextAsync(path);
@@ -97,7 +99,7 @@ public class JsonDataStore
 
     public async Task<List<CodexTactic>> LoadTacticsAsync()
     {
-        await using var file = File.OpenRead(Path.Combine(_dataDirectory, "tactics.json"));
+        await using var file = _assets.OpenRead("tactics.json");
         var tactics = await JsonSerializer.DeserializeAsync<List<CodexTactic>>(file, JsonOptions);
         if (tactics is not { Count: > 0 } || tactics.Any(t => string.IsNullOrEmpty(t.Id) || string.IsNullOrEmpty(t.Name)
             || string.IsNullOrEmpty(t.Desc) || string.IsNullOrEmpty(t.Summary) || t.IsTeamShared != t.Desc.Contains("若存在其他队友则他们也获得"))
@@ -108,7 +110,7 @@ public class JsonDataStore
 
     public async Task<List<Strategy>> LoadStrategiesAsync()
     {
-        var json = await File.ReadAllTextAsync(Path.Combine(_dataDirectory, "strategies.json"));
+        var json = await File.ReadAllTextAsync(_assets.RequirePath("strategies.json"));
         var data = JsonSerializer.Deserialize<StrategyDataFile>(json, JsonOptions)
             ?? throw new InvalidDataException("策略数据不能为空");
         if (data.Strategies.Count == 0 || data.Strategies.Any(s => s.Id.Length == 0 || s.Name.Length == 0)
@@ -119,8 +121,8 @@ public class JsonDataStore
 
     public async Task<(List<Equipment> Equipment, List<string> ManualJobChangeEquipments)> LoadEquipmentAsync()
     {
-        var path = Path.Combine(_dataDirectory, "equipment.json");
-        if (!File.Exists(path))
+        var path = _assets.TryResolvePath("equipment.json");
+        if (path == null)
             return ([], []);
 
         var json = await File.ReadAllTextAsync(path);
@@ -138,8 +140,8 @@ public class JsonDataStore
     /// </summary>
     private async Task ApplyEquipmentCategoriesAsync(List<Equipment> equipment)
     {
-        var path = Path.Combine(_dataDirectory, "equipment_categories.json");
-        if (!File.Exists(path))
+        var path = _assets.TryResolvePath("equipment_categories.json");
+        if (path == null)
             return;
 
         var json = await File.ReadAllTextAsync(path);
@@ -163,8 +165,8 @@ public class JsonDataStore
     /// </summary>
     public async Task<Dictionary<string, string>> LoadSkinAvatarMapAsync()
     {
-        var path = Path.Combine(_dataDirectory, "skin_avatar_map.json");
-        if (!File.Exists(path))
+        var path = _assets.TryResolvePath("skin_avatar_map.json");
+        if (path == null)
             return [];
 
         var json = await File.ReadAllTextAsync(path);
@@ -180,8 +182,8 @@ public class JsonDataStore
     public async Task<(List<CovenantInfo> Covenants, Dictionary<string, string> JobChangeEquipmentToCovenant)>
         LoadCovenantsAsync()
     {
-        var path = Path.Combine(_dataDirectory, "covenants.json");
-        if (!File.Exists(path))
+        var path = _assets.TryResolvePath("covenants.json");
+        if (path == null)
             return ([], []);
 
         var json = await File.ReadAllTextAsync(path);
@@ -191,8 +193,8 @@ public class JsonDataStore
         var covenants = wrapper.Covenants;
         var jobChangeMap = wrapper.JobChangeEquipmentToCovenant ?? [];
 
-        var userPath = Path.Combine(_dataDirectory, "covenants.user.json");
-        if (File.Exists(userPath))
+        var userPath = _assets.TryResolvePath("covenants.user.json");
+        if (userPath != null)
         {
             var userJson = await File.ReadAllTextAsync(userPath);
             var userWrapper = JsonSerializer.Deserialize<CovenantDataFile>(userJson, JsonOptions);
@@ -231,8 +233,8 @@ public class JsonDataStore
     /// </summary>
     private async Task ApplyCovenantEffectsAsync(List<CovenantInfo> covenants)
     {
-        var path = Path.Combine(_dataDirectory, "covenant_effects.json");
-        if (!File.Exists(path))
+        var path = _assets.TryResolvePath("covenant_effects.json");
+        if (path == null)
             return;
 
         var json = await File.ReadAllTextAsync(path);

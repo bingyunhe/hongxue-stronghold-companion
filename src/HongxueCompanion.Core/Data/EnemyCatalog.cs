@@ -19,12 +19,16 @@ public sealed record EnemyProfile(string EnemyId, string Name, string IconPath, 
 public sealed class EnemyCatalog
 {
     private static readonly Lazy<EnemyCatalog> Local = new(() => new(Path.Combine(AppContext.BaseDirectory, "data")));
-    public static EnemyCatalog Default => Local.Value;
+    private static EnemyCatalog? _active;
+    public static EnemyCatalog Default => Volatile.Read(ref _active) ?? Local.Value;
+    public static void SetDefault(EnemyCatalog? catalog) => Volatile.Write(ref _active, catalog);
 
     private readonly Dictionary<string, EnemyProfile> _profiles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BossInfo> _bosses = new(StringComparer.Ordinal);
 
-    public EnemyCatalog(string directory)
+    public EnemyCatalog(string directory) : this(new DataAssetResolver(directory)) { }
+
+    public EnemyCatalog(DataAssetResolver resolver)
     {
         foreach (var profile in Read<EnemyProfile>("enemies"))
         {
@@ -40,7 +44,7 @@ public sealed class EnemyCatalog
 
         T[] Read<T>(string key)
         {
-            using var file = File.OpenRead(Path.Combine(directory, key + ".json"));
+            using var file = resolver.OpenRead(key + ".json");
             using var json = JsonDocument.Parse(file);
             return json.RootElement.GetProperty(key).Deserialize<T[]>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         }

@@ -40,6 +40,8 @@
              Link="data\icons\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="..\..\data\icons\**\*.jpg" Exclude="..\..\data\icons\skin_avatars\**\*.jpg"
+             Link="data\icons\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\data\template\field-sprites.bin" Link="data\template\field-sprites.bin" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\data\template\field-shapes.bin" Link="data\template\field-shapes.bin" CopyToOutputDirectory="PreserveNewest" />
     <!-- Card template images (op_card.png, etc.) copied to data/template/ for reference. -->

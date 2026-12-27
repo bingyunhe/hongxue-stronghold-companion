@@ -1,5 +1,6 @@
 ﻿// Modified for ASP Assistant Regulation on 2026-11-09; see NOTICE.
 using System.Text.Json;
+using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 
 namespace HongxueCompanion.Core.Services;
@@ -18,6 +19,8 @@ public sealed class EnemyTypeDataService
         PropertyNameCaseInsensitive = true,
     };
 
+    internal bool HasEntries => _byTypeName?.Count > 0;
+
     // Indexed by Chinese type name (e.g. "飞行"), matching the OCR suffix.
     private Dictionary<string, EnemyTypeEntry>? _byTypeName;
 
@@ -25,10 +28,12 @@ public sealed class EnemyTypeDataService
     /// Loads <c>enemy_types.json</c> from the given data directory.
     /// Safe to call from a background thread.
     /// </summary>
-    public async Task LoadAsync(string dataDirectory)
+    public Task LoadAsync(string dataDirectory) => LoadAsync(new DataAssetResolver(dataDirectory));
+
+    public async Task LoadAsync(DataAssetResolver resolver)
     {
-        var path = Path.Combine(dataDirectory, "enemy_types.json");
-        if (!File.Exists(path))
+        var path = resolver.TryResolvePath("enemy_types.json");
+        if (path == null)
         {
             AppLogger.Warn("EnemyTypeData", $"enemy_types.json not found at {path}");
             _byTypeName = [];
@@ -48,7 +53,7 @@ public sealed class EnemyTypeDataService
             AppLogger.Info("EnemyTypeData",
                 $"Loaded {_byTypeName.Count} enemy type entries from {path}");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!resolver.IsHotDataActive)
         {
             AppLogger.Warn("EnemyTypeData", $"Failed to load enemy_types.json: {ex.Message}");
             _byTypeName = [];

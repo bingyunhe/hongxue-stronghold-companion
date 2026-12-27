@@ -38,7 +38,7 @@ public sealed record PassiveStatus(CaptureState State, long Events, byte? Round,
 
 public sealed class PassiveCaptureCoordinator : IDisposable
 {
-    private readonly GarrisonRoundRouteStore? _routes;
+    private GarrisonRoundRouteStore? _routes;
     private readonly LocalRunTimelineStore? _store;
     private RunTimelineDraft? _pending;
     private readonly Func<(int Run, long Capture)> _revisions;
@@ -73,6 +73,26 @@ public sealed class PassiveCaptureCoordinator : IDisposable
         _activeSource = activeSource;
         _run = run;
         _store = store;
+    }
+
+    public bool TryReloadGameData(GameDataSnapshot data, OcrScannerService scanner, LiveFieldReader reader)
+    {
+        if (!Monitor.TryEnter(_gate)) return false;
+        LiveFieldReader? retired;
+        try
+        {
+            var current = SnapshotForCurrentRun();
+            if (Timeline?.IsAttached == true ||
+                current.Round is { Freshness: DataFreshness.Complete, Value: { Round: > 0, Phase: not (7 or 8) } } ||
+                current.Round.Value == null && (current.OpeningEnemies != null ||
+                    current.MatchBans && current.Bans.Freshness == DataFreshness.Complete) ||
+                !scanner.TryReloadGameData(data, reader, out retired)) return false;
+            _routes = data.RoundRoutes;
+            if (Timeline != null) Timeline.Catalog = data.EffectCatalog;
+        }
+        finally { Monitor.Exit(_gate); }
+        retired?.Dispose();
+        return true;
     }
 
     public void ReconcileHistory(IReadOnlyList<SklandHistoryRecord> records, SklandHistoryService catalogue)

@@ -8,10 +8,11 @@ namespace HongxueCompanion.App.Views;
 
 internal sealed record EnemyBounties(CodexBounty[] Entries)
 {
-    private static readonly Lazy<Dictionary<string, EnemyBounties>> All = new(() =>
-        CodexBounty.Load().GroupBy(b => b.Title).ToDictionary(g => g.Key, g => new EnemyBounties(g.ToArray())));
-
-    public static EnemyBounties? Find(string name) => All.Value.GetValueOrDefault(name);
+    public static EnemyBounties? Find(string name)
+    {
+        var entries = CodexBounty.Load().Where(b => b.Title == name).ToArray();
+        return entries.Length == 0 ? null : new(entries);
+    }
 }
 
 public partial class EnemyDetails : ContentControl

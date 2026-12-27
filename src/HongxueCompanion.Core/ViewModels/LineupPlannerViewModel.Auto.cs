@@ -72,7 +72,7 @@ public partial class LineupPlannerViewModel
     private AutoPlanRoute? _currentAutoRoute;
     private AutoPlanRunState _autoRunState = new(0, null, null);
     private bool _autoAdviceDirty;
-    private readonly string _autoCatalogStamp;
+    private string _autoCatalogStamp = "";
     private AutoRouteConditions? _currentAutoConditions;
     private Lineup? _savedAutoSource;
     private bool _savedAutoBlocked;
