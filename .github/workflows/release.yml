@@ -252,15 +252,26 @@ jobs:
           PACKAGE_TAG: ${{ github.ref_name }}
         run: RELEASE_CHECKSUM_BASH="$(cygpath -am "$BASH")" python -B .github/scripts/create_release_delta.py
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: 鸿雪·卫戍助手 ${{ github.ref_name }}
-          body_path: RELEASE_NOTES.md
-          files: |
-            publish/*.zip
-            publish/SHA256SUMS.txt
-            publish/PACKAGE-MANIFEST.txt
-          fail_on_unmatched_files: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f "publish/$PACKAGE_NAME.zip" ]]; then
+            echo "Missing full package: publish/$PACKAGE_NAME.zip" >&2
+            exit 1
+          fi
+          assets=(publish/*.zip publish/SHA256SUMS.txt publish/PACKAGE-MANIFEST.txt)
+          for asset in "${assets[@]}"; do
+            if [[ ! -f "$asset" || ! -s "$asset" ]]; then
+              echo "Missing or empty release asset: $asset" >&2
+              exit 1
+            fi
+          done
+          gh release create "$RELEASE_TAG" --verify-tag \
+            --title "鸿雪·卫戍助手 $RELEASE_TAG" --notes-file RELEASE_NOTES.md \
+            "${assets[@]}"
 
       - name: Trigger MirrorChyanUploading
         if: ${{ github.repository_owner == 'bingyunhe' }}

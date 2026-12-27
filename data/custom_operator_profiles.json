@@ -1,8 +1,8 @@
 {
-  "source": "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData/9a71210244df6a1db918b9637a43418c4727a5fd/zh_CN/gamedata/excel/",
+  "source": "Kengxxiao/ArknightsGameData",
   "covenantSource": "https://zonai.skland.com/web/v1/game/garrison/guide/resource",
   "season": "act3autochess/V3_1_1",
-  "notice": "PRTS 原始游戏数据；自选干员无特质，技能和模组由游戏内配置决定；Ⅴ/Ⅵ阶合并为一个候选。",
+  "notice": "游戏解包数据；自选干员无特质，技能和模组由游戏内配置决定；Ⅴ/Ⅵ阶合并为一个候选。",
   "operators": {
     "能天使": {
       "profession": "狙击",

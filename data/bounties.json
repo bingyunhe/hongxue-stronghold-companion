@@ -1,6 +1,6 @@
 {
-  "source": "https://torappu.prts.wiki/gamedata/latest/excel/activity_table.json",
-  "season": "act3autochess/V3_1",
+  "source": "https://github.com/Kengxxiao/ArknightsGameData/blob/HEAD/zh_CN/gamedata/excel/activity_table.json",
+  "season": "act3autochess/V3_1_1",
   "entries": [
     {
       "id": "enemyeffect_1",

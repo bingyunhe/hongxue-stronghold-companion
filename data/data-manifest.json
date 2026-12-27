@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "dataVersion": "2026.12.27.1",
+  "dataVersion": "2026.12.27.3",
   "minAppVersion": "1.13.3",
   "files": [
     {
       "path": "bosses.json",
-      "size": 59938,
-      "sha256": "1c87d7d805852b2c5f20d998aa3647f459b3d66233206200eb485026cc17f1df"
+      "size": 59937,
+      "sha256": "c084fcd4a617c1ede8f7c284bea79e5c0e8b35e2062dd357529361a3df7baa4c"
     },
     {
       "path": "bounties.json",
-      "size": 69794,
-      "sha256": "d5537613bd517b172f8aa31149e622451fe376ff6b06fe58cb301c4911e5fc1b"
+      "size": 69826,
+      "sha256": "64f66b01a3dc9d5df774acf685e7788b294f50b03ceab450045882ce1c39800e"
     },
     {
       "path": "covenant_effects.json",
@@ -20,23 +20,23 @@
     },
     {
       "path": "covenants.json",
-      "size": 3449,
-      "sha256": "06c20e273f46a74b8e777b04bde7ba38b3e46f16e67493b7e2a3990e71c2049f"
+      "size": 3448,
+      "sha256": "b0ce3b0f2e4f9dd6a5a7568a24633d65d4663a4d868bb66292b56885ae66bc6c"
     },
     {
       "path": "custom_operator_profiles.json",
-      "size": 39900,
-      "sha256": "f9783264bc7dd636578fc34e5ef589622d8c7a1d44612e2dac8c990713173050"
+      "size": 39798,
+      "sha256": "b054f34c6d9c0fb9390c77d455a09f827a27ea1b50dfb88b8792884516689d40"
     },
     {
       "path": "custom_operators.json",
-      "size": 27615,
-      "sha256": "ea8335feedd660a8b8c52d589d602c6fae30c758a341f88147ffe0432370f4c6"
+      "size": 27513,
+      "sha256": "472533f216b54771f7dc784fd6615c0badf696ef95594dd265a0ff69cd7dfd98"
     },
     {
       "path": "custom_skills.json",
       "size": 309267,
-      "sha256": "8b16a578f32afb022ab36ae5e787f8bc3b3a1b328193be50859d3be19e6681a1"
+      "sha256": "efe032d145d3aa4495d48ec2336237cc1b1deec351209a3534c1bd31a905c858"
     },
     {
       "path": "enemies.json",
@@ -45,13 +45,13 @@
     },
     {
       "path": "enemy_types.json",
-      "size": 19982,
-      "sha256": "1b09cde8fd9a8222c770480008f8976f1f0d657402c1b1513815bc97ed922f06"
+      "size": 19981,
+      "sha256": "a91bd5388d46165577f8eb5ae5c543f951dc6c56d2e9bda20a7d4940200596ea"
     },
     {
       "path": "equipment.json",
-      "size": 28066,
-      "sha256": "a163fafdd6dd190c22af59a2623b00acedbd66188cadb633586870ecdad2fc63"
+      "size": 28065,
+      "sha256": "7dec774509f9e05858b409a59affaf00e4ff452ab1c0ae4018f48e88cc1f530c"
     },
     {
       "path": "equipment_categories.json",
@@ -70,8 +70,8 @@
     },
     {
       "path": "garrison_round_routes.json",
-      "size": 978900,
-      "sha256": "85e1051470fba1da52940390929c7a2006bfaef87be491c8de90172d3719c1c6"
+      "size": 978821,
+      "sha256": "8298991f3ec667dbb5180b8949669742b9431fc5c2a02f3fa7099dcdb03969e4"
     },
     {
       "path": "icons/aspa_logo.png",
@@ -8285,13 +8285,13 @@
     },
     {
       "path": "operators.json",
-      "size": 103039,
-      "sha256": "5dd6c19fc3294653a7bd8d12aebeff7b71e0c3ebc23d37110c4c0b5e67c9e95a"
+      "size": 103038,
+      "sha256": "e905a8b92819e2f5ad24b67d78d861473f71eb1a6cd8c15c113f6d83714509a4"
     },
     {
       "path": "search_keys.json",
       "size": 41262,
-      "sha256": "56ed5677b6e9c83b42be751feda2c8607a54f4cf9dec159e98854ebb815dfad2"
+      "sha256": "f9ee3af2baed341a4d8f4471cebd579ffb42988d0c685e657a5a644294fa0456"
     },
     {
       "path": "shop_theme_refs.json",
@@ -8300,13 +8300,13 @@
     },
     {
       "path": "skin_avatar_map.json",
-      "size": 15640,
-      "sha256": "50e58b7da2b3d6b7b98ed4c2b1e2598b0d2332d40561f11576a4b968af3e0d8d"
+      "size": 26435,
+      "sha256": "6ea21f7c49af20e81f4ac7e2acd106c814d1aa6cc2ba570a61e44ce36c287fbe"
     },
     {
       "path": "strategies.json",
-      "size": 31742,
-      "sha256": "f8db930c012e04cf27120501225492cf3e32324d19a7835df13928147f1d31bb"
+      "size": 31767,
+      "sha256": "788991d8ea4b26ecc4ab2b2075c0a0fb8b88a8de09bf1469607d205bbb43414f"
     },
     {
       "path": "tactics.json",
