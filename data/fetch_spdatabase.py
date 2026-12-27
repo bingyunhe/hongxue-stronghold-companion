@@ -2,34 +2,37 @@
 # Modified for ASP Assistant Regulation on 2026-11-10; see NOTICE.
 """
 SPDatabase 数据抓取工具
-从 PRTS 与游戏图鉴获取卫戍协议/盟约数据，输出干员、装备、盟约、首领与特训敌人 JSON。
+从 ArknightsGameData 与游戏图鉴获取卫戍协议/盟约数据，输出干员、装备、盟约、首领与特训敌人 JSON。
 仅更新敌人（不下载图标）：python fetch_spdatabase.py --only-enemies --skip-icons
 
-数据来源: https://static.prts.wiki/app/spdatabase/index.html
+数据来源: Kengxxiao/ArknightsGameData
 参考项目: https://github.com/Yanstory/SPDatabase
 """
 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
 import re
 import sys
 import zlib
+import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Optional
 
 # 直接执行和 importlib 按文件加载时使用相同的同级模块。
 if __package__:
+    from . import upstream
     from .output_batch import output_session, validate_paths
     from .season_config import SP_SEASONS, SeasonTarget, resolve_target, select_activity
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
+        import upstream
         from output_batch import output_session, validate_paths
         from season_config import SP_SEASONS, SeasonTarget, resolve_target, select_activity
     finally:
@@ -43,15 +46,10 @@ except ImportError:
 
 # ── 常量 ────────────────────────────────────────────────────────────────────
 
-TORAPPU_ENDPOINT = "https://torappu.prts.wiki"
+TORAPPU_ENDPOINT = upstream.TORAPPU
 ARCHIVE_ENDPOINT = "https://static.prts.wiki/app/spdatabase"
 MEDIA_ENDPOINT = "https://media.prts.wiki"
 
-# Boss data sources (ArknightsGameData / ArknightsGameResource on GitHub)
-ARKGAMEDATA_HANDBOOK_URL = (
-    "https://raw.githubusercontent.com/Kengxxiao/ArknightsGameData"
-    "/master/zh_CN/gamedata/excel/enemy_handbook_table.json"
-)
 YUANYAN_ENEMY_BASE_URL = (
     "https://raw.githubusercontent.com/yuanyan3060/ArknightsGameResource"
     "/main/enemy"
@@ -128,9 +126,13 @@ def _existing(path: Path) -> dict:
 
 def fetch_json(url: str) -> dict:
     print(f"  正在获取: {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": "SPDatabase-Scraper/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return _parse_json(resp.read(), url)
+    return _parse_json(upstream.fetch(url), url)
+
+
+def game_json(root, name):
+    if isinstance(root, Path):
+        return _parse_json((root / name).read_bytes(), name)
+    return fetch_json(f"{root}/{name}")
 
 
 def strip_rich_text(text: str) -> str:
@@ -166,13 +168,38 @@ def _check_png(data: bytes, name: str) -> None:
     raise ValueError(f"PNG 损坏或格式错误: {name}")
 
 
+def primary_asset(name, fallback):
+    if name.startswith(("icons/operators/", "icons/skin_avatars/")):
+        avatar = urllib.parse.unquote(fallback.rsplit("/", 1)[1]).replace("#", "_")
+        return f"avatar/ASSISTANT/{avatar}"
+    if name.startswith(("icons/enemies/", "icons/bosses/")):
+        return "enemy/" + Path(name).name
+    return None
+
+
+def fetch_asset(name, fallback, destination, commit, tree=None, assets=None):
+    asset = primary_asset(name, fallback)
+    if asset and tree and asset in tree["files"]:
+        data = upstream.asset_bytes(tree, asset, assets)
+        _check_png(data, name)
+        return data
+    if asset and not tree:
+        try:
+            return download_image(upstream.art_url(commit, asset), destination)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+    if assets:
+        raise FileNotFoundError(f"本地资源缺图: {name}")
+    print(f"图标兜底 {name} → {fallback}")
+    return download_image(fallback, destination)
+
+
 def download_image(url: str, save_path: Path) -> bytes | None:
     """已存在返回 None，新下载返回经校验的内容，失败抛出异常。"""
     if save_path.is_file():
         return None
-    req = urllib.request.Request(url, headers={"User-Agent": "SPDatabase-Scraper/1.0"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        data = resp.read()
+    data = upstream.fetch(url)
     _check_png(data, save_path.name)
     return data
 
@@ -326,6 +353,18 @@ def merge_operators(current: list[dict], legacy: list[dict], previous: list[dict
 
 # ── 装备处理 ──────────────────────────────────────────────────────────────────
 
+def equipment_description(season, effect):
+    text = strip_rich_text(effect["effectDesc"])
+    # 定期存折显示随回合增长的金额，图鉴取 blackboard 中的初始值。
+    if "{showtag_value_1}" in text and effect["showTag"] == "single":
+        buff, = season["effectBuffInfoDataDict"][effect["effectId"]]
+        initial, = [item["value"] for item in buff["blackboard"] if item["key"] == "value"]
+        text = text.replace("{showtag_value_1}", f"{initial:g}")
+    if "{" in text or "}" in text:
+        raise ValueError(f"未解析的装备效果: {text}")
+    return text
+
+
 def process_equipment(season_data: dict) -> list[dict]:
     """处理装备数据，返回匹配 C# 模型的列表"""
     trap_chess_dict = season_data["trapChessDataDict"]
@@ -334,10 +373,8 @@ def process_equipment(season_data: dict) -> list[dict]:
 
     equipment_list = []
 
-    for item_id, shop_entry in sorted(trap_shop_dict.items()):
-        if shop_entry.get("itemType") != "EQUIP":
-            continue
-
+    shop = [(item_id, row) for item_id, row in trap_shop_dict.items() if row["itemType"] == "EQUIP"]
+    for item_id, shop_entry in sorted(shop, key=lambda item: (item[1]["itemLevel"], item[1]["shopLevelSortId"], item[0])):
         tier = shop_entry["itemLevel"]
         golden_item_id = shop_entry.get("goldenItemId")
 
@@ -345,19 +382,20 @@ def process_equipment(season_data: dict) -> list[dict]:
         normal_chess = trap_chess_dict[item_id]
         normal_effect = effect_info_dict[normal_chess["effectId"]]
         name = normal_effect["effectName"]
-        normal_desc = strip_rich_text(normal_effect.get("effectDesc", ""))
+        normal_desc = equipment_description(season_data, normal_effect)
 
         # 精锐（金色）版本
         elite_desc = ""
         if golden_item_id:
             golden_chess = trap_chess_dict[golden_item_id]
             golden_effect = effect_info_dict[golden_chess["effectId"]]
-            elite_desc = strip_rich_text(golden_effect.get("effectDesc", ""))
+            elite_desc = equipment_description(season_data, golden_effect)
 
         equip = {
             "name": name,
             "iconPath": f"icons/equipment/{name}.png",
             "tier": tier,
+            "price": normal_chess["purchasePrice"],
             "normal": {
                 "effectDescription": normal_desc,
             },
@@ -538,6 +576,8 @@ def process_enemy_types(season_data: dict, type_metadata: dict, enemy_name_map: 
             raise ValueError(f"特训类型 {type_code} 的中文名称无效：{full_name!r}")
         is_first_half: bool = entry["isInFirstHalf"]
         weight: int = entry["randomWeight"]
+        if weight <= 0:  # 与路线池一致，退场变体没有在役图鉴和图标。
+            continue
 
         if type_code not in types:
             types[type_code] = {
@@ -560,6 +600,8 @@ def process_enemy_types(season_data: dict, type_metadata: dict, enemy_name_map: 
         else:
             types[type_code]["secondHalfVariants"].append(variant)
 
+    if not types:
+        raise ValueError("赛季特训敌人列表为空，停止更新")
     # 按 weight 降序排列，最常见的放前面
     for t in types.values():
         t["firstHalfVariants"].sort(key=lambda v: -v["weight"])
@@ -635,13 +677,14 @@ def process_bosses(handbook_data: dict, season_data: dict, boss_metadata: dict) 
             if a.get("text")
         ]
         damage_types = entry.get("damageType") or []
+        description = entry.get("description")
 
         row = {
             "enemyId": enemy_id,
             "enemyIndex": entry.get("enemyIndex") or "",
             "name": name,
             "aliases": [],
-            "description": entry.get("description"),
+            "description": description.replace("\r\n", "\n") if description else description,
             "attackType": entry.get("attackType"),
             "damageTypes": damage_types,
             "abilityList": ability_list,
@@ -671,6 +714,9 @@ def boss_stats(enemy: dict) -> dict:
     stats["rangeRadius"] = max(0, enemy["rangeRadius"]["m_value"])
     stats["elementalResistance"] = attrs["epResistance"]["m_value"]
     stats["elementalDamageResistance"] = attrs["epDamageResistance"]["m_value"]
+    for key, value in stats.items():
+        if isinstance(value, float) and value.is_integer():
+            stats[key] = int(value)
     stats["effectiveControls"] = [label for key, label in BOSS_CONTROLS.items()
                                   if not attrs[key + "Immune"]["m_value"]]
     return stats
@@ -762,13 +808,13 @@ def build_enemy_outputs(season_data: dict, auto_chess_data: dict, handbook_data:
     return outputs, plans
 
 
-def _fetch_enemies(season_data: dict, auto_chess_data: dict, skip_bosses: bool, skip_enemies: bool):
+def _fetch_enemies(root, season_data: dict, auto_chess_data: dict, skip_bosses: bool, skip_enemies: bool):
     if skip_bosses and skip_enemies:
         return {}, {}
-    handbook = fetch_json(ARKGAMEDATA_HANDBOOK_URL)
+    handbook = game_json(root, "excel/enemy_handbook_table.json")
     db = None
     if not skip_bosses:
-        db = fetch_json(TORAPPU_ENDPOINT + "/gamedata/latest/levels/enemydata/enemy_database.json")
+        db = game_json(root, "levels/enemydata/enemy_database.json")
     return build_enemy_outputs(season_data, auto_chess_data, handbook, db,
                                skip_bosses=skip_bosses, skip_enemies=skip_enemies)
 
@@ -856,7 +902,8 @@ def _serialize(value: dict) -> bytes:
     return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
 
 
-def _publish(commit, data_dir: Path, outputs: dict, plans: dict, skip_icons: bool) -> None:
+def _publish(commit, data_dir: Path, outputs: dict, plans: dict, skip_icons: bool,
+             art_commit="HEAD", tree=None, assets=None) -> None:
     downloads = validate_catalogues(outputs, data_dir, plans, skip_icons)
     files = {name: _serialize(value) for name, value in outputs.items()}
     templates = {}
@@ -867,11 +914,17 @@ def _publish(commit, data_dir: Path, outputs: dict, plans: dict, skip_icons: boo
             "_comment": "手动覆盖 covenants.json 中无法自动解析的字段；本文件应用启动时会与 covenants.json 合并（user 优先）。",
             "covenants": missing,
         })
-    for name, url in downloads.items():
-        skin = name.startswith("icons/skin_avatars/")
-        data = download_image(url, data_dir / name)
-        if data is not None:
-            files[name] = _white_png(data) if skin and _PIL_AVAILABLE else data
+    if any(primary_asset(name, url) for name, url in downloads.items()):
+        art_commit = tree["commit"] if tree else upstream.revision(upstream.ART, art_commit)
+
+    def download(name):
+        return fetch_asset(name, downloads[name], data_dir / name, art_commit, tree, assets)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for name, data in zip(downloads, pool.map(download, downloads)):
+            if data is not None:
+                skin = name.startswith("icons/skin_avatars/")
+                files[name] = _white_png(data) if skin and _PIL_AVAILABLE else data
     commit(files, create_only_files=templates)
     print(f"完成：{len(outputs)} 个目录，新增 {len(files) - len(outputs)} 张图片")
 
@@ -879,7 +932,8 @@ def _publish(commit, data_dir: Path, outputs: dict, plans: dict, skip_icons: boo
 def update_enemy_data(season_data: dict, auto_chess_data: dict, data_dir: Path, *,
                       skip_icons: bool, skip_bosses: bool, skip_enemies: bool) -> None:
     with output_session(data_dir) as commit:
-        outputs, plans = _fetch_enemies(season_data, auto_chess_data, skip_bosses, skip_enemies)
+        root = upstream.game_url(upstream.revision(upstream.GAME))
+        outputs, plans = _fetch_enemies(root, season_data, auto_chess_data, skip_bosses, skip_enemies)
         _publish(commit, data_dir, outputs, plans, skip_icons)
 
 
@@ -892,6 +946,8 @@ def main(argv: list[str] | None = None) -> None:
         choices=SP_SEASONS.keys(),
         help="赛季编号 (默认: 1 = 最新赛季)",
     )
+    upstream.add_source(parser)
+    upstream.add_art(parser)
     parser.add_argument("--version", help="指定活动版本，如 V3_1_1 或 V3_1")
     parser.add_argument("--output", type=Path, default=Path(__file__).parent, metavar="DIR",
                         help="输出目录（默认使用脚本所在目录）")
@@ -933,15 +989,16 @@ def run(args: argparse.Namespace, target: SeasonTarget) -> None:
     cfg = SP_SEASONS[args.season]
     try:
         with output_session(data_dir) as commit:
-            if target.mode == "ACTIVITY_SEASON_ARC":
+            root = upstream.source(args)
+            if target.mode == "ACTIVITY_SEASON_ARC" and not args.gamedata:
                 activity = fetch_json(f"{ARCHIVE_ENDPOINT}/archive/{cfg['archiveFile']}")
             else:
-                activity = fetch_json(f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/activity_table.json")
+                activity = game_json(root, "excel/activity_table.json")
             season = select_activity(activity, target)
             metadata = activity["autoChessData"]
             outputs, plans = {}, {}
             if not args.only_enemies:
-                chars = fetch_json(f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/character_table.json")
+                chars = game_json(root, "excel/character_table.json")
                 existing = {name: _existing(data_dir / name)
                             for name in ("operators.json", "equipment.json", "covenants.json")}
                 outputs, avatars, plans = build_regular_outputs(chars, season, activity, existing, target)
@@ -950,16 +1007,17 @@ def run(args: argparse.Namespace, target: SeasonTarget) -> None:
                     icon = cfg["equipIconMap"].get(name, name)
                     plans[f"icons/equipment/{name}.png"] = get_prts_media_url(f"卫戍协议_道具_{icon}.png")
 
-            enemies, icons = _fetch_enemies(season, metadata, args.skip_bosses, args.skip_enemies)
+            enemies, icons = _fetch_enemies(root, season, metadata, args.skip_bosses, args.skip_enemies)
             outputs.update(enemies)
             plans.update(icons)
             if args.download_skins:
-                skins = fetch_json(f"{TORAPPU_ENDPOINT}/gamedata/latest/excel/skin_table.json")
+                skins = game_json(root, "excel/skin_table.json")
                 outputs["skin_avatar_map.json"], icons = plan_skin_avatars(
                     avatars, skins, _existing(data_dir / "skin_avatar_map.json"),
                     _existing(data_dir / "custom_operators.json"))
                 plans.update(icons)
-            _publish(commit, data_dir, outputs, plans, args.skip_icons)
+            tree = upstream.load_tree(args.art_index, args.art_commit) if args.art_index else None
+            _publish(commit, data_dir, outputs, plans, args.skip_icons, args.art_commit, tree, args.assets)
     except (KeyError, TypeError, AttributeError, IndexError, ValueError) as exc:
         raise ValueError(f"{target.version_id or target.season_code} 数据错误: {exc}") from exc
 

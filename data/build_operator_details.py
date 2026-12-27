@@ -1,10 +1,11 @@
-"""Build the codex supplement from local ArknightsGameData excel tables (9a71210244df6a1db918b9637a43418c4727a5fd)."""
+"""Build the codex from one ArknightsGameData snapshot."""
 import argparse
 import json
 import re
 from collections import defaultdict
 from pathlib import Path
 
+import upstream
 from build_operator_profiles import DATA_DIR, SEASON, render, skill_of
 
 
@@ -67,9 +68,9 @@ def module_text(phases, level):
     return "\n".join(lines)
 
 
-def build(folder):
+def build(folder, data_dir=DATA_DIR):
     def table(name):
-        return read(folder / f"{name}_table.json")
+        return upstream.table(folder, f"{name}_table")
 
     seasons = table("activity")["activity"]["AUTOCHESS"][SEASON[0]]
     season = seasons[SEASON[1]]
@@ -91,8 +92,8 @@ def build(folder):
     def status(tier, golden):
         return next(x for x in season["shopCharChessInfoData"][str(tier)] if x["isGolden"] == golden)
 
-    operators = read(DATA_DIR / "operators.json")["operators"]
-    custom = read(DATA_DIR / "custom_operators.json")["operators"]
+    operators = read(data_dir / "operators.json")["operators"]
+    custom = read(data_dir / "custom_operators.json")["operators"]
     result = {}
     for op in operators + custom:
         name, tier = op["name"], op["tier"]
@@ -144,7 +145,8 @@ def build(folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gamedata", type=Path, required=True)
+    upstream.add_source(parser)
+    parser.add_argument("--output", type=Path, default=DATA_DIR)
     args = parser.parse_args()
-    data = build(args.gamedata)
-    (DATA_DIR / "operator_details.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    data = build(upstream.source(args), args.output)
+    (args.output / "operator_details.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

@@ -1,4 +1,4 @@
-"""Export the current season's bounty and tactical-training choices from PRTS game data."""
+"""Export the current season's bounty and tactical-training choices from ArknightsGameData."""
 import argparse
 import json
 import re
@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from . import effect_order, output_batch, season_config
+    from . import effect_order, output_batch, season_config, upstream
     from .fetch_spdatabase import strip_rich_text
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -14,6 +14,7 @@ else:
         import effect_order
         import output_batch
         import season_config
+        import upstream
         from fetch_spdatabase import strip_rich_text
     finally:
         sys.path.pop(0)
@@ -88,15 +89,16 @@ def build(activity, handbook, enemy_db, target=None, *, expected_ids=None, disal
                          icon=f"icons/enemies/{enemy_id}.png", mechanism="\n".join(mechanism)))
     if expected_ids is not None:
         rows = effect_order.order_effects(rows, expected_ids, label="悬赏", disallowed_ids=disallowed_ids)
-    return {"source": "https://torappu.prts.wiki/gamedata/latest/excel/activity_table.json",
+    return {"source": upstream.ACTIVITY_SOURCE,
             "season": f"{target.season_code}/{target.version_id}", "entries": rows}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("activity_table", type=Path)
-    parser.add_argument("enemy_handbook", type=Path)
-    parser.add_argument("enemy_database", type=Path)
+    parser.add_argument("activity_table", type=Path, nargs="?")
+    parser.add_argument("enemy_handbook", type=Path, nargs="?")
+    parser.add_argument("enemy_database", type=Path, nargs="?")
+    parser.add_argument("--gamedata", type=Path)
     parser.add_argument("--version")
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parent)
     parser.add_argument("--effect-keys", type=Path, default=effect_order.DEFAULT_EFFECT_KEYS_PATH)
@@ -107,6 +109,12 @@ def main(argv=None):
     keys = effect_order.read_effect_order(args.effect_keys)
     tactic_ids, bounty_ids = effect_order.split_effect_keys(keys)
     inputs = (args.activity_table, args.enemy_handbook, args.enemy_database)
+    if args.gamedata and not any(inputs):
+        root = upstream.game_root(args.gamedata)
+        inputs = (root / "excel/activity_table.json", root / "excel/enemy_handbook_table.json",
+                  root / "levels/enemydata/enemy_database.json")
+    elif args.gamedata or not all(inputs):
+        parser.error("请指定 --gamedata 或三份本地表")
     data = build(*(json.loads(path.read_bytes()) for path in inputs), target=target,
                  expected_ids=bounty_ids, disallowed_ids=tactic_ids)
     tactics = effect_order.read_companion(args.tactics, args.output, "tactics.json")
