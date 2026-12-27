@@ -63,6 +63,8 @@ jobs:
     needs: probe
     if: needs.probe.outputs.status != 'unchanged'
     runs-on: windows-latest
+    outputs:
+      published: ${{ steps.decide.outputs.action == 'publish' && steps.build.outputs.status == 'changed' && steps.publish.outputs.commit || '' }}
     permissions:
       contents: write
       pull-requests: write
@@ -202,6 +204,7 @@ jobs:
             ${{ runner.temp }}/candidate/sync-report.json
 
       - name: Replace channel with one parentless commit
+        id: publish
         if: steps.decide.outputs.action == 'publish'
         env:
           EXPECTED: ${{ steps.tips.outputs.channel }}
@@ -213,6 +216,7 @@ jobs:
           $tree = git write-tree
           $commit = git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit-tree $tree -m 'Publish verified data'
           git push "--force-with-lease=refs/heads/data-channel:$env:EXPECTED" origin "${commit}:refs/heads/data-channel"
+          "commit=$commit" >> $env:GITHUB_OUTPUT
 
       - name: Update review branch and reuse its open PR
         if: steps.decide.outputs.action == 'review'
@@ -255,3 +259,36 @@ jobs:
       - name: Fail the run on generation or validation errors
         if: steps.decide.outputs.failed == 'True'
         run: throw 'Data validation failed. See data-sync-report.'
+
+  mirror:
+    needs: validate
+    if: github.repository_owner == 'bingyunhe' && needs.validate.outputs.published != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/prepare_mirror_data_package.py
+            /data/*.py
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.validate.outputs.published }}
+          path: channel
+      - name: Package the verified channel commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B .github/scripts/prepare_mirror_data_package.py channel mirror-data.zip | tee package.json
+          jq -er '.sha256 + "  mirror-data.zip"' package.json | sha256sum --check
+          echo "MIRROR_VERSION=v$(jq -er .dataVersion package.json)" >> "$GITHUB_ENV"
+      - uses: MirrorChyan/uploading-action@v1
+        with:
+          mirrorchyan_rid: hongxue-stronghold-companion-data
+          filetype: local
+          filename: mirror-data.zip
+          version_name: ${{ env.MIRROR_VERSION }}
+          channel: stable
+          upload_token: ${{ secrets.MirrorChyanUploadToken }}

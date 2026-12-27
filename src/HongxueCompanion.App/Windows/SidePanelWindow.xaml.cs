@@ -534,6 +534,8 @@ public partial class SidePanelWindow : Window
         await CheckForUpdatesAsync(isManual: true);
     }
 
+    internal Task<string?> LoadMirrorChyanCdkAsync() => _mirrorChyanCdk.LoadAsync();
+
     internal void InitHotData(GameDataReloadCoordinator reload, HotDataUpdateService service, bool enabled, bool fellBack)
     {
         _dataReload = reload;

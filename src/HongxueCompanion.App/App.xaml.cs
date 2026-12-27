@@ -1141,7 +1141,7 @@ public partial class App : Application
                 RefreshShopPool();
             }, () => _informationScanGate.CurrentCount == 0 || !sidePanel.ConfigurationControls.IsEnabled);
 
-        sidePanel.InitHotData(GameDataReload, new HotDataUpdateService(hotData, appVersion),
+        sidePanel.InitHotData(GameDataReload, new HotDataUpdateService(hotData, appVersion, sidePanel.LoadMirrorChyanCdkAsync),
             await _settingsManager.LoadHotDataUpdateAsync(), hotData.FellBackAtStartup);
 
         // Show windows and start services

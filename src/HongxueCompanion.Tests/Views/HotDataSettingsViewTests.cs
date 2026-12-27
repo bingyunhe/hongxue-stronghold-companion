@@ -16,6 +16,7 @@ using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using HongxueCompanion.Tests.Services;
 using static HongxueCompanion.Tests.Views.GameDataHotReloadTests;
+using static HongxueCompanion.Tests.Services.HotDataUpdateServiceTests;
 
 namespace HongxueCompanion.Tests.Views;
 
@@ -179,6 +180,58 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
             root.Delete(true);
         }
     }), nameof(ManualUpdateChecksDataOnlyWhenAppIsCurrent));
+
+    [Fact]
+    public Task SavedCdkAppliesMirrorDataWithoutRestart() => ui.RunAsync(() => Run(async () =>
+    {
+        const string app = "1.13.3";
+        var root = Directory.CreateTempSubdirectory("hxc-mirror-card-");
+        var settings = new SettingsManager(root.FullName);
+        var panel = UpdateAndTrayTests.CreatePanel(settings);
+        var oldIndex = SearchMatch.Current;
+        var oldCatalog = EnemyCatalog.Default;
+        var oldBounties = CodexBounty.Load();
+        LiveFieldReader? active = null;
+        try
+        {
+            var store = new HotDataStore(DataAssetResolver.Builtin.BuiltinDirectory, root.FullName);
+            var data = await Task.Run(() => store.LoadAtStartupAsync(app, r => GameDataSnapshot.LoadAsync(r)));
+            var next = new DataManifest(1, "2099.12.27.1", app,
+                [data.ActiveManifest!.Files.Single(f => f.Path == "bosses.json")], []);
+            var zip = Archive(new() { ["data-manifest.json"] = Json(next), ["changes.json"] = [0] });
+            var sample = Guid.NewGuid().ToString("N");
+            var handler = new MirrorHandler(uri =>
+            {
+                if (uri.AbsoluteUri == Package) return Ok(zip);
+                Assert.Contains("&cdk=" + sample, uri.Query);
+                return Offer(next.DataVersion, zip, "incremental");
+            });
+            using var http = new HttpClient(handler);
+            using var reload = new GameDataReloadCoordinator(store, app, data, (_, reader) =>
+            {
+                active = reader;
+                return true;
+            }, _ => { }, () => false);
+            panel.InitHotData(reload, new HotDataUpdateService(store, app, http, panel.LoadMirrorChyanCdkAsync), true, false);
+            await new MirrorChyanCdkStore(settings.PreferencesDirectory).SaveAsync(sample);
+            Assert.Equal(HotDataStatus.Staged, await panel.CheckHotDataAsync(manual: true));
+            Assert.Equal(2, handler.Count);
+            Assert.NotNull(active);
+            Assert.Null(reload.PendingSnapshot);
+            Assert.Equal(next.DataVersion, reload.Current.DataVersion);
+            Assert.Equal($"{next.DataVersion}（热更新）", panel.HotDataVersion.Text);
+        }
+        finally
+        {
+            panel.Close();
+            active?.Dispose();
+            LocalPathToImageConverter.UseResolver(DataAssetResolver.Builtin, []);
+            SearchMatch.Apply(oldIndex);
+            EnemyCatalog.SetDefault(oldCatalog);
+            CodexBounty.Apply(oldBounties);
+            root.Delete(true);
+        }
+    }), nameof(SavedCdkAppliesMirrorDataWithoutRestart));
 
     [Fact]
     public Task CheckApplyResetAndSwitchOpenThemes() => ui.RunAsync(() => Run(async () =>
