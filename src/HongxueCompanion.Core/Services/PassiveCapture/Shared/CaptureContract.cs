@@ -31,7 +31,7 @@ public sealed record Pools(ushort Enemies, ushort Decisions, ushort Options);
 
 internal enum EventKind : ushort
 {
-    Status = 1, RoomLost, BattleLost, View, Opening = 300, Scene = 302, Plan = 303, Preparation = 306,
+    Status = 1, RoomLost, BattleLost, View, BossCombat, Opening = 300, Scene = 302, Plan = 303, Preparation = 306,
     Movement = 328, Purchase = 354, Bans = 802
 }
 
@@ -56,7 +56,7 @@ internal sealed record CaptureEvent(EventKind Kind, CaptureState Status = Captur
     ImmutableArray<MatchBond> MatchBonds = default, ImmutableArray<MatchEffect> Effects = default,
     ImmutableArray<PresetCount> TeammatePresets = default, ImmutableArray<StoredEquipment> Equips = default,
     short? Hp = null, ushort? HpCost = null, ImmutableArray<EscapedEnemy> Escaped = default,
-    ushort IncompleteRounds = 0)
+    ushort IncompleteRounds = 0, BossCombat? Combat = null, byte DefeatedMask = 0)
 {
     internal bool Room => Kind is EventKind.Bans or EventKind.RoomLost;
 }
@@ -67,7 +67,7 @@ internal readonly record struct Envelope(long Generation, long Sequence, long Ti
 // blob, extension dictionary or arbitrary command in either direction.
 internal static partial class CaptureContract
 {
-    private const ushort Version = 2;
+    private const ushort Version = 3;
     internal const byte Start = 1, Stop = 2;
     internal const int HeaderSize = 32, MaxPayload = 4096;
     internal const int PlanLimit = 600;
@@ -185,7 +185,8 @@ internal static partial class CaptureContract
             }
             else
             {
-                w.Write(e.UnknownEnemy);
+                // Reuse the scene flag byte so full non-boss scenes still fit MaxPayload.
+                w.Write((byte)((e.UnknownEnemy ? 1 : 0) | e.DefeatedMask << 1 | (e.Combat != null ? 8 : 0)));
                 w.Write(checked((byte)e.Preview.AsSpan().Length));
             }
             foreach (var row in e.Preview.AsSpan())
@@ -212,6 +213,14 @@ internal static partial class CaptureContract
             w.Write(e.Effects.IsDefault ? byte.MaxValue : checked((byte)e.Effects.Length));
             foreach (var effect in e.Effects.AsSpan()) { w.Write(effect.Index); w.Write(effect.Value); }
         }
+        if (e.Kind is EventKind.Opening or EventKind.Scene or EventKind.BossCombat)
+        {
+            if (e.Kind == EventKind.BossCombat && (e.Combat == null || e.DefeatedMask != 0 ||
+                e != new CaptureEvent(e.Kind, View: ViewOwnership.Own, Seat: e.Seat, Hp: e.Hp, Combat: e.Combat)) ||
+                e.DefeatedMask > 3) throw new InvalidDataException();
+            e.Combat?.Write(w);
+        }
+        else if (e.Combat != null || e.DefeatedMask != 0) throw new InvalidDataException();
         if (!e.Diy.IsDefaultOrEmpty)
         {
             w.Write(checked((byte)e.Diy.Length));
@@ -295,7 +304,7 @@ internal static partial class CaptureContract
         ushort? cost = Flag() ? r.ReadUInt16() : null;
         int leaks = r.ReadUInt16();
         if (leaks > Enemies.Length || (leaks > 0 || cost.HasValue) && kind is not (EventKind.Scene or EventKind.Opening)
-            || hp.HasValue && kind is not (EventKind.Opening or EventKind.Scene or EventKind.Preparation or EventKind.Purchase))
+            || hp.HasValue && kind is not (EventKind.BossCombat or EventKind.Opening or EventKind.Scene or EventKind.Preparation or EventKind.Purchase))
             throw new InvalidDataException();
         var escaped = ImmutableArray.CreateBuilder<EscapedEnemy>(leaks);
         for (int i = 0; i < leaks; i++)
@@ -349,7 +358,8 @@ internal static partial class CaptureContract
         }
         ImmutableArray<SpawnPreview> preview = default;
         ImmutableArray<PresetCount> teammates = default;
-        bool unknown = false;
+        bool unknown = false, hasCombat = kind == EventKind.BossCombat;
+        byte defeatedMask = 0;
         ushort incomplete = 0;
         if (kind is EventKind.Opening or EventKind.Scene or EventKind.Plan)
         {
@@ -363,7 +373,11 @@ internal static partial class CaptureContract
             }
             else
             {
-                unknown = Flag();
+                byte flags = r.ReadByte();
+                if (flags > 15) throw new InvalidDataException();
+                unknown = (flags & 1) != 0;
+                defeatedMask = (byte)((flags >> 1) & 3);
+                hasCombat = (flags & 8) != 0;
                 size = r.ReadByte();
             }
             var rows = ImmutableArray.CreateBuilder<SpawnPreview>(size);
@@ -426,6 +440,9 @@ internal static partial class CaptureContract
                 effects = entries.MoveToImmutable();
             }
         }
+        var combat = hasCombat ? BossCombat.Read(r) : null;
+        if (combat != null && kind != EventKind.BossCombat && round?.Round != combat.Round &&
+            !(kind == EventKind.Scene && round is { Round: 15, Phase: not (4 or 6 or 104) } && combat.Round == 14)) throw new InvalidDataException();
         ImmutableArray<DiySlot> diy = default;
         if (kind == EventKind.Opening && r.BaseStream.Position < length)
         {
@@ -444,12 +461,14 @@ internal static partial class CaptureContract
             }
             diy = slots.MoveToImmutable();
         }
-        bool personal = economy != null || !pieces.IsDefault || !diy.IsDefault || !bonds.IsDefault || !effects.IsDefault
+        bool personal = combat != null || economy != null || !pieces.IsDefault || !diy.IsDefault || !bonds.IsDefault || !effects.IsDefault
             || !teammates.IsDefaultOrEmpty || !equips.IsDefault || hp.HasValue || cost.HasValue || leaks > 0;
         bool valid = kind switch
         {
             EventKind.Status => status != CaptureState.Off,
             EventKind.Bans => !bans.IsDefault,
+            EventKind.BossCombat => combat != null && defeatedMask == 0 && round == null && pools == null &&
+                economy == null && pieces.IsDefault && equips.IsDefault,
             EventKind.Plan => !personal && seat == 0 && view == ViewOwnership.Unknown && round == null && pools == null,
             EventKind.Opening or EventKind.Scene => round?.Phase != null,
             EventKind.Preparation or EventKind.Purchase => economy != null && round != null,
@@ -464,7 +483,7 @@ internal static partial class CaptureContract
             throw new InvalidDataException();
         return new(gen, sequence, time, new(kind, status, view, seat, round, economy, pieces, bans, pools, diy,
             mode, boss, training, preview, unknown, stage, hiddenBoss, waves, bonds, effects, teammates,
-            equips, hp, cost, kind == EventKind.Plan ? default : escaped.MoveToImmutable(), incomplete));
+            equips, hp, cost, kind == EventKind.Plan ? default : escaped.MoveToImmutable(), incomplete, combat, defeatedMask));
 
         ushort ReadEquipment()
         {

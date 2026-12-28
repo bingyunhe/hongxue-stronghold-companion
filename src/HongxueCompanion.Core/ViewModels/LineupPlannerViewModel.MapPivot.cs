@@ -117,7 +117,7 @@ public partial class LineupPlannerViewModel
                     + (liveBonds.Count > 0 ? $"；持有人选可激活{string.Join("、", liveBonds)}" : "；持有人选暂未激活盟约")
                     + (later.Length > 0 ? $"；超出当前终端：{string.Join("、", later.Distinct())}" : "");
                 string replay = scarce.HasValue
-                    ? $"SP3 回放 · {missing[Array.IndexOf(rate, scarce)]}在 {terminal} 本及以前的历史购买比例 {scarce:P1}"
+                    ? $"SP8 回放 · {missing[Array.IndexOf(rate, scarce)]}在 {terminal} 本及以前的历史购买比例 {scarce:P1}"
                     : missing.Count == 0 ? "目标人员已齐" : "当前缺卡暂无同终端的购买回放";
                 var main = library.Calculator.Compute(new Lineup { Slots = slots, Strategies = lineup.Strategies }).Where(c => c.BondType == "SEASON" && c.Activated)
                     .OrderByDescending(c => lineup.TargetCovenants.Any(t => t.Name == c.Name)).ThenByDescending(c => c.Count)
@@ -126,14 +126,16 @@ public partial class LineupPlannerViewModel
                 double? coverage = null;
                 if (main != null && baseline.Strategy == PlannerStrategy.Other)
                 {
-                    var match = BossCovenantRanking.Match(main, boss, regulation);
+                    var names = slots.Select(s => s.OperatorName);
+                    bool includeCoreCustom = BossCovenantRanking.HasCoreCustomSample(main, names);
+                    var match = BossCovenantRanking.Match(main, boss, regulation, includeCoreCustom);
                     bossPreference = match.Preference ?? 0;
                     if (match.Preference.HasValue) replay += $"\n{main} · {match.Note}";
-                    if (regulation == 8 && slots.Count == 8 && PlannerReplayEvidence.Compare(main, slots.Select(s => s.OperatorName)) is { } sp3)
+                    if (regulation == 8 && slots.Count == 8 && PlannerReplayEvidence.Compare(main, names) is { } comparison)
                     {
-                        var runs = sp3.Core.Runs + sp3.Small.Runs;
-                        coverage = (double)(sp3.Core.Coverage + sp3.Small.Coverage) / runs;
-                        replay += $"\nSP3 规程 8 · {runs} 局单人模拟，平均最多同时持有这套 {coverage:0.#}/8 人";
+                        var runs = comparison.Core.Runs + comparison.Small.Runs;
+                        coverage = (double)(comparison.Core.Coverage + comparison.Small.Coverage) / runs;
+                        replay += $"\nSP8 规程 8 · {runs} 局单人模拟，平均最多同时持有这套 {coverage:0.#}/8 人";
                     }
                 }
                 choices.Add(new(lineup, source, slots.Select(s => s.OperatorName).ToArray(), held.ToArray(), missing.ToArray(),

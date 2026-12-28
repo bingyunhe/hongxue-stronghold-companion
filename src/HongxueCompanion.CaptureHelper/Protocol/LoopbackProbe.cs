@@ -116,6 +116,8 @@ internal sealed class LoopbackProbe
             Room = id == 802;
             return true;
         }
+        if (Verified && (outbound ? id == 341 : id is 310 or 344 or 348 or 366))
+            return Room == false && length > 0;
         if (Verified || outbound && id is 317 or 327 or 355) return true;
         // Skip only bounded control traffic after an authentication request or
         // bidirectional heartbeat. Never scan an arbitrary payload for an anchor.

@@ -29,9 +29,31 @@ public class MapPivotRankingTests
         Assert.Equal(7, ranked[1].Held.Length);
         Assert.Contains("前排（待抓缺盾）", ranked[1].Reason);
         Assert.Contains("超出当前终端：缺盾", ranked[1].Reason);
-        Assert.Contains("SP3", ranked[0].Replay);
+        Assert.Contains("SP8 回放", ranked[0].Replay);
         Assert.NotNull(ranked[0].PurchaseRate);
         Assert.Null(ranked[1].PurchaseRate);
+    }
+
+    [Fact]
+    public async Task YanPivotUsesOnlyFinalNonReserveSlotsForCustomEvidence()
+    {
+        string[] names = ["乌有", "老鲤", "烛煌", "仇白", "截云", "拜松", "夕", "余", "赤刃明霄陈"];
+        var ops = names.Select(n => new Operator { Name = n, CoreCovenants = ["炎"] }).ToArray();
+        CovenantInfo[] covenants = [new() { Name = "炎", BondType = "SEASON", ActivateCount = 3 }];
+        var calc = new CovenantCalculator(ops, covenants, new Dictionary<string, string>());
+        var library = new LineupViewModel(new LineupStore(Path.GetTempPath(), calc.EquipmentRules), calc);
+        Lineup Team(string reserve) => new() { Name = reserve, Slots = names.Select(n =>
+            new LineupSlot { OperatorName = n, IsReserve = n == reserve }).ToList() };
+        library.LoadLineups([Team("余"), Team("赤刃明霄陈")]);
+        var vm = new LineupPlannerViewModel(new(ops, covenants), ops, new(), calc.EquipmentRules);
+        vm.SetBossContext("假想敌：茧", 8);
+        var ranked = await vm.FindMapPivotsAsync(library, names.Take(7).ToDictionary(n => n, _ => 1),
+            new HashSet<string>(), 8, 5, default);
+        var saved = ranked.Where(c => c.Source == "我的阵容").ToDictionary(c => c.Lineup.Name);
+        Assert.Contains("SP8 (V3.1.1 · 含核心自选)", saved["余"].Replay);
+        Assert.Contains("SP8 规程 8", saved["余"].Replay);
+        Assert.NotNull(saved["余"].ReplayCoverage);
+        Assert.Contains("SP8 (V3.1.1) 规程 11/14", saved["赤刃明霄陈"].Replay);
     }
 
     [Fact]

@@ -141,6 +141,147 @@ public class PlacementPlannerTests
     }
 
     [Fact]
+    public async Task SteelCratesKeepsFiveAttackersOnTheBoss()
+    {
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var ops = (await store.LoadOperatorsAsync()).Concat(await store.LoadCustomOperatorsAsync()).ToDictionary(o => o.Name);
+        var planner = new PlacementPlanner(ops, (await store.LoadCovenantsAsync()).Item1);
+        var map = (await GarrisonBoardStore.LoadAsync(DataDir))!.Find("desert_steel")!;
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(DataDir))!;
+        string[] names = ["乌啾", "角峰", "塞雷娅", "灰喉", "霜叶", "赤刃明霄陈", "水灯心", "烛煌"];
+        var pool = names.Select(n => new PlacementCandidate(n, false)).ToArray();
+        var plan = planner.Plan(routes.BossMapFor(map, "规程等级8", 14), pool,
+            new() { WaveRound = 14, BossName = "假想敌：胄" });
+        Assert.Equal(8, plan.Placed.Select(p => p.Cell).Distinct().Count());
+        Assert.Contains(plan.Checks, c => c.Ok && c.Text == "首领覆盖 5/5 名输出");
+    }
+
+    [Fact]
+    public async Task ExtraDefenderPrefersLeakProtectionToAnIdleTile()
+    {
+        var (planner, board) = await LoadAsync();
+        var map = board.Find("desert_crates")!;
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(DataDir))!;
+        string[] names = ["角峰", "镜匠", "仇白", "霜叶", "灰喉", "乌啾", "风絮"];
+        var pool = names.Select(n => new PlacementCandidate(n, false)).ToArray();
+        var options = new PlacementOptions
+        {
+            FieldCount = 7, WaveRound = routes.PlacementWaveRound("极速模拟", 3),
+            Pins = new Dictionary<string, PlacementPin> { ["角峰"] = new(new(4, 0), Facing.Right) }
+        };
+        var plan = planner.Plan(map, pool, options);
+        Assert.Equal(7, plan.Placed.Count);
+        Assert.Contains(plan.Find("镜匠")!.Cell, map.Routes.SelectMany(r => r));
+
+        // Keep both second-contact cells occupied. Changing the other six placements
+        // during the search must not mask an inverted score for B3 versus D3.
+        var layout = new Dictionary<string, (BoardCell, Facing)>
+        {
+            ["角峰"] = (new(4, 0), Facing.Right), ["仇白"] = (new(3, 0), Facing.Right),
+            ["霜叶"] = (new(2, 0), Facing.Right), ["灰喉"] = (new(3, 1), Facing.Right),
+            ["乌啾"] = (new(1, 0), Facing.Right), ["风絮"] = (new(4, 1), Facing.Up)
+        };
+        double Score(BoardCell cell)
+        {
+            layout["镜匠"] = (cell, Facing.Right);
+            return planner.Evaluate(map, pool, layout, options).Total;
+        }
+        Assert.True(Score(new(0, 3)) > Score(new(0, 1)));
+    }
+
+    [Fact]
+    public async Task MeleeFlankNeedsAnActualAllyToStack()
+    {
+        var (planner, board) = await LoadAsync();
+        var map = board.Find("desert_crates")!;
+        PlacementCandidate[] pool = [new("角峰", false), new("拜松", false), new("青枳", false)];
+        var layout = new Dictionary<string, (BoardCell, Facing)>
+        {
+            ["角峰"] = (new(4, 0), Facing.Right), ["拜松"] = (new(1, 1), Facing.Right)
+        };
+        double Score(BoardCell cell, Facing facing)
+        {
+            layout["青枳"] = (cell, facing);
+            return planner.Evaluate(map, pool, layout, new()).Total;
+        }
+        // At B3 facing left, only 拜松 behind 青枳 benefits. Facing down loses that benefit.
+        double rear = Score(new(0, 3), Facing.Left);
+        Assert.True(Score(new(0, 1), Facing.Left) > rear);
+        Assert.True(rear > Score(new(0, 1), Facing.Down));
+    }
+
+    [Fact]
+    public async Task HealingDefenderCanSupportTheLineWithinSkillRange()
+    {
+        var (planner, board) = await LoadAsync();
+        var map = board.Find("desert_crates")!;
+        PlacementCandidate[] pool = [new("角峰", false), new("黍", false)];
+        var layout = new Dictionary<string, (BoardCell, Facing)> { ["角峰"] = (new(4, 0), Facing.Right) };
+        double Score(int col)
+        {
+            layout["黍"] = (new(col, 1), Facing.Down);
+            return planner.Evaluate(map, pool, layout, new()).Total;
+        }
+        // Both cells are off the route. Only B6 puts 角峰 within the healing skill.
+        Assert.True(Score(3) > Score(0));
+    }
+
+    [Fact]
+    public async Task LongReachMeleeCanFightFromBesideTheRoute()
+    {
+        var (planner, board) = await LoadAsync();
+        var map = board.Find("desert_crates")!;
+        PlacementCandidate[] pool = [new("角峰", false), new("霜叶", false)];
+        var layout = new Dictionary<string, (BoardCell, Facing)> { ["角峰"] = (new(4, 0), Facing.Right) };
+        double Score(BoardCell cell, Facing facing)
+        {
+            layout["霜叶"] = (cell, facing);
+            return planner.Evaluate(map, pool, layout, new()).Total;
+        }
+        var beside = new BoardCell(3, 1);
+        Assert.DoesNotContain(beside, map.Routes.SelectMany(r => r));
+        double rear = Score(new(0, 3), Facing.Right);
+        Assert.True(Score(beside, Facing.Up) > rear);
+        Assert.True(rear > Score(beside, Facing.Down));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8)]
+    [InlineData(14)]
+    public async Task ExtraDefenderCoversDesertFront(int wave)
+    {
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var ops = (await store.LoadOperatorsAsync()).Concat(await store.LoadCustomOperatorsAsync()).ToDictionary(o => o.Name);
+        var planner = new PlacementPlanner(ops, (await store.LoadCovenantsAsync()).Item1);
+        var map = (await GarrisonBoardStore.LoadAsync(DataDir))!.Find("desert_crates")!;
+        if (wave == 14)
+            map = (await GarrisonRoundRouteStore.LoadAsync(DataDir))!.BossMapFor(map, "极速模拟", 9);
+        string[] names = ["黍", "拜松", "余", "赤刃明霄陈", "夕", "仇白", "风絮", "截云"];
+        var pool = names.Select(n => new PlacementCandidate(n, false)).ToArray();
+        var plan = planner.Plan(map, pool, new() { WaveRound = wave });
+        Assert.Equal(8, plan.Placed.Count);
+        var yu = plan.Find("余")!;
+        var occupied = plan.Placed.Select(p => p.Cell).ToHashSet();
+        var front = new HashSet<BoardCell>();
+        foreach (var route in map.Routes)
+        {
+            var approach = route.TakeWhile(c => !occupied.Contains(c)).ToArray();
+            Assert.True(approach.Length < route.Count);
+            front.UnionWith(approach.TakeLast(2));
+            front.Add(route[approach.Length]);
+        }
+        var hits = ops["余"].Profile!.RangeFor(false)!.Offsets(yu.Facing)
+            .Select(d => new BoardCell(yu.Cell.Col + d.Col, yu.Cell.Row + d.Row)).ToArray();
+        string details = string.Join(" / ", plan.Placed.Select(p => $"{p.Name} {p.Cell} {p.Facing}"));
+        Assert.True(PlacementCells.Code(yu.Cell) != "D3" && yu.Facing != Facing.Left, details);
+        // 余 has a self-only base range. Facing cannot extend it.
+        Assert.True(hits.Any(front.Contains), details);
+        var (dx, dy) = PlacementCells.Vector(yu.Facing);
+        Assert.True(front.Contains(new(yu.Cell.Col + dx, yu.Cell.Row + dy)), details);
+    }
+
+    [Fact]
     public async Task OrdinaryRoundsIgnoreBossNamesAndHiddenCombatUsesKnownMovingLeader()
     {
         var (planner, board) = await LoadAsync();

@@ -164,11 +164,8 @@ internal static class LineupStateFilterViewTests
     private static void Save(FrameworkElement view, GameShopTheme theme, bool night, int width, string state)
     {
         var folder = Path.Combine(TestOutput.Directory, "lineup-state-filters");
-        Directory.CreateDirectory(folder);
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth), (int)Math.Ceiling(view.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(view);
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var stream = File.Create(Path.Combine(folder, $"{theme}-{night}-{width}-{state}.png"));
-        encoder.Save(stream);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(folder, $"{theme}-{night}-{width}-{state}.png"));
     }
 }

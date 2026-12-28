@@ -8,6 +8,8 @@ namespace HongxueCompanion.Core.Services;
 // Panel layout and bright-name recognition follow StrongholdAssistant; see NOTICE.
 public sealed class RoundEnemyReader(IOcrEngine ocr, GarrisonRoundRouteStore? routes = null, IReadOnlySet<string>? bountyNames = null)
 {
+    internal bool IsBossRound(string? mode, int round) => routes?.PlacementWaveRound(mode, round) >= 14;
+
     internal readonly record struct Layout(Rectangle Title, Rectangle Names, Point? Button,
         bool HasBountyHeading, bool Scrolled, bool MoreBelow)
     {

@@ -14,6 +14,30 @@ public class LoopbackTests
     private static readonly Flow Battle = Lobby with { LocalPort = 50000 };
     private static readonly Flow Direct = new(0x0a000001, 55000, 0xc0000201, 6100);
 
+    [Fact]
+    public void BossDamageCannotProveAChannelOrExposeUnconfirmedUploads()
+    {
+        var probe = new LoopbackProbe();
+        foreach (int id in new[] { 310, 344, 348, 366 }) Assert.False(probe.Accept(false, 18, id));
+        Assert.Null(probe.Room);
+        var bodies = new List<int>();
+        var uploads = new Frames(true, false, (_, b, _) => bodies.Add(b.Length), () => { }, probe);
+        uploads.Reset(true);
+        Assert.True(probe.Accept(true, 1, 5));
+        uploads.Append(Frame(341, [1, 2]), 1);
+        Assert.True(probe.Accept(false, 100, 302));
+        probe.Verified = true;
+        uploads.Append(Frame(341, [1, 2]), 2);
+        Assert.Empty(bodies);
+        uploads.Confirmed = true;
+        uploads.Append(Frame(341, [1, 2]), 3);
+        Assert.Equal([2], bodies);
+        var room = new LoopbackProbe();
+        Assert.True(room.Accept(false, 100, 802));
+        room.Verified = true;
+        Assert.False(room.Accept(true, 12, 341));
+    }
+
     private sealed class Reader : ILoopbackReader
     {
         public readonly Queue<byte[]> Packets = [];

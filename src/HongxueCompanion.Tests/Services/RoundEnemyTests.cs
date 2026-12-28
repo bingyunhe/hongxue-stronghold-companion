@@ -2669,6 +2669,7 @@ public sealed partial class RoundEnemyTests
     }
 
     [Fact]
+    [Trait("Layer", "Benchmark")]
     public async Task SlowCaptureLeavesEnemyRequestActiveWhileFieldRecognitionTimesOut()
     {
         var ocr = new OversizedNameOcr();

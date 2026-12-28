@@ -80,6 +80,70 @@ public class PassiveScannerTests(ShopReaderFixture fixture, Xunit.Abstractions.I
     }
 
     [Theory]
+    [InlineData("round")]
+    [InlineData("match")]
+    [InlineData("closed")]
+    public async Task ConflictingDesktopAndRegularFramesStopFastTimerUntilShopChanges(string change)
+    {
+        var open = ImageBytes.ToBmp(File.ReadAllBytes(fixture.Sample("shop-terminal-tier1-color.png")));
+        using var screen = new Bitmap(1920, 1080);
+        var desktop = ImageBytes.Encode(screen);
+        var frame = open;
+        var ocr = EmptyOcr();
+        ocr.Setup(e => e.RecognizeRegionAsync(It.IsAny<byte[]>(), 0, 0, 672, 270))
+            .ReturnsAsync(() => frame == open ? [new OcrTextResult("收起", (510, 165, 55, 30))] : []);
+        int probes = 0, captures = 0;
+        var state = new Core.GameState.GameState();
+        using var scanner = new OcrScannerService(() => { Interlocked.Increment(ref probes); return desktop; },
+            new GarrisonOcrStrategy(), new ShopReader(ocr.Object, fixture.Names), EmptyOcr().Object, state, fixture.Names,
+            intervalMs: 60000) { CaptureScanFrame = () => { captures++; return (frame, true); } };
+        var shelf = Shelf(1, new ShopSlot(0, 1, 38, false));
+        var hidden = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scanner.ApplyPassiveSnapshot(shelf);
+        await scanner.ScanAsync(true);
+        scanner.GameStateUpdated += game => (game.ShopItems.Count == 0 ? hidden : restored).TrySetResult();
+        scanner.Start();
+        await hidden.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(2, probes);
+        await scanner.ScanAsync(true);
+        Assert.Single(state.ShopItems);
+        bool Enabled() => OcrScannerServiceTests.TimerEnabled(scanner, "_shopCloseTimer");
+        Assert.False(Enabled());
+        scanner.ApplyPassiveSnapshot(Shelf(1, new ShopSlot(0, 2, 162, false)));
+        for (int i = 0; i < 4; i++)
+        {
+            await Task.Delay(150);
+            await scanner.ScanAsync(true);
+            Assert.Single(state.ShopItems);
+            Assert.False(Enabled());
+        }
+        output.WriteLine($"Mismatch: desktop={probes}, regular={captures}, shop OCR={ocr.Invocations.Count}");
+        Assert.Equal(2, probes);
+        Assert.Equal(6, captures);
+        Assert.Single(ocr.Invocations);
+        restored = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (change == "closed")
+        {
+            frame = desktop;
+            await scanner.ScanAsync(true);
+            Assert.Empty(state.ShopItems);
+            frame = open;
+            await scanner.ScanAsync(true);
+        }
+        else
+        {
+            scanner.ApplyPassiveSnapshot(change == "round" ? shelf with
+            {
+                Round = FieldGroup<RoundState>.Complete(new(7, 3), 2)
+            } : shelf with { MatchGeneration = 2 });
+        }
+        await restored.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(Enabled());
+        Assert.Single(state.ShopItems);
+    }
+
+    [Theory]
     [InlineData(960)]
     [InlineData(1449)]
     [InlineData(2560)]
@@ -295,6 +359,44 @@ public class PassiveScannerTests(ShopReaderFixture fixture, Xunit.Abstractions.I
             Reads++;
             return GetEnumerator();
         }
+    }
+
+    [Theory]
+    [InlineData(BoardSide.Left)]
+    [InlineData(BoardSide.Right)]
+    public async Task PersonalBossSideIsBoundToCaptureMatchMapAndRound(BoardSide side)
+    {
+        var maps = (await GarrisonBoardStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(GarrisonRoundRoutesTests.DataDirectory))!;
+        const BoardCamera camera = BoardCamera.Expanded;
+        using var frame = new Bitmap(1280, 720);
+        var projection = BoardRecognizerTests.Pan(maps.Cameras[camera], .029, 0, side);
+        BoardRecognizerTests.DrawTerrain(frame, projection, maps.Fingerprints["desert_camo"][camera],
+            (.73, .76, .77), (4, 4, 8));
+        using (var g = Graphics.FromImage(frame))
+            g.FillRectangle(Brushes.Red, side == BoardSide.Left ? 890 : 191, 252, 186, 7);
+        var image = ImageBytes.Encode(frame);
+        var ocr = EmptyOcr();
+        using var scanner = new OcrScannerService(() => image, new GarrisonOcrStrategy(),
+            new ShopReader(ocr.Object, []), ocr.Object, new(), [])
+        {
+            BoardRecognizer = new(maps), RoundEnemyReader = new(ocr.Object, routes)
+        };
+        var prep = Shelf(2) with { MapId = "desert_camo", Mode = "险境模拟",
+            Round = FieldGroup<RoundState>.Complete(new(14, 3), 1) };
+        scanner.ApplyPassiveSnapshot(prep);
+        await scanner.ScanAsync(true);
+        var battle = prep with { Round = FieldGroup<RoundState>.Complete(new(14, 6), 2) };
+        Assert.Equal(side, scanner.ReadBossSide(battle));
+        Assert.Null(scanner.ReadBossSide(battle with { CaptureRevision = 1 }));
+        Assert.Null(scanner.ReadBossSide(battle with { RunRevision = 1 }));
+        Assert.Null(scanner.ReadBossSide(battle with { MatchGeneration = 2 }));
+        Assert.Null(scanner.ReadBossSide(battle with { ViewOwnership = ViewOwnership.Spectating }));
+        Assert.Null(scanner.ReadBossSide(battle with { MapId = "palace" }));
+        Assert.Null(scanner.ReadBossSide(battle with { Round = FieldGroup<RoundState>.Complete(new(15, 6), 3) }));
+        Assert.True(scanner.RoundEnemyReader.IsBossRound("极速模拟", 9));
+        Assert.True(scanner.RoundEnemyReader.IsBossRound("入门协议", 4));
+        Assert.False(scanner.RoundEnemyReader.IsBossRound("极速模拟", 8));
     }
 
     [Fact]

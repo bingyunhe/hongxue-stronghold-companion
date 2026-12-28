@@ -190,10 +190,7 @@ public sealed class PassiveCaptureViewTests(WpfTestHost ui)
                     var screen = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight),
                         96, 96, PixelFormats.Pbgra32);
                     screen.Render(content);
-                    var png = new PngBitmapEncoder();
-                    png.Frames.Add(BitmapFrame.Create(screen));
-                    using var file = File.Create(Path.Combine(folder, $"passive-{night}-{width}-{name}.png"));
-                    png.Save(file);
+                    UiVisualAssertions.SaveOptional(screen, Path.Combine(folder, $"passive-{night}-{width}-{name}.png"));
                 }
             }
             Assert.Equal([true, false], events);

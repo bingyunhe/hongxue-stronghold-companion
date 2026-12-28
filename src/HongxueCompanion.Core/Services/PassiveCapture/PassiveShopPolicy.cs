@@ -76,11 +76,52 @@ internal static class PassiveShopPolicy
         ShopLayout? currentLayout, ShopLayout? buttonLayout) =>
         canWatchShop && !capturing && !scanning && !manual && currentLayout != null && currentLayout == buttonLayout;
 
-    internal static CloseProbeAction OnCloseProbe(bool canWatchShop, bool scanning, bool manual,
-        ShopLayout? currentLayout, ShopLayout buttonLayout, bool lifecycleValid, bool sameButton, bool? visible) =>
-        visible == false && lifecycleValid && sameButton &&
-        CanProbeClose(canWatchShop, false, scanning, manual, currentLayout, buttonLayout)
-            ? CloseProbeAction.Close : CloseProbeAction.Keep;
+    // Owned by one scanner, under its run lock. Only a fresh frame can contradict a
+    // desktop close. Rebuilding the cards from a packet is not visual confirmation.
+    internal sealed class CloseProbe
+    {
+        private ShopReader.ShopButton? _missed;
+        private (ShopLayout Layout, long Tick)? _closed;
+        private ShopLayout? _backoff;
+        internal bool Suspended => _backoff != null;
+
+        internal void Reset()
+        {
+            _missed = null;
+            _closed = null;
+            _backoff = null;
+        }
+
+        internal CloseProbeAction Observe(bool canWatchShop, bool scanning, bool manual, ShopLayout? currentLayout,
+            ShopReader.ShopButton button, bool lifecycleValid, bool sameButton, bool? visible, long tick)
+        {
+            if (Suspended || visible != false || !lifecycleValid || !sameButton ||
+                !CanProbeClose(canWatchShop, false, scanning, manual, currentLayout, button.Layout))
+            {
+                _missed = null;
+                return CloseProbeAction.Keep;
+            }
+            if (!ReferenceEquals(_missed, button))
+            {
+                _missed = button;
+                return CloseProbeAction.Keep;
+            }
+            _missed = null;
+            _closed = (button.Layout, tick);
+            return CloseProbeAction.Close;
+        }
+
+        internal bool OnLocated(ShopLayout? layout, long tick)
+        {
+            _missed = null;
+            if (_backoff != layout) _backoff = null;
+            var closed = _closed;
+            _closed = null;
+            if (closed is not { } last || last.Layout != layout || tick - last.Tick is < 0 or > 2000) return false;
+            _backoff = layout;
+            return true;
+        }
+    }
 
     internal static VisualPublishAction OnVisualPublish(in RecognitionArbitration view, int? run, int currentRun,
         ShopLayout? currentLayout)

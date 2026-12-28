@@ -1,4 +1,4 @@
-"""Build the desktop reference from selected batches of paired SP3 replays."""
+"""Build the desktop reference from selected batches of paired SP8 replays."""
 import argparse
 import gzip
 import json
@@ -18,7 +18,8 @@ def build(folder, profiles, batches):
         for file in sorted(p for batch in batches for p in folder.glob(f"{batch}-{style}-*.json")):
             recording = read(file)
             meta = recording["metadata"]
-            if meta["difficulty"] != 8 or meta["style"] != style or meta["branch"] is not None:
+            if (meta["difficulty"] != 8 or meta["style"] != style or meta["branch"] is not None
+                    or meta["boss_rehearsal"] != 6 or meta["diy_mode"] != "core"):
                 raise ValueError(f"unexpected route policy in {file}")
             fingerprint = (meta["checkpoint"], meta["version"], meta["catalogue"])
             if source is not None and source != fingerprint:
@@ -66,7 +67,9 @@ if __name__ == "__main__":
     ap.add_argument("--batches", nargs="+", default=["training"], help="filename prefixes for the paired batches to include")
     args = ap.parse_args()
     repo = Path(__file__).resolve().parents[1]
-    table = build(args.recordings,read(repo/"data/operator_profiles.json")["operators"],args.batches)
+    profiles = read(repo/"data/operator_profiles.json")["operators"]
+    custom = read(repo/"data/custom_operator_profiles.json")["operators"]
+    table = build(args.recordings, profiles.keys() | custom.keys(), args.batches)
     target = repo/"src/HongxueCompanion.Core/Data/PlannerReplaySamples.json.gz"
     target.write_bytes(gzip.compress(json.dumps(table, ensure_ascii=False,separators=(",",":")).encode(),mtime=0))
     print(f"{table['PurchaseRuns']} trajectories; {len(table['Routes'])} main covenants; {target.stat().st_size} compressed bytes")

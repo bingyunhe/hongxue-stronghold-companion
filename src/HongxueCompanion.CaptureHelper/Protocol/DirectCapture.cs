@@ -263,6 +263,12 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
         }
         private void Upload(int id, ReadOnlySpan<byte> data, long now)
         {
+            if (id == 341)
+            {
+                try { Emit(_decoder.Hits(data, now), now); }
+                catch (InvalidDataException) { return; }
+                return;
+            }
             if (id == 303)
             {
                 CaptureEvent plan;
@@ -271,6 +277,7 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
                 Emit(plan, now);
                 return;
             }
+            if (id == 355) Emit(_decoder.Flush(now, true), now);
             var e = _decoder.Request(id, now);
             if (_probe is not { Verified: false }) Emit(e, now);
         }
@@ -278,10 +285,12 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
         {
             try
             {
+                if (id is 300 or 302 or 306 or 354) Emit(_decoder.Flush(now, true), now);
                 var e = _decoder.Decode(id, data, now);
                 if (_probe != null && !_incomplete && (e != null || id is 306 or 328)) _probe.Verified = true;
                 Emit(e, now);
             }
+            catch (InvalidDataException) when (id is 310 or 344 or 348 or 366) { }
             catch (InvalidDataException) { Gap(); }
         }
 
@@ -316,6 +325,7 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
         internal void Expire(long now)
         {
             _down.Expire(now);
+            if (!_incomplete) Emit(_decoder.Flush(now), now);
             if (_incomplete || _early.TryPeek(out var first) && now - first.At >= 500) Lost(now);
         }
 
@@ -331,6 +341,7 @@ internal sealed partial class DirectCapture(Func<Selection> lookup, Action<Envel
 
         internal void Lost(long now)
         {
+            if (!_incomplete) Emit(_decoder.Flush(now, true), now);
             Clear();
             if (_probe != null)
             {

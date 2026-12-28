@@ -16,29 +16,66 @@ public partial class SklandHistoryView
     internal GarrisonBoardData? Boards { get; set; }
     internal GarrisonRoundRouteStore? Routes { get; set; }
 
-    private void AddFormation(StackPanel panel, RunTimeline run, RunRound round, SklandHistoryRecord record)
+    private void AddFormation(StackPanel panel, RunTimeline run, RunRound round, SklandHistoryRecord record, string heading)
+    {
+        var title = MarkedTitle(heading);
+        panel.Children.Add(title);
+        if (!round.Locked)
+        {
+            panel.Children.Add(Label("未收到开战记录", "TextSecondaryBrush"));
+            return;
+        }
+
+        int routeRound = round.Round;
+        // A live boss signal can precede the roster table's scheduled boss wave.
+        if ((round.Boss || round.BossDamage != null) && Routes != null &&
+            Routes.PlacementWaveRound(run.Mode, routeRound) < 14 && Routes.LastRound(run.Mode, includeHidden: false) is > 0 and var regular)
+            routeRound = regular;
+        bool multi = record.Mode == SklandHistoryMode.Cooperative && round.BossDamage?.Solo != true;
+        var side = multi ? round.BossSide ?? BoardSide.Left : BoardSide.Left;
+        var formation = new StackPanel();
+        panel.Children.Add(formation);
+        if (!DrawFormation(formation, run, round, record, routeRound, side) || !multi) return;
+
+        string Caption() => side == BoardSide.Right ? "右侧 ⇄" : "左侧 ⇄";
+        var toggle = new Button { Content = Caption(), Style = (Style)FindResource("SmallActionButton"),
+            Height = 22, Padding = new Thickness(6, 0, 6, 0), ToolTip = "切换复盘战区" };
+        DockPanel.SetDock(toggle, Dock.Right);
+        title.Children.Insert(0, toggle);
+        toggle.Click += (_, _) =>
+        {
+            side = side == BoardSide.Right ? BoardSide.Left : BoardSide.Right;
+            toggle.Content = Caption();
+            formation.Children.Clear();
+            DrawFormation(formation, run, round, record, routeRound, side);
+        };
+    }
+
+    private bool DrawFormation(StackPanel panel, RunTimeline run, RunRound round, SklandHistoryRecord record,
+        int routeRound, BoardSide side)
     {
         const int size = 36, ruler = 16;
         Equipment? Lookup(string name) => service!.FindEquipment(record, name);
         Brush ColorFor(string key) => (Brush)FindResource(key);
         var map = Boards?.Find(round.MapId);
-        var match = map == null ? null : Routes?.Find(map.Id, run.Mode, round.Round,
-            round.Enemies.Where(e => e.Kind != "悬赏").Select(e => e.Name).ToArray());
+        var match = map == null ? null : Routes?.Find(map.Id, run.Mode, routeRound,
+            round.Enemies.Where(e => e.Kind != "悬赏").Select(e => e.Name).ToArray(), side: side);
         var stage = match?.Grid;
         int columns = stage?[0].Length ?? 9, rows = stage?.Length ?? 4;
         int inset = stage == null ? ruler : 0;
         var origin = stage == null ? new BoardCell(1, 0) : DeployView.StageOrigin(run.Mode);
-        var canvas = new Canvas { Width = inset + columns * size, Height = inset + rows * size, ClipToBounds = true };
+        var (first, endCol) = DeployView.StageColumns(columns, stage == null ? null : side);
+        int Column(int col) => stage == null ? col + origin.Col :
+            DeployView.StageColumn(col + origin.Col, columns, side) - first;
+        var canvas = new Canvas { Width = inset + (endCol - first) * size, Height = inset + rows * size, ClipToBounds = true };
         if (stage != null)
         {
-            map = Routes!.BossMapFor(map!, run.Mode, round.Round);
-            DeployView.DrawStageGrid(canvas, stage, ColorFor("SectionBackgroundBrush"), ColorFor("LineBrush"), 0, columns, size);
+            map = Routes!.BossMapFor(map!, run.Mode, routeRound);
+            DeployView.DrawStageGrid(canvas, stage, ColorFor("SectionBackgroundBrush"), ColorFor("LineBrush"), first, endCol, size);
             foreach (var (cell, type) in map.AllCells())
             {
                 if (type != BoardCellType.Defense && !GarrisonMap.CanDeploy(type, false)) continue;
-                int col = cell.Col + origin.Col, row = cell.Row + origin.Row;
-                Terrain(col, row, type);
-                if (stage.Length == 6 || type == BoardCellType.Defense) Terrain(columns - 1 - col, row, type);
+                Terrain(Column(cell.Col), cell.Row + origin.Row, type);
             }
         }
         else
@@ -58,11 +95,11 @@ public partial class SklandHistoryView
             foreach (var route in match.Routes) DrawRoute(route, false);
         if (map != null && Routes != null)
             foreach (var enemy in round.Enemies.Where(e => e.Kind == "悬赏"))
-                foreach (var route in Routes.FindBountyPaths(map.Id, run.Mode, round.Round, enemy.Name, null))
+                foreach (var route in Routes.FindBountyPaths(map.Id, run.Mode, routeRound, enemy.Name, null))
                     DrawRoute(route, true);
 
         foreach (var unit in round.Units.Where(u => u.Row >= 0))
-            Place(Tile(unit), inset + (unit.Col + origin.Col) * size + 1, inset + (unit.Row + origin.Row) * size + 1);
+            Place(Tile(unit), inset + Column(unit.Col) * size + 1, inset + (unit.Row + origin.Row) * size + 1);
         panel.Children.Add(new Viewbox { Child = canvas, StretchDirection = StretchDirection.DownOnly });
         if (map == null) panel.Children.Add(Label("未记录地图，仅显示站位", "TextSecondaryBrush", 10));
         else if (hasCandidate)
@@ -89,6 +126,8 @@ public partial class SklandHistoryView
             EquipmentVisual.FillRack(rack, stored, Lookup);
             panel.Children.Add(rack);
         }
+
+        return stage != null;
 
         void Place(UIElement element, double x, double y)
         {
@@ -122,17 +161,22 @@ public partial class SklandHistoryView
                 bool stationary = segment.All(c => c == segment[0]);
                 IReadOnlyList<BoardCell> path = segment;
                 if (stage != null && segment[0].Col == columns / 2 && gates.Add(segment[0]))
-                    Terrain(segment[0].Col, segment[0].Row, BoardCellType.Spawn);
+                    Terrain(segment[0].Col - first, segment[0].Row, BoardCellType.Spawn);
                 if (stage is { Length: 6 } && !stationary && ReferenceEquals(segment, route.Path.Segments[^1]))
                     path = DeployView.ConnectStageExit(segment, map!, origin, columns);
-                var points = new PointCollection(path.Select(c => new Point(
-                    inset + (c.Col + (stage == null ? origin.Col : 0) + .5) * size, inset + (c.Row + .5) * size)));
+                IEnumerable<Point[]> segments = stage != null ? DeployView.BossRouteSegments(path, first, endCol, size) :
+                    [path.Select(c => new Point(inset + (Column(c.Col) + .5) * size, inset + (c.Row + .5) * size)).ToArray()];
+                foreach (var points in segments) DrawSegment(points, stationary);
+            }
+
+            void DrawSegment(Point[] points, bool stationary)
+            {
                 if (stationary)
                 {
                     Place(new Ellipse { Width = 9, Height = 9, Stroke = brush, StrokeThickness = 2 }, points[0].X - 4.5, points[0].Y - 4.5);
-                    continue;
+                    return;
                 }
-                canvas.Children.Add(new Polyline { Points = points, Stroke = brush, StrokeThickness = 2.8,
+                canvas.Children.Add(new Polyline { Points = new PointCollection(points), Stroke = brush, StrokeThickness = 2.8,
                     StrokeDashArray = route.Candidate || bounty ? [3, 2] : null, IsHitTestVisible = false });
                 var end = points[^1];
                 var direction = end - points.Last(p => p != end);
@@ -152,6 +196,7 @@ public partial class SklandHistoryView
             var op = service!.FindOperator(record, unit.Name);
             var portrait = new Avatar { Source = op?.IconPath, Text = unit.Name };
             var facing = unit.Row >= 0 ? unit.Facing : null;
+            if (stage != null && facing is { } original) facing = DeployView.StageFacing(original, side);
             if (unit.Elite)
                 portrait.Badge = new TextBlock { Text = "★", FontSize = facing.HasValue ? 9 : 11,
                     LineHeight = facing.HasValue ? 9 : double.NaN, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,

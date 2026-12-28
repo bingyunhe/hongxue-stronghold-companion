@@ -29,7 +29,6 @@ public sealed class ShopMarkerViewTests(WpfTestHost ui)
         var layout = new ShopLayout(frame.Width, frame.Height, GameShopTheme.Terminal, lefts[^1], pitch);
         var backdrop = new BitmapImage(new Uri(file));
         var folder = Path.Combine(TestOutput.Directory, "shop-markers");
-        Directory.CreateDirectory(folder);
         foreach (var mode in Enum.GetValues<ShopMarkerMode>())
         {
             var canvas = new Canvas { Background = new ImageBrush(backdrop) };
@@ -53,7 +52,7 @@ public sealed class ShopMarkerViewTests(WpfTestHost ui)
             canvas.Arrange(new Rect(size));
             var bitmap = new RenderTargetBitmap(frame.Width, frame.Height, 144, 144, PixelFormats.Pbgra32);
             bitmap.Render(canvas);
-            UiVisualAssertions.Save(new CroppedBitmap(bitmap, new Int32Rect(785, 755, 995, 365)),
+            UiVisualAssertions.SaveOptional(new CroppedBitmap(bitmap, new Int32Rect(785, 755, 995, 365)),
                 Path.Combine(folder, $"overlay-{mode}.png"));
         }
     }, nameof(MeasuredShopSlotsKeepAllFourAnchorsClearOfPrices));
@@ -109,6 +108,7 @@ public sealed class ShopMarkerViewTests(WpfTestHost ui)
         finally { overlay.Close(); }
     }, nameof(OverlayUpdatesSameCardWithoutAnimationOrHitTesting));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -148,7 +148,6 @@ public sealed class ShopMarkerViewTests(WpfTestHost ui)
                 UiVisualAssertions.EnsureVisibleForContrast(card.MainSample, panel.SettingsScroll);
                 UiVisualAssertions.EnsureVisibleForContrast(Row(0).Palette, panel.SettingsScroll);
                 var folder = Path.Combine(TestOutput.Directory, "shop-markers");
-                Directory.CreateDirectory(folder);
                 UpdateHistoryViewTests.Save(panel, Path.Combine(folder, $"{theme}-{night}-{state}.png"));
                 if (state == "stage")
                 {

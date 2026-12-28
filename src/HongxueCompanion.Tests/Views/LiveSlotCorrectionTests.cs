@@ -334,10 +334,7 @@ public sealed class LiveSlotCorrectionTests(WpfTestHost ui)
             View.UpdateLayout();
             var image = new RenderTargetBitmap((int)View.ActualWidth, (int)View.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             image.Render(View);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(image));
-            using var output = File.Create(Path.Combine(TestOutput.Directory, $"live-slot-{name}.png"));
-            encoder.Save(output);
+            UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, $"live-slot-{name}.png"));
         }
 
         public void Dispose()

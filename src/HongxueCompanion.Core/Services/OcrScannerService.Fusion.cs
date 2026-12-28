@@ -10,6 +10,7 @@ public partial class OcrScannerService
     private PassiveMatchSnapshot? _passiveSnapshot;
     private (int Run, long Capture, long Match, long Sequence)? _activeBattle;
     private volatile ShopLayout? _passiveShop;
+    private readonly PassiveShopPolicy.CloseProbe _closeProbe = new();
     private string? _shopLayoutSource;
 
     private bool _shopWakePending;
@@ -116,8 +117,12 @@ public partial class OcrScannerService
             else if (before.MatchGeneration != next.MatchGeneration || before.Diy.IsDefault ||
                 !before.Diy.AsSpan().SequenceEqual(next.Diy.AsSpan()))
                 custom = _passiveCustomOpening = next.CustomOpening();
+            var shop = ArbitrationFor(next).Shop;
+            if (before.MatchGeneration != next.MatchGeneration || before.Round?.Round != next.Round?.Round ||
+                before.ShopSize != next.ShopSize || !shop.Needs(FrameEvidence.LocateAnchor))
+                _closeProbe.Reset();
             shopChanged = UpdatePassiveShop(PassiveShopPolicy.OnPassiveSnapshot(before, next, _passiveShop,
-                _pauseBanScreenDetection || _banScreenActive, _shopReader.Theme, ArbitrationFor(next).Shop));
+                _pauseBanScreenDetection || _banScreenActive, _shopReader.Theme, shop));
             mapChanged = before.MapId != next.MapId;
             if (mapChanged)
             {
@@ -201,7 +206,7 @@ public partial class OcrScannerService
     private bool SetPassiveShop(ShopLayout? layout, List<ShopItem> items)
     {
         _passiveShop = layout;
-        if (!_disposed) _shopCloseTimer.Enabled = layout != null && CanWatchShop;
+        if (!_disposed) _shopCloseTimer.Enabled = CanProbeShopClose;
         _stabilizer.Reset();
         if (items.Count == _gameState.ShopItems.Count && items.Zip(_gameState.ShopItems).All(p =>
             p.First.Id == p.Second.Id && p.First.Price == p.Second.Price && p.First.OcrRegion == p.Second.OcrRegion)) return false;
@@ -212,6 +217,8 @@ public partial class OcrScannerService
     // Called under _runLock. Only an active scanner with a fresh, own preparation shelf may capture.
     private bool CanWatchShop => !_disposed && _scanTimer.Enabled && !_pauseBanScreenDetection && !_banScreenActive &&
         Arbitration.Shop.TriggerMode == TriggerMode.EventWake;
+
+    private bool CanProbeShopClose => _passiveShop != null && !_closeProbe.Suspended && CanWatchShop;
 
     private void TryWakeShop()
     {
@@ -274,7 +281,7 @@ public partial class OcrScannerService
         lock (_runLock)
         {
             var anchor = _shopReader.OpenButton;
-            if (!PassiveShopPolicy.CanProbeClose(CanWatchShop, _capturingShop, _scanning != 0, _manualField != 0,
+            if (!PassiveShopPolicy.CanProbeClose(CanProbeShopClose, _capturingShop, _scanning != 0, _manualField != 0,
                 _passiveShop, anchor?.Layout)) return;
             button = anchor!;
             connection = _getConnection?.Invoke();
@@ -288,9 +295,9 @@ public partial class OcrScannerService
                 _captureScreen() is { } bytes && BmpPixels.TryRead(bytes) is { } frame ? button.Matches(frame) : null;
             lock (_runLock)
             {
-                var action = PassiveShopPolicy.OnCloseProbe(CanWatchShop, _scanning != 0, _manualField != 0,
-                    _passiveShop, button.Layout, _runRevision == run && IsCurrentCapture(connection, revision),
-                    ReferenceEquals(button, _shopReader.OpenButton), visible);
+                var action = _closeProbe.Observe(CanProbeShopClose, _scanning != 0, _manualField != 0,
+                    _passiveShop, button, _runRevision == run && IsCurrentCapture(connection, revision),
+                    ReferenceEquals(button, _shopReader.OpenButton), visible, CaptureTick());
                 if (action == CloseProbeAction.Keep || !SetPassiveShop(null, [])) return;
             }
             GameStateUpdated?.Invoke(_gameState);
@@ -357,7 +364,7 @@ public partial class OcrScannerService
     {
         var theme = _shopReader.Theme;
         var layout = await _shopReader.LocateAsync(pixels, observed.ShopSize);
-        bool changed;
+        bool changed, enteredBackoff = false;
         PassiveShopPolicy.LocateResult result;
         lock (_runLock)
         {
@@ -367,10 +374,16 @@ public partial class OcrScannerService
                 theme, _shopReader.Theme, valid, CanWatchShop);
             if (result.ThemeChanged) LogSource("shop", ref _lastShop, PassiveShopPolicy.ThemeChange);
             if (result.ShopDecision is { } shop) LogSource("shop", ref _lastShop, shop);
+            if (result.Action is LocateAction.Takeover or LocateAction.Close)
+                enteredBackoff = _closeProbe.OnLocated(result.Layout, CaptureTick());
+            else if (result.ClearExisting || result.ThemeChanged)
+                _closeProbe.Reset();
             changed = result.Items != null ? SetPassiveShop(result.Layout, result.Items) :
                 result.ClearExisting && SetPassiveShop(null, []);
             if (result.Rewake) _shopWakePending = true;
         }
+        if (enteredBackoff)
+            AppLogger.Info("ShopCloseProbe", $"round={observed.Round?.Round} same layout reopened within 2s, using regular scans");
         if (result.Layout is { } accepted)
             LogShopLayout(accepted.Estimated ? "passive-anchor" : _shopReader.HasLockedLayout ? "passive-locked" : "passive-measured");
         if (changed) GameStateUpdated?.Invoke(_gameState);

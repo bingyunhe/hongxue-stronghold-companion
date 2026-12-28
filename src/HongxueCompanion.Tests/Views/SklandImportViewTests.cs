@@ -23,6 +23,7 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class SklandImportViewTests(WpfTestHost ui)
 {
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -1189,11 +1190,7 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
 
     private static void SaveImage(BitmapSource image, string name)
     {
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
         var folder = Path.Combine(TestOutput.Directory, "skland-import-previews");
-        Directory.CreateDirectory(folder);
-        using var stream = File.Create(Path.Combine(folder, name + ".png"));
-        encoder.Save(stream);
+        UiVisualAssertions.SaveOptional(image, Path.Combine(folder, name + ".png"));
     }
 }

@@ -233,7 +233,6 @@ internal static class CloseBehaviorViewTests
         }
         var bitmap = new RenderTargetBitmap(raw.PixelWidth, raw.PixelHeight, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);
-        var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(path); png.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, path);
     }
 }

@@ -42,7 +42,7 @@ public partial class ThemeAndHighlightTests
     public Task HoverAndPinnedDetailsTests_ReferenceCards(GameShopTheme theme, bool night) => ui.RunAsync(() =>
     {
         ThemeManager.Apply(theme, night);
-        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "reference-cards"));
+        var shots = Path.Combine(TestOutput.Directory, "reference-cards");
         var host = new DetailsOwner { Width = 350, Height = 520, Left = -20000, Top = -20000,
             FontWeight = FontWeights.Bold, ShowInTaskbar = false, ShowActivated = false };
         void Pump() => host.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
@@ -91,7 +91,7 @@ public partial class ThemeAndHighlightTests
         var blocks = TooltipTextFormatter.SplitStrategy(strategy.Description);
         Assert.Contains(texts, t => TooltipText.GetText(t) == blocks.Effects.Single().Text && t.FontWeight == FontWeights.Normal);
         Assert.Contains(texts, t => TooltipText.GetText(t) == blocks.UpgradeBody && t.FontWeight == FontWeights.Normal);
-        Save(strategies.DetailsCard, Path.Combine(shots.FullName, $"{theme}-{night}-strategy.png"));
+        Save(strategies.DetailsCard, Path.Combine(shots, $"{theme}-{night}-strategy.png"));
         strategies.CloseDetails();
 
         var bounties = new ReferenceCatalogueView();
@@ -116,13 +116,13 @@ public partial class ThemeAndHighlightTests
             Assert.Contains(body.Inlines.OfType<Run>(), r => r.Text.Contains("法术大师A2") && r.FontWeight == FontWeights.Normal);
             Assert.Equal(variant.Text, string.Concat(body.Inlines.OfType<Run>().Select(r => r.Text)));
         }
-        Save(bounties.DetailsCard, Path.Combine(shots.FullName, $"{theme}-{night}-bounty.png"));
+        Save(bounties.DetailsCard, Path.Combine(shots, $"{theme}-{night}-bounty.png"));
         Open(bounties, 1);
         Assert.Equal(order, bounties.BountyVariants.Items.Cast<CodexBounty>().Select(b => b.Tag));
         var current = Assert.Single(Descendants<TextBlock>(bounties.BountyVariants), t => t.IsVisible && t.Text == "当前");
         Assert.Same(variants[1], current.DataContext);
         bool inspect = theme == GameShopTheme.Closure && !night || theme == GameShopTheme.Terminal && night;
-        if (inspect) Save(bounties.DetailsCard, Path.Combine(shots.FullName, $"{theme}-{night}-bounty-switched.png"));
+        if (inspect) Save(bounties.DetailsCard, Path.Combine(shots, $"{theme}-{night}-bounty-switched.png"));
         bounties.CloseDetails();
 
         if (inspect)
@@ -144,7 +144,7 @@ public partial class ThemeAndHighlightTests
                     var term = Assert.Single(descriptions[1].Inlines.OfType<InlineUIContainer>());
                     Assert.Equal("赘生甲壳", Assert.IsType<TextBlock>(Assert.IsType<Border>(term.Child).Child).Text);
                 }
-                Save(view.DetailsCard, Path.Combine(shots.FullName, $"{theme}-{night}-{name}.png"));
+                Save(view.DetailsCard, Path.Combine(shots, $"{theme}-{night}-{name}.png"));
                 view.CloseDetails();
             }
 
@@ -156,7 +156,7 @@ public partial class ThemeAndHighlightTests
                 Assert.Contains(name == "幻画为真" ? "拖拽使用" : "点击使用", visible);
                 Assert.Contains(name == "幻画为真" ? "消耗 0" : "消耗 1", visible);
                 Assert.Contains(name == "幻画为真" ? "每场模拟限1次" : "局内解锁 · 调度中心等级达到4级解锁", visible);
-                Save(view.DetailsCard, Path.Combine(shots.FullName, $"{theme}-{night}-{name}.png"));
+                Save(view.DetailsCard, Path.Combine(shots, $"{theme}-{night}-{name}.png"));
                 view.CloseDetails();
             }
         }
@@ -238,7 +238,7 @@ public partial class ThemeAndHighlightTests
         var op = ops.Single(o => o.Name == "折光");
         var bosses = new BossDataService();
         bosses.LoadAsync(data).GetAwaiter().GetResult();
-        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "hover-pinned", theme.ToString()));
+        var shots = Path.Combine(TestOutput.Directory, "hover-pinned", theme.ToString());
         var area = SystemParameters.WorkArea;
         var host = new DetailsOwner
         {
@@ -272,7 +272,7 @@ public partial class ThemeAndHighlightTests
         void Capture(FrameworkElement details, string name)
         {
             CheckSide(details);
-            Save(details, Path.Combine(shots.FullName, name + ".png"));
+            Save(details, Path.Combine(shots, name + ".png"));
         }
         static void MouseEvent(IInputElement target, RoutedEvent ev) =>
             target.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = ev });

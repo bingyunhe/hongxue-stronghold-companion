@@ -9,6 +9,7 @@ using Xunit.Abstractions;
 namespace HongxueCompanion.Tests.Services;
 
 [Collection("Update environment")]
+[Trait("Layer", "UpdateIntegration")]
 public class UpdateScriptExecutionTests(ITestOutputHelper output) : IAsyncLifetime
 {
     private readonly string _root = Directory.CreateTempSubdirectory("HongxueCompanion-UpdateTests-").FullName;

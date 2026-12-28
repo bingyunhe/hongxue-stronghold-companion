@@ -289,6 +289,7 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
         }
     }), nameof(SavedCdkAppliesMirrorDataWithoutRestart));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task CheckApplyResetAndSwitchOpenThemes() => ui.RunAsync(() => Run(async () =>
     {
@@ -459,7 +460,7 @@ public sealed class HotDataSettingsViewTests(WpfTestHost ui)
                     context.DrawRectangle(new VisualBrush(card), null, new Rect(card.RenderSize));
                 }
                 bitmap.Render(drawing);
-                UiVisualAssertions.Save(bitmap, Path.Combine(folder.FullName, $"{label}-{dpi}.png"));
+                UiVisualAssertions.SaveOptional(bitmap, Path.Combine(folder.FullName, $"{label}-{dpi}.png"));
                 if (dpi != 96) continue;
                 var ratios = new Dictionary<string, double>();
                 foreach (var text in about ? new[] { panel.UpdateStatusText } : new[] { panel.HotDataStatusText, panel.HotDataVersion })

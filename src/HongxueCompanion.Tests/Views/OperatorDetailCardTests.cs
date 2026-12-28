@@ -22,6 +22,14 @@ namespace HongxueCompanion.Tests.Views;
 public sealed class OperatorDetailCardTests(WpfTestHost ui)
 {
     [Theory]
+    [InlineData("uniequip_001_chen3", null, "初始模组")]
+    [InlineData("uniequip_001_chen3", "uniequip_001_chen3", "初始模组")]
+    [InlineData("uniequip_002_chen3", "专属模组", "专属模组")]
+    [InlineData("unknown_gear", null, "unknown_gear")]
+    public void ModuleLabelsPreserveKnownNamesAndUnknownIds(string id, string? name, string expected) =>
+        Assert.Equal(expected, OperatorHoverContext.ModuleDisplayName(id, name) ?? id);
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public Task HarukaSkillSwitchesWithoutDuplicatingDescriptions(bool night) => ui.RunAsync(() =>
@@ -32,7 +40,7 @@ public sealed class OperatorDetailCardTests(WpfTestHost ui)
         var op = Task.Run(store.LoadOperatorsAsync).GetAwaiter().GetResult().Single(o => o.Name == "遥");
         var skill = op.Details!.Skills![1];
         var card = new OperatorDetailCard(op, true, Task.Run(() => LoadoutIconIndex.LoadAsync(data)).GetAwaiter().GetResult(), skill.Id, null);
-        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "haruka"));
+        var shots = Path.Combine(TestOutput.Directory, "haruka");
         var trigger = new Button();
         var owner = new Window { Width = 350, Height = 450, Top = -20000, Left = -20000, ShowActivated = false,
             ShowInTaskbar = false, Content = trigger };
@@ -61,10 +69,7 @@ public sealed class OperatorDetailCardTests(WpfTestHost ui)
         }
         var image = new RenderTargetBitmap((int)card.ActualWidth, (int)Math.Ceiling(card.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         image.Render(card);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
-        using var stream = File.Create(Path.Combine(shots.FullName, $"skill-{night}.png"));
-        encoder.Save(stream);
+        UiVisualAssertions.SaveOptional(image, Path.Combine(shots, $"skill-{night}.png"));
 
         skill.Elite.Description = "改为治疗附近所有干员";
         card.SkillPicker.SelectedIndex = 2;
@@ -178,7 +183,7 @@ public partial class ThemeAndHighlightTests
         ThemeManager.Apply(theme, night);
         var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var ops = store.LoadOperatorsAsync().GetAwaiter().GetResult();
-        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "trigger-dpi"));
+        var shots = Path.Combine(TestOutput.Directory, "trigger-dpi");
         foreach (var op in ops.Where(o => o.Name is "奥尔佳" or "凯瑟琳"))
         foreach (int dpi in new[] { 96, 120 })
         {
@@ -193,10 +198,7 @@ public partial class ThemeAndHighlightTests
             var bitmap = new RenderTargetBitmap((int)Math.Ceiling(card.ActualWidth * scale),
                 (int)Math.Ceiling(card.ActualHeight * scale), dpi, dpi, PixelFormats.Pbgra32);
             bitmap.Render(card);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using var stream = File.Create(Path.Combine(shots.FullName, $"{theme}-{dpi}-{op.Name}.png"));
-            encoder.Save(stream);
+            UiVisualAssertions.SaveOptional(bitmap, Path.Combine(shots, $"{theme}-{dpi}-{op.Name}.png"));
         }
     }, $"TriggerDpi-{theme}");
 
@@ -210,7 +212,7 @@ public partial class ThemeAndHighlightTests
         ThemeManager.Apply(theme, night);
         var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var ops = store.LoadOperatorsAsync().GetAwaiter().GetResult();
-        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "operator-traits"));
+        var shots = Path.Combine(TestOutput.Directory, "operator-traits");
         var owner = new Window { Width = 350, Height = 450, Top = -20000, Left = -20000, ShowActivated = false, ShowInTaskbar = false };
         var trigger = new Button { FontWeight = FontWeights.Bold };
         owner.Content = trigger;
@@ -266,7 +268,7 @@ public partial class ThemeAndHighlightTests
                         "<获得时>" + string.Concat(Runs(body).Select(r => r.Text)));
                 }
             }
-            Save(card, Path.Combine(shots.FullName, $"{theme}-{night}-{name}.png"));
+            Save(card, Path.Combine(shots, $"{theme}-{night}-{name}.png"));
             for (int i = 1; i <= 2; i++)
             {
                 card.Mode.SelectedIndex = i;
@@ -307,7 +309,7 @@ public partial class ThemeAndHighlightTests
             Width = 350, Height = Math.Min(600, SystemParameters.WorkArea.Height), Left = -20000, Top = -20000,
             ShowActivated = false, ShowInTaskbar = false, LoadoutIcons = LoadoutIconIndex.LoadAsync(directory).GetAwaiter().GetResult()
         };
-        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "operator-details", night ? "night" : "day"));
+        var shots = Path.Combine(TestOutput.Directory, "operator-details", night ? "night" : "day");
         var context = SynchronizationContext.Current;
         double scale = 1;
         void Pump() => panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
@@ -347,7 +349,7 @@ public partial class ThemeAndHighlightTests
             Assert.True(detail.ActualWidth > 0 && detail.ActualHeight > 0);
             var popupRoot = (FrameworkElement)PresentationSource.FromVisual(detail).RootVisual;
             Assert.InRange(popupRoot.ActualWidth, detail.ActualWidth * scale - 1, detail.ActualWidth * scale + 2);
-            Save(popupRoot, Path.Combine(shots.FullName, name + ".png"));
+            Save(popupRoot, Path.Combine(shots, name + ".png"));
         }
         OperatorCard Row(string name)
         {
@@ -483,6 +485,12 @@ public partial class ThemeAndHighlightTests
                 Check(history, tracked, $"history-{factor * 100}", choices[0]);
             }
             panel.Appearance.ScaleOverrides[UiScaleTarget.Codex] = scale = 1;
+            history.Open(tracked, new OperatorHoverContext(op, null, "uniequip_001_chen3", null, [], false), template);
+            Check(history, tracked, "history-initial", choices[0], card =>
+            {
+                Assert.True(card.ModuleSection.IsVisible);
+                Assert.Equal("初始模组", card.ModuleName.Text);
+            });
             history.Open(tracked, new OperatorHoverContext(op, null, "unknown", "旧模组", [], false), template);
             Check(history, tracked, "history-name-only", choices[0], card =>
             {

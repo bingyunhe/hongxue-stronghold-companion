@@ -1179,7 +1179,7 @@ public class CoordinatorTests
         await client.ReadExactlyAsync(command, stop.Token);
         Assert.Equal(CaptureContract.Start, command[0]);
         var data = CaptureContract.Encode(new(9, 4, 17, Own));
-        Assert.Equal(2, ReadUInt16LittleEndian(data));
+        Assert.Equal(3, ReadUInt16LittleEndian(data));
         Assert.Equal(302, ReadUInt16LittleEndian(data.AsSpan(2)));
         Assert.Equal(data.Length - CaptureContract.HeaderSize, ReadInt32LittleEndian(data.AsSpan(4)));
         var read = CaptureContract.ReadAsync(server, stop.Token);

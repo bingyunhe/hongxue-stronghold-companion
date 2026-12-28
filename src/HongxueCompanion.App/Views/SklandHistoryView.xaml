@@ -313,9 +313,6 @@
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value></Setter>
-            <Style.Triggers>
-                <DataTrigger Binding="{Binding Members.Length}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-            </Style.Triggers>
         </Style>
         <Style x:Key="HistoryCardButton" TargetType="Button" BasedOn="{StaticResource ClickableButtonBase}">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -993,6 +990,9 @@
                                     </Border>
                                     <TextBlock Text="{Binding HiddenBossText}" Style="{StaticResource HistoryMessage}" VerticalAlignment="Center" Margin="0,2,0,0"/>
                                 </DockPanel>
+                                <TextBlock Text="{Binding BossHighlight}" Style="{StaticResource HistoryMessage}" Margin="0,3,0,0"
+                                           Visibility="{Binding HasBossHighlight, Converter={StaticResource HistoryVisibility}}"
+                                           Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             </StackPanel>
                         </StackPanel>
                     </Button>
@@ -1074,6 +1074,7 @@
                                     </StackPanel>
                                 </Grid>
                             </Border>
+                            <StackPanel x:Name="OfficialBossOverview"/>
                             <Border Style="{StaticResource HistoryCard}"><StackPanel>
                                 <DockPanel Margin="0,0,0,6">
                                     <TextBlock DockPanel.Dock="Right" Text="金框为精锐" Style="{StaticResource MetricLabel}" Foreground="{DynamicResource EliteTextBrush}"/>
@@ -1081,8 +1082,14 @@
                                     <TextBlock Text="{Binding SquadTitle}" Style="{StaticResource HistorySection}" Margin="0"/>
                                 </DockPanel>
                                 <ContentPresenter Content="{Binding Slots}" ContentTemplate="{StaticResource HistorySquad}"/>
-                                <Expander x:Name="MemberDetails" Style="{StaticResource MemberFold}" IsExpanded="False"
-                                          Header="{Binding MemberTitle}">
+                                <Expander x:Name="MemberDetails" IsExpanded="False" Header="{Binding MemberTitle}">
+                                    <Expander.Style>
+                                        <Style TargetType="Expander" BasedOn="{StaticResource MemberFold}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Members.Length}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Expander.Style>
                                     <ItemsControl ItemsSource="{Binding Members}">
                                         <ItemsControl.ItemTemplate><DataTemplate>
                                             <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,3">

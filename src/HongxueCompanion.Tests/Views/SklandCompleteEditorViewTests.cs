@@ -387,7 +387,7 @@ public sealed class SklandCompleteEditorViewTests(WpfTestHost ui)
 
     private static void Capture(Window window, string name, ContextMenu? menu = null)
     {
-        var output = Path.Combine(TestOutput.Directory, "skland-complete-editor"); Directory.CreateDirectory(output);
+        var output = Path.Combine(TestOutput.Directory, "skland-complete-editor");
         window.UpdateLayout();
         var raw = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         raw.Render(window);
@@ -404,8 +404,7 @@ public sealed class SklandCompleteEditorViewTests(WpfTestHost ui)
             }
         }
         var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32); bitmap.Render(visual);
-        var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(Path.Combine(output, name + ".png")); png.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, name + ".png"));
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject

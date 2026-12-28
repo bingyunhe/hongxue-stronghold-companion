@@ -139,7 +139,7 @@ internal static class ConfigurationViewTests
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         var background = new DrawingVisual(); using (var draw = background.RenderOpen()) draw.DrawRectangle(window.Background, null, new Rect(root.RenderSize));
         bitmap.Render(background); bitmap.Render(root);
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap)); using var file = File.Create(path); encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, path);
     }
     private static double Contrast(Color a, Color b)
     {

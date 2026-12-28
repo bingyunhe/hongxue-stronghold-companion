@@ -181,11 +181,19 @@ public partial class DeployView
 
     private double StageX(int col) => (col - _bossColOffset) * S;
 
-    private bool VisibleBossColumn(int col) => col >= _bossColOffset && col < _bossColEnd;
+    internal static (int First, int End) StageColumns(int columns, BoardSide? side) =>
+        (side == BoardSide.Right ? columns / 2 : 0, side == BoardSide.Left ? columns / 2 + 1 : columns);
 
-    private IEnumerable<Point[]> BossRouteSegments(IReadOnlyList<BoardCell> route)
+    internal static int StageColumn(int col, int columns, BoardSide side) =>
+        side == BoardSide.Left ? col : columns - 1 - col;
+
+    internal static Facing StageFacing(Facing facing, BoardSide side) => side == BoardSide.Right
+        ? facing switch { Facing.Left => Facing.Right, Facing.Right => Facing.Left, _ => facing } : facing;
+
+    internal static IEnumerable<Point[]> BossRouteSegments(IReadOnlyList<BoardCell> route, int first, int endCol, double size)
     {
-        Point Project(BoardCell cell) => new(StageX(cell.Col) + S / 2, (cell.Row + .5) * S);
+        bool VisibleBossColumn(int col) => col >= first && col < endCol;
+        Point Project(BoardCell cell) => new((cell.Col - first + .5) * size, (cell.Row + .5) * size);
         if (route.All(cell => VisibleBossColumn(cell.Col)))
         {
             yield return route.Select(Project).ToArray();
@@ -195,7 +203,7 @@ public partial class DeployView
         // Keep only continuous pieces inside the visible cells, including the shared
         // central column. Route playback follows the same points as the drawn lines.
         var points = new List<Point>();
-        double left = S / 2, right = BoardCanvas.Width - S / 2;
+        double left = size / 2, right = (endCol - first - .5) * size;
         for (int i = 1; i < route.Count; i++)
         {
             var a = Project(route[i - 1]);

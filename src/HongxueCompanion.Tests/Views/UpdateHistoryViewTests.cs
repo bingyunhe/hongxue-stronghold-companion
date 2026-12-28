@@ -125,8 +125,7 @@ public sealed class UpdateHistoryViewTests(WpfTestHost ui)
         var background = new DrawingVisual();
         using (var drawing = background.RenderOpen()) drawing.DrawRectangle(window.Background, null, new Rect(root.RenderSize));
         bitmap.Render(background); bitmap.Render(root);
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(path); encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, path);
     }
     internal static Color Composite(Color a, Color b) => Color.FromRgb((byte)Math.Round(a.R * a.A / 255.0 + b.R * (1 - a.A / 255.0)),
         (byte)Math.Round(a.G * a.A / 255.0 + b.G * (1 - a.A / 255.0)), (byte)Math.Round(a.B * a.A / 255.0 + b.B * (1 - a.A / 255.0)));

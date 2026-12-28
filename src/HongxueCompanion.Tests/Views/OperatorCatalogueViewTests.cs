@@ -430,7 +430,8 @@ internal static class OperatorCatalogueViewTests
                     Assert.True(ratio >= 4.5, $"{button.Name}: contrast {ratio:F2}");
                     contrast.Add(button.Name, ratio);
                 }
-                File.WriteAllText(Path.Combine(TestOutput.Directory, "operator-catalogue", $"contrast-operator-filters-{theme}-{night}.json"),
+                var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "operator-catalogue"));
+                File.WriteAllText(Path.Combine(output.FullName, $"contrast-operator-filters-{theme}-{night}.json"),
                     JsonSerializer.Serialize(contrast));
 
                 filterToggle.IsChecked = false;
@@ -595,11 +596,8 @@ internal static class OperatorCatalogueViewTests
     private static void Save(FrameworkElement view, GameShopTheme theme, bool night, string suffix)
     {
         var directory = Path.Combine(TestOutput.Directory, "operator-catalogue");
-        Directory.CreateDirectory(directory);
         var bitmap = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(view);
-        var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(Path.Combine(directory, $"{theme}-{night}-{suffix}.png"));
-        png.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(directory, $"{theme}-{night}-{suffix}.png"));
     }
 }

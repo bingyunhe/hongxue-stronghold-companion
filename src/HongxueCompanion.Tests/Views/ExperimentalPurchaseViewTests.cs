@@ -75,7 +75,8 @@ internal static class ExperimentalPurchaseViewTests
             var a = Luminance(foreground); var b = Luminance(background);
             var ratio = (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
             ratio.Should().BeGreaterThanOrEqualTo(4.5);
-            File.WriteAllText(Path.Combine(TestOutput.Directory, "experimental-purchases", $"contrast-{theme}-{night}-{scale * 100:F0}.json"), JsonSerializer.Serialize(new { Hint = ratio }));
+            var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "experimental-purchases"));
+            File.WriteAllText(Path.Combine(output.FullName, $"contrast-{theme}-{night}-{scale * 100:F0}.json"), JsonSerializer.Serialize(new { Hint = ratio }));
         }
         finally { panel.Close(); Directory.Delete(folder, true); }
     }
@@ -92,7 +93,7 @@ internal static class ExperimentalPurchaseViewTests
     }
     private static void Save(DockPanel row, GameShopTheme theme, bool night, int width, bool enabled, double scale)
     {
-        var dir = Path.Combine(TestOutput.Directory, "experimental-purchases"); Directory.CreateDirectory(dir);
+        var dir = Path.Combine(TestOutput.Directory, "experimental-purchases");
         var card = (Border)((StackPanel)row.Parent).Parent;
         var controls = row.TransformToAncestor(card).TransformBounds(new Rect(row.RenderSize));
         controls.Inflate(0, 8);
@@ -117,7 +118,6 @@ internal static class ExperimentalPurchaseViewTests
         var crop = new Int32Rect((int)Math.Floor(bounds.Left), (int)Math.Floor(bounds.Top),
             (int)Math.Ceiling(bounds.Right) - (int)Math.Floor(bounds.Left), (int)Math.Ceiling(bounds.Bottom) - (int)Math.Floor(bounds.Top));
         var bitmap = new CroppedBitmap(full, crop);
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(Path.Combine(dir, $"{theme}-{night}-{scale * 100:F0}-{width}-{enabled}.png")); encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(dir, $"{theme}-{night}-{scale * 100:F0}-{width}-{enabled}.png"));
     }
 }

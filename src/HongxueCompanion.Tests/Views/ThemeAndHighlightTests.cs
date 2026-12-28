@@ -31,6 +31,7 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public partial class ThemeAndHighlightTests(WpfTestHost ui)
 {
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -41,6 +42,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task Configuration_ShowsDirectoryAndUnifiedActions(GameShopTheme theme, bool night)
         => ui.RunAsync(() => ConfigurationViewTests.Verify(theme, night), $"Configuration-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -67,6 +69,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task RecognizedAndCorrectedUnitsReachAllThreePlans(bool night)
         => ui.RunAsync(() => RoundRoutesViewTests.VerifyLiveRecommendations(night), $"LiveRecommendations-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -78,6 +81,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         => ui.RunAsync(() => FeedbackViewTests.Verify(theme, night), $"Feedback-{theme}-{night}");
 
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -88,6 +92,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task PageScalesAndDialogs_AcrossThemes(GameShopTheme theme, bool night)
         => ui.RunAsync(() => PageScaleDialogViewTests.Verify(theme, night), $"PageScalesAndDialogs-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -98,6 +103,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task SidebarUiScale_AcrossThemes(GameShopTheme theme, bool night)
         => ui.RunAsync(() => SidebarUiScaleViewTests.Verify(theme, night), $"SidebarUiScale-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -108,6 +114,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task ProjectLinkAndOriginalGuideSharing(GameShopTheme theme, bool night)
         => ui.RunAsync(() => ProjectSharingViewTests.Verify(theme, night), $"ProjectLinkAndOriginalGuideSharing-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -118,6 +125,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task UpgradeReminders_EditorAndStatusCard(GameShopTheme theme, bool night)
         => ui.RunAsync(() => UpgradeReminderViewTests.Verify(theme, night), $"UpgradeReminders-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -128,6 +136,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task StrategySupportSearch_AcrossThemes(GameShopTheme theme, bool night)
         => ui.RunAsync(() => StrategySupportSearchViewTests.Verify(theme, night), $"StrategySupportSearch-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false, 1.0)]
     [InlineData(GameShopTheme.Terminal, true, 1.0)]
@@ -146,6 +155,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     [Fact]
     public Task EmulatorFix_OwnedDialogTopmostAndMoveSnap() => ui.RunAsync(EmulatorFixViewTests.VerifyPanel, nameof(EmulatorFix_OwnedDialogTopmostAndMoveSnap));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -156,6 +166,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task ForceTopmost_LinkedControlsAndLayers(GameShopTheme theme, bool night)
         => ui.RunAsync(() => ForceTopmostViewTests.Verify(theme, night), $"ForceTopmost-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -166,6 +177,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task CloseBehavior_UnifiedDialogSettingsAndTray(GameShopTheme theme, bool night)
         => ui.RunAsync(() => CloseBehaviorViewTests.Verify(theme, night), $"CloseBehavior-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -176,6 +188,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task DialogPosition_CentersFinalSizeAndPreservesDragging(GameShopTheme theme, bool night)
         => ui.RunAsync(() => DialogPositionViewTests.Verify(theme, night), $"DialogPosition-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task EmulatorFix_ConnectionLayoutAcrossThemes() => ui.RunAsync(EmulatorFixViewTests.VerifyConnectionLayout, nameof(EmulatorFix_ConnectionLayoutAcrossThemes));
 
@@ -188,6 +201,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     [Fact]
     public Task RecognizedEquipment_ShowsAcquiredInShoppingListAndReloads() => ui.RunAsync(EmulatorFixViewTests.VerifyEquipmentPurchase, nameof(RecognizedEquipment_ShowsAcquiredInShoppingListAndReloads));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -198,6 +212,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task OperatorPicker_InteractionAcrossThemes(GameShopTheme theme, bool night)
         => ui.RunAsync(() => OperatorPickerPerformanceViewTests.VerifyInteraction(theme, night), $"OperatorPicker-Interaction-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -229,6 +244,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         });
     }
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task ShopEconomy_RendersAndResetsAcrossThemesAndWidths() => ui.RunAsync(() =>
     {
@@ -266,12 +282,9 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
             foreach (var text in new[] { round, money, cost, mode })
                 (text.DesiredSize.Width - text.Margin.Left - text.Margin.Right).Should().BeLessThanOrEqualTo(text.ActualWidth + 1);
             var output = Path.Combine(TestOutput.Directory, "shop-economy");
-            Directory.CreateDirectory(output);
             var bitmap = new RenderTargetBitmap(width, 900, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(view);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using (var file = File.Create(Path.Combine(output, $"{theme}-{night}-{width}.png"))) encoder.Save(file);
+            UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, $"{theme}-{night}-{width}.png"));
             vm.Economy = new(1, null, null, true, "标准模拟", true);
             Layout();
             money.Text.Should().Be("–");
@@ -283,6 +296,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         }
     }, nameof(ShopEconomy_RendersAndResetsAcrossThemesAndWidths));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task EnemyHp_FocusesRecognizedDifficulty() => ui.RunAsync(() =>
     {
@@ -323,12 +337,9 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
             other.Header.Should().Be("其他难度血量");
             items.Items.Count.Should().Be(20);
             var output = Path.Combine(TestOutput.Directory, "boss-hp-focus");
-            Directory.CreateDirectory(output);
             var bitmap = new RenderTargetBitmap(width, 1400, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(view);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using (var file = File.Create(Path.Combine(output, $"{theme}-{night}-{width}.png"))) encoder.Save(file);
+            UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, $"{theme}-{night}-{width}.png"));
             other.IsExpanded = true;
             vm.OtherBossHpExpanded.Should().BeTrue();
             vm.RegulationLevel = 8;
@@ -401,6 +412,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task RoundRoutes_GatePlayback()
         => ui.RunAsync(RoundRoutesViewTests.VerifyPlayback, nameof(RoundRoutes_GatePlayback));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -439,7 +451,6 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         var navigate = (Button)view.FindName("PlannerNavigationButton");
         var invoke = (IInvokeProvider)new ButtonAutomationPeer(navigate).GetPattern(PatternInterface.Invoke)!;
         var output = Path.Combine(TestOutput.Directory, "planner-chrome-contrast");
-        Directory.CreateDirectory(output);
         using var assertions = new FluentAssertions.Execution.AssertionScope();
         foreach (var width in new[] { 280, 360, 400 })
         foreach (var results in new[] { false, true })
@@ -525,6 +536,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         }
     }, $"{nameof(PlannerChrome_HasReadableContrast)}-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -558,7 +570,6 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         tooltip.UpdateLayout();
         var tooltipText = Descendants<TextBlock>(tooltip).Single(t => t.Text == (string)tooltip.Content);
         var output = Path.Combine(TestOutput.Directory, "hint-contrast");
-        Directory.CreateDirectory(output);
         using var assertions = new FluentAssertions.Execution.AssertionScope();
         foreach (var (name, picker) in new[]
         {
@@ -629,15 +640,19 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     [Fact]
     public Task CustomRoster_FilterAndPinSelection() => ui.RunAsync(LineupFeatureTests.VerifyCustomFilterOrder, nameof(CustomRoster_FilterAndPinSelection));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task CustomCarry_RecognizesCorrectsAndRendersAllThemes() => ui.RunAsync(LineupFeatureTests.VerifyCustomCarry, nameof(CustomCarry_RecognizesCorrectsAndRendersAllThemes));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task LineupEditor_FiltersAndEditsLineups() => ui.RunAsync(LineupFeatureTests.Verify, nameof(LineupEditor_FiltersAndEditsLineups));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task CandidateEquipment_PickerEditorAndTracking() => ui.RunAsync(CandidateEquipmentViewTests.Verify, nameof(CandidateEquipment_PickerEditorAndTracking));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task LineupRecommendations_FilterAndOpenRepair() => ui.RunAsync(LineupRecommendationViewTests.Verify, nameof(LineupRecommendations_FilterAndOpenRepair));
 
@@ -655,6 +670,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task ManualSubstitution_ExpandsAndUpdatesAfterPurchase(GameShopTheme theme, bool night)
         => ui.RunAsync(() => PlannerLockedBanViewTests.VerifyManualSubstitution(theme, night), $"ManualSubstitution-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -669,6 +685,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task BulkLineupDeletion_PreservesHiddenLineups()
         => ui.RunAsync(UpdateAndTrayTests.VerifyBulkLineupDeletion, nameof(BulkLineupDeletion_PreservesHiddenLineups));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -699,6 +716,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task EditorCopy_SubmenuAndPhaseResult(GameShopTheme theme, bool night)
         => ui.RunAsync(() => EditorCopyMenuTests.Verify(theme, night), $"{nameof(EditorCopy_SubmenuAndPhaseResult)}-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task UpdateSettings_TrayAndHotkeys() => ui.RunAsync(UpdateAndTrayTests.Verify, nameof(UpdateSettings_TrayAndHotkeys));
 
@@ -706,6 +724,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task MirrorChyanSettings_MasksAndSavesAtBothScales() =>
         ui.RunAsync(UpdateAndTrayTests.VerifyMirrorChyanSettings, nameof(MirrorChyanSettings_MasksAndSavesAtBothScales));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task Tracking_StageSelection()
         => ui.RunAsync(TrackingStageViewTests.Verify, nameof(Tracking_StageSelection));
@@ -713,12 +732,15 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     [Fact]
     public Task Tracking_RendersAcrossThemesAndWidths() => ui.RunAsync(TrackingWorkflowViewTests.Verify, nameof(Tracking_RendersAcrossThemesAndWidths));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task Tracking_WorkflowUpdatesTargets() => ui.RunAsync(TrackingWorkflowViewTests.VerifyWorkflow, nameof(Tracking_WorkflowUpdatesTargets));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task Tracking_EquipmentAndGroups() => ui.RunAsync(TrackingWorkflowViewTests.VerifyEquipmentAndGroups, nameof(Tracking_EquipmentAndGroups));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -729,6 +751,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task EquipmentCompletion_KeepsEquipmentAcrossReload(GameShopTheme theme, bool night)
         => ui.RunAsync(() => EquipmentCompletionViewTests.Verify(theme, night), $"{nameof(EquipmentCompletion_KeepsEquipmentAcrossReload)}-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -750,6 +773,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task OperatorCatalogue_FilterSectionsAtDefaultWidth(GameShopTheme theme, bool night)
         => ui.RunAsync(() => OperatorCatalogueViewTests.VerifyFilterSections(theme, night), $"{nameof(OperatorCatalogue_FilterSectionsAtDefaultWidth)}-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -760,6 +784,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task CoreBan_UpdatesCodexAndPreservesManualBan(GameShopTheme theme, bool night)
         => ui.RunAsync(() => CoreBanViewTests.Verify(theme, night), $"{nameof(CoreBan_UpdatesCodexAndPreservesManualBan)}-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -770,6 +795,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task PlannerLockedBan_PausesAndRestoresAcrossThemes(GameShopTheme theme, bool night)
         => ui.RunAsync(() => PlannerLockedBanViewTests.Verify(theme, night), $"{nameof(PlannerLockedBan_PausesAndRestoresAcrossThemes)}-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -780,6 +806,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task RecognitionHotkey_SettingsAndDispatch(GameShopTheme theme, bool night)
         => ui.RunAsync(() => RecognitionHotkeyViewTests.Verify(theme, night), $"{nameof(RecognitionHotkey_SettingsAndDispatch)}-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task Codex_PreservesFiltersAndNavigation() => ui.RunAsync(ClearAndLineupSourceViewTests.VerifyCodex, nameof(Codex_PreservesFiltersAndNavigation));
 
@@ -794,9 +821,11 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
     public Task Codex_StrategyResizeKeepsLayoutStable(bool night)
         => ui.RunAsync(() => ClearAndLineupSourceViewTests.VerifyStrategyResize(night), $"{nameof(Codex_StrategyResizeKeepsLayoutStable)}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task ClearInputs_PreserveLineupSources() => ui.RunAsync(ClearAndLineupSourceViewTests.Verify, nameof(ClearInputs_PreserveLineupSources));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task SklandImport_ReviewsAndSavesStages() => ui.RunAsync(SklandImportViewTests.Verify, nameof(SklandImport_ReviewsAndSavesStages));
 
@@ -920,6 +949,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         dialog.Close();
     }, nameof(UpdateDialog_ReportsDownloadProgress));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task ThemeSwitch_UpdatesControlsAndPreservesHighlightAndSelection() => ui.RunAsync(() =>
     {
@@ -952,7 +982,6 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         { Owner = host, Opacity = 0, ShowActivated = false, ShowInTaskbar = false };
         dialog.Show();
         var output = Path.Combine(TestOutput.Directory, "theme-switch");
-        Directory.CreateDirectory(output);
         var backgrounds = new HashSet<Color>();
         foreach (var (theme, night) in new[] {
             (GameShopTheme.Terminal, false), (GameShopTheme.Ursus, false), (GameShopTheme.Closure, false),
@@ -1001,8 +1030,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
                 }
                 var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight), 96, 96, PixelFormats.Pbgra32);
                 bitmap.Render(drawing);
-                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                using var file = File.Create(Path.Combine(output, $"{theme}-{night}-{name}.png")); encoder.Save(file);
+                UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, $"{theme}-{night}-{name}.png"));
             }
         }
         backgrounds.Should().HaveCount(6, "all six palettes must actually reach the existing controls");
@@ -1069,9 +1097,6 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth),
             (int)Math.Ceiling(element.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(element);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var stream = File.Create(path);
-        encoder.Save(stream);
+        UiVisualAssertions.SaveOptional(bitmap, path);
     }
 }

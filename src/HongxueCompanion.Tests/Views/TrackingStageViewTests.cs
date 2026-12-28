@@ -300,8 +300,7 @@ internal static class TrackingStageViewTests
             drawing.DrawImage(raw, new Rect(0, 0, window.ActualWidth, window.ActualHeight));
         }
         var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32); bitmap.Render(visual);
-        var directory = Path.Combine(TestOutput.Directory, "tracking-stages"); Directory.CreateDirectory(directory);
-        var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(Path.Combine(directory, name + ".png")); png.Save(file);
+        var directory = Path.Combine(TestOutput.Directory, "tracking-stages");
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(directory, name + ".png"));
     }
 }

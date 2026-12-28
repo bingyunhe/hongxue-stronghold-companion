@@ -144,15 +144,11 @@ internal static class CandidateEquipmentViewTests
     private static void Save(FrameworkElement view, string name)
     {
         var output = Path.Combine(TestOutput.Directory, "candidate-equipment");
-        Directory.CreateDirectory(output);
         var size = view.RenderSize;
         var drawing = new DrawingVisual();
         using (var context = drawing.RenderOpen()) context.DrawRectangle(new VisualBrush(view), null, new Rect(size));
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(drawing);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(Path.Combine(output, name + ".png"));
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, name + ".png"));
     }
 }

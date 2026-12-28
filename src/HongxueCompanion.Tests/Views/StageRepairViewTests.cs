@@ -114,8 +114,8 @@ internal static class StageRepairViewTests
     {
         surface.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(surface.ActualWidth), (int)Math.Ceiling(surface.ActualHeight), 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(surface); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        var folder = Path.Combine(TestOutput.Directory, "stage-repair"); Directory.CreateDirectory(folder);
-        using var file = File.Create(Path.Combine(folder, name + ".png")); encoder.Save(file);
+        bitmap.Render(surface);
+        var folder = Path.Combine(TestOutput.Directory, "stage-repair");
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(folder, name + ".png"));
     }
 }

@@ -32,7 +32,7 @@ public partial class OcrScannerService
         return state.Visible && !state.Minimized && state.ForegroundPid == Environment.ProcessId;
     }
 
-    private async Task<(BoardMatch? Board, byte[]? Image)> ReadWindowBoardAsync(
+    private async Task<(BoardMatch? Board, byte[]? Image, bool Spectating)> ReadWindowBoardAsync(
         GameConnectionService? connection, long revision, int run)
     {
         if (connection is null || connection.IsAdb || BoardRecognizer == null || EconomyReader == null ||
@@ -44,11 +44,13 @@ public partial class OcrScannerService
         var image = CaptureBoardWindow(connection);
         if (!Current()) return default;
         BoardMatch? match = null;
+        bool spectating = false;
         var status = "未取得游戏窗口帧";
         if (image != null)
         {
             var pixels = BmpPixels.TryRead(image)!; // CaptureBoardWindow returns a client-area BMP.
             match = RecognizeBoard(pixels);
+            spectating = match?.Side != null && BoardRecognizer.BoardControls(pixels).Spectating;
             status = "窗口帧未匹配棋盘";
             if (match != null)
             {
@@ -69,7 +71,7 @@ public partial class OcrScannerService
                 AppLogger.Info("Board", status);
             }
         }
-        return (match, image);
+        return (match, image, spectating);
     }
     private LiveFieldReader? _liveReader;
     public LiveFieldReader? LiveReader { get => _liveReader; init => _liveReader = value; }
@@ -572,6 +574,7 @@ public partial class OcrScannerService
             _liveState.Observe(match.Map.Id, round, marks, tick, (mark, name) => LiveReader.SamplePurchasePose(pixels, mark, name),
                 slot => LiveReader.SampleManualSlot(pixels, match, slot, 0));
             var after = _liveState.Roster;
+            if (personal && !spectating && Fusion.Round?.Round == round) RememberBoardSide(match);
             _reviewBoard = _observedBoard = (pixels, match, after, marks);
             changed = !before.Bought.SequenceEqual(after.Bought) || before.Map != after.Map || before.Round != round || before.Units.Count != after.Units.Count ||
                 !before.Unlocated.SequenceEqual(after.Unlocated) || after.Units.Any(u => !before.Units.Any(p =>
@@ -798,7 +801,7 @@ public partial class OcrScannerService
                 bool sameSource = ReferenceEquals(connection, _lastConnection) && revision == _lastCaptureRevision;
                 if (!sameSource && ConfirmedMap != null) return "对局或画面来源已切换，请重新识别";
                 var reader = sameSource ? BoardRecognizer! : _mapSearch;
-                var board = reader.Recognize(pixels, out var bossSide, review: reader.KnownMap != null && round is 14 or 15);
+                var board = reader.Recognize(pixels, out var bossSide, review: reader.KnownMap != null && ReviewBossBoard(hud));
                 if (board == null) return bossSide.HasValue ? "已检测到 Boss 血条，但未能确定棋盘地图" : "未能确定棋盘地图，请回到可见完整棋盘的休整画面";
                 if (LiveFieldReader.IsDragging(pixels)) return "棋盘正在拖动干员，请松开后识别阵容";
                 var preparedMs = timer.Elapsed.TotalMilliseconds;

@@ -21,6 +21,7 @@ public sealed class ScreenCaptureServiceTests(ITestOutputHelper output)
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();
 
     [Fact]
+    [Trait("Layer", "Benchmark")]
     public async Task CoveredClientReturnsEveryNewFrameWithoutRetainingCaptureResources()
     {
         var start = new ProcessStartInfo(Path.ChangeExtension(typeof(ScreenCaptureServiceTests).Assembly.Location, ".exe"))

@@ -231,8 +231,57 @@ public class PassiveShopPolicyTests
         var layout = change == "no-layout" ? null : change == "mismatch" ? Layout with { Width = 1280 } : Layout;
         Assert.Equal(probe, PassiveShopPolicy.CanProbeClose(watch, change == "capturing", scanning, manual, layout, Layout));
         bool? visible = change == "unknown" ? null : change == "visible";
-        Assert.Equal(close ? CloseProbeAction.Close : CloseProbeAction.Keep, PassiveShopPolicy.OnCloseProbe(watch,
-            scanning, manual, layout, Layout, change != "expired", change != "new-button", visible));
+        var state = new PassiveShopPolicy.CloseProbe();
+        var button = Button();
+        CloseProbeAction Observe() => state.Observe(watch, scanning, manual, layout, button, change != "expired",
+            change != "new-button", visible, 100);
+        Assert.Equal(CloseProbeAction.Keep, Observe());
+        Assert.Equal(close ? CloseProbeAction.Close : CloseProbeAction.Keep, Observe());
+    }
+
+    private static ShopReader.ShopButton Button()
+    {
+        using var image = new System.Drawing.Bitmap(10, 10);
+        return new(Layout, new(0, 0, 10, 10), BmpPixels.TryRead(ImageBytes.Encode(image))!);
+    }
+
+    [Theory]
+    [InlineData("visible")]
+    [InlineData("unknown")]
+    [InlineData("relocated")]
+    [InlineData("new-button")]
+    public void MissesMustBeConsecutiveForOneButton(string interruption)
+    {
+        var state = new PassiveShopPolicy.CloseProbe();
+        var button = Button();
+        CloseProbeAction Observe(bool? visible) => state.Observe(true, false, false, Layout, button, true, true, visible, 100);
+        Assert.Equal(CloseProbeAction.Keep, Observe(false));
+        if (interruption == "new-button") button = Button();
+        else if (interruption == "relocated") Assert.False(state.OnLocated(Layout, 120));
+        else Assert.Equal(CloseProbeAction.Keep, Observe(interruption == "visible" ? true : null));
+        Assert.Equal(CloseProbeAction.Keep, Observe(false));
+        Assert.Equal(CloseProbeAction.Close, Observe(false));
+    }
+
+    [Theory]
+    [InlineData(2000, true, true)]
+    [InlineData(2001, true, false)]
+    [InlineData(200, false, false)]
+    public void OnlyPromptContradictionSuspendsUntilCloseOrLayoutChange(int delay, bool same, bool suspend)
+    {
+        var state = new PassiveShopPolicy.CloseProbe();
+        var button = Button();
+        var resized = Layout with { Width = 1280 };
+        CloseProbeAction Miss() => state.Observe(true, false, false, Layout, button, true, true, false, 300);
+        Assert.Equal(CloseProbeAction.Keep, Miss());
+        Assert.Equal(CloseProbeAction.Close, Miss());
+        Assert.Equal(suspend, state.OnLocated(same ? Layout with { } : resized, 300 + delay));
+        Assert.False(state.OnLocated(Layout, 4000));
+        Assert.Equal(suspend, state.Suspended);
+        Assert.Equal(CloseProbeAction.Keep, Miss());
+        Assert.Equal(suspend ? CloseProbeAction.Keep : CloseProbeAction.Close, Miss());
+        Assert.False(state.OnLocated(resized, 5000));
+        Assert.False(state.Suspended);
     }
 
     [Theory]

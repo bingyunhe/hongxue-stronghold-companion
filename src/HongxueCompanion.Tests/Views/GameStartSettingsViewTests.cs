@@ -366,7 +366,8 @@ public sealed class GameStartSettingsViewTests(WpfTestHost ui)
             double hintContrast = Contrast(((SolidColorBrush)hint.Foreground).Color, background);
             titleContrast.Should().BeGreaterThanOrEqualTo(4.5);
             hintContrast.Should().BeGreaterThanOrEqualTo(4.5);
-            File.WriteAllText(Path.Combine(TestOutput.Directory, "game-start-settings", $"contrast-Closure-{night}-{scale * 100:F0}.json"),
+            var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "game-start-settings"));
+            File.WriteAllText(Path.Combine(output.FullName, $"contrast-Closure-{night}-{scale * 100:F0}.json"),
                 JsonSerializer.Serialize(new { Title = titleContrast, Hint = hintContrast }));
         }
         finally { panel.Close(); Directory.Delete(directory, true); }
@@ -420,8 +421,8 @@ public sealed class GameStartSettingsViewTests(WpfTestHost ui)
         panel.UpdateLayout(); Pump(); var content = (FrameworkElement)panel.Content;
         var surface = (FrameworkElement)VisualTreeHelper.GetParent(content);
         var image = new RenderTargetBitmap((int)Math.Ceiling(surface.ActualWidth), (int)Math.Ceiling(surface.ActualHeight), 96, 96, PixelFormats.Pbgra32);
-        image.Render(surface); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
-        var folder = Path.Combine(TestOutput.Directory, "game-start-settings"); Directory.CreateDirectory(folder);
-        using var file = File.Create(Path.Combine(folder, name + ".png")); encoder.Save(file);
+        image.Render(surface);
+        var folder = Path.Combine(TestOutput.Directory, "game-start-settings");
+        UiVisualAssertions.SaveOptional(image, Path.Combine(folder, name + ".png"));
     }
 }

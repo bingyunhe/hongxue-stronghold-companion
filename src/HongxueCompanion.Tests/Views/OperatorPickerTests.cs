@@ -117,9 +117,7 @@ internal static class OperatorPickerTests
                 }
                 var shot = new RenderTargetBitmap((int)Math.Ceiling(card.ActualWidth), (int)Math.Ceiling(card.ActualHeight), 96, 96, PixelFormats.Pbgra32);
                 shot.Render(drawing);
-                var shotEncoder = new PngBitmapEncoder();
-                shotEncoder.Frames.Add(BitmapFrame.Create(shot));
-                using (var file = File.Create(Path.Combine(TestOutput.Directory, $"sync-board-{night}.png"))) shotEncoder.Save(file);
+                UiVisualAssertions.SaveOptional(shot, Path.Combine(TestOutput.Directory, $"sync-board-{night}.png"));
                 sync.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Pump();
                 Assert.False(sync.IsVisible);
@@ -133,8 +131,7 @@ internal static class OperatorPickerTests
                 ownMenu.UpdateLayout();
                 var preview = new RenderTargetBitmap((int)Math.Ceiling(ownMenu.ActualWidth), (int)Math.Ceiling(ownMenu.ActualHeight), 96, 96, PixelFormats.Pbgra32);
                 preview.Render(ownMenu);
-                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(preview));
-                using (var output = File.Create(Path.Combine(TestOutput.Directory,$"own-board-menu-{night}.png"))) encoder.Save(output);
+                UiVisualAssertions.SaveOptional(preview, Path.Combine(TestOutput.Directory,$"own-board-menu-{night}.png"));
                 var context = SynchronizationContext.Current;
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(owner.Dispatcher));
                 try { ownMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "识别我的棋盘并同步")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); }
@@ -381,10 +378,7 @@ internal static class OperatorPickerTests
     {
         var view = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         view.Render(surface);
-        var png = new PngBitmapEncoder();
-        png.Frames.Add(BitmapFrame.Create(view));
-        using var output = File.Create(Path.Combine(TestOutput.Directory, file));
-        png.Save(output);
+        UiVisualAssertions.SaveOptional(view, Path.Combine(TestOutput.Directory, file));
     }
 
     public static void VerifySelection()

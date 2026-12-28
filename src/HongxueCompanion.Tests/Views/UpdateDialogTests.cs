@@ -14,6 +14,7 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class UpdateDialogTests(WpfTestHost ui)
 {
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Closure, false)]
     [InlineData(GameShopTheme.Closure, true)]
