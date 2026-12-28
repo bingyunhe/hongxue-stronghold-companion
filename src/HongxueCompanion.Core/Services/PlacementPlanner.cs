@@ -17,6 +17,7 @@ public sealed record PlacementOptions
     public int Restarts { get; init; } = 5;
     /// <summary>Reference trace: 0 when unknown, 1–13 ordinary, 14 final assault, 15 hidden boss.</summary>
     public int WaveRound { get; init; }
+    public string? BossName { get; init; }
     public GarrisonRoundRouteMatch? RoundRoutes { get; init; }
 
     public double StackWeight => Mode switch
@@ -179,6 +180,8 @@ public sealed class PlacementPlanner
 
     // ── Per-operator facts ─────────────────────────────────────────────────
 
+    private enum BossHit { None, Skill, Normal }
+
     private sealed class OpInfo
     {
         public required string Name;
@@ -189,6 +192,8 @@ public sealed class PlacementPlanner
         public required bool Melee;
         public required int Block;
         public required (int Col, int Row)[][] Offsets; // by Facing
+        public AttackRange? SkillRange;
+        public Dictionary<(BoardCell Cell, Facing Facing), BossHit>? BossHits;
         public required string[] Covenants;
         public required int Tier;
         public required bool Healer;
@@ -236,6 +241,7 @@ public sealed class PlacementPlanner
             Melee = p.IsMelee,
             Block = p.BlockCount,
             Offsets = offsets,
+            SkillRange = p.RangeFor(c.IsElite, duringSkill: true),
             Covenants = [.. op.CoreCovenants, .. op.AdditionalCovenants],
             Tier = op.Tier,
             Healer = p.IsHealer || p.Profession == "医疗",
@@ -342,17 +348,22 @@ public sealed class PlacementPlanner
         private readonly bool _singleHealer;
         private readonly Dictionary<string, CovenantContext> _covCache = [];
         private readonly byte[]? _wave;
+        private readonly PlacementWaveSamples.BossWave? _boss;
 
         public Job(PlacementPlanner owner, GarrisonMap map, IReadOnlyList<PlacementCandidate> pool, PlacementOptions options)
         {
             _owner = owner;
             _options = options;
             Board = new BoardInfo(map);
-            if (options.Mode != PlacementMode.Balanced && PlacementWaveSamples.ByMap.TryGetValue(map.Id, out var waves))
+            if (options.WaveRound >= 14 && options.BossName is { } name)
+                PlacementWaveSamples.ByMapBoss.TryGetValue((map.Id, name, options.WaveRound == 15), out _boss);
+            if (_boss is not null) _wave = _boss.Heat;
+            else if ((options.Mode != PlacementMode.Balanced || options.WaveRound >= 14) &&
+                     PlacementWaveSamples.ByMap.TryGetValue(map.Id, out var waves))
             {
                 _wave = waves[options.WaveRound is >= 1 and <= 15 ? options.WaveRound : 0];
                 // A detached boss diagram has its own coordinates. Ordinary confirmed paths use board coordinates.
-                if (options.RoundRoutes is { Status: GarrisonRouteStatus.Confirmed, Grid: null } match)
+                if (options.WaveRound < 14 && options.RoundRoutes is { Status: GarrisonRouteStatus.Confirmed, Grid: null } match)
                 {
                     var visits = new int[_wave.Length];
                     foreach (var route in match.Routes)
@@ -371,7 +382,12 @@ public sealed class PlacementPlanner
             {
                 var info = owner.BuildInfo(c, options.Mode);
                 if (info is null) { if (!_unplaceable.Contains(c.Name)) _unplaceable.Add(c.Name); }
-                else Info[c.Key] = info;
+                else
+                {
+                    if (info.Role == PlacementRole.Damage && _boss is { IsStationary: true })
+                        info.BossHits = BossHits(info, _boss.BodyMask);
+                    Info[c.Key] = info;
+                }
             }
             _pool = [.. Info.Keys];
             _singleHealer = Info.Values.Count(info => info.Healer) == 1;
@@ -379,6 +395,24 @@ public sealed class PlacementPlanner
 
         public BoardInfo Board { get; }
         public Dictionary<string, OpInfo> Info { get; }
+
+        // Compute reachability once, using the actual boss board. The target can be outside it.
+        private Dictionary<(BoardCell, Facing), BossHit> BossHits(OpInfo unit, HashSet<BoardCell> body)
+        {
+            var hits = new Dictionary<(BoardCell, Facing), BossHit>();
+            foreach (var facing in Faces)
+            {
+                var skill = unit.SkillRange?.Offsets(facing).ToArray();
+                foreach (var cell in Board.Deployable)
+                {
+                    if (!Board.Legal(unit, cell)) continue;
+                    bool Hits((int Col, int Row) d) => body.Contains(new(cell.Col + d.Col, cell.Row + d.Row));
+                    if (unit.Offsets[(int)facing].Any(Hits)) hits[(cell, facing)] = BossHit.Normal;
+                    else if (skill?.Any(Hits) == true) hits[(cell, facing)] = BossHit.Skill;
+                }
+            }
+            return hits;
+        }
 
         private int FieldCount => Math.Min(Math.Max(1, _options.FieldCount), _pool.Count);
 
@@ -415,7 +449,9 @@ public sealed class PlacementPlanner
             return ctx;
         }
 
-        public double Score(Dictionary<string, (BoardCell Cell, Facing Facing)> pl) => Evaluate(pl, null).Total;
+        // Mixed traces are only a tie-breaker after the roster is chosen. A known leader guides every swap.
+        public double Score(Dictionary<string, (BoardCell Cell, Facing Facing)> pl) =>
+            _boss is null ? Evaluate(pl, null).Total : LayoutScore(pl);
 
         private static int? WaveIndex(int col, int row) =>
             col is >= -3 and < 18 && row is >= -2 and < 7 ? (row + 2) * 21 + col + 3 : null;
@@ -430,6 +466,26 @@ public sealed class PlacementPlanner
             foreach (var (key, pos) in pl)
             {
                 var unit = Info[key];
+                if (_boss is { IsStationary: true })
+                {
+                    if (unit.BossHits is not { } hits) continue;
+                    var hit = hits.GetValueOrDefault(pos);
+                    result.DamageCount++;
+                    if (hit != BossHit.None) result.Covered++;
+                    else if (hits.Count > 0) result.Total -= 1000;
+                    // A single leader is one target, even when several cells of its body overlap the range.
+                    double uptime = hit switch { BossHit.Normal => 1, BossHit.Skill => 0.5, _ => 0 };
+                    exposure += unit.WavePower * uptime * TileMultiplier(unit, pos.Cell, pos.Facing).Mult;
+                    if (hit == BossHit.Normal) result.Total += 25;
+                    notes?[key].Insert(0, hit switch
+                    {
+                        BossHit.Normal => "常态可命中首领",
+                        BossHit.Skill => "仅技能可命中首领",
+                        _ when hits.Count == 0 => "本图无可命中首领的合法位置",
+                        _ => "当前位置未覆盖首领",
+                    });
+                    continue;
+                }
                 double visits = 0;
                 bool checkContact = _options.WaveRound < 14 && !unit.Melee && !unit.Healer && result.Contact.Count > 0;
                 foreach (var (dx, dy) in unit.Offsets[(int)pos.Facing])
@@ -439,6 +495,8 @@ public sealed class PlacementPlanner
                         visits += _wave[j] / 255.0 * (checkContact && !result.Contact.ContainsKey(cell) ? 0.2 : 1);
                 }
                 exposure += unit.WavePower * visits * TileMultiplier(unit, pos.Cell, pos.Facing).Mult;
+                if (_boss is not null && unit.Role == PlacementRole.Damage)
+                    notes?[key].Insert(0, visits > 0 ? "覆盖首领移动路线" : "未覆盖首领移动路线");
             }
             // Ordinary waves reward covering the approach as well as the original block points.
             // The final assault instead weights time inside the leader's moving hit area.
@@ -453,7 +511,7 @@ public sealed class PlacementPlanner
         public List<string> NotesFor(Dictionary<string, (BoardCell Cell, Facing Facing)> pl, string name)
         {
             var notes = pl.Keys.ToDictionary(k => k, _ => new List<string>());
-            Evaluate(pl, notes);
+            Layout(pl, notes);
             return notes[name].Distinct().ToList();
         }
 
@@ -461,6 +519,7 @@ public sealed class PlacementPlanner
         {
             public double Combat, Stack, Activation, Total;
             public double WaveCoverage;
+            public int DamageCount, Covered;
             public required Dictionary<BoardCell, double> Contact;
             public double[] BlockTotal = [];
             public int?[] BlockAt = [];
@@ -564,6 +623,7 @@ public sealed class PlacementPlanner
                 {
                     int ahead = blockIdx[bb.Route]!.Value - bb.J;
                     double rw = RW(bb.Route);
+                    if (_boss is { IsStationary: true } && I.Role == PlacementRole.Damage && ahead > 0) rw *= 0.1;
                     if (!I.Melee && ahead > 0) comb -= 6 * ahead * rw;
                     else if (I.Role == PlacementRole.Damage && ahead > 0 && !blockNames.Contains(n)) comb -= 3 * ahead * rw;
                     if (!I.Melee && ahead <= -1) comb += 1.5 * rw;
@@ -852,6 +912,40 @@ public sealed class PlacementPlanner
 
         // ── Search ─────────────────────────────────────────────────────────
 
+        // With scarce front cells a legal solution may need several simultaneous moves.
+        // Find an augmenting path without dislodging pins or losing an existing damage dealer's reach.
+        private void CompleteCoverage(Dictionary<string, (BoardCell Cell, Facing Facing)> layout)
+        {
+            var occupants = layout.ToDictionary(p => p.Value.Cell, p => p.Key);
+            var visited = new HashSet<BoardCell>();
+            bool Move(string key)
+            {
+                if (_options.Pins.ContainsKey(key)) return false;
+                var unit = Info[key];
+                var here = layout[key];
+                var positions = unit.BossHits is { Count: > 0 } hits
+                    ? hits.OrderByDescending(h => h.Value).Select(h => h.Key)
+                    : Board.Deployable.Where(c => Board.Legal(unit, c)).Select(c => (Cell: c, here.Facing));
+                foreach (var pos in positions.OrderBy(p => occupants.ContainsKey(p.Cell)))
+                {
+                    if (!visited.Add(pos.Cell)) continue;
+                    if (occupants.TryGetValue(pos.Cell, out var other) && !Move(other)) continue;
+                    occupants[pos.Cell] = key;
+                    layout[key] = pos;
+                    return true;
+                }
+                return false;
+            }
+            foreach (var key in layout.Keys.ToArray())
+            {
+                var here = layout[key];
+                if (Info[key].BossHits is not { Count: > 0 } hits || hits.ContainsKey(here)) continue;
+                visited.Clear();
+                occupants.Remove(here.Cell);
+                if (!Move(key)) occupants[here.Cell] = key;
+            }
+        }
+
         public Dictionary<string, (BoardCell Cell, Facing Facing)> Solve(CancellationToken cancel)
         {
             var rnd = new Random(_options.Seed);
@@ -927,8 +1021,9 @@ public sealed class PlacementPlanner
                 }
             }
             var layout = best!;
-            // Hidden Core combat trials favored the original layout. Keep its trace for manual comparisons.
-            if (_wave is null || _options.WaveRound == 15 && _options.Mode == PlacementMode.Combat) return layout;
+            if (_boss is { IsStationary: true } && !cancel.IsCancellationRequested) CompleteCoverage(layout);
+            // Only the mixed Hidden Core trace lacks a reliable combat target.
+            if (_wave is null || _boss is null && _options.WaveRound == 15 && _options.Mode == PlacementMode.Combat) return layout;
             // The lineup and pins have been decided. Compare one operator's legal positions at a time.
             var reference = Layout(layout, null);
             double score = reference.Total;
@@ -979,6 +1074,8 @@ public sealed class PlacementPlanner
             bench.AddRange(_unplaceable.Select(n => new BenchedOperator(n, "缺少干员数据，没参与站位")));
 
             var checks = new List<PlacementCheck>();
+            if (bd.DamageCount > 0)
+                checks.Add(new PlacementCheck($"首领覆盖 {bd.Covered}/{bd.DamageCount} 名输出", bd.Covered == bd.DamageCount, IsHint: true));
             if (_wave is not null)
             {
                 string wave = _options.WaveRound switch { 14 => "首领", 15 => "隐秘核心", > 0 => $"第 {_options.WaveRound} 回合", _ => "普通波" };

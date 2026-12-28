@@ -74,6 +74,143 @@ public class PlacementPlannerTests
 
     private static PlacementOptions Fast(int seed = 1) => new() { Iterations = 3000, Restarts = 3, Seed = seed };
 
+    [Fact]
+    public void BossSamplesUseLeftBoardCoordinatesAndKeepOffBoardCells()
+    {
+        var body = (from x in Enumerable.Range(5, 5) from y in Enumerable.Range(0, 3) select new BoardCell(x, y)).ToHashSet();
+        Assert.Equal(10, PlacementWaveSamples.ByMap.Count);
+        foreach (var (map, waves) in PlacementWaveSamples.ByMap)
+        {
+            Assert.Equal(16, waves.Length);
+            var bosses = PlacementWaveSamples.ByMapBoss.Where(p => p.Key.Map == map).ToList();
+            Assert.Equal(10, bosses.Count(p => !p.Key.Hidden));
+            Assert.Equal(6, bosses.Count(p => p.Key.Hidden));
+            foreach (var ((_, name, hidden), wave) in bosses)
+            {
+                Assert.Equal(189, wave.Heat.Length);
+                Assert.Contains((byte)255, wave.Heat);
+                Assert.Equal(name is "假想敌：胄" or "假想敌：管" or "假想敌：茧" or "假想敌：械" or
+                    "盐风主教昆图斯" or "阿利斯泰尔，帝国余晖" or "“萨米的意志”", wave.IsStationary);
+                if (!wave.IsStationary) { Assert.Empty(wave.BodyMask); continue; }
+                Assert.True(body.SetEquals(wave.BodyMask), $"{map}/{name}/{hidden}");
+                for (int i = 0; i < wave.Heat.Length; i++)
+                    Assert.Equal(body.Contains(new(i % 21 - 3, i / 21 - 2)), wave.Heat[i] > 0);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(PlacementMode.Balanced, 14)]
+    [InlineData(PlacementMode.Balanced, 15)]
+    [InlineData(PlacementMode.Combat, 14)]
+    [InlineData(PlacementMode.Combat, 15)]
+    [InlineData(PlacementMode.Stacking, 14)]
+    [InlineData(PlacementMode.Stacking, 15)]
+    public async Task StationaryBossPlansCoverTheBody(PlacementMode mode, int round)
+    {
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var ops = (await store.LoadOperatorsAsync()).Concat(await store.LoadCustomOperatorsAsync()).ToDictionary(o => o.Name);
+        var planner = new PlacementPlanner(ops, (await store.LoadCovenantsAsync()).Item1);
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(DataDir))!;
+        var board = (await GarrisonBoardStore.LoadAsync(DataDir))!;
+        PlacementCandidate[] pool = [new("赤刃明霄陈", true), new("凛御银灰", false), new("灰喉", false), new("维什戴尔", false),
+            new("烛煌", true), new("角峰", false), new("塞雷娅", false), new("乌啾", false)];
+        foreach (var source in board.Maps)
+        {
+            var map = routes.BossMapFor(source, "规程等级8", round);
+            var options = new PlacementOptions { Mode = mode, WaveRound = round, BossName = round == 14 ? "假想敌：胄" : "假想敌：茧",
+                Iterations = 400, Restarts = 1 };
+            var plan = planner.Plan(map, pool, options);
+            Assert.Equal(8, plan.Placed.Select(p => p.Cell).Distinct().Count());
+            var damage = plan.Placed.Where(p => p.Role == PlacementRole.Damage).ToList();
+            Assert.Equal(5, damage.Count);
+            foreach (var p in damage)
+            {
+                var profile = ops[p.Name].Profile!;
+                var elite = pool.Single(c => c.Name == p.Name).IsElite;
+                bool Hits(bool skill) => profile.RangeFor(elite, skill)!.Offsets(p.Facing)
+                    .Any(d => p.Cell.Col + d.Col is >= 5 and <= 9 && p.Cell.Row + d.Row is >= 0 and <= 2);
+                Assert.True(GarrisonMap.CanDeploy(map.At(p.Cell), profile.IsMelee));
+                Assert.True(Hits(false) || Hits(true), $"{map.Id} {p}");
+                Assert.Contains(Hits(false) ? "常态可命中首领" : "仅技能可命中首领", p.Notes);
+            }
+            Assert.Contains(plan.Checks, c => c.Ok && c.Text == "首领覆盖 5/5 名输出");
+            var placed = plan.Placed.ToDictionary(p => p.Key, p => (p.Cell, p.Facing));
+            Assert.Equal(plan.Total, planner.Evaluate(map, pool, placed, options).Total);
+        }
+    }
+
+    [Fact]
+    public async Task OrdinaryRoundsIgnoreBossNamesAndHiddenCombatUsesKnownMovingLeader()
+    {
+        var (planner, board) = await LoadAsync();
+        var map = board.Find("desert_crates")!;
+        PlacementCandidate[] pool = [new("灰喉", false), new("塔露拉", false), new("角峰", false)];
+        var options = new PlacementOptions { Iterations = 100, Restarts = 1 };
+        foreach (var mode in Enum.GetValues<PlacementMode>())
+        for (int round = 1; round <= 13; round++)
+        {
+            var normal = options with { Mode = mode, WaveRound = round };
+            var expected = planner.Plan(map, pool, normal);
+            var actual = planner.Plan(map, pool, normal with { BossName = "假想敌：茧" });
+            Assert.Equal(expected.Total, actual.Total);
+            Assert.Equal(expected.Placed.Select(p => (p.Key, p.Cell, p.Facing)), actual.Placed.Select(p => (p.Key, p.Cell, p.Facing)));
+            Assert.DoesNotContain(actual.Checks, c => c.Text.Contains("首领"));
+        }
+        var hidden = options with { WaveRound = 15, Mode = PlacementMode.Combat, BossName = "假想敌：铳" };
+        var plan = planner.Plan(map, pool, hidden);
+        Assert.Contains(plan.Placed, p => p.Notes.Contains("覆盖首领移动路线"));
+        Assert.DoesNotContain(plan.Checks, c => c.Text.StartsWith("首领覆盖"));
+        var layout = plan.Placed.ToDictionary(p => p.Key, p => (p.Cell, p.Facing));
+        Assert.Equal(plan.Total, planner.Evaluate(map, pool, layout, hidden).Total);
+        Assert.NotEqual(plan.Total, planner.Evaluate(map, pool, layout, hidden with { BossName = null }).Total);
+    }
+
+    [Fact]
+    public async Task SkillOnlyAndImpossibleMeleeReachAreDistinctAndRespectPins()
+    {
+        var (planner, _) = await LoadAsync();
+        var map = new GarrisonMap("desert_steel", "窄图", 1,
+            new[,] { { BoardCellType.Ground, BoardCellType.Ground, BoardCellType.High } }, []);
+        var options = new PlacementOptions { WaveRound = 15, BossName = "假想敌：茧", Mode = PlacementMode.Combat,
+            Iterations = 100, Restarts = 1, Pins = new Dictionary<string, PlacementPin> { ["塔露拉"] = new(new(1, 0), Facing.Left) } };
+        PlacementCandidate[] pool = [new("凛御银灰", false), new("塔露拉", false)];
+        var plan = planner.Plan(map, pool, options);
+        Assert.Equal(Facing.Right, plan.Find("凛御银灰")!.Facing);
+        Assert.Contains("仅技能可命中首领", plan.Find("凛御银灰")!.Notes);
+        Assert.Contains("本图无可命中首领的合法位置", plan.Find("塔露拉")!.Notes);
+        Assert.Equal(Facing.Left, plan.Find("塔露拉")!.Facing);
+        Assert.Contains(plan.Checks, c => !c.Ok && c.Text == "首领覆盖 1/2 名输出");
+        Assert.True(plan.Total >= 0);
+        var placed = plan.Placed.ToDictionary(p => p.Key, p => (p.Cell, p.Facing));
+        placed["凛御银灰"] = (new(2, 0), Facing.Left);
+        var miss = planner.Evaluate(map, pool, placed, options);
+        Assert.True(plan.Total - miss.Total >= 1000);
+        Assert.Contains("当前位置未覆盖首领", miss.Find("凛御银灰")!.Notes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CustomWaveDamageUsesTheSelectedFormAndFallsBackWithoutAKit(bool elite)
+    {
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var custom = (await store.LoadCustomOperatorsAsync()).ToDictionary(o => o.Name);
+        Assert.Equal(69, custom.Keys.Count(PlacementDamageSamples.ByName.ContainsKey));
+        Assert.False(PlacementDamageSamples.ByName.ContainsKey("麒麟R夜刀"));
+        var planner = new PlacementPlanner(custom, []);
+        var map = new GarrisonMap("desert_steel", "近身", 4, new[,] { { BoardCellType.Ground } }, []);
+        var options = new PlacementOptions { BossName = "假想敌：胄", WaveRound = 14 };
+        foreach (var name in new[] { "赤刃明霄陈", "麒麟R夜刀" })
+        {
+            var plan = planner.Evaluate(map, [new(name, elite)],
+                new Dictionary<string, (BoardCell, Facing)> { [name] = (new(4, 0), Facing.Right) }, options);
+            double power = name == "赤刃明霄陈" ? Math.Sqrt((elite ? 126610 : 119941) / 20000.0)
+                : 1.35 * 0.85 * (elite ? 1.15 : 1);
+            Assert.Contains(plan.Checks, c => c.Text.EndsWith($"预计火力覆盖 {power:0.0}"));
+        }
+    }
+
     [Theory]
     [InlineData(PlacementMode.Combat)]
     [InlineData(PlacementMode.Stacking)]
