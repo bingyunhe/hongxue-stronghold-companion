@@ -54,15 +54,20 @@ public sealed partial class SklandHistoryViewTests
             Pump(panel);
             Assert.True(panel.BossScroll.IsVisible);
             Assert.StartsWith("R8 矩兽", panel.BossHeadline.Text);
-            panel.UpdateBossDamage(state with { Round = FieldGroup<RoundState>.Complete(new(9, 3), 2) });
+            Click(panel.ToggleBossBanner);
+            panel.UpdateBossDamage(state with { Round = FieldGroup<RoundState>.Complete(new(number, 7), 2) });
             Pump(panel);
             Assert.True(panel.BossBanner.IsVisible);
             Assert.False(panel.BossScroll.IsVisible);
-            panel.UpdateBossDamage(state with { Round = FieldGroup<RoundState>.Complete(new(9, 4), 3) });
-            Assert.False(panel.BossBanner.IsVisible);
-            panel.UpdateBossDamage(state with { Round = FieldGroup<RoundState>.Complete(new(number, 7), 4) });
+            panel.UpdateBossDamage(state with { Round = FieldGroup<RoundState>.Complete(new(9, 3), 3) });
             Pump(panel);
+            Assert.True(panel.BossBanner.IsVisible);
             Assert.False(panel.BossScroll.IsVisible);
+            panel.UpdateBossDamage(state with { Round = FieldGroup<RoundState>.Complete(new(9, 4), 4) });
+            Assert.False(panel.BossBanner.IsVisible);
+            panel.UpdateBossDamage(state with { Round = FieldGroup<RoundState>.Complete(new(number, 7), 5) });
+            Pump(panel);
+            Assert.True(panel.BossScroll.IsVisible);
             Assert.True(panel.BossBanner.IsVisible);
             panel.UpdateBossDamage(new());
         }
@@ -201,8 +206,11 @@ public sealed partial class SklandHistoryViewTests
         Assert.Contains(Descendants<TextBlock>(live), l => l.Text == "57%");
         Assert.DoesNotContain(Descendants<TextBlock>(live), l => l.Text == "2席");
         panel.UpdateBossDamage(state with { Round = FieldGroup<RoundState>.Complete(new(15, 7), 5) });
-        Capture("collapsed");
-        Assert.False(panel.BossScroll.IsVisible);
+        Capture("settlement");
+        Assert.True(panel.BossScroll.IsVisible);
+        panel.UpdateBossDamage(state with { Round = FieldGroup<RoundState>.Complete(new(15, 8), 6) });
+        Pump(panel);
+        Assert.True(panel.BossScroll.IsVisible);
         panel.UpdateBossDamage(new());
         Assert.Equal(Visibility.Collapsed, panel.BossBanner.Visibility);
 
