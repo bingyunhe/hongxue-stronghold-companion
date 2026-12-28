@@ -60,6 +60,12 @@ dotnet publish src/HongxueCompanion.App/HongxueCompanion.App.csproj -c Release -
 
 The [data update workflow](.github/workflows/data-hot-update.yml) replaces the [`data-channel`](https://github.com/bingyunhe/hongxue-stronghold-companion/tree/data-channel) rolling orphan branch with a new snapshot when game data changes. MirrorChyan (Mirror酱) also distributes game data separately from app releases. **Do not open pull requests against `data-channel`.** Please [contribute](CONTRIBUTING.md) to `main`.
 
+## Code signing
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation
+
+Windows Authenticode signing covers the six first-party files listed in the [code signing policy](CODE_SIGNING_POLICY.md) for the portable package. The maintainer must manually approve each release signing request in SignPath.
+
 ## Upstream Attribution & License
 
 This independently maintained fork builds on the code and design of [Moonfair/ASP_Assistant](https://github.com/Moonfair/ASP_Assistant) at [`93b2ba8`](https://github.com/Moonfair/ASP_Assistant/commit/93b2ba8514f6591a67e4cbf5a6169dee7d065bf6). We thank Moonfair and all upstream contributors.

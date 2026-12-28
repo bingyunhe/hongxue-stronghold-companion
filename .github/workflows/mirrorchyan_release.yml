@@ -15,7 +15,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Prepare MirrorChyan Windows package
@@ -32,7 +32,7 @@ jobs:
           bash .github/scripts/verify-mirror-checksum.sh "$package"
           python3 .github/scripts/prepare_mirror_package.py "$package" mirror-win-x64.zip "$tag"
           echo "MIRROR_TAG=$tag" >> "$GITHUB_ENV"
-      - uses: MirrorChyan/uploading-action@v1
+      - uses: MirrorChyan/uploading-action@0d792b7437b9e7266cbf8396528576dd9caf0922 # v1
         with:
           filetype: local
           filename: mirror-win-x64.zip
