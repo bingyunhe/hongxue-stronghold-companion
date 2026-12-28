@@ -97,6 +97,7 @@ jobs:
         shell: pwsh
         run: &verify-decisions |
           ./.github/scripts/Test-ReleaseTestReuse.ps1
+          ./.github/scripts/Test-PortableSignatures.ps1
           ./.github/scripts/Test-ParallelTests.ps1
           python -B .github/scripts/check_public_screenshot_fixtures.py src/HongxueCompanion.Tests
           if ($LASTEXITCODE -ne 0) { throw 'Private screenshot fixture classification failed' }
