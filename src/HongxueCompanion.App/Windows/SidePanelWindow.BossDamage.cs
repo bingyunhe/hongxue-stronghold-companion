@@ -26,7 +26,7 @@ public partial class SidePanelWindow
             BossBanner.Visibility = Visibility.Collapsed;
             return;
         }
-        bool active = stage!.Round == report.Round && stage.Phase is 4 or 6 or 104;
+        bool active = stage!.Round == report.Round && stage.Phase is 4 or 6 or 104 or 7 or 8;
         bool changed = bossGeneration != snapshot.MatchGeneration || liveReport?.Round != report.Round || liveCombat != active;
         if (!changed && ReferenceEquals(report, liveReport)) return;
         if (changed)
