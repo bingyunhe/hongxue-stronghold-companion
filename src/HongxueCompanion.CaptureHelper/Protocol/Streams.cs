@@ -65,6 +65,8 @@ internal sealed class Frames(bool outbound, bool room, FrameHandler receive, Act
                 bool downstream = !outbound && (isRoom ? id == 802 : id is 300 or 302 or 306 or 328 or 354);
                 bool action = outbound && !isRoom && id is 317 or 327 or 355;
                 bool anchor = heartbeat || downstream;
+                // Numeric combat deltas cannot establish alignment or prove a proxy channel.
+                downstream |= !outbound && !isRoom && !Probing && _aligned && id is 310 or 344 or 348 or 366;
                 if ((uint)length > MaxBody || id is <= 0 or > 65535 ||
                     id is 1 or 2 && !heartbeat || !_aligned && !anchor)
                 {
@@ -77,8 +79,8 @@ internal sealed class Frames(bool outbound, bool room, FrameHandler receive, Act
                 _aligned = true;
                 _used = 0;
                 _remaining = length;
-                // Only a confirmed battle may expose a plan. Actions remain ID-only.
-                bool plan = outbound && !isRoom && id == 303 && Confirmed && !Probing;
+                // Only confirmed battles expose plans and combat steps. Actions remain ID-only.
+                bool plan = outbound && !isRoom && id is 303 or 341 && Confirmed && !Probing;
                 _id = downstream || action || plan ? id : 0;
                 _body = downstream || plan ? new byte[length] : null;
             }

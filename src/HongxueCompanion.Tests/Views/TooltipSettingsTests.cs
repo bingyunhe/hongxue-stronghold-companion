@@ -42,7 +42,7 @@ public partial class ThemeAndHighlightTests
             // Hover is raised explicitly below. The desktop cursor must not replace the shared tooltip.
             IsHitTestVisible = false
         };
-        var dirShots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "tooltip-settings")).FullName;
+        var dirShots = Path.Combine(TestOutput.Directory, "tooltip-settings");
         Window observedWindow = panel;
         FrameworkElement? observedTarget = null;
         var covenantTip = (HoverDetails)panel.FindResource("PanelCovenantTip");

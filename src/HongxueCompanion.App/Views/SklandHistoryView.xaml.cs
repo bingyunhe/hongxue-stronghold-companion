@@ -348,7 +348,10 @@ public partial class SklandHistoryView : UserControl
         RefreshSeason();
     }
 
-    private HistoryCard Card(SklandHistoryRecord row) => new(row, service!, loadout, bosses(), covenants());
+    private HistoryCard Card(SklandHistoryRecord row) => new(row, service!, loadout, bosses(), covenants())
+    {
+        BossHighlight = BossDamageReport.HighlightFor(timelines.GetValueOrDefault(row.Id))
+    };
 
     private void ApplyRecordFilters(bool preserveDetails = false)
     {
@@ -448,6 +451,7 @@ public partial class SklandHistoryView : UserControl
         DetailsCard.DataContext = null;
         TimelinePanel.Children.Clear();
         LocalOverview.Children.Clear();
+        OfficialBossOverview.Children.Clear();
         if (detailAnchor?.IsVisible == true) detailAnchor.Focus();
         originScroll?.ScrollToVerticalOffset(originOffset);
         detailAnchor = null;
@@ -496,7 +500,8 @@ public partial class SklandHistoryView : UserControl
                 var module = loadout.Modules.GetValueOrDefault(member.ModuleId);
                 var equipment = new IconEntry?[Math.Max(2, member.EquipmentIds.Length)];
                 for (int i = 0; i < member.EquipmentIds.Length; i++) equipment[i] = Gear(member.EquipmentIds[i]);
-                var moduleName = record.Names?.Modules.GetValueOrDefault(member.ModuleId) ?? module?.Name;
+                var moduleName = OperatorHoverContext.ModuleDisplayName(member.ModuleId,
+                    record.Names?.Modules.GetValueOrDefault(member.ModuleId), module?.Name);
                 var context = op == null ? null : new OperatorHoverContext(op, member.SkillId, member.ModuleId,
                     moduleName, [], IsGuide: false);
                 return new Member(new(name, op?.IconPath, context, TierBadge(op?.Tier)), member.IsElite, equipment,
@@ -568,7 +573,9 @@ public partial class SklandHistoryView : UserControl
         private string TrophyChange { get; } = "";
         public string TrophySummary => TrophyChange.Length == 0 ? "" : $"奖杯变动：{TrophyChange}";
         public string TrophyDetail => TrophyChange.Length == 0 ? "" : $"奖杯 {TrophyChange}";
-        public bool HasMatchExtras => TitleText.Length > 0 || TrophyChange.Length > 0 || HiddenBossText.Length > 0 || Record.IsOfficialFavorite;
+        public string? BossHighlight { get; init; }
+        public bool HasBossHighlight => BossHighlight != null;
+        public bool HasMatchExtras => HasBossHighlight || TitleText.Length > 0 || TrophyChange.Length > 0 || HiddenBossText.Length > 0 || Record.IsOfficialFavorite;
         public string OfficialFavorite => Record.IsOfficialFavorite ? "森空岛已收藏" : "";
         public string Cooperation => Record.Mode == SklandHistoryMode.Cooperative && Record.TeamComplete > 0 ? "协作通关" : "";
         public string SyncCount => Record.SyncCnt > 0 ? $"三连次数 {Record.SyncCnt}" : "";

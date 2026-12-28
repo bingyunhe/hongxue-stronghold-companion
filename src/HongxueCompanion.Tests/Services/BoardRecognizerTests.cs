@@ -490,7 +490,7 @@ public class BoardRecognizerTests
         Assert.Null(new BoardRecognizer(data).Recognize(frame));
     }
 
-    private static BoardProjection Pan(BoardProjection projection, double offset, double skew, BoardSide side) =>
+    internal static BoardProjection Pan(BoardProjection projection, double offset, double skew, BoardSide side) =>
         new(new[] { (0d, 0d), (6d, 0d), (0d, 4d), (6d, 4d) }.Select(grid =>
         {
             var (x, y) = projection.Project(grid.Item1, grid.Item2);
@@ -498,7 +498,7 @@ public class BoardRecognizerTests
             return (grid, (side == BoardSide.Left ? x : 1 - x, y));
         }).ToArray());
 
-    private static void DrawTerrain(Bitmap frame, BoardProjection projection, byte[][] reference,
+    internal static void DrawTerrain(Bitmap frame, BoardProjection projection, byte[][] reference,
         (double R, double G, double B) scales, (double R, double G, double B) offsets)
     {
         using var graphics = Graphics.FromImage(frame);

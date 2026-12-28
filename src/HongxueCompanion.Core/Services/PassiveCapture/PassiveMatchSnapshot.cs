@@ -34,6 +34,7 @@ public sealed record PassiveMatchSnapshot
     public FieldGroup<ImmutableArray<string>> Bans { get; init; }
     public FieldGroup<ImmutableArray<Piece>> Roster { get; init; }
     public ImmutableArray<StoredEquipment> Equips { get; init; }
+    public ImmutableDictionary<int, BossDamageReport> BossDamage { get; init; } = ImmutableDictionary<int, BossDamageReport>.Empty;
     public short? Hp { get; init; }
     public ushort? HpCost { get; init; }
     public ImmutableArray<EscapedEnemy> Escaped { get; init; } = [];
@@ -88,6 +89,8 @@ public sealed record PassiveMatchSnapshot
                 starts = starts.SetItem(draft.Effects[index++], row.Round);
         var restored = this with
         {
+            BossDamage = draft.Rounds.Where(r => r.BossDamage != null).ToImmutableDictionary(r => r.Round, r => r.BossDamage!)
+                .SetItems(BossDamage),
             EffectStartRounds = starts,
             Effects = e?.Effects.IsDefault == true ? [.. draft.Effects] : Effects,
             // A re-entry opening can carry the current enemies instead of the wave placeholders.
@@ -115,7 +118,7 @@ public sealed record PassiveMatchSnapshot
         if (room) return MatchBans ? this : this with { Bans = Bans.Stale() };
         return this with
         {
-            Round = Round.Stale(), Economy = Economy.Stale(), Roster = Roster.Stale(), Diy = default, TeammatePresets = default,
+            BossDamage = BossDamage.Clear(), Round = Round.Stale(), Economy = Economy.Stale(), Roster = Roster.Stale(), Diy = default, TeammatePresets = default,
             Equips = default, Hp = null, HpCost = null, Escaped = [],
             EnemyPool = EnemyPool.Stale(), ViewOwnership = ViewOwnership.Unknown, OwnSeat = null,
             Mode = null, MapId = null, OpeningEnemies = null, Preview = null,
@@ -123,6 +126,23 @@ public sealed record PassiveMatchSnapshot
             KnownRounds = KnownRounds.Clear(), PlannedRounds = PlannedRounds.Clear(),
             Bans = MatchBans ? Bans.Stale() : Bans
         };
+    }
+
+    private PassiveMatchSnapshot ApplyBoss(CaptureEvent e)
+    {
+        var reports = BossDamage;
+        if (e.Combat is { } combat && e.View == ViewOwnership.Own && e.Seat > 0)
+        {
+            string? name = combat.Round == 15 ? OpeningEnemies?.HiddenBossName : OpeningEnemies?.BossName;
+            var roster = combat.Round != Round.Value?.Round ? default : !e.Pieces.IsDefault ? e.Pieces :
+                Roster.Freshness == DataFreshness.Complete ? Roster.Value : default;
+            var report = BossDamageReport.Create(combat, e.Seat, Mode, name, Diy, roster, reports.GetValueOrDefault(combat.Round));
+            if (report != null) reports = reports.SetItem(combat.Round, report);
+        }
+        foreach (var (round, report) in reports)
+            if (!report.Defeated && BossCombat.IsDefeated(e.DefeatedMask, round))
+                reports = reports.SetItem(round, report.Killed());
+        return this with { BossDamage = reports };
     }
 
     private PassiveMatchSnapshot AddBounties(EventKind kind, RunEffectCatalog? catalog)
@@ -176,6 +196,15 @@ public sealed record PassiveMatchSnapshot
         }
         long at = frame.Timestamp;
         next = next with { Events = Events + 1 };
+        if (e.Kind == EventKind.BossCombat)
+        {
+            if (next.Round is not { Freshness: DataFreshness.Complete, Value: { } current } ||
+                current.Phase is 7 or 8 || current.Round != e.Combat?.Round || next.OwnSeat != e.Seat ||
+                next.ViewOwnership != ViewOwnership.Own) return next;
+            if (current.Phase is not (6 or 104) && e.Combat.BossMaxHp == null &&
+                !next.BossDamage.ContainsKey(current.Round)) return next;
+            return next.ApplyBoss(e) with { Hp = e.Hp ?? next.Hp };
+        }
         if (e.Kind == EventKind.Plan)
         {
             if (next.MatchGeneration == 0 || next.Round.Freshness != DataFreshness.Complete ||
@@ -197,7 +226,7 @@ public sealed record PassiveMatchSnapshot
                 Roster = default, EnemyPool = default, Preview = null, TeammatePresets = default,
                 Equips = default, Hp = null, HpCost = null, Escaped = [],
                 Waves = e.Waves.IsDefault ? [] : e.Waves, Bonds = [], Effects = [], EffectStartRounds = EffectStartRounds.Clear(),
-                KnownRounds = KnownRounds.Clear(),
+                BossDamage = BossDamage.Clear(), KnownRounds = KnownRounds.Clear(),
                 PlannedRounds = PlannedRounds.Clear(),
                 // The helper omits the optional DIY tail for an empty opening pool.
                 Diy = e.Kind == EventKind.Opening && e.View == ViewOwnership.Own && e.Diy.IsDefault ? [] : e.Diy,
@@ -214,6 +243,7 @@ public sealed record PassiveMatchSnapshot
                 round = next.Round.Value;
             next = next with { Round = FieldGroup<RoundState>.Complete(round, at) };
         }
+        if (e.Combat != null || e.DefeatedMask != 0) next = next.ApplyBoss(e);
         if (e.Round?.Phase is 7 or 8) next = next with { Diy = default, Mode = null, MapId = null,
             OpeningEnemies = null, Waves = [], EffectStartRounds = EffectStartRounds.Clear(),
             KnownRounds = KnownRounds.Clear(), PlannedRounds = PlannedRounds.Clear() };

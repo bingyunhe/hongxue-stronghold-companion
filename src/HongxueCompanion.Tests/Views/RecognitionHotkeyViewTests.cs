@@ -305,7 +305,7 @@ public sealed class RecognitionHotkeyViewTests(WpfTestHost ui)
     {
         var until = DateTime.UtcNow.AddMilliseconds(300);
         while (DateTime.UtcNow < until) { Pump(); Thread.Sleep(5); }
-        var directory = Path.Combine(TestOutput.Directory, "recognition-hotkey"); Directory.CreateDirectory(directory);
+        var directory = Path.Combine(TestOutput.Directory, "recognition-hotkey");
         var bitmap = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         var drawing = new DrawingVisual();
         using (var context = drawing.RenderOpen())
@@ -318,7 +318,6 @@ public sealed class RecognitionHotkeyViewTests(WpfTestHost ui)
         var pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
         bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
         Enumerable.Range(0, pixels.Length / 4).Count(i => pixels[i * 4 + 3] > 0).Should().BeGreaterThan(pixels.Length / 40, "the preview must contain the rendered settings cards");
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(Path.Combine(directory, $"{theme}-{night}-{name}.png")); encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(directory, $"{theme}-{night}-{name}.png"));
     }
 }

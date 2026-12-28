@@ -524,10 +524,7 @@ internal static class EmulatorFixViewTests
         using (var drawing = surface.RenderOpen()) drawing.DrawRectangle(background, null, new Rect(size));
         bitmap.Render(surface);
         bitmap.Render(content);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(path);
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, path);
     }
 
     private static Color Composite(Color tint, Color background)

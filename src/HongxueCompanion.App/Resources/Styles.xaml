@@ -758,6 +758,30 @@
         </Setter>
     </Style>
 
+    <Style x:Key="BossDamageSegment" TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItem}">
+        <Setter Property="Padding" Value="7,3"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Segment" Padding="{TemplateBinding Padding}" Background="Transparent"
+                            CornerRadius="{DynamicResource RowCornerRadius}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Segment" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
+                            <Setter Property="FontWeight" Value="Bold"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="CloseButton" TargetType="Button" BasedOn="{StaticResource TitleBarButton}">
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">

@@ -246,6 +246,7 @@ internal static class ProjectSharingViewTests
                 }
                 toggleNames.Select(name => ((CheckBox)panel.FindName(name)).IsChecked).Should().Equal(originalToggles);
                 ((CheckBox)panel.FindName("BoardOverlayToggle")).IsVisible.Should().BeFalse();
+                Directory.CreateDirectory(OutputDirectory);
                 File.WriteAllText(Path.Combine(OutputDirectory, $"contrast-settings-{theme}-{night}-{width}.json"), JsonSerializer.Serialize(ratios));
                 scroll.ScrollToEnd();
                 Pump();
@@ -361,6 +362,7 @@ internal static class ProjectSharingViewTests
                     ratio.Should().BeGreaterThanOrEqualTo(4.5, $"{name} in {theme}, night={night}, originalGuide={official}");
                 }
                 Save((FrameworkElement)dialog.Content, $"share-{theme}-{night}-{official}");
+                Directory.CreateDirectory(OutputDirectory);
                 File.WriteAllText(Path.Combine(OutputDirectory, $"contrast-share-{theme}-{night}-{official}.json"),
                     System.Text.Json.JsonSerializer.Serialize(ratios));
             }
@@ -443,11 +445,7 @@ internal static class ProjectSharingViewTests
         element.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth), (int)Math.Ceiling(element.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(element);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        Directory.CreateDirectory(OutputDirectory);
-        using var file = File.Create(Path.Combine(OutputDirectory, name + ".png"));
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(OutputDirectory, name + ".png"));
     }
 
     private static double Contrast(Color a, Color b)

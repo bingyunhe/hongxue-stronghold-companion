@@ -20,7 +20,7 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class WhatsNewViewTests(WpfTestHost ui)
 {
-    private static readonly string Folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "whats-new")).FullName;
+    private static readonly string Folder = Path.Combine(TestOutput.Directory, "whats-new");
     private static UpdateHistoryEntry Release => UpdateHistory.FindCurrent(
         UpdateHistory.Load(Path.Combine(AppContext.BaseDirectory, "data", "update-history.json")), SidePanelWindow.AppVersion)!;
 
@@ -45,10 +45,11 @@ public sealed class WhatsNewViewTests(WpfTestHost ui)
             drawing.DrawRectangle((Brush)root.FindResource("PanelBackgroundBrush"), null, new Rect(root.RenderSize));
         image.Render(background);
         image.Render(root);
-        UiVisualAssertions.Save(image, Path.Combine(Folder, label + ".png"));
+        UiVisualAssertions.SaveOptional(image, Path.Combine(Folder, label + ".png"));
         return image;
     }
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task SixThemesUpdateWhileOpenAndKeepTextReadable() => ui.RunAsync(() => Run(async () =>
     {
@@ -110,6 +111,7 @@ public sealed class WhatsNewViewTests(WpfTestHost ui)
                     UiVisualAssertions.VerifyContrast(ratios, label + element.Name, images[surface], element, surface,
                         ink, new Point(x, element.ActualHeight / 2));
                 }
+                Directory.CreateDirectory(Folder);
                 File.WriteAllText(Path.Combine(Folder, $"contrast-{label}.json"), JsonSerializer.Serialize(ratios));
             }
         }
@@ -286,7 +288,7 @@ public sealed class WhatsNewViewTests(WpfTestHost ui)
             context.DrawRectangle(new VisualBrush((Border)dialog.Content), null, new Rect(bounds.Left - x, bounds.Top - y, bounds.Width, bounds.Height));
         }
         image.Render(drawing);
-        UiVisualAssertions.Save(image, Path.Combine(Folder, right ? "nonmodal-docked-right.png" : "nonmodal-docked-left.png"));
+        UiVisualAssertions.SaveOptional(image, Path.Combine(Folder, right ? "nonmodal-docked-right.png" : "nonmodal-docked-left.png"));
     }
 
     private static Border CheckPulse(FrameworkElement target)
@@ -319,6 +321,7 @@ public sealed class WhatsNewViewTests(WpfTestHost ui)
         }
     }
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task FirstNavigationAlignsAfterSlideAndKeepsGoldVisibleAcrossThemes() => ui.RunAsync(() => Run(async () =>
     {

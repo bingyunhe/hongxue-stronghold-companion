@@ -424,11 +424,7 @@ internal static class PageScaleDialogViewTests
         }
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth), (int)Math.Ceiling(element.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
         var output = Path.Combine(TestOutput.Directory, "page-dialog-scales");
-        Directory.CreateDirectory(output);
-        using var file = File.Create(Path.Combine(output, name + ".png"));
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, name + ".png"));
     }
 }

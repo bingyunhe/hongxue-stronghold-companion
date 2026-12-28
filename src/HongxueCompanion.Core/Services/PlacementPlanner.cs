@@ -600,10 +600,15 @@ public sealed class PlacementPlanner
                     }
                 }
 
+            // Once every approach has a blocker, other melee units can fight from the flank.
+            bool held = _boss == null && routes > 0;
+            for (int k = 0; k < routes && held; k++)
+                held = blockIdx[k] is int b && Info[at[Board.Routes[k][b]]] is { Melee: true, Block: >= 2 };
+
             foreach (var (n, v) in pl)
             {
                 var I = Info[n];
-                if (I.Role == PlacementRole.Tank && !Board.OnMainRoute(v.Cell) && !Board.ExtraIndex.Any(d => d.ContainsKey(v.Cell)))
+                if (!held && I.Role == PlacementRole.Tank && !Board.OnMainRoute(v.Cell) && !Board.ExtraIndex.Any(d => d.ContainsKey(v.Cell)))
                     comb -= 12;
                 // Depth: tanks in front, melee next, ranged at the back.
                 (int Dist, int Route, int J)? best = null;
@@ -632,19 +637,43 @@ public sealed class PlacementPlanner
             }
 
             // Damage: time enemies spend in range × damage power × tile buff.
+            List<string>? idleFlanks = null;
             foreach (var (n, v) in pl)
             {
                 var I = Info[n];
                 double c = 0, contact = 0;
                 bool ranged = !I.Melee && !I.Healer && kz.Count > 0;
+                bool melee = held && I.Melee;
                 foreach (var (dx, dy) in I.Offsets[(int)v.Facing])
                 {
                     var cell = new BoardCell(v.Cell.Col + dx, v.Cell.Row + dy);
                     c += dwell.GetValueOrDefault(cell);
-                    if (ranged) contact += kz.GetValueOrDefault(cell);
+                    if (ranged || melee) contact += kz.GetValueOrDefault(cell);
+                    // In combat and stacking modes keep ranged fire on the blocker
+                    // before any later wave-based tie-break. Heat must not change roster selection.
+                    if (held && ranged && _options.Mode != PlacementMode.Balanced &&
+                        at.TryGetValue(cell, out var target) && blockNames.Contains(target)) contact += 1;
                 }
                 // Once the line holds, enemies rarely reach the route behind it.
                 if (ranged) c = contact > 0 ? c + 1.5 * contact : c * 0.2;
+                if (melee && contact > 0 && !I.Healer)
+                {
+                    // Facing the approach is useful only when the unit can engage.
+                    var (fx, fy) = PlacementCells.Vector(v.Facing);
+                    comb += kz.GetValueOrDefault(new(v.Cell.Col + fx, v.Cell.Row + fy));
+                    comb += Math.Min(contact, 2) * (1 + I.DamagePower);
+                }
+                else if (melee && contact == 0 && !blockNames.Contains(n))
+                {
+                    // A shared tile can be second contact on one route and a fallback on another.
+                    int? behind = null;
+                    for (int k = 0; k < routes; k++)
+                        if (Board.RouteIndex[k].TryGetValue(v.Cell, out int j))
+                            behind = Math.Min(behind ?? int.MaxValue, j - blockIdx[k]!.Value);
+                    if (behind > 2) comb -= 3;
+                    else if (behind is null && !Board.ExtraIndex.Any(d => d.ContainsKey(v.Cell)))
+                        (idleFlanks ??= []).Add(n);
+                }
                 var (mult, txt) = TileMultiplier(I, v.Cell, v.Facing);
                 if (txt is not null) Note(n, txt);
                 if (txt is not null && Board.Tile is { Drain: true } && blockNames.Contains(n)) comb -= 4;
@@ -666,6 +695,11 @@ public sealed class PlacementPlanner
                     list.Add(n);
                 }
                 if (hit.Count > 0) Note(n, "奶到 " + string.Join("、", hit));
+                // A healing defender may reach allies only while its skill is active.
+                if (idleFlanks?.Contains(n) == true && (hit.Count > 0 ||
+                    I.SkillRange?.Offsets(v.Facing).Any(d =>
+                        at.TryGetValue(new(v.Cell.Col + d.Col, v.Cell.Row + d.Row), out var ally) && ally != n) == true))
+                    idleFlanks.Remove(n);
             }
             foreach (var (m, hs) in healed)
                 comb += (blockNames.Contains(m) ? 9 : 3) * (1 + 0.25 * (hs.Count - 1));
@@ -714,21 +748,19 @@ public sealed class PlacementPlanner
                 }
             }
 
-            // 【灵巧】: the operator and the 4 cells around it get attack speed.
-            if (cov.Active.Contains("灵巧"))
-                foreach (var (n, v) in pl)
-                {
-                    if (!Info[n].Covenants.Contains("灵巧")) continue;
-                    var nb = pl.Where(kv => kv.Key != n && Manhattan(kv.Value.Cell, v.Cell) == 1).Select(kv => kv.Key).ToList();
-                    comb += nb.Sum(m => 3 * Affinity(Stat.Aspd, Info[m].Role) * Info[m].Power);
-                    if (nb.Count > 0) Note(n, "灵巧光环（周围四格攻速）：" + string.Join("、", nb));
-                }
-
             // Positional traits.
+            bool agile = cov.Active.Contains("灵巧");
             IEnumerable<string> Act(string n) => Info[n].Covenants.Where(cov.Active.Contains);
             foreach (var (n, v) in pl)
             {
                 var I = Info[n];
+                double combatBefore = comb, stackBefore = stk;
+                if (agile && I.Covenants.Contains("灵巧"))
+                {
+                    var nb = pl.Where(kv => kv.Key != n && Manhattan(kv.Value.Cell, v.Cell) == 1).Select(kv => kv.Key).ToList();
+                    comb += nb.Sum(m => 3 * Affinity(Stat.Aspd, Info[m].Role) * Info[m].Power);
+                    if (nb.Count > 0) Note(n, "灵巧光环（周围四格攻速）：" + string.Join("、", nb));
+                }
                 string nm = I.Name;
                 var (fx, fy) = PlacementCells.Vector(v.Facing);
                 at.TryGetValue(new BoardCell(v.Cell.Col + fx, v.Cell.Row + fy), out var front);
@@ -808,11 +840,15 @@ public sealed class PlacementPlanner
                     if (nm == "罗比菈塔")
                     {
                         stk += 2 * rowCount * cov.Lv(new[] { "坚守", "助力" }.Where(cov.Active.Contains));
+                        if (rowCount == 1) stackBefore = stk; // Her own layer does not require a flank.
                         Note(n, $"同一行 {rowCount} 人");
                     }
                     else if (rowCount >= 3) { stk += 12; Note(n, $"同一行 {rowCount} 人，触发"); }
                     else Note(n, $"同一行只有 {rowCount} 人，未触发");
                 }
+                // Only a realised positional benefit can justify leaving the route without contact.
+                if (idleFlanks?.Contains(n) == true && comb == combatBefore && stk == stackBefore)
+                    comb -= 12;
                 if (I.KillRange)
                 {
                     double c = 0;

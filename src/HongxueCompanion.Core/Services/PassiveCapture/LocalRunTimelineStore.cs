@@ -68,6 +68,8 @@ internal sealed record RunTimelineDraft(DateTimeOffset Start, DateTimeOffset Upd
 public sealed class LocalRunTimelineStore(string directory)
 {
     internal static bool ValidDetails(RunRound row) =>
+        (row.BossSide == null || row.Boss && Enum.IsDefined(row.BossSide.Value)) &&
+        (row.BossDamage == null || row.BossDamage.Valid(row.Round)) &&
         row.Units.All(u => u?.Equipment != null && u.Equipment.All(CaptureContract.IsEquipment))
         && (row.Stored == null || row.Stored.All(CaptureContract.IsEquipment))
         && row.GearChanges != null && row.GearChanges.All(g => g != null && CaptureContract.IsEquipment(g.EquipId))
@@ -266,7 +268,9 @@ public sealed class LocalRunTimelineStore(string directory)
 
     public static int? FinalLayer(RunTimeline run, RunRound round, RunBond bond, SklandHistoryRecord record)
     {
-        if (round.Round is not (14 or 15) || round != run.Rounds[^1] || !round.Locked) return null;
+        if (round != run.Rounds[^1] || !round.Locked) return null;
+        // Older archives may only have the official boss result.
+        if (!round.Boss && round.BossDamage == null && !record.Bosses.Any(b => b.IsKilled)) return null;
         return record.Covenants.FirstOrDefault(c => !c.IsStunt &&
             PassiveBanSync.Names.GetValueOrDefault(SklandHistoryService.NormalizeBondId(c.Id) + "Ship") == bond.Name)?.Layer;
     }

@@ -183,12 +183,8 @@ internal static class OperatorPickerPerformanceViewTests
         var content = (FrameworkElement)window.Content;
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(content);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
         var directory = Path.Combine(TestOutput.Directory, "operator-picker-performance");
-        Directory.CreateDirectory(directory);
-        using var file = File.Create(Path.Combine(directory, name + ".png"));
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(directory, name + ".png"));
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject

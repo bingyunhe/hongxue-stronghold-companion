@@ -106,6 +106,7 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
         finally { editor.Close(); }
     }, nameof(SavedRouteEditor));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task HarmonyBadgesUseOpaqueReadableColors() => ui.RunAsync(() =>
     {
@@ -173,6 +174,7 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
         }
     }, nameof(PlannerTierHandlesLongNamesAndMissingOperators));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task NarrowPlannerCards() => ui.RunAsync(() =>
     {
@@ -571,9 +573,8 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
                     context.DrawRectangle(new VisualBrush(content), null, new Rect(content.RenderSize));
                 }
                 var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-                bitmap.Render(drawing); var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                using var screenshot = File.Create(Path.Combine(TestOutput.Directory, "auto-plan", $"{label}-archive-error.png"));
-                encoder.Save(screenshot);
+                bitmap.Render(drawing);
+                UiVisualAssertions.SaveOptional(bitmap, Path.Combine(TestOutput.Directory, "auto-plan", $"{label}-archive-error.png"));
             });
         }
         finally { side.Close(); }
@@ -769,11 +770,7 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
         content.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(content);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
         var directory = Path.Combine(TestOutput.Directory, "auto-plan");
-        Directory.CreateDirectory(directory);
-        using var file = File.Create(Path.Combine(directory, name + ".png"));
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(directory, name + ".png"));
     }
 }

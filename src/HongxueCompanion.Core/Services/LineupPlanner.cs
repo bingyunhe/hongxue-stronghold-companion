@@ -113,6 +113,24 @@ public sealed class LineupPlanner
         return new PlannerResult { Variants = variants, CandidateCount = candidates.Count };
     }
 
+    private static int Damage(string name) => PlacementDamageSamples.ByName.GetValueOrDefault(name).Normal;
+
+    internal static PlannedLineup? BestCoreTeam(IEnumerable<PlannedLineup> teams, PlannedLineup baseline,
+        IReadOnlyCollection<string> core)
+    {
+        if (core.Count == 0) return null;
+        // Each SP8 core custom has no small covenants. Allow one level-I point per member
+        // within this goal / people / transform variant, without changing the displayed score.
+        return teams.Where(t => !t.MissingHealer && t.FreeSlots <= baseline.FreeSlots &&
+                t.ForcedTransforms <= baseline.ForcedTransforms)
+            .Select(t => (Team: t, Count: t.Operators.Count(o => core.Contains(o.Name))))
+            .Where(x => x.Count > 0 && x.Team.AdditionalScore + x.Count >= baseline.AdditionalScore)
+            .OrderBy(x => x.Team.ForcedTransforms).ThenBy(x => x.Team.FreeSlots)
+            .ThenByDescending(x => x.Count).ThenByDescending(x => x.Team.AdditionalScore)
+            .ThenByDescending(x => x.Team.Operators.Sum(o => Damage(o.Name)))
+            .Select(x => x.Team).FirstOrDefault();
+    }
+
     /// <summary>
     /// Depth-first search over native covenant holders. Transforms are not branched on: once the remaining
     /// deficits can be covered by the transforms left, <see cref="TryFinish"/> assigns them to picked operators
@@ -130,6 +148,7 @@ public sealed class LineupPlanner
         private readonly HashSet<string> _allowed;
         private readonly List<int> _locked;
         private readonly HashSet<int> _lockedSet;
+        private readonly int[] _coreCustom;
         private readonly int _maxResults;
         private readonly int _maxNodes;
         private readonly CancellationToken _ct;
@@ -166,6 +185,11 @@ public sealed class LineupPlanner
                 .Where(c => c.BondType == "SEASON").Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
             _allowedOrdered = allowed; _allowed = [.. allowed];
             _locked = locked; _lockedSet = [.. locked]; _maxResults = maxResults; _maxNodes = maxNodes; _ct = ct;
+            _coreCustom = request.Goals.Where(g => g.IsCore)
+                .SelectMany(g => BossCovenantRanking.CoreCustomOperators(g.Name)
+                    .Select(name => ops.FindIndex(o => o.IsCustom && o.Name == name && o.CoreCovenants.Contains(g.Name))))
+                .Where(i => i >= 0 && !_lockedSet.Contains(i) && locked.Count(j => ops[j].IsCustom && ops[j].Tier == ops[i].Tier) < 2)
+                .OrderByDescending(i => Damage(ops[i].Name)).ToArray();
             _native = ops.Select(o => o.CoreCovenants.Concat(o.AdditionalCovenants).ToHashSet(StringComparer.Ordinal)).ToArray();
             _harmony = _native.Select(c => c.Contains(CovenantCalculator.HarmonyCovenant)).ToArray();
             _used = new bool[ops.Count];
@@ -208,6 +232,8 @@ public sealed class LineupPlanner
                 Visit();
                 _found = [.. _found.Select(f => f with { MissingHealer = true })];
             }
+            if (_coreCustom.Length > 0 && _locked.Count < _teamSize)
+                AddCoreTeams();
             var limited = _limited;
             return new PlannerVariantResult(people, transforms,
                 _found.Select(f => f with
@@ -215,6 +241,63 @@ public sealed class LineupPlanner
                     SearchLimited = limited,
                     Substitutes = _request.IncludeSubstitutes ? FindSubstitutes(f) : []
                 }).ToList(), limited);
+        }
+
+        private void AddCoreTeams()
+        {
+            var names = _coreCustom.Select(i => _ops[i].Name).ToArray();
+            bool Ordinary(PlannedLineup team) => !team.Operators.Any(o => names.Contains(o.Name));
+            var teams = _found;
+            _requireHealer = _healerData;
+
+            void Search(int[] seeds)
+            {
+                _ct.ThrowIfCancellationRequested();
+                _nodes = 0;
+                _visited.Clear();
+                _found = [];
+                foreach (var i in seeds) { _picked.Add(i); _used[i] = true; }
+                Visit();
+                foreach (var i in seeds) _used[i] = false;
+                _picked.RemoveRange(_locked.Count, seeds.Length);
+                teams.AddRange(_found);
+            }
+
+            // Preserve a comparison even when the regular search fills its quota with customs.
+            if (_maxResults > 1 && teams.Count > 0 && !teams.Any(Ordinary) && _ops.Count - names.Length >= _teamSize)
+            {
+                foreach (var i in _coreCustom) _used[i] = true;
+                Search([]);
+                foreach (var i in _coreCustom) _used[i] = false;
+            }
+            var baseline = teams.OrderBy(t => t.MissingHealer).ThenBy(t => t.ForcedTransforms)
+                .ThenBy(t => t.FreeSlots).ThenByDescending(t => t.AdditionalScore).FirstOrDefault();
+            if (_locked.Count + _coreCustom.Length <= _teamSize && !_locked.Concat(_coreCustom)
+                .Where(i => _ops[i].IsCustom).GroupBy(i => _ops[i].Tier).Any(g => g.Count() > 2))
+                Search(_coreCustom);
+
+            PlannedLineup? Preferred() => (baseline ?? teams.FirstOrDefault()) is { } best
+                ? BestCoreTeam(teams, best, names) : null;
+            var preferred = Preferred();
+            if (_coreCustom.Length > 1 && (preferred == null || preferred.Operators.Count(o => names.Contains(o.Name)) < _coreCustom.Length))
+            {
+                foreach (var i in _coreCustom) Search([i]);
+                preferred = Preferred();
+            }
+            _requireHealer = _healerData && teams.Any(t => !t.MissingHealer);
+            if (_requireHealer) teams.RemoveAll(t => t.MissingHealer);
+            var ranked = teams.OrderBy(t => t.ForcedTransforms).ThenBy(t => t.FreeSlots)
+                .ThenByDescending(t => ReferenceEquals(t, preferred))
+                .ThenByDescending(t => t.AdditionalScore)
+                .ThenByDescending(t => t.Operators.Sum(o => Damage(o.Name)))
+                .ToList();
+            _found = ranked.Take(_maxResults).ToList();
+            if (_found.Count < 2) return;
+            var first = _found[0];
+            bool Alternative(PlannedLineup team) => Ordinary(team) != Ordinary(first) &&
+                team.ForcedTransforms <= first.ForcedTransforms && team.FreeSlots <= first.FreeSlots;
+            if (!_found.Any(Alternative) && ranked.FirstOrDefault(Alternative) is { } alternative)
+                _found[^1] = alternative;
         }
 
         private List<LineupSubstitute> FindSubstitutes(PlannedLineup final)

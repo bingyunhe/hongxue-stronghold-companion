@@ -30,12 +30,12 @@ public class ProtocolBoundaryTests
     [Fact]
     public async Task VersionIsCheckedIndependentlyOfEventKind()
     {
-        foreach (ushort version in new ushort[] { 0, 1, 2, 3, 65535 })
+        foreach (ushort version in new ushort[] { 0, 1, 2, 3, 4, 65535 })
         {
             var bytes = Encode(View);
             WriteUInt16LittleEndian(bytes, version);
             Assert.Equal(4, ReadUInt16LittleEndian(bytes.AsSpan(2)));
-            if (version == 2) Assert.Equal(EventKind.View, (await Read(bytes)).Event.Kind);
+            if (version == 3) Assert.Equal(EventKind.View, (await Read(bytes)).Event.Kind);
             else await RejectHeader(bytes);
         }
     }
@@ -283,6 +283,25 @@ public class ProtocolBoundaryTests
         var seated = Encode(plan);
         seated[34] = 1;
         await Reject(seated);
+    }
+
+    [Fact]
+    public async Task BossDamagePipeRejectsInvalidNumbersAndExtraFields()
+    {
+        var c = new BossCombat(14, 500, 30, false, [default, default, default, default], [new(0, 10)], [new(4, 1, 20)]);
+        var e = new CaptureEvent(EventKind.BossCombat, Seat: 1, View: ViewOwnership.Own, Combat: c);
+        foreach (var invalid in new[] { c with { Round = 0 }, c with { Round = 16 }, c with { BossMaxHp = 0 }, c with { BossRemainHp = -1 },
+            c with { Seats = [] }, c with { Top = [new(0, 0, 1)] }, c with { Top = [new(1, 312, 1)] },
+            c with { Top = [new(2, 3, 0)] }, c with { Units = [new(4, -1)] },
+            c with { Units = [new(0, 1), new(0, 1)] }, c with { Defeated = true } })
+            Assert.Throws<InvalidDataException>(() => Encode(e with { Combat = invalid }));
+        Assert.Throws<InvalidDataException>(() => Encode(e with { Pieces = [] }));
+        foreach (int offset in new[] { 34, 46, 55, 64, 96, 103, 104 })
+        {
+            var bytes = Encode(e);
+            bytes[offset] = 255;
+            await Reject(bytes);
+        }
     }
 
     private sealed class Receiver

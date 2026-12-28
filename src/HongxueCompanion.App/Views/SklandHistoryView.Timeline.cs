@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using HongxueCompanion.App.Controls;
 using HongxueCompanion.Core;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
@@ -54,6 +55,7 @@ public partial class SklandHistoryView
     {
         TimelinePanel.Children.Clear();
         LocalOverview.Children.Clear();
+        OfficialBossOverview.Children.Clear();
         bool local = IsLocal(record);
         if (!timelines.TryGetValue(record.Id, out var run))
         {
@@ -64,14 +66,21 @@ public partial class SklandHistoryView
         ReplayTab.Content = $"逐回合复盘 ({run.Rounds.Length})";
         DetailTabs.Visibility = Visibility.Visible;
         if (opening) DetailTabs.SelectedIndex = local ? 1 : 0;
+        var reports = run.Rounds.Select(r => r.BossDamage).OfType<BossDamageReport>().OrderBy(r => r.Round).ToArray();
+        if (!local && reports.Length > 0) OfficialBossOverview.Children.Add(BossOverview(reports));
         if (local)
         {
             var last = run.Rounds.Last(r => r.Locked);
             var summary = new StackPanel();
             summary.Children.Add(Label($"{run.Start.LocalDateTime:yyyy-MM-dd HH:mm} · {run.Mode}", bold: true));
             summary.Children.Add(Label(string.Join(" · ", new[] { run.Boss, run.HiddenBoss }.Where(s => s.Length > 0)), "TextSecondaryBrush"));
-            summary.Children.Add(MarkedTitle($"R{last.Round} 开战站位与路线"));
-            AddFormation(summary, run, last, record);
+            if (reports.Length > 0)
+            {
+                LocalOverview.Children.Add(new Border { Style = (Style)FindResource("HistoryCard"), Child = summary });
+                LocalOverview.Children.Add(BossOverview(reports));
+                summary = new StackPanel();
+            }
+            AddFormation(summary, run, last, record, $"R{last.Round} 开战站位与路线");
             LocalOverview.Children.Add(new Border { Style = (Style)FindResource("HistoryCard"), Child = summary });
         }
         TimelinePanel.Children.Add(RunSummary(run));
@@ -83,6 +92,27 @@ public partial class SklandHistoryView
             card.Expanded += (_, _) => card.Content ??= RoundDetails(run, round, record);
             TimelinePanel.Children.Add(card);
         }
+    }
+
+    private Border BossOverview(BossDamageReport[] reports)
+    {
+        var title = MarkedTitle("首领伤害统计");
+        var damage = new BossDamagePanel();
+        damage.Show(reports[^1]);
+        if (reports.Length == 2)
+        {
+            var tabs = BossDamagePanel.Selector($"R{reports[0].Round} 常规",
+                reports[1].Round == 15 ? "R15 隐藏" : $"R{reports[1].Round} 常规");
+            tabs.SelectedIndex = 1;
+            tabs.SelectionChanged += (_, _) =>
+            {
+                if (tabs.SelectedIndex >= 0) damage.Show(reports[tabs.SelectedIndex]);
+            };
+            DockPanel.SetDock(tabs, Dock.Right);
+            title.Children.Insert(0, tabs);
+        }
+        return new Border { Style = (Style)FindResource("HistoryCard"),
+            Child = new StackPanel { Children = { title, damage } } };
     }
 
     private Border RunSummary(RunTimeline run)
@@ -141,7 +171,11 @@ public partial class SklandHistoryView
             main.Children.Add(round.Damage > 0 ? Pill(health, "DangerBrush", "DangerTintBrush")
                 : Pill(health, "TextPrimaryBrush", "CardBackgroundBrush"));
         }
-        if (round.Boss) main.Children.Add(Pill("首领", "EliteTextBrush", "EliteTintBrush"));
+        if (round.BossDamage is { } damage)
+            main.Children.Add(Pill(damage.Solo ? damage.Remaining : $"我方 {damage.OwnShare}",
+                damage.Defeated ? "SuccessTextBrush" : "WarningTextBrush",
+                damage.Defeated ? "SuccessTintBrush" : "WarningTintBrush"));
+        else if (round.Boss) main.Children.Add(Pill("首领", "EliteTextBrush", "EliteTintBrush"));
         if (round.Turnover) main.Children.Add(Pill("倒转", "EliteTextBrush", "EliteTintBrush"));
         if (round.Bonds.Any(b => b.Active && !b.WasActive)) main.Children.Add(Pill("新激活"));
         if (round.Effects.Count > 0) main.Children.Add(Pill("增益"));
@@ -250,6 +284,13 @@ public partial class SklandHistoryView
                 panel.Children.Add(Label(effect.Description, "TextSecondaryBrush"));
             }
         }
+        if (round.BossDamage is { } report)
+        {
+            Section("首领伤害统计");
+            var damage = new BossDamagePanel();
+            damage.Show(report);
+            panel.Children.Add(damage);
+        }
         Section("盟约变化");
         AddBondChanges(panel, run, round, record);
         Section($"操作与流水 · {round.Operations} 次 · 有效休整 {round.ActiveMs / 1000d:0.#} 秒");
@@ -292,9 +333,7 @@ public partial class SklandHistoryView
             }
             panel.Children.Add(changes);
         }
-        Section("开战站位与路线");
-        if (!round.Locked) panel.Children.Add(Label("未收到开战记录", "TextSecondaryBrush"));
-        else AddFormation(panel, run, round, record);
+        AddFormation(panel, run, round, record, "开战站位与路线");
         return panel;
     }
 }

@@ -128,11 +128,7 @@ internal static class AcquiredTrackingViewTests
     {
         var image = new RenderTargetBitmap(280, 500, 96, 96, PixelFormats.Pbgra32);
         image.Render(view);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
         var directory = Path.Combine(TestOutput.Directory, "acquired-previews");
-        Directory.CreateDirectory(directory);
-        using var file = File.Create(Path.Combine(directory, name + ".png"));
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(image, Path.Combine(directory, name + ".png"));
     }
 }

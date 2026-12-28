@@ -1378,7 +1378,7 @@ public partial class LineupPlannerViewModel : ObservableObject
             var index = 0;
             foreach (var lineup in _lastResult.Variants.Where(v => v.People == cell.People && v.Transforms <= cell.Transforms)
                 .SelectMany(v => v.Lineups).Where(l => l.ForcedTransforms == 0)
-                .OrderBy(l => l.Transforms).ThenByDescending(l => l.AdditionalScore))
+                .OrderBy(l => l.Transforms))
             {
                 var item = BuildItem(lineup, index++);
                 item.RefreshSubstitutions(_operatorByName, _autoRunState);

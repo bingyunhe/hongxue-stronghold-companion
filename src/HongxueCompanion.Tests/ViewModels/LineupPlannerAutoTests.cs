@@ -97,10 +97,14 @@ public class LineupPlannerAutoTests
         var vm = await CreateOnAutoPageAsync();
         var original = vm.AutoPlans.Select(p => p.MainCovenant).ToList();
         var search = vm.PendingAutoPlan;
+        var low = BossCovenantSamples.Counts[("假想敌：茧", false, "维多利亚")];
+        var high = BossCovenantSamples.Counts[("假想敌：茧", true, "维多利亚")];
         vm.SetBossContext("假想敌：茧", 8);
-        vm.AutoPlans.Single(p => p.MainCovenant == "维多利亚").Note.Should().Contain("规程 11/14 模拟：15 局中 13 局通关");
+        vm.AutoPlans.Single(p => p.MainCovenant == "维多利亚").Note.Should().Contain(
+            $"SP8 (V3.1.1) 规程 11/14 模拟：{low.Runs} 局中 {low.Clears} 局通关");
         vm.SetBossContext("假想敌：茧", 16);
-        vm.AutoPlans.Single(p => p.MainCovenant == "维多利亚").Note.Should().Contain("规程 16/20 模拟：12 局中 3 局通关");
+        vm.AutoPlans.Single(p => p.MainCovenant == "维多利亚").Note.Should().Contain(
+            $"SP8 (V3.1.1) 规程 16/20 模拟：{high.Runs} 局中 {high.Clears} 局通关");
         vm.SetBossContext("", null);
         vm.AutoPlans.Should().OnlyContain(p => p.BossNote.Length == 0);
         vm.AutoPlans.Select(p => p.MainCovenant).Should().Equal(original);

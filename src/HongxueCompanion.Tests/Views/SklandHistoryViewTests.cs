@@ -39,6 +39,7 @@ public partial class ThemeAndHighlightTests
     public void LongTooltipFitsSidebarAndMonitor(double trigger, double height, double top, double bottom, double workTop, double workBottom, double expected) =>
         Assert.Equal(expected, PanelToolTip.ClampTop(trigger, height, top, bottom, workTop, workBottom));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Ursus, false)]
     [InlineData(GameShopTheme.Terminal, false)]
@@ -77,7 +78,7 @@ public partial class ThemeAndHighlightTests
 }
 
 [Collection("WPF")]
-public sealed class SklandHistoryViewTests(WpfTestHost ui)
+public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
 {
     [Fact]
     public Task OfficialSoloHistoryPromotesAndDisplaysSuspendedRounds() => ui.RunAsync(() =>
@@ -120,6 +121,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             SklandHistoryView.MergeActions(actions));
     }
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -131,11 +133,11 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         panel.Width = 376;
         panel.Height = Math.Min(600, SystemParameters.WorkArea.Height);
         var root = (FrameworkElement)panel.Content;
-        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "timeline"));
+        var folder = Path.Combine(TestOutput.Directory, "timeline");
         void Capture(string name)
         {
             Pump(panel);
-            Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{name}.png"));
+            SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"{(night ? "night" : "day")}-{name}.png"));
         }
         var view = panel.HistoryView;
         var source = GarrisonRoundRoutesTests.DataDirectory;
@@ -211,8 +213,8 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         void CaptureCard(Expander card, string name)
         {
             Pump(panel);
-            Save(Render(card, panel.Background, useLayoutBounds: true),
-                Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{name}.png"));
+            SaveOptional(Render(card, panel.Background, useLayoutBounds: true),
+                Path.Combine(folder, $"{(night ? "night" : "day")}-{name}.png"));
         }
         CaptureCard(cards[0], "round1");
         Assert.Equal(2, Descendants<Avatar>(cards[0]).Count());
@@ -264,7 +266,9 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         AssertWithin(root, rack);
         cards[13].IsExpanded = true;
         CaptureCard(cards[13], "boss-board");
-        Assert.True(Descendants<Canvas>(cards[13]).Single().Width > Descendants<Canvas>(cards[0]).Single().Width);
+        var bossBoard = Assert.Single(Descendants<Canvas>(cards[13]));
+        Assert.Equal(9 * 36, bossBoard.Width);
+        Assert.Equal(Assert.Single(Descendants<Canvas>(cards[0])).Width - 16, bossBoard.Width);
         foreach (var theme in new[] { GameShopTheme.Terminal, GameShopTheme.Ursus, GameShopTheme.Closure })
         {
             ThemeManager.Apply(theme, night);
@@ -274,8 +278,8 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             CaptureCard(cards[13], $"{theme}-boss");
             CheckFacing(cards[13], boss: true);
             var canvas = Assert.Single(Descendants<Canvas>(cards[13]));
-            Save(Render(canvas, panel.Background, useLayoutBounds: true),
-                Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{theme}-boss-native.png"));
+            SaveOptional(Render(canvas, panel.Background, useLayoutBounds: true),
+                Path.Combine(folder, $"{(night ? "night" : "day")}-{theme}-boss-native.png"));
             panel.Width = 376;
         }
         view.DetailTabs.SelectedIndex = 0;
@@ -486,7 +490,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         var narrow = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight),
             96, 96, PixelFormats.Pbgra32);
         narrow.Render(root);
-        Save(narrow, Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-routes-narrow.png"));
+        SaveOptional(narrow, Path.Combine(folder, $"{(night ? "night" : "day")}-routes-narrow.png"));
         var narrowGates = deploy.RoundEnemyPanel.RouteDetails.Children.OfType<DockPanel>().ToArray();
         Assert.Equal(2, narrowGates.Length);
         foreach (var gate in narrowGates)
@@ -643,8 +647,8 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Assert.False(deploy.BoardCard.IsAncestorOf(enemyCard.RouteDetails));
             Assert.True(enemyCard.IsAncestorOf(enemyCard.RouteDetails));
             CheckIcons(deploy.BoardCard, 0);
-            Save(Render(deploy.MapContent, panel.Background, useLayoutBounds: true),
-                Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{name}.png"));
+            SaveOptional(Render(deploy.MapContent, panel.Background, useLayoutBounds: true),
+                Path.Combine(folder, $"{(night ? "night" : "day")}-{name}.png"));
         }
 
         void CheckFacing(FrameworkElement parent, bool boss = false)
@@ -768,14 +772,14 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         panel.Width = width;
         panel.Height = Math.Min(680, SystemParameters.WorkArea.Height);
         ThemeManager.Apply(GameShopTheme.Closure, night);
-        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "navigation-pages"));
+        var folder = Path.Combine(TestOutput.Directory, "navigation-pages");
         void Capture(string page)
         {
             Complete(Task.Delay(300));
             Pump(panel);
             var root = (FrameworkElement)panel.Content;
             Assert.InRange(root.ActualWidth, width - 2, width + 2);
-            Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{width}-{page}.png"));
+            SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"{(night ? "night" : "day")}-{width}-{page}.png"));
         }
         Button Move(CheckBox toggle, string arrow) =>
             ((DockPanel)toggle.Parent).Children.OfType<Button>().Single(b => Equals(b.Content, arrow));
@@ -879,13 +883,13 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         panel.InitAutomaticRoundEnemies(false);
         panel.InitStartupInformation(true);
         panel.InitBoardOverlay(true, false, new());
-        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "recognition-navigation"));
+        var folder = Path.Combine(TestOutput.Directory, "recognition-navigation");
         var root = (FrameworkElement)panel.Content;
         void Capture(string name)
         {
             Complete(Task.Delay(250));
             Pump(panel);
-            Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"{(night ? "night" : "day")}-{name}.png"));
+            SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"{(night ? "night" : "day")}-{name}.png"));
         }
         void HideTab(CheckBox toggle, int remaining)
         {
@@ -968,7 +972,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         panel.Width = 376;
         panel.Height = Math.Min(600, SystemParameters.WorkArea.Height);
         var view = panel.HistoryView;
-        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "skland-report"));
+        var folder = Path.Combine(TestOutput.Directory, "skland-report");
         var theme = (night ? "night" : "day") + (badgeCount switch { 0 => "-empty", 1 => "-master", 16 => "-mixed", _ => "" });
         var season = SklandSeasonStatistics.SequenceOne;
         const string avatarUrl = "https://zonai.skland.com/example.png";
@@ -1043,7 +1047,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Assert.Equal("展开 ▾", button.Content);
             Assert.Equal(wall.ActualWidth, button.TranslatePoint(new Point(button.ActualWidth, 0), wall).X, 1);
             CheckBadgeRows(8, 1);
-            Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"sidebar-{theme}-collapsed.png"));
+            SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"sidebar-{theme}-collapsed.png"));
             Click(button);
             Pump(panel);
             Assert.Equal("收起 ▴", button.Content);
@@ -1081,7 +1085,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                     WaitFor(() => tip.HasAnimatedProperties && tip.Opacity >= 0.999);
                     Assert.Equal([strategies[i].Name, strategies[i].Description, master ? masterHint : normalHint],
                         Descendants<TextBlock>(tip).Select(t => t.Text));
-                    Save(Render(tip, panel.Background), Path.Combine(folder.FullName, $"tip-{theme}-{i}.png"));
+                    SaveOptional(Render(tip, panel.Background), Path.Combine(folder, $"tip-{theme}-{i}.png"));
                 }
                 finally { tip.IsOpen = false; }
             }
@@ -1114,7 +1118,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         var full = new Size(size.Width, size.Height + view.SeasonScroll.ScrollableHeight);
         root.Measure(full);
         root.Arrange(new Rect(full));
-        Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"sidebar-{theme}.png"));
+        SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"sidebar-{theme}.png"));
         root.Measure(size);
         root.Arrange(new Rect(size));
         if (badgeCount == 16)
@@ -1205,7 +1209,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                     }
                 }
                 CheckViewport();
-                Save(Render(content, dialog.Background), Path.Combine(folder.FullName, $"report-{theme}.png"));
+                SaveOptional(Render(content, dialog.Background), Path.Combine(folder, $"report-{theme}.png"));
                 var initialViewport = scroll.ViewportHeight;
                 dialog.DoctorName.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120)
                     { RoutedEvent = Mouse.MouseWheelEvent });
@@ -1255,7 +1259,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                     }
                     else Assert.Contains(samples, c => c.R > 190 && c.G > 90 && c.B < 40);
                 }
-                Save(image, Path.Combine(folder.FullName, $"share-{theme}.png"));
+                SaveOptional(image, Path.Combine(folder, $"share-{theme}.png"));
                 dialog.Height = dialog.MinHeight;
                 Pump(dialog);
                 CheckViewport();
@@ -1284,7 +1288,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 Assert.True(dialog.ReportScroll.VerticalOffset > 0);
                 Assert.Equal(scroll.ScrollableHeight, scroll.VerticalOffset, 1);
                 Assert.Equal(dialog.ReportBody.Padding.Bottom, Bounds(dialog.ReportFooter).Top - Bounds(dialog.ActivityCard).Bottom, 1);
-                Save(Render(content, dialog.Background), Path.Combine(folder.FullName, $"report-bottom-{theme}.png"));
+                SaveOptional(Render(content, dialog.Background), Path.Combine(folder, $"report-bottom-{theme}.png"));
                 var subtitle = dialog.Subtitle.Text;
                 dialog.Subtitle.Text = "UID 987654321";
                 Pump(dialog);
@@ -1298,7 +1302,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 CheckViewport();
                 Assert.InRange(Math.Abs(scroll.ViewportHeight - initialViewport), 0, 1);
                 AssertWithin(content, dialog.Radar);
-                Save(Render(content, dialog.Background), Path.Combine(folder.FullName, $"report-narrow-{theme}.png"));
+                SaveOptional(Render(content, dialog.Background), Path.Combine(folder, $"report-narrow-{theme}.png"));
                 Assert.Equal(1, Grid.GetRow(dialog.TitleColumn));
                 Assert.Equal(2, Grid.GetRow(dialog.Playstyle.Children[2]));
                 Assert.True(dialog.TitleColumn.TranslatePoint(default, dialog.RadarCard).Y >= dialog.RadarCard.ActualHeight);
@@ -1310,12 +1314,12 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                     Assert.Same(dialog.Resources[palette + "Banner"], dialog.Banner.Background);
                     Assert.Same(dialog.Resources[palette + "MasterBadge"], dialog.MasterBadge.Background);
                     Assert.Same(dialog.FindResource("MasterBadgeTextBrush"), dialog.StrategyBadgeText.Foreground);
-                    Save(Render(content, dialog.Background), Path.Combine(folder.FullName, $"report-switched-{theme}.png"));
+                    SaveOptional(Render(content, dialog.Background), Path.Combine(folder, $"report-switched-{theme}.png"));
                     var switched = dialog.RenderShareImage();
                     Assert.True(switched.IsFrozen);
                     Assert.Equal(rendering, dialog.ReportBody.ReadLocalValue(TextOptions.TextRenderingModeProperty));
                     Assert.Equal(formatting, dialog.ReportBody.ReadLocalValue(TextOptions.TextFormattingModeProperty));
-                    Save(switched, Path.Combine(folder.FullName, $"export-switched-{theme}.png"));
+                    SaveOptional(switched, Path.Combine(folder, $"export-switched-{theme}.png"));
                     ThemeManager.Apply(GameShopTheme.Closure, night);
                     dialog.Width = 720;
                     Pump(dialog);
@@ -1372,6 +1376,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         }
     }
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -1398,7 +1403,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         {
             Pump(panel);
             var image = Render(root, panel.Background);
-            Save(image, Path.Combine(folder.FullName, $"{theme}-{night}-{page}.png"));
+            SaveOptional(image, Path.Combine(folder.FullName, $"{theme}-{night}-{page}.png"));
             return image;
         }
 
@@ -1428,7 +1433,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         var full = new Size(size.Width, size.Height + view.SeasonScroll.ScrollableHeight);
         root.Measure(full);
         root.Arrange(new Rect(full));
-        Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"{theme}-{night}-overview.png"));
+        SaveOptional(Render(root, panel.Background), Path.Combine(folder.FullName, $"{theme}-{night}-overview.png"));
         root.Measure(size);
         root.Arrange(new Rect(size));
         Click(view.DistributionButton);
@@ -1709,7 +1714,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         panel.Width = 376;
         panel.Height = Math.Min(600, SystemParameters.WorkArea.Height);
         var view = panel.HistoryView;
-        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "direct-skland"));
+        var folder = Path.Combine(TestOutput.Directory, "direct-skland");
         using var http = fixture.SetDirect(Task.CompletedTask);
         fixture.OpenHistory();
         WaitFor(() => view.AccountAction.IsEnabled && view.Status.Text.Contains("同步完成"));
@@ -1728,7 +1733,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         Assert.Equal("序列 I", view.CareerSeason.Text);
         Assert.False(view.SeasonFilter.IsVisible);
         AssertWithin(root, view.RoleAction);
-        Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"career-flat-{night}.png"));
+        SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"career-flat-{night}.png"));
         view.SectionTabs.SelectedIndex = 1;
         Pump(panel);
         var match = MatchCards(view).First();
@@ -1764,7 +1769,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         AssertIcon(previous, "icons/operators/赤刃明霄陈.png");
         var previousExtras = Descendants<StackPanel>(previous).Single(s => s.Name == "MatchExtras");
         Assert.Equal("隐秘 Boss：“萨米的意志”（未击杀）", Assert.Single(Descendants<TextBlock>(previousExtras), t => t.IsVisible).Text);
-        Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"records-{night}.png"));
+        SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"records-{night}.png"));
         Click(match);
         Pump(panel);
         Assert.Equal(["奖杯 30 → 42 (+12)", "单局称号：一往无前", "森空岛已收藏", "三连次数 3"],
@@ -1773,7 +1778,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             t => t.Text.Contains("场景") || t.Text.Contains("队伍完成") || t.Text.Contains("协作通关"));
         AssertIcon(view.DetailsCard, "icons/operators/斩业星熊.png");
         AssertIcon(view.DetailsCard, "icons/operators/赤刃明霄陈.png");
-        Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"details-{night}.png"));
+        SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"details-{night}.png"));
         Click(view.BackButton);
         var login = new SklandDirectLoginWindow(panel.SklandAccount.Client, null)
             { Opacity = 0, ShowActivated = false, Left = -20000, Top = -20000, WindowStartupLocation = WindowStartupLocation.Manual };
@@ -1782,7 +1787,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         Pump(login);
         var content = (FrameworkElement)login.Content;
         AssertWithin(content, login.Qr);
-        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-{night}.png"));
+        SaveOptional(Render(content, login.Background), Path.Combine(folder, $"scan-{night}.png"));
         Assert.Equal(SizeToContent.Manual, login.SizeToContent);
         Assert.Equal(ResizeMode.CanResize, login.ResizeMode);
         login.Height = 400;
@@ -1806,23 +1811,23 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         Pump(login);
         CheckVisible(login.BodyScroll, login.Qr);
         CheckVisible(content, login.Logout);
-        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-short-{night}.png"));
+        SaveOptional(Render(content, login.Background), Path.Combine(folder, $"scan-short-{night}.png"));
         var refresh = Descendants<Button>(login).Single(b => Equals(b.Content, "刷新二维码"));
         refresh.BringIntoView();
         Pump(login);
         CheckVisible(login.BodyScroll, refresh);
-        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-error-{night}.png"));
+        SaveOptional(Render(content, login.Background), Path.Combine(folder, $"scan-error-{night}.png"));
         login.BodyScroll.ScrollToBottom();
         Pump(login);
         Assert.InRange(login.Hint.TranslatePoint(new Point(0, login.Hint.ActualHeight), login.BodyScroll).Y,
             1, login.BodyScroll.ActualHeight);
         CheckVisible(content, login.Logout);
-        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"scan-error-bottom-{night}.png"));
+        SaveOptional(Render(content, login.Background), Path.Combine(folder, $"scan-error-bottom-{night}.png"));
         login.BodyScroll.ScrollToTop();
         login.Methods.SelectedIndex = 1;
         Pump(login);
         Assert.Null(login.Qr.Source);
-        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"paste-{night}.png"));
+        SaveOptional(Render(content, login.Background), Path.Combine(folder, $"paste-{night}.png"));
         login.Input.Password = "fixture";
         Click(Descendants<Button>(login).Single(b => Equals(b.Content, "读取绑定角色")));
         WaitFor(() => login.Finish.IsEnabled);
@@ -1831,7 +1836,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         CheckVisible(content, login.Finish);
         CheckVisible(content, login.Logout);
         Assert.True(login.BodyScroll.TranslatePoint(new Point(0, login.BodyScroll.ActualHeight), login.Actions).Y <= 0);
-        Save(Render(content, login.Background), Path.Combine(folder.FullName, $"roles-{night}.png"));
+        SaveOptional(Render(content, login.Background), Path.Combine(folder, $"roles-{night}.png"));
         login.Close();
         fixture.MalformedHistory = true;
         Click(view.AccountAction);
@@ -1877,7 +1882,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         panel.Width = 376;
         panel.Height = Math.Min(600, SystemParameters.WorkArea.Height);
         var view = panel.HistoryView;
-        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "direct-skland"));
+        var folder = Path.Combine(TestOutput.Directory, "direct-skland");
         using var http = fixture.SetDirect(Task.CompletedTask);
         fixture.OpenHistory();
         WaitFor(() => view.AccountAction.IsEnabled && view.SyncBadge.Visibility == Visibility.Visible);
@@ -1888,7 +1893,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
         void Capture(string page)
         {
             Pump(panel);
-            Save(Render(root, panel.Background), Path.Combine(folder.FullName, $"{page}-{night}.png"));
+            SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"{page}-{night}.png"));
         }
         Capture("career");
         Assert.Equal("已同步 · 读取 100 局", view.SyncNotice.Text);
@@ -2002,7 +2007,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Pump(panel);
             Assert.True(panel.RunBanView.IsVisible);
             Assert.True(panel.EnemyView.IsVisible);
-            Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-current.png"));
+            SaveOptional(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-current.png"));
 
             panel.MainTabs.SelectedItem = panel.HistoryTab;
             WaitFor(() => view.Cards.Items.Count == 12 && ((FrameworkElement)panel.HistoryTab.Content).Opacity >= 0.999);
@@ -2018,16 +2023,16 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Pump(panel);
             var seasonImage = Render(root, panel.Background);
             VerifyContrast(contrasts, $"{width}-season-account", seasonImage, view.Nickname, root, view.Nickname.Foreground, new Point(1, 0));
-            Save(seasonImage, Path.Combine(output, $"{theme}-{night}-{width}-season.png"));
+            SaveOptional(seasonImage, Path.Combine(output, $"{theme}-{night}-{width}-season.png"));
             EnsureVisibleForContrast(view.Games, view.SeasonScroll);
             var totalsImage = Render(root, panel.Background);
             VerifyContrast(contrasts, $"{width}-season-total", totalsImage, view.Games, root, view.Games.Foreground, new Point(-1, 2));
-            Save(totalsImage, Path.Combine(output, $"{theme}-{night}-{width}-totals.png"));
+            SaveOptional(totalsImage, Path.Combine(output, $"{theme}-{night}-{width}-totals.png"));
             Click(view.DistributionButton);
             Assert.Equal(9, view.Distribution.Items.Count);
             view.DistributionPanel.BringIntoView();
             Pump(panel);
-            Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-distribution.png"));
+            SaveOptional(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-distribution.png"));
             Click(view.DistributionButton);
             Assert.Equal("绝境模拟 ▾", view.ChartFilter.Content);
             Assert.False(view.ResetChart.IsEnabled);
@@ -2035,7 +2040,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Click(view.ChartFilter);
             Pump(panel);
             Assert.True(view.LayerPopup.IsOpen);
-            Save(Render(view.LayerPanel, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-layer-filter.png"));
+            SaveOptional(Render(view.LayerPanel, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-layer-filter.png"));
             view.ChartDifficulty.SelectedValue = "规程等级 15-20";
             Assert.Equal("规程等级 15-20 ▾", view.ChartFilter.Content);
             Assert.True(view.ResetChart.IsEnabled);
@@ -2060,7 +2065,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Assert.Equal(6, view.ChartFilter.TranslatePoint(new Point(), header).X
                 - view.ResetChart.TranslatePoint(new Point(view.ResetChart.ActualWidth, 0), header).X, 0.1);
             var chartImage = Render(root, panel.Background);
-            Save(chartImage, Path.Combine(output, $"{theme}-{night}-{width}-chart.png"));
+            SaveOptional(chartImage, Path.Combine(output, $"{theme}-{night}-{width}-chart.png"));
             var mouseOver = (DependencyPropertyKey)typeof(UIElement).GetField("IsMouseOverPropertyKey",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
             point.SetValue(mouseOver, true);
@@ -2077,7 +2082,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             chartImage.CopyPixels(pixel, normalColor, 4, 0);
             hoverImage.CopyPixels(pixel, hoverColor, 4, 0);
             Assert.False(normalColor.SequenceEqual(hoverColor));
-            Save(hoverImage, Path.Combine(output, $"{theme}-{night}-{width}-chart-hover.png"));
+            SaveOptional(hoverImage, Path.Combine(output, $"{theme}-{night}-{width}-chart-hover.png"));
             point.ClearValue(mouseOver);
             Click(point);
             Assert.True(view.DetailsCard.IsVisible);
@@ -2138,7 +2143,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             VerifyContrast(contrasts, $"{width}-version", history, version, root, version.Foreground, new Point(-2, 1));
             VerifyContrast(contrasts, $"{width}-strategy", history, strategy, root, strategy.Foreground, new Point(-2, 1));
             VerifyContrast(contrasts, $"{width}-interrupted", history, resultInterrupted, root, resultInterrupted.Foreground, new Point(-2, 1));
-            Save(history, Path.Combine(output, $"{theme}-{night}-{width}-history.png"));
+            SaveOptional(history, Path.Combine(output, $"{theme}-{night}-{width}-history.png"));
 
             Click(firstCard);
             Pump(panel);
@@ -2171,7 +2176,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Assert.All(gearSlots.SelectMany(row => Descendants<ContentControl>(row)).Where(c => c.IsVisible),
                 item => Assert.InRange(Math.Abs(item.ActualWidth - item.ActualHeight), 0, 1));
             Assert.Equal(8, Descendants<System.Windows.Shapes.Rectangle>(squad).Count(r => r.IsVisible && r.Opacity == 0.45));
-            Save(Render(detail, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-collapsed.png"));
+            SaveOptional(Render(detail, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-collapsed.png"));
             var toggle = Assert.Single(Descendants<ToggleButton>(view.MemberDetails));
             toggle.IsChecked = true;
             Pump(detail);
@@ -2204,7 +2209,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 var detailImage = Render(detail, panel.Background);
                 VerifyContrast(contrasts, $"{width}-detail-{text.Text}", detailImage, text, detail, text.Foreground, new Point(1, 1));
             }
-            Save(Render(detail, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-details.png"));
+            SaveOptional(Render(detail, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-details.png"));
             view.DetailsScroll.ClearValue(FrameworkElement.MaxHeightProperty);
             view.DetailsScroll.ScrollToBottom();
             Pump(detail);
@@ -2214,7 +2219,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             var scrolled = Render(detail, panel.Background);
             var covenant = Descendants<TextBlock>(detail).Single(text => text.Text == "乌萨斯");
             VerifyContrast(contrasts, $"{width}-covenant", scrolled, covenant, detail, covenant.Foreground, new Point(-1, 1));
-            Save(scrolled, Path.Combine(output, $"{theme}-{night}-{width}-details-scrolled.png"));
+            SaveOptional(scrolled, Path.Combine(output, $"{theme}-{night}-{width}-details-scrolled.png"));
             if (width == 380) VerifySecondaryTips(view, firstCard, output, $"{theme}-{night}");
             view.IsHitTestVisible = true;
             Click(view.BackButton);
@@ -2228,7 +2233,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             Assert.Contains(rows, row => row.Items.Count == 2 && row.Items.Cast<object?>().All(item => item != null));
             Assert.Contains(Descendants<Border>(detail), slot => slot.Name == "Slot" && slot.BorderThickness == new Thickness(1)
                 && slot.BorderBrush == view.FindResource("BorderBrush"));
-            Save(Render(detail, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-squad.png"));
+            SaveOptional(Render(detail, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-squad.png"));
             Click(view.BackButton);
             Pump(panel);
             var bar = Descendants<ScrollBar>(view.Cards).Single(b => b.IsVisible && b.Orientation == Orientation.Vertical);
@@ -2249,7 +2254,7 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
             dragState.SetValue(track.Thumb, true);
             WaitFor(() => Math.Abs(rail.ActualWidth - 8) < .01 && Math.Abs(fill.ActualWidth - 8) < .01);
             Assert.True(rail.TranslatePoint(new Point(), view).X >= right);
-            Save(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-scrollbar.png"));
+            SaveOptional(Render(root, panel.Background), Path.Combine(output, $"{theme}-{night}-{width}-scrollbar.png"));
             dragState.SetValue(track.Thumb, false);
             var scroller = Descendants<ScrollViewer>(view.Cards).Single();
             ScrollBar.PageDownCommand.Execute(null, track.IncreaseRepeatButton);
@@ -2703,14 +2708,14 @@ public sealed class SklandHistoryViewTests(WpfTestHost ui)
                 Assert.Same(LocalPathToImageConverter.LoadCached(op.IconPath), ((ImageBrush)portrait.Background).ImageSource);
                 Assert.All(Descendants<ScrollViewer>(tip), s => Assert.Equal(ScrollBarVisibility.Disabled, s.HorizontalScrollBarVisibility));
             }
-            Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-tip-{template}-{(root == firstCard ? "card" : "detail")}.png"));
+            SaveOptional(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-tip-{template}-{(root == firstCard ? "card" : "detail")}.png"));
             if (template == "HistoryOperatorDetails" && root == view.DetailsCard)
             {
                 var card = Assert.Single(Descendants<OperatorDetailCard>(tip));
                 card.ModuleText.Text = string.Concat(Enumerable.Repeat(card.ModuleText.Text, 25));
                 Pump(tip);
                 Assert.True(card.BodyScroll.ScrollableHeight > 0);
-                Save(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-long-hover.png"));
+                SaveOptional(Render(tip, SystemColors.DesktopBrush), Path.Combine(output, $"{theme}-long-hover.png"));
                 Hover(target, Mouse.MouseLeaveEvent);
                 Hover(tip, Mouse.MouseEnterEvent);
                 WpfTestHost.WaitPastDetailsCloseDelay();

@@ -12,9 +12,15 @@ namespace HongxueCompanion.Tests.Views;
 public sealed class UiVisualAssertionsTests(WpfTestHost ui) : IDisposable
 {
     private const string Results = "ASPASSISTANT_TEST_RESULTS_DIR";
+    private const string Shots = "ASPASSISTANT_SAVE_UI_SHOTS";
     private readonly string? _original = Environment.GetEnvironmentVariable(Results);
+    private readonly string? _originalShots = Environment.GetEnvironmentVariable(Shots);
 
-    public void Dispose() => Environment.SetEnvironmentVariable(Results, _original);
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable(Results, _original);
+        Environment.SetEnvironmentVariable(Shots, _originalShots);
+    }
 
     private static BitmapSource Image(params uint[] pixels) =>
         BitmapSource.Create(pixels.Length, 1, 96, 96, PixelFormats.Bgra32, null, pixels, pixels.Length * 4);
@@ -61,9 +67,12 @@ public sealed class UiVisualAssertionsTests(WpfTestHost ui) : IDisposable
         var directory = Directory.CreateTempSubdirectory();
         try
         {
-            Environment.SetEnvironmentVariable(Results, directory.FullName);
             var expected = Image(0xff012345);
             var actual = Image(0xff012345, 0xff123456);
+            VerifyOptionalScreenshots(expected, directory.FullName);
+
+            Environment.SetEnvironmentVariable(Results, directory.FullName);
+            Environment.SetEnvironmentVariable(Shots, "off");
             var error = Assert.Throws<FailException>(() => AssertImagesEquivalent(expected, actual, 1, 255, "size"));
             Assert.Contains("Before: 1x1. After: 2x1", error.Message);
             Assert.Contains("first=(1,0) RGBA outside image", error.Message);
@@ -74,6 +83,39 @@ public sealed class UiVisualAssertionsTests(WpfTestHost ui) : IDisposable
             }
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    private static void VerifyOptionalScreenshots(BitmapSource image, string root)
+    {
+        var boss = Path.Combine(root, "boss-damage", "day.png");
+        var timeline = Path.Combine(root, "timeline", "night.png");
+        foreach (var setting in new[] { null, " ", "0", "false", "NONE", " off " })
+        {
+            Environment.SetEnvironmentVariable(Shots, setting);
+            SaveOptional(image, boss, "boss-damage");
+            Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+        }
+
+        Environment.SetEnvironmentVariable(Shots, " BoSs-Damage ");
+        SaveOptional(image, boss, "boss-damage");
+        SaveOptional(image, timeline, "timeline");
+        Assert.True(File.Exists(boss));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(timeline)));
+        Assert.True(ShouldSaveScreenshot(Path.Combine(TestOutput.Directory, "boss-damage", "day", "a.png")));
+        Assert.False(ShouldSaveScreenshot(Path.Combine(TestOutput.Directory, "whats-new", "boss-damage.png")));
+        Environment.SetEnvironmentVariable(Shots, "boss-damage, ; whats-new ; live-slot");
+        Assert.True(ShouldSaveScreenshot(Path.Combine(TestOutput.Directory, "live-slot-menu.png")));
+        Assert.True(ShouldSaveScreenshot(Path.Combine(TestOutput.Directory, "whats-new", "day.png")));
+        Assert.False(ShouldSaveScreenshot(Path.Combine(TestOutput.Directory, "timeline", "day.png")));
+
+        foreach (var setting in new[] { "1", "TRUE", "*", " All " })
+        {
+            Environment.SetEnvironmentVariable(Shots, setting);
+            Assert.True(ShouldSaveScreenshot(timeline));
+        }
+        SaveOptional(image, timeline);
+        using var stream = File.OpenRead(timeline);
+        AssertImagesEquivalent(image, BitmapFrame.Create(stream), 0, 0);
     }
 
     [Fact]

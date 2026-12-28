@@ -186,12 +186,8 @@ internal static class UpgradeReminderViewTests
         element.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth), (int)Math.Ceiling(element.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(element);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
         var directory = Path.Combine(TestOutput.Directory, "upgrade-reminders");
-        Directory.CreateDirectory(directory);
-        using var file = File.Create(Path.Combine(directory, name + ".png"));
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(directory, name + ".png"));
     }
 
     private static void CheckReminderContrast(TrackingView view, string name)
@@ -211,7 +207,8 @@ internal static class UpgradeReminderViewTests
             ratios[field] = ratio;
             ratio.Should().BeGreaterThanOrEqualTo(4.5, $"{name}: {field} must remain readable on the composited card");
         }
-        File.WriteAllText(Path.Combine(TestOutput.Directory, "upgrade-reminders", name + ".json"),
+        var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "upgrade-reminders"));
+        File.WriteAllText(Path.Combine(output.FullName, name + ".json"),
             System.Text.Json.JsonSerializer.Serialize(ratios));
 
     }
@@ -238,7 +235,8 @@ internal static class UpgradeReminderViewTests
             ratios[field] = ratio;
             ratio.Should().BeGreaterThanOrEqualTo(4.5, $"{name}: {field}");
         }
-        File.WriteAllText(Path.Combine(TestOutput.Directory, "upgrade-reminders", name + ".json"),
+        var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "upgrade-reminders"));
+        File.WriteAllText(Path.Combine(output.FullName, name + ".json"),
             System.Text.Json.JsonSerializer.Serialize(ratios));
     }
 

@@ -658,14 +658,10 @@ internal static class UpdateAndTrayTests
     private static BitmapSource Save(FrameworkElement view, string name, Size? viewport = null)
     {
         var folder = Path.Combine(TestOutput.Directory, "update-tray-previews");
-        Directory.CreateDirectory(folder);
         var size = viewport ?? view.RenderSize;
         var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height), 96, 96, PixelFormats.Pbgra32);
         image.Render(view);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
-        using var output = File.Create(Path.Combine(folder, name + ".png"));
-        encoder.Save(output);
+        UiVisualAssertions.SaveOptional(image, Path.Combine(folder, name + ".png"));
         return image;
     }
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);

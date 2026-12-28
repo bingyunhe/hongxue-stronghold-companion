@@ -2,6 +2,7 @@
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using HongxueCompanion.App.Controls;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 
@@ -102,7 +103,8 @@ public partial class LineupEditorWindow
         if (slot.GuideLoadout is not { } loadout) return;
         foreach (var skill in new[] { true, false })
         {
-            var choices = new[] { new SklandChoice("", "未指定") }.Concat(skill ? loadout.Skills : loadout.Modules).ToList();
+            var choices = new[] { new SklandChoice("", "未指定") }.Concat(skill ? loadout.Skills :
+                loadout.Modules.Select(m => m with { Name = OperatorHoverContext.ModuleDisplayName(m.Id, m.Name) ?? m.Id })).ToList();
             var box = new ComboBox { ItemsSource = choices, DisplayMemberPath = "Name", SelectedValuePath = "Id",
                 SelectedValue = skill ? loadout.SkillId : loadout.ModuleId, MinHeight = 26, FontSize = 10.5,
                 Margin = new Thickness(0, 4, 0, 0), ToolTip = skill ? "攻略选择的技能；仅保存到本阵容" : "攻略选择的模组；仅保存到本阵容" };

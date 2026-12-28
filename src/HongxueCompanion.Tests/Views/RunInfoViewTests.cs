@@ -180,6 +180,7 @@ public sealed class RunInfoViewTests(WpfTestHost ui)
         finally { window.Close(); }
     }, $"ForecastRows-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -527,12 +528,8 @@ public sealed class RunInfoViewTests(WpfTestHost ui)
     private static void Save(FrameworkElement element, string name)
     {
         var folder = Path.Combine(TestOutput.Directory, "run-info");
-        Directory.CreateDirectory(folder);
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth), (int)Math.Ceiling(element.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(element);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var stream = File.Create(Path.Combine(folder, name + ".png"));
-        encoder.Save(stream);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(folder, name + ".png"));
     }
 }

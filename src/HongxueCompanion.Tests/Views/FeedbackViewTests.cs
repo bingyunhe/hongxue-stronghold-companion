@@ -442,8 +442,7 @@ internal static class FeedbackViewTests
         var visual = new DrawingVisual();
         using (var context = visual.RenderOpen()) context.DrawRectangle(window.Background, null, new Rect(root.RenderSize));
         bitmap.Render(visual); bitmap.Render(root);
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var stream = File.Create(path); encoder.Save(stream);
+        UiVisualAssertions.SaveOptional(bitmap, path);
     }
     private static Color Composite(Color top, Color bottom) => Color.FromRgb(
         (byte)Math.Round(top.R * top.A / 255.0 + bottom.R * (1 - top.A / 255.0)),

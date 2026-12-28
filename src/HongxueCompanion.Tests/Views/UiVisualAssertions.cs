@@ -81,6 +81,33 @@ internal static class UiVisualAssertions
             Assert.InRange(element.TranslatePoint(default, scroller).Y, -0.5, scroller.ViewportHeight - element.ActualHeight + 0.5);
     }
 
+    internal static bool ShouldSaveScreenshot(string path, string? group = null)
+    {
+        var setting = Environment.GetEnvironmentVariable("ASPASSISTANT_SAVE_UI_SHOTS")?.Trim();
+        switch (setting?.ToLowerInvariant())
+        {
+            case null or "" or "0" or "false" or "none" or "off": return false;
+            case "1" or "true" or "all" or "*": return true;
+        }
+
+        if (group is null)
+        {
+            var relative = Path.GetRelativePath(TestOutput.Directory, path);
+            var separator = relative.IndexOf(Path.DirectorySeparatorChar);
+            group = separator < 0 ? Path.GetFileNameWithoutExtension(relative) : relative[..separator];
+        }
+        foreach (var prefix in setting.Split(new[] { ',', ';' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            if (group.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    internal static void SaveOptional(BitmapSource image, string path, string? group = null)
+    {
+        if (!ShouldSaveScreenshot(path, group)) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        Save(image, path);
+    }
+
     internal static void Save(BitmapSource image, string path)
     {
         var encoder = new PngBitmapEncoder();

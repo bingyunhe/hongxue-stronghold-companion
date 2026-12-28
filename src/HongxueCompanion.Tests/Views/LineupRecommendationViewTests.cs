@@ -72,14 +72,10 @@ internal static class LineupRecommendationViewTests
                     panel.Width = width;
                     Pump();
                     var output = Path.Combine(TestOutput.Directory, "lineup-recommendation");
-                    Directory.CreateDirectory(output);
                     var content = (FrameworkElement)panel.Content;
                     var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                     bitmap.Render(content);
-                    var encoder = new PngBitmapEncoder();
-                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                    using var file = File.Create(Path.Combine(output, $"{theme}-{night}-{width}-{(many ? "many" : "single")}.png"));
-                    encoder.Save(file);
+                    UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, $"{theme}-{night}-{width}-{(many ? "many" : "single")}.png"));
                     var strip = (FrameworkElement)view.FindName("BannedStrip");
                     var avatars = (ItemsControl)view.FindName("BannedAvatars");
                     var rendered = Descendants<Avatar>(avatars).ToList();

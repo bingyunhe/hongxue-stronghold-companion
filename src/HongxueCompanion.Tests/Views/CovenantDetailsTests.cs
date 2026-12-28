@@ -25,7 +25,7 @@ public partial class ThemeAndHighlightTests
         var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var (covenants, _) = store.LoadCovenantsAsync().GetAwaiter().GetResult();
         var ops = store.LoadOperatorsAsync().GetAwaiter().GetResult();
-        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "covenant-details"));
+        var shots = Path.Combine(TestOutput.Directory, "covenant-details");
         var button = new Button { FontWeight = FontWeights.Bold };
         var host = new Window { Width = 350, Height = 480, Top = -20000, Left = -20000, Content = button,
             ShowActivated = false, ShowInTaskbar = false };
@@ -96,7 +96,7 @@ public partial class ThemeAndHighlightTests
             if (sample)
             {
                 Assert.Equal(0, Descendants<ScrollViewer>(tip).First().ScrollableHeight);
-                Save(frame, Path.Combine(shots.FullName, $"{theme}-{night}-{info.Name}.png"));
+                Save(frame, Path.Combine(shots, $"{theme}-{night}-{info.Name}.png"));
             }
             tip.Close();
         }

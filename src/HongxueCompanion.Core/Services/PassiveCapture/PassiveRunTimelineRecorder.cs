@@ -56,6 +56,10 @@ public sealed class RunRound
     public string MapId { get; init; } = "";
     public bool Locked { get; set; }
     public bool Boss { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BossDamageReport? BossDamage { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BoardSide? BossSide { get; set; }
     public RunUnit[] Units { get; set; } = [];
     public ushort[]? Stored { get; set; }
     public List<RunEquipmentChange> GearChanges { get; init; } = [];
@@ -112,7 +116,9 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
     private List<(ushort Id, string? Owner)>? gear;
     private long? lastAction;
     private long burstStart;
+    private long? lastCombatSave;
     private long generation;
+    public Func<PassiveMatchSnapshot, BoardSide?>? ReadBossSide { get; init; }
     internal bool Checkpoint { get; private set; }
     internal bool IsAttached => context != null;
     internal RunEffectCatalog Catalog { get; set; } = catalog;
@@ -124,6 +130,7 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
     {
         context = draft;
         generation = matchGeneration;
+        lastCombatSave = null;
         rounds.Clear();
         rounds.AddRange(draft.Rounds);
         effects.Clear();
@@ -173,6 +180,25 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
             Checkpoint = true;
             return null;
         }
+        foreach (var (number, report) in snapshot.BossDamage)
+        {
+            EnsureRounds(number, snapshot);
+            var target = rounds[number - 1];
+            if (ReferenceEquals(target.BossDamage, report)) continue;
+            target.BossDamage = report;
+            target.Boss = true;
+            if (e.Round?.Phase is 7 or 8 || number < e.Round?.Round) target.Locked = true;
+            if (e.Kind != EventKind.BossCombat || lastCombatSave == null || frame.Timestamp - lastCombatSave >= 2000 || report.Defeated)
+            {
+                Checkpoint = true;
+                lastCombatSave = frame.Timestamp;
+            }
+        }
+        if (e.Kind == EventKind.BossCombat)
+        {
+            if (rounds.Count > 0 && rounds.Count == snapshot.Round.Value?.Round) RecordHealth(rounds[^1], e);
+            return null;
+        }
         if (e.Round?.Phase is 7 or 8)
         {
             if (e.View == ViewOwnership.Own && rounds.LastOrDefault(r => r.Locked) is { } last)
@@ -190,13 +216,7 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
             lastAction = null;
             return null;
         }
-        while (rounds.Count < stage.Round)
-        {
-            int number = rounds.Count + 1;
-            rounds.Add(new() { Round = number, MapId = context.MapId,
-                Category = snapshot.Waves.FirstOrDefault(w => w.Round == number).Category });
-            lastAction = null;
-        }
+        EnsureRounds(stage.Round, snapshot);
         var row = rounds[^1];
         if (row.Round != stage.Round) return null;
         // Settlement often first arrives with the next preparation, after the board was locked.
@@ -297,7 +317,14 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
         if (stage.Phase is not (4 or 6 or 104)) return null;
         row.Locked = true;
         Checkpoint = true;
-        row.Boss = stage.Phase is 6 or 104;
+        row.Boss = row.BossDamage != null || stage.Phase is 6 or 104;
+        if (row.Boss && !context.Solo)
+            row.BossSide = stage.Side switch
+            {
+                FieldSide.Left => BoardSide.Left,
+                FieldSide.Right => BoardSide.Right,
+                _ => ReadBossSide?.Invoke(snapshot)
+            };
         var previous = rounds.Count > 1 ? rounds[^2].Bonds.ToDictionary(b => b.Name) : [];
         row.Bonds = [.. snapshot.Bonds.Select(b =>
         {
@@ -324,6 +351,17 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
         }
         row.Units = [.. units];
         return null;
+    }
+
+    private void EnsureRounds(int count, PassiveMatchSnapshot snapshot)
+    {
+        while (rounds.Count < count)
+        {
+            int number = rounds.Count + 1;
+            rounds.Add(new() { Round = number, MapId = context!.MapId,
+                Category = snapshot.Waves.FirstOrDefault(w => w.Round == number).Category });
+            lastAction = null;
+        }
     }
 
     private bool RecordEffects(RunRound row, ImmutableArray<MatchEffect> incoming)

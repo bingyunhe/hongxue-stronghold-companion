@@ -98,7 +98,12 @@ public sealed class AutoPlanner
                     // Same 小盟约: the higher-tier lineup is the stronger boss lineup.
                     .ThenByDescending(l => l.Operators.Sum(o => _byName.TryGetValue(o.Name, out var op) ? op.Tier : 0))
                     .FirstOrDefault();
-                if (final is not null) break;
+                if (final is null) continue;
+                var core = BossCovenantRanking.CoreCustomOperators(name)
+                    .Where(n => !request.LockedOperators.Contains(n) && pool.Any(o => o.IsCustom && o.Name == n && o.CoreCovenants.Contains(name)))
+                    .ToArray();
+                final = LineupPlanner.BestCoreTeam(result.AllLineups, final, core) ?? final;
+                break;
             }
             if (final is not null) break;
         }

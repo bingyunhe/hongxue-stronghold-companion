@@ -120,12 +120,15 @@ public class ShopReaderTests(ShopReaderFixture fixture, Xunit.Abstractions.ITest
     }
 
     [Fact]
+    [Trait("Layer", "Benchmark")]
     public Task ProfileSegmentedAuto() => ProfileSegmentedShop(false);
 
     [Fact]
+    [Trait("Layer", "Benchmark")]
     public Task ProfileSegmentedCpu() => ProfileSegmentedShop(true);
 
     [Fact]
+    [Trait("Layer", "Benchmark")]
     public async Task StaticDesktopFrameProfilesEightSecondIdleChecks()
     {
         var frame = ImageBytes.ToBmp(File.ReadAllBytes(fixture.Sample("gameplay-markers-1920x1080.png")));
@@ -636,6 +639,7 @@ public class ShopReaderTests(ShopReaderFixture fixture, Xunit.Abstractions.ITest
     }
 
     [Fact]
+    [Trait("Layer", "Benchmark")]
     public async Task AdaptivePurchaseSchedulingMeasuresNativeOcrResourceCost()
     {
         var bytes = File.ReadAllBytes(fixture.Sample("shop-tier2-color.png"));

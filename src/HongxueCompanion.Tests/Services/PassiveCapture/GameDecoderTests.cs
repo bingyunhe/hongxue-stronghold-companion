@@ -20,6 +20,9 @@ internal sealed class GameFixture
         B(seat); N(2); I(20); I(-3); N(0x0100); I(21); I(0x00010003); N(0x0300); N(0);
     }
 
+    internal byte Round { get; init; } = 3;
+    internal int? BossHp { get; init; }
+    internal byte Victories { get; init; }
     internal bool Timeline { get; set; }
     internal byte Direction { get; init; }
     internal bool Gear { get; init; }
@@ -28,7 +31,7 @@ internal sealed class GameFixture
 
     internal void Player(byte seat, byte money)
     {
-        B(seat); N(30); B(3, 4, money, 9, 0, 1, 2, 0);
+        B(seat); N(30); B(Round, 4, money, 9, 0, 1, 2, 0);
         N(2); B(0, 3); N(42); B(1, 1, 2); N(48); B(0);
         B(1); N(2);
         I(20); N(Gear ? 2 : 1); I(22); if (Gear) I(23); N(seat == 2 ? 42 : OtherPieces.First); Zero(3);
@@ -75,8 +78,8 @@ internal sealed class GameFixture
                 Zero(5); Text(); B(0); Text(); N(0);
             }
         }
-        B(255, phase, 3); Zero(8); N(players);
-        for (byte s = 1; s <= players; s++) { B(s); Zero(3); N(18 + s); Zero(8); }
+        B(255, phase, Round); Zero(8); N(players);
+        for (byte s = 1; s <= players; s++) { B(s); Zero(3); N(18 + s); Zero(4); I(BossHp.HasValue ? s * 100 : 0); }
         byte[] waves = [6, 4, 7, 1, 1, 1, 1, 7, 4, 6, 7, 6, 4, 1, 1];
         N((preview?.Length ?? 0) + (Timeline && initial ? waves.Length : 0));
         if (Timeline && initial)
@@ -90,6 +93,14 @@ internal sealed class GameFixture
             foreach (byte owner in new byte[] { 1, 2, 2 }) { B(owner); Text("enemy_1000_gopro_2"); Zero(6); }
             B(2); Text(); Zero(6); N(0); N(0);
             N(2); B(1); N(5); B(2); N(6); Zero(4);
+        }
+        else if (BossHp is int hp)
+        {
+            Zero(6); N(1); B(1); I(hp); Zero(6); N(0);
+            N(1); B(1); N(2);
+            N(1); B(2, (byte)(Victories & 1), 0);
+            N(1); B(2, (byte)(Victories >> 1), 1);
+            N(0);
         }
         else Zero(14);
         if (initial)
@@ -119,6 +130,172 @@ internal sealed class GameFixture
 
 public class GameDecoderTests
 {
+    [Theory]
+    [InlineData(8, 6, 1, true)]
+    [InlineData(8, 104, 2, false)]
+    [InlineData(9, 4, 1, true)]
+    [InlineData(1, 6, 0, false)]
+    [InlineData(13, 104, 0, false)]
+    public async Task BossDamageFollowsSignalsThroughArchive(byte round, byte phase, byte mask, bool killed)
+    {
+        var decoder = new GameDecoder();
+        var state = new PassiveMatchSnapshot();
+        var recorder = new PassiveRunTimelineRecorder(new(new Dictionary<string, RunEffect>()));
+        var now = DateTimeOffset.Now;
+        async Task<RunTimeline?> Step(CaptureEvent e)
+        {
+            long n = state.BattleSequence + 1;
+            var bytes = CaptureContract.Encode(new(1, n, 1000 * n, e));
+            var frame = await CaptureContract.ReadAsync(new MemoryStream(bytes), default);
+            state = state.Apply(frame);
+            return recorder.Observe(frame, state, now.AddSeconds(n));
+        }
+
+        var scene = new GameFixture { Round = round, BossHp = phase == 4 ? 10000 : null };
+        scene.Scene(phase, initial: true, mode: "mode_single_funny", boss: "boss_4", hiddenBoss: "boss_6",
+            stage: "act3autochess_m01");
+        await Step(decoder.Decode(300, scene.Bytes, 1)!);
+        var hit = new GameFixture();
+        hit.I(1); hit.B(2); hit.N(1); hit.B(3); hit.N(4); hit.I(180); hit.I(20); hit.I(0); hit.I(2);
+        await Step(decoder.Hits(hit.Bytes, 300)!);
+        Assert.Contains(state.BossDamage[round].Units, u => u.Name == "黍" && u.Damage == 180);
+        var end = new GameFixture { Round = round, BossHp = 10000, Victories = mask };
+        end.Scene(7);
+        var result = decoder.Decode(302, end.Bytes, 600)!;
+        Assert.Equal(killed, result.Combat!.Defeated);
+        var run = await Step(result);
+        Assert.NotNull(run);
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = new LocalRunTimelineStore(folder.FullName);
+            store.Save(run);
+            var saved = Assert.Single(store.Read());
+            var row = Assert.Single(saved.Rounds, r => r.Boss);
+            Assert.True(row.Locked);
+            Assert.Null(row.BossSide);
+            Assert.Equal(round, row.Round);
+            Assert.True(row.BossDamage!.Solo);
+            Assert.Equal("盐风主教昆图斯", row.BossDamage.BossName);
+            Assert.Equal(killed, row.BossDamage.Defeated);
+            Assert.StartsWith($"R{round}", BossDamageReport.HighlightFor(saved));
+            Assert.Contains("黍", BossDamageReport.HighlightFor(saved));
+            Assert.Equal(killed ? 10000 : 200, row.BossDamage.Own.Damage);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    [InlineData(14)]
+    public void OrdinaryWaveDoesNotAcceptBossTraffic(byte round)
+    {
+        var decoder = new GameDecoder();
+        var open = new GameFixture { Round = round };
+        open.Scene(4, initial: true, mode: "mode_single_funny", boss: "boss_4");
+        var e = decoder.Decode(300, open.Bytes, 1)!;
+        Assert.Null(e.Combat);
+        var hits = new GameFixture();
+        hits.I(1); hits.B(2); hits.N(1); hits.B(3); hits.N(4); hits.I(180); hits.I(20); hits.I(0); hits.I(2);
+        Assert.Null(decoder.Hits(hits.Bytes, 2));
+        var runtime = new GameFixture();
+        runtime.N(1); runtime.B(2, 1); runtime.Zero(2); runtime.N(13); runtime.Zero(4); runtime.I(827);
+        Assert.Null(decoder.Decode(310, runtime.Bytes, 3));
+        var end = new GameFixture { Round = round };
+        end.Scene(7);
+        var final = decoder.Decode(302, end.Bytes, 4)!;
+        Assert.Null(final.Combat);
+        Assert.Empty(new PassiveMatchSnapshot().Apply(new(1, 1, 1, e)).Apply(new(1, 2, 4, final)).BossDamage);
+    }
+
+    [Fact]
+    public async Task BossDamageStepsAreCumulativeDeduplicatedAndRoundBound()
+    {
+        var decoder = new GameDecoder();
+        var open = new GameFixture { Round = 14, BossHp = 10000 };
+        open.Scene(6, initial: true, mode: "mode_multi_normal", boss: "boss_4", hiddenBoss: "boss_6");
+        var first = decoder.Decode(300, open.Bytes, 0)!;
+        Assert.Equal(10000, first.Combat!.BossMaxHp);
+        Assert.Equal(200, first.Combat.Seats[1].ServerDamage);
+        var hits = new GameFixture();
+        hits.I(7); hits.B(2); hits.N(7);
+        void Hit(int damage, int instance, int seat)
+        {
+            hits.B(3); hits.N(4); hits.I(damage); hits.I(instance); hits.I(0); hits.I(seat);
+        }
+        Hit(130, 20, 2); Hit(70, 20, 1); Hit(300000, 20, 2); Hit(0, 20, 2);
+        Hit(500, 20, 5); Hit(20, -1, 2); Hit(30, 88, 2);
+        var report = decoder.Hits(hits.Bytes, 1)!.Combat!;
+        Assert.Equal(180, report.Seats[1].Uplink);
+        Assert.Equal(70, report.Seats[0].Uplink);
+        Assert.Equal([new CombatUnit(42, 130), new CombatUnit(65535, 50)], report.Units.ToArray());
+        Assert.Null(decoder.Hits(hits.Bytes, 500));
+        var next = hits.Bytes;
+        next[3]++;
+        Assert.Null(decoder.Hits(next, 100));
+        Assert.Null(decoder.Flush(250));
+        Assert.Equal(360, decoder.Flush(251)!.Combat!.Seats[1].Uplink);
+        var runtime = new GameFixture();
+        runtime.N(2);
+        runtime.B(2, 1); runtime.Zero(2); runtime.N(13); runtime.Zero(4); runtime.I(827);
+        runtime.B(3); runtime.Zero(9); runtime.I(-1);
+        var delta = decoder.Decode(310, runtime.Bytes, 300)!;
+        Assert.Equal((short)13, delta.Hp);
+        Assert.True(delta.Combat!.Seats[1].Finished);
+        Assert.Equal(827, delta.Combat.Seats[1].ServerDamage);
+        Assert.Null(delta.Combat.Seats[2].ServerDamage);
+        var sync = new GameFixture();
+        sync.N(2);
+        foreach (var seq in new[] { 8, 7 })
+        {
+            sync.I(seq); sync.I(100); sync.N(2);
+            sync.B(8); sync.N(2); sync.I(9000 + seq); sync.I(0);
+            sync.B(20); sync.N(12);
+            foreach (int value in new[] { 2, 42, seq * 100, 1, 288, 300, 4, 40, 200, 1, 22, 1 }) sync.I(value);
+        }
+        var frame = decoder.Decode(344, sync.Bytes, 310)!;
+        Assert.Equal(9008, frame.Combat!.BossRemainHp);
+        Assert.Equal(3, frame.Combat.Top.Length);
+        Assert.Equal(800, frame.Combat.Top[0].Damage);
+        Assert.Equal(0, frame.Combat.Top[1].DiyOperator);
+        Assert.Throws<InvalidDataException>(() => decoder.Decode(344, sync.Bytes[..^1], 330));
+        var milestone = new GameFixture();
+        milestone.B(2); milestone.N(8); milestone.N(1); milestone.Text(); milestone.N(1); milestone.I(123);
+        var notice = decoder.Decode(366, milestone.Bytes, 700)!;
+        Assert.Equal(50, notice.Combat!.Seats[1].Milestone);
+        Assert.Null(decoder.Decode(366, [2, 0, 11], 720));
+        var bytes = CaptureContract.Encode(new(1, 1, 700, notice));
+        Assert.DoesNotContain("discard-example", Encoding.ASCII.GetString(bytes));
+        var read = (await CaptureContract.ReadAsync(new MemoryStream(bytes), default)).Event.Combat!;
+        Assert.Equal(report.Units[0].Damage * 2, read.Units[0].Damage);
+        Assert.Equal(frame.Combat.Top.ToArray(), read.Top);
+        var kill = new GameFixture();
+        kill.I(9); kill.I(10); kill.N(1); kill.B(8); kill.N(2); kill.I(0); kill.I(0);
+        Assert.True(decoder.Decode(348, kill.Bytes, 740)!.Combat!.Defeated);
+        var rest = new GameFixture { Round = 15, BossHp = 10000, Victories = 1 };
+        rest.Scene(3);
+        var previous = decoder.Decode(302, rest.Bytes, 800)!;
+        Assert.Equal(1, previous.DefeatedMask);
+        Assert.Equal(14, previous.Combat!.Round);
+        Assert.Null(decoder.Hits(hits.Bytes, 810));
+        Assert.Null(decoder.Decode(310, runtime.Bytes, 820));
+        Assert.Null(decoder.Decode(348, kill.Bytes, 830));
+        var hidden = new GameFixture { Round = 15, BossHp = 20000, Victories = 1 };
+        hidden.Scene(104);
+        var current = decoder.Decode(302, hidden.Bytes, 900)!.Combat!;
+        Assert.Equal(15, current.Round);
+        Assert.False(current.Defeated);
+        Assert.Empty(current.Units);
+        Assert.Equal(20000, current.BossMaxHp);
+        var end = new GameFixture { Round = 15, BossHp = 20000, Victories = 3 };
+        end.Scene(7);
+        var final = decoder.Decode(302, end.Bytes, 950)!;
+        Assert.Equal(3, final.DefeatedMask);
+        Assert.True(final.Combat!.Defeated);
+        Assert.Null(decoder.Hits(hits.Bytes, 990));
+    }
+
     [Fact]
     public async Task PlanRoundTripIsBoundedAndCarriesOnlyNumericSpawnRows()
     {

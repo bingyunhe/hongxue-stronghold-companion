@@ -276,9 +276,7 @@ internal static class ClearAndLineupSourceViewTests
                 }
                 var shot = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width), (int)Math.Ceiling(bounds.Height), 96, 96, PixelFormats.Pbgra32);
                 shot.Render(drawing);
-                var png = new PngBitmapEncoder();
-                png.Frames.Add(BitmapFrame.Create(shot));
-                using (var file = File.Create(Path.Combine(TestOutput.Directory, $"{kind}-pinned-{night}-{scale}.png"))) png.Save(file);
+                UiVisualAssertions.SaveOptional(shot, Path.Combine(TestOutput.Directory, $"{kind}-pinned-{night}-{scale}.png"));
             }
             var counts = new[] { operators.Count(op => !op.IsRotatedOut), equipment.Count, strategies.Count, bosses.Bosses.Count, CodexBounty.Load().Length };
             var times = new List<object>();
@@ -991,13 +989,9 @@ internal static class ClearAndLineupSourceViewTests
     private static void Save(FrameworkElement view, string name)
     {
         var path = Path.Combine(TestOutput.Directory, "clear-source-previews");
-        Directory.CreateDirectory(path);
         var bitmap = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(view);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var output = File.Create(Path.Combine(path, name + ".png"));
-        encoder.Save(output);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(path, name + ".png"));
     }
     private sealed class InputModel : INotifyPropertyChanged
     {

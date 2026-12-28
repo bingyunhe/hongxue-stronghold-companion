@@ -623,9 +623,9 @@ public partial class DeployView : UserControl
     {
         get
         {
-            if (_routeRound is not (14 or 15) || _routeMode?.StartsWith("规程等级", StringComparison.Ordinal) != true ||
+            if (_routeRound is not int round || !IsBossRound(_routeMode, round) || _routeMode?.StartsWith("规程等级", StringComparison.Ordinal) != true ||
                 _routeEnemies is not { IsPartial: false, Leaders.Count: 0 }) return null;
-            var row = _forecasts.ElementAtOrDefault(_routeRound.Value - 1);
+            var row = _forecasts.ElementAtOrDefault(round - 1);
             return row is { Keys: null, Boss.Length: > 0 } ? row.Boss : null;
         }
     }
@@ -743,8 +743,7 @@ public partial class DeployView : UserControl
         {
             _drawnBossSide = BossSideFor(map, bossView);
             _bossColumns = bossGrid[0].Length;
-            _bossColOffset = bossView == BossView.Right ? _bossColumns / 2 : 0;
-            _bossColEnd = bossView == BossView.Left ? _bossColumns / 2 + 1 : _bossColumns;
+            (_bossColOffset, _bossColEnd) = StageColumns(_bossColumns, bossView == BossView.Full ? null : _drawnBossSide);
             // Both origins map local A1 to the first deployment row of the stage.
             _bossPlanOrigin = StageOrigin(_routeMode);
             BoardCanvas.Width = (_bossColEnd - _bossColOffset) * S;
@@ -873,7 +872,7 @@ public partial class DeployView : UserControl
             bool stationary = route.All(c => c == route[0]);
             if (bossGrid is { Length: 6 } && !stationary && ReferenceEquals(route, match?.Path.Segments[^1]))
                 route = ConnectStageExit(route, map, _bossPlanOrigin, _bossColumns);
-            IEnumerable<Point[]> segments = _bossColumns > 0 ? BossRouteSegments(route) :
+            IEnumerable<Point[]> segments = _bossColumns > 0 ? BossRouteSegments(route, _bossColOffset, _bossColEnd, S) :
                 [route.Select(c => new Point((stage ? c.Col * S : CellX(c.Col)) + S / 2,
                     (stage ? c.Row * S : CellY(c.Row)) + S / 2)).ToArray()];
             foreach (var points in segments)
@@ -1075,7 +1074,7 @@ public partial class DeployView : UserControl
 
     private int _firstCol, _lastCol, _rows;
     private bool Visible(BoardCell c) => c.Col >= _firstCol && c.Col <= _lastCol && c.Row >= 0 && c.Row < _rows;
-    private int MirrorBossColumn(int col) => _drawnBossSide == BoardSide.Left ? col : _bossColumns - 1 - col;
+    private int MirrorBossColumn(int col) => StageColumn(col, _bossColumns, _drawnBossSide);
     private double CellX(int col) => _bossColumns == 0 ? L + (col - _firstCol) * S :
         StageX(MirrorBossColumn(col + _bossPlanOrigin.Col));
 
@@ -1089,8 +1088,7 @@ public partial class DeployView : UserControl
         return new(MirrorBossColumn(col + _bossColOffset) - _bossPlanOrigin.Col, row);
     }
 
-    private Facing DisplayFacing(Facing facing) => _bossColumns > 0 && _drawnBossSide == BoardSide.Right
-        ? facing switch { Facing.Left => Facing.Right, Facing.Right => Facing.Left, _ => facing } : facing;
+    private Facing DisplayFacing(Facing facing) => _bossColumns > 0 ? StageFacing(facing, _drawnBossSide) : facing;
 
     private void Place(UIElement e, double x, double y)
     {

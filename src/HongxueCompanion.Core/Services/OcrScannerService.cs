@@ -476,7 +476,7 @@ public partial class OcrScannerService : IDisposable
     {
         if (_disposed) return;
         var view = Arbitration;
-        _shopCloseTimer.Enabled = _passiveShop != null && CanWatchShop;
+        _shopCloseTimer.Enabled = CanProbeShopClose;
         if (!AutoRecognitionEnabled || _runEnded)
         {
             _idleNoMatchScans = 0;
@@ -758,11 +758,13 @@ public partial class OcrScannerService : IDisposable
             return;
         }
         // Skip if a previous scan is still running.
-        bool manualOnly;
+        bool manualOnly, passiveShelf;
         lock (_runLock)
         {
             // Keep the timer alive so losing the passive source wakes the first tick.
-            manualOnly = !AutoRecognitionEnabled || Fusion.Battle;
+            var source = Fusion;
+            manualOnly = !AutoRecognitionEnabled || source.Battle;
+            passiveShelf = source.ShopSize > 0;
             if (periodic && _nextSteadyShopScan != 0 && _nextSteadyShopScan > CaptureTick() && !_roundEnemyState.ManualPending &&
                 !_purchases.NeedsConfirmation && !_purchases.HasPendingPurchase && !NeedsShopCatchUp() &&
                 IsCurrentCapture(_lastConnection, _lastCaptureRevision)) return;
@@ -876,7 +878,8 @@ public partial class OcrScannerService : IDisposable
                 if (awaitingEnemyPanel || pending != null || !KeepBoardWhileAssistantFocused(connection))
                 {
                     var window = awaitingEnemyPanel ? default : await ReadWindowBoardAsync(connection, captureRevision, runRevision);
-                    ObserveBoard(window.Board, connection, captureRevision, runRevision);
+                    ObserveBoard(window.Board, connection, captureRevision, runRevision,
+                        spectating: window.Spectating);
                     if (window.Board != null)
                         RestoreBoardMarkers(markerBoard, window.Image!, connection, captureRevision, runRevision);
                 }
@@ -912,13 +915,14 @@ public partial class OcrScannerService : IDisposable
             // an unchanged wallet and a stable baseline before the idle shortcut.
             BmpPixels? scenePixels = null;
             BmpPixels? Pixels() => scenePixels ??= BmpPixels.TryRead(ImageBytes.ToBmp(screenshot));
-            // An open shop has its own probes. Animation anywhere else is not a cache key.
-            var hash = catchingUp ? null : _purchaseShopOpen ? 0UL : FrameFingerprint(screenshot);
-            var idlePixels = periodic && !catchingUp && _purchaseShopOpen ? Pixels() : BmpPixels.TryRead(screenshot);
+            // The visual idle shortcut cannot consume a passive frame. On source loss
+            // the first fresh frame must run the visual readers anyway.
+            var hash = catchingUp || passiveShelf ? null : _purchaseShopOpen ? 0UL : FrameFingerprint(screenshot);
+            var idlePixels = !hash.HasValue ? null : periodic && _purchaseShopOpen ? Pixels() : BmpPixels.TryRead(screenshot);
             byte[]? balance = bufferedShop?.Money;
             var sampledFrame = screenshot;
             var frameKey = (Hash: hash.GetValueOrDefault(), imgWidth, imgHeight, connection, captureRevision, runRevision, dialogEpoch, uncovered, _manualBoardView,
-                CurrentEconomy?.Round is 14 or 15);
+                ReviewBossBoard(CurrentEconomy));
             lock (_runLock)
             {
                 if (periodic && Fusion.ShopSize == 0 && markerBoard == null && pending == null && hash.HasValue && previousFrame == frameKey &&
@@ -1153,7 +1157,7 @@ public partial class OcrScannerService : IDisposable
                     _windowBoardRetryMs = 0;
                     _nextWindowBoardRead = 0;
                 }
-                ObserveBoard(boardMatch, connection, captureRevision, runRevision);
+                ObserveBoard(boardMatch, connection, captureRevision, runRevision, spectating: spectating);
             }
             bool checkStartup = !catchingUp && StartupInformationEnabled && frame.Opening.Needs(FrameEvidence.OpeningLens) && !_startupOpportunityConsumed && !_startupCancelled &&
                 !confirmingEnemyPanel && !observedEnemyFrame;
@@ -1240,7 +1244,7 @@ public partial class OcrScannerService : IDisposable
                 if (deferred)
                 {
                     boardMatch = ScanBoard(shopPixels, runRevision, frameTick, false, out deferred);
-                    if (boardMatch != null) ObserveBoard(boardMatch, connection, captureRevision, runRevision);
+                    if (boardMatch != null) ObserveBoard(boardMatch, connection, captureRevision, runRevision, spectating: spectating);
                 }
                 else
                 {
@@ -1428,12 +1432,14 @@ public partial class OcrScannerService : IDisposable
             {
                 BoardMatch? recovered = null;
                 byte[]? windowFrame = null;
+                bool windowSpectating = false;
                 if (!uncovered)
-                    (recovered, windowFrame) = await ReadWindowBoardAsync(connection, captureRevision, runRevision);
+                    (recovered, windowFrame, windowSpectating) = await ReadWindowBoardAsync(connection, captureRevision, runRevision);
                 if (!IsCurrentCapture(connection, captureRevision) || RunRevision != runRevision) return;
                 bool allowMiss = recovered == null && CurrentBoard is { Side: null, OverlayProjection: null } && !shopOccluded &&
-                    CurrentEconomy?.Round is not (14 or 15) && !IsBoardPanel(screenshot, preview);
-                ObserveBoard(recovered, connection, captureRevision, runRevision, allowMiss);
+                    !ReviewBossBoard(CurrentEconomy) && !IsBoardPanel(screenshot, preview);
+                ObserveBoard(recovered, connection, captureRevision, runRevision, allowMiss,
+                    spectating || windowSpectating);
                 if (windowFrame != null && recovered != null)
                     RestoreBoardMarkers(markerBoard, windowFrame, connection, captureRevision, runRevision);
                 boardRecoveredForStatus = recovered != null;
@@ -1811,6 +1817,7 @@ public partial class OcrScannerService : IDisposable
                 if (!_runEnded || next.Round?.Phase == null || next.Ended || next.MatchGeneration <= _endedGeneration) return;
             }
             else _lastRunReset = ++_runRevision;
+            _closeProbe.Reset();
             _runEnded = false;
             WakeFromIdle();
             hadLevel = _regulationLevel.HasValue;
@@ -1890,7 +1897,7 @@ public partial class OcrScannerService : IDisposable
             long generation;
             lock (_runLock)
             {
-                review = EffectiveEconomy?.Round is 14 or 15;
+                review = ReviewBossBoard(EffectiveEconomy);
                 var fusion = Fusion;
                 generation = periodic && fusion.ShopSize > 0 ? fusion.MatchGeneration : 0;
                 previous = _board.Current != null ? _staticBoard : null;
@@ -1937,10 +1944,37 @@ public partial class OcrScannerService : IDisposable
         return match;
     }
 
+    private bool ReviewBossBoard(ShopEconomy? hud)
+    {
+        lock (_runLock)
+            return Fusion.Round?.Phase is 6 or 101 or 104 || hud?.Round is int number &&
+                (RoundEnemyReader?.IsBossRound(hud.Mode, number) == true || hud.Mode == null && number >= 14);
+    }
+
+    // Combat sleeps the board scanner. Keep the last confirmed personal side from
+    // preparation, scoped to the same source, match, map and round.
+    private (int Run, long Capture, long Match, string Map, int Round, BoardSide Side)? _personalSide;
+
+    private void RememberBoardSide(BoardMatch match)
+    {
+        if (match.Side is { } side && Fusion is { Round: { } stage, View: ViewOwnership.Own } source &&
+            source.MapId == match.Map.Id)
+            _personalSide = (_runRevision, CaptureRevision, source.MatchGeneration, match.Map.Id, stage.Round, side);
+    }
+
+    public BoardSide? ReadBossSide(PassiveMatchSnapshot snapshot)
+    {
+        lock (_runLock)
+            return _personalSide is { } seen && seen.Run == _runRevision && seen.Capture == CaptureRevision &&
+                snapshot.RunRevision == seen.Run && snapshot.CaptureRevision == seen.Capture &&
+                snapshot.ViewOwnership == ViewOwnership.Own && snapshot.MatchGeneration == seen.Match &&
+                snapshot.MapId == seen.Map && snapshot.Round.Value?.Round == seen.Round ? seen.Side : null;
+    }
+
     private BoardMatch? RecognizeBoard(BmpPixels pixels)
     {
         var reader = BoardRecognizer;
-        return reader?.Recognize(pixels, out _, review: reader.KnownMap != null && CurrentEconomy?.Round is 14 or 15);
+        return reader?.Recognize(pixels, out _, review: reader.KnownMap != null && ReviewBossBoard(CurrentEconomy));
     }
 
     private static bool IsBoardPanel(byte[] image, (Bitmap Frame, RoundEnemyReader.Layout Layout)? preview,
@@ -1954,7 +1988,7 @@ public partial class OcrScannerService : IDisposable
             lastPage is { } page && PanelInkVisible(ReadPanelPixels(page.Image), page.Layout, image, frame);
     }
 
-    private void ObserveBoard(BoardMatch? match, GameConnectionService? connection, long capture, int run, bool allowMiss = false)
+    private void ObserveBoard(BoardMatch? match, GameConnectionService? connection, long capture, int run, bool allowMiss = false, bool spectating = false)
     {
         if (_mapSearch is null) return;
         BoardMatch? current;
@@ -1984,7 +2018,11 @@ public partial class OcrScannerService : IDisposable
                     if (_board.Current == null) return;
                     _board.Reset();
                 }
-                else if (!_board.ObserveView(match)) return;
+                else
+                {
+                    if (!spectating && match != null) RememberBoardSide(match);
+                    if (!_board.ObserveView(match)) return;
+                }
             }
             current = _board.Current;
         }

@@ -46,6 +46,7 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
         Assert.Equal(285, viewers[4].MaxHeight);
     }, nameof(HoverCardsUseOverlayScrollbars));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Closure, false)]
     [InlineData(GameShopTheme.Closure, true)]
@@ -72,7 +73,7 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
             new(new LineupStore(dir, calc.EquipmentRules), calc), new(calc.EquipmentRules, dir),
             operators, equipment, strategies, new SettingsManager(dir), theme, new() { FreeMovement = true }, covenants: bonds)
         { Width = 376, Height = 600, Opacity = 0, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false };
-        var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "catalogue-376")).FullName;
+        var output = Path.Combine(TestOutput.Directory, "catalogue-376");
         void Capture(string page, FrameworkElement content)
         {
             var elapsed = System.Diagnostics.Stopwatch.StartNew();
@@ -242,16 +243,13 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
     public Task FiltersAndDetails(GameShopTheme theme, bool night, int width) => ui.RunAsync(() =>
     {
         ThemeManager.Apply(theme, night);
-        var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "codex-decisions")).FullName;
+        var output = Path.Combine(TestOutput.Directory, "codex-decisions");
         void Capture(FrameworkElement element, string state)
         {
             var bitmap = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth * 1.5),
                 (int)Math.Ceiling(element.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
             bitmap.Render(element);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using var file = File.Create(Path.Combine(output, $"{theme}-{night}-{state}.png"));
-            encoder.Save(file);
+            UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, $"{theme}-{night}-{state}.png"));
         }
 
         var store = new JsonDataStore(Data);

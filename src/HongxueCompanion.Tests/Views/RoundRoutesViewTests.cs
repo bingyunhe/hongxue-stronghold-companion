@@ -20,6 +20,7 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class RoundRoutesViewTests(WpfTestHost ui)
 {
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Closure, false)]
     [InlineData(GameShopTheme.Closure, true)]
@@ -149,10 +150,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             Assert.Equal(0, scroll.ScrollableWidth);
             var bitmap = new RenderTargetBitmap((int)Math.Ceiling(tip.ActualWidth), (int)Math.Ceiling(tip.ActualHeight), 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(tip);
-            var png = new PngBitmapEncoder();
-            png.Frames.Add(BitmapFrame.Create(bitmap));
-            using var file = File.Create(Path.Combine(TestOutput.Directory, $"enemy-{kind}-{theme}-{night}.png"));
-            png.Save(file);
+            UiVisualAssertions.SaveOptional(bitmap, Path.Combine(TestOutput.Directory, $"enemy-{kind}-{theme}-{night}.png"));
             if (kind == "leader")
             {
                 Assert.True(scroll.ScrollableHeight > 0);
@@ -310,8 +308,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             }
             var result = new RenderTargetBitmap(1600,900,96,96,PixelFormats.Pbgra32);
             result.Render(visual);
-            var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(result));
-            using var output = File.Create(Path.Combine(TestOutput.Directory,$"desert-overlay-{night}.png")); png.Save(output);
+            UiVisualAssertions.SaveOptional(result, Path.Combine(TestOutput.Directory,$"desert-overlay-{night}.png"));
         }
         finally { overlay.Close(); }
     }
@@ -345,8 +342,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             }
             var result = new RenderTargetBitmap(1280,720,96,96,PixelFormats.Pbgra32);
             result.Render(visual);
-            var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(result));
-            using var output = File.Create(Path.Combine(TestOutput.Directory,"palace-plan-only.png")); png.Save(output);
+            UiVisualAssertions.SaveOptional(result, Path.Combine(TestOutput.Directory,"palace-plan-only.png"));
         }
         finally { window.Close(); }
     }
@@ -410,9 +406,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
                 host.UpdateLayout();
                 var image = new RenderTargetBitmap((int)deploy.ActualWidth, (int)deploy.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                 image.Render(deploy);
-                var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(image));
-                using var file = File.Create(Path.Combine(TestOutput.Directory, $"recommendation-{mode}-Closure-{night}.png"));
-                png.Save(file);
+                UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, $"recommendation-{mode}-Closure-{night}.png"));
             }
             modes.SelectedIndex = 0;
             var benchRow = (System.Windows.Controls.Primitives.UniformGrid)deploy.FindName("BenchRow");
@@ -626,10 +620,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
                 contrast[$"{suffix}-gate"] = gateRatio;
                 var image = new RenderTargetBitmap((int)deploy.ActualWidth, (int)deploy.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                 image.Render(deploy);
-                var png = new PngBitmapEncoder();
-                png.Frames.Add(BitmapFrame.Create(image));
-                using var file = File.Create(Path.Combine(TestOutput.Directory, $"boss-plan-Closure-{night}-{suffix}.png"));
-                png.Save(file);
+                UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, $"boss-plan-Closure-{night}-{suffix}.png"));
                 host.Height = height;
             }
         }
@@ -763,10 +754,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
                         Assert.Equal(new Size(280 * scale, 660 * scale), surface.RenderSize);
                         var view = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                         view.Render(surface);
-                        var png = new PngBitmapEncoder();
-                        png.Frames.Add(BitmapFrame.Create(view));
-                        using var file = File.Create(Path.Combine(TestOutput.Directory, $"gate-{flying}-{night}-{i}-{scale}.png"));
-                        png.Save(file);
+                        UiVisualAssertions.SaveOptional(view, Path.Combine(TestOutput.Directory, $"gate-{flying}-{night}-{i}-{scale}.png"));
                         Assert.True(active.ActualWidth <= details.ActualWidth + 1);
                     }
                 }
@@ -797,9 +785,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             host.UpdateLayout();
             var bountyView = new RenderTargetBitmap((int)surface.ActualWidth, (int)surface.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             bountyView.Render(surface);
-            var bountyPng = new PngBitmapEncoder();
-            bountyPng.Frames.Add(BitmapFrame.Create(bountyView));
-            using (var file = File.Create(Path.Combine(TestOutput.Directory, $"bounty-routes-Closure-{night}.png"))) bountyPng.Save(file);
+            UiVisualAssertions.SaveOptional(bountyView, Path.Combine(TestOutput.Directory, $"bounty-routes-Closure-{night}.png"));
         }
         deploy.SetRoundRouteContext(hud with { Round = 4 }, bounty with { BountyLanes = new Dictionary<string,string> { ["遮天面包机"] = "lower" } });
         Assert.Contains("下口", ((TextBlock)Assert.Single(details.Children.OfType<Border>(), r => r.Child is TextBlock).Child).Text);
@@ -925,10 +911,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
             var image = new RenderTargetBitmap((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale),
                 96 * scale, 96 * scale, PixelFormats.Pbgra32);
             image.Render(drawing);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(image));
-            using var stream = File.Create(Path.Combine(TestOutput.Directory, $"round-enemy-map-Closure-{night}-{scale}.png"));
-            encoder.Save(stream);
+            UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, $"round-enemy-map-Closure-{night}-{scale}.png"));
         }
         clear.Command.Execute(null);
         window.UpdateLayout();
@@ -1179,10 +1162,7 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
                     }
                     image.Render(visual);
                 }
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(image));
-                using var file = File.Create(Path.Combine(TestOutput.Directory, $"round-routes-Closure-{night}-{label}-{scale}.png"));
-                encoder.Save(file);
+                UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, $"round-routes-Closure-{night}-{label}-{scale}.png"));
             }
         }
 

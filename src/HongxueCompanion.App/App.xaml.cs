@@ -419,7 +419,7 @@ public partial class App : Application
             () => captureService.Connection.ActiveSource)
         {
             CanContinueRun = _ocrScanner.CanContinuePassiveRun,
-            Timeline = new(effectCatalog)
+            Timeline = new(effectCatalog) { ReadBossSide = _ocrScanner.ReadBossSide }
         };
         sidePanel.HistoryView.TimelineCapture = passive;
         passive.RunCompleted += _ => Dispatcher.InvokeAsync(sidePanel.HistoryView.RefreshLocalRuns);
@@ -902,6 +902,7 @@ public partial class App : Application
                 RefreshShopPool();
                 if (snapshot.ViewOwnership != ViewOwnership.Unknown && (snapshot.RunRevision != _ocrScanner.RunRevision ||
                     snapshot.CaptureRevision != captureService.Connection.CaptureRevision) && snapshot.Round.Value?.Phase is not (7 or 8)) return;
+                sidePanel.UpdateBossDamage(snapshot);
                 enemyVm.UpdateForecast(snapshot, effectCatalog);
                 if (passiveBans.Take(snapshot, _ocrScanner.RunRevision, captureService.Connection.CaptureRevision) is not { } bans) return;
                 passiveBans.ApplyAutomatic(banVm, _banScreenAnalyzer.ComputeAutoBans(bans));
@@ -963,6 +964,7 @@ public partial class App : Application
             await Dispatcher.InvokeAsync(async () =>
             {
                 passiveBans.BeginOpening(_ocrScanner.RunRevision, captureService.Connection.CaptureRevision);
+                sidePanel.UpdateBossDamage(new());
                 sidePanel.StartCustomRun();
                 await deploy.StartNewRunAsync();
             }).Task.Unwrap();

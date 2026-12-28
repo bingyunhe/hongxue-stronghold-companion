@@ -662,12 +662,10 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
         Pump();
         var content = (FrameworkElement)dialog.Content;
         var output = Path.Combine(TestOutput.Directory, "editor-redesign");
-        Directory.CreateDirectory(output);
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth * scale),
             (int)Math.Ceiling(content.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         bitmap.Render(content);
-        var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(Path.Combine(output, name + ".png")); png.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, name + ".png"));
         foreach (var button in Descendants<Button>(content).Where(b => b.IsVisible &&
             (b.Name is "SaveButton" or "ConfirmButton" or "ClearSlotButton" || b.Content is "完成" or "清空本阶段")))
         {

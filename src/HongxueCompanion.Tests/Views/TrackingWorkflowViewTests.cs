@@ -729,13 +729,9 @@ public sealed class TrackingWorkflowViewTests(WpfTestHost ui)
     private static void Save(FrameworkElement view, string name)
     {
         var output = Path.Combine(TestOutput.Directory, "tracking-workflow");
-        Directory.CreateDirectory(output);
         var image = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         image.Render(view);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
-        using var file = File.Create(Path.Combine(output, name + ".png"));
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(image, Path.Combine(output, name + ".png"));
     }
 
     private static void Layout(FrameworkElement view, double width)

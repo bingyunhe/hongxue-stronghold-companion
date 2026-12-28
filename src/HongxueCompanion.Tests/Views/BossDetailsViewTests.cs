@@ -47,14 +47,11 @@ public sealed class BossDetailsViewTests(WpfTestHost ui)
 
         void Capture(FrameworkElement element, string name)
         {
-            var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "boss-details"));
+            var output = Path.Combine(TestOutput.Directory, "boss-details");
             var image = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth * 1.5),
                 (int)Math.Ceiling(element.ActualHeight * 1.5), 144, 144, PixelFormats.Pbgra32);
             image.Render(element);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(image));
-            using var file = File.Create(Path.Combine(output.FullName, $"{theme}-{night}-{name}.png"));
-            encoder.Save(file);
+            UiVisualAssertions.SaveOptional(image, Path.Combine(output, $"{theme}-{night}-{name}.png"));
         }
 
         Hover(buttons[0]);

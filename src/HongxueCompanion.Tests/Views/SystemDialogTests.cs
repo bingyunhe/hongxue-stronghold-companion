@@ -15,12 +15,15 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class SystemDialogTests(WpfTestHost ui)
 {
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task UpdateAndTray() => ui.RunAsync(UpdateAndTrayTests.Verify, nameof(UpdateAndTray));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Fact]
     public Task GameConnection() => ui.RunAsync(EmulatorFixViewTests.VerifyConnectionLayout, nameof(GameConnection));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Closure, false)]
     [InlineData(GameShopTheme.Closure, true)]

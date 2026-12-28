@@ -97,10 +97,7 @@ public partial class ThemeAndHighlightTests
             }
             var image = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
             image.Render(visual);
-            var png = new PngBitmapEncoder();
-            png.Frames.Add(BitmapFrame.Create(image));
-            using var output = File.Create(Path.Combine(TestOutput.Directory, $"board-markers-{name}.png"));
-            png.Save(output);
+            UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, $"board-markers-{name}.png"));
         }
     }, nameof(InformationCaptureHidesOnlyBoardMarkersUntilBothOperationsEnd));
 

@@ -13,7 +13,15 @@ using HongxueCompanion.Core.Services;
 namespace HongxueCompanion.App.Controls;
 
 internal sealed record OperatorHoverContext(Operator Operator, string? SkillId, string? ModuleId,
-    string? ModuleName, IReadOnlyList<LoadoutIcon> Equipment, bool IsGuide);
+    string? ModuleName, IReadOnlyList<LoadoutIcon> Equipment, bool IsGuide)
+{
+    internal static string? ModuleDisplayName(string id, string? name, string? catalogueName = null)
+    {
+        if (!string.IsNullOrWhiteSpace(name) && name != id) return name;
+        if (!string.IsNullOrWhiteSpace(catalogueName) && catalogueName != id) return catalogueName;
+        return id.StartsWith("uniequip_001_", StringComparison.Ordinal) ? "初始模组" : name;
+    }
+}
 
 public partial class OperatorDetailCard : UserControl
 {
@@ -291,8 +299,8 @@ public partial class OperatorDetailCard : UserControl
     private void RenderCarriedModule(OperatorHoverContext context, string id)
     {
         var module = context.Operator.Details?.Modules.Find(m => m.Id == id);
-        var name = module?.Name ?? (string.IsNullOrWhiteSpace(context.ModuleName)
-            ? _icons?.Modules.GetValueOrDefault(id)?.Name : context.ModuleName);
+        var name = OperatorHoverContext.ModuleDisplayName(id, module?.Name ?? context.ModuleName,
+            _icons?.Modules.GetValueOrDefault(id)?.Name);
         if (string.IsNullOrWhiteSpace(name)) return;
         ModuleSection.Style = (Style)FindResource("LoadoutBox");
         ModuleSection.Visibility = ModuleBadge.Visibility = Visibility.Visible;

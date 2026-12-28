@@ -8,7 +8,8 @@ from pathlib import Path
 
 # These variables configure the test host or its output, rather than supplying inputs.
 TEST_SETTINGS = {"ASPASSISTANT_SETTINGS_DIR", "ASPASSISTANT_TEST_RESULTS_DIR",
-                 "ASPASSISTANT_EXPORT_TRACKING_PREVIEWS", "ASPASSISTANT_BENCH_OUTPUT"}
+                 "ASPASSISTANT_EXPORT_TRACKING_PREVIEWS", "ASPASSISTANT_BENCH_OUTPUT",
+                 "ASPASSISTANT_SAVE_UI_SHOTS"}
 ENV_READ = re.compile(r'GetEnvironmentVariable\(\s*"(ASPASSISTANT_[A-Z_0-9]+)"')
 METHOD = re.compile(
     r"^(?P<attributes>(?: {4}\[[^\n]+\]\n)*)"

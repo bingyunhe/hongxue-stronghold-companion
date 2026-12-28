@@ -21,7 +21,7 @@ internal static class PlannerReplayEvidence
     {
         public string Summary => $"规程 8 · 同种子各 {Core.Runs} 局，五本前平均漏怪：先大 {(double)Core.EarlyLeaks / Core.Runs:0.#}，先小 {(double)Small.EarlyLeaks / Small.Runs:0.#}。";
         public string Detail(AutoPlanStyle style) => (style == AutoPlanStyle.CoreFirst ? Core : Small).Describe(Members)
-            + $"\n最少持有的目标干员是{Scarce}。\nSP3 单人模拟，商店与禁用按样本抽取。";
+            + $"\n最少持有的目标干员是{Scarce}。\nSP8 单人模拟，商店与禁用按样本抽取。";
     }
 
     private static readonly Dataset Data = Load();
@@ -42,7 +42,7 @@ internal static class PlannerReplayEvidence
         return JsonSerializer.Deserialize<Dataset>(compressed) ?? throw new InvalidDataException("Empty planner replay samples.");
     }
 
-    // Fraction of SP3 runs purchasing at least one copy by the given terminal; offers/rewards are excluded.
+    // Fraction of SP8 runs purchasing at least one copy by the given terminal; offers/rewards are excluded.
     public static double? EarlyPurchaseRate(string name, int terminal) =>
         terminal is >= 1 and <= 6 && Ids.TryGetValue(name, out var id) ? (double)Data.Purchases[id][terminal - 1] / Data.PurchaseRuns : null;
 

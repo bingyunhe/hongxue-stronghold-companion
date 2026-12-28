@@ -90,6 +90,7 @@ public sealed class LineupFeatureTests(WpfTestHost ui)
         dialog.Close();
     }, nameof(StrategyLimitsCombineWithSearchAndKind));
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Closure, false)]
     [InlineData(GameShopTheme.Closure, true)]
@@ -308,6 +309,7 @@ public sealed class LineupFeatureTests(WpfTestHost ui)
         strategy.Close();
     }, $"LineupPickers-{theme}-{night}");
 
+    [Trait("Layer", "ThemeMatrix")]
     [Theory]
     [InlineData(GameShopTheme.Terminal, false)]
     [InlineData(GameShopTheme.Terminal, true)]
@@ -1017,11 +1019,7 @@ public sealed class LineupFeatureTests(WpfTestHost ui)
         content.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(content);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
         var directory = Path.Combine(TestOutput.Directory, "lineup-feature-previews");
-        Directory.CreateDirectory(directory);
-        using var file = File.Create(Path.Combine(directory, name + ".png"));
-        encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, Path.Combine(directory, name + ".png"));
     }
 }

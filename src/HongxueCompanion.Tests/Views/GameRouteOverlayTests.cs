@@ -283,10 +283,7 @@ public sealed class GameRouteOverlayTests(WpfTestHost ui)
     {
         var image = new RenderTargetBitmap(800, 450, 96, 96, PixelFormats.Pbgra32);
         image.Render((Canvas)overlay.FindName("OverlayCanvas"));
-        var png = new PngBitmapEncoder();
-        png.Frames.Add(BitmapFrame.Create(image));
-        using var output = File.Create(Path.Combine(TestOutput.Directory, name));
-        png.Save(output);
+        UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, name));
         return image;
     }
 

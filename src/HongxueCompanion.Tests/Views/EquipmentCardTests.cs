@@ -53,8 +53,8 @@ public partial class ThemeAndHighlightTests
             Assert.Equal(missing ? Visibility.Visible : Visibility.Collapsed, initial.Visibility);
             Assert.Equal(!missing, cell.Icon.Children.OfType<Border>().Any(b => b.Background is ImageBrush));
         }
-        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "equipment-avatars"));
-        Save(surface, Path.Combine(shots.FullName, $"{theme}-{night}.png"));
+        var shots = Path.Combine(TestOutput.Directory, "equipment-avatars");
+        Save(surface, Path.Combine(shots, $"{theme}-{night}.png"));
 
         var avatar = new Avatar { Text = "源石溶剂" };
         var fallback = Assert.Single(avatar.Children.OfType<TextBlock>());
@@ -82,7 +82,7 @@ public partial class ThemeAndHighlightTests
         var equipment = new EquipmentBrowseViewModel();
         equipment.LoadEquipment(items, ["卡西米尔"], manual, changes);
         var solvent = items.Single(e => e.Name == "源石溶剂");
-        var shots = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "equipment-card"));
+        var shots = Path.Combine(TestOutput.Directory, "equipment-card");
         var host = new Window
         {
             Width = 360, Height = 600, Left = -20000, Top = -20000, WindowStyle = WindowStyle.None,
@@ -109,7 +109,7 @@ public partial class ThemeAndHighlightTests
             Assert.True(card.PricePill.ActualWidth > 0);
             Assert.True(card.PricePill.TranslatePoint(new Point(card.PricePill.ActualWidth, 0), card).X <= card.ActualWidth);
             Assert.True(card.EffectText.TranslatePoint(new Point(0, card.EffectText.ActualHeight), frame).Y <= frame.ActualHeight);
-            Save(frame, Path.Combine(shots.FullName, $"{theme}-{night}-{sample}.png"));
+            Save(frame, Path.Combine(shots, $"{theme}-{night}-{sample}.png"));
             return card;
         }
 
@@ -195,7 +195,7 @@ public partial class ThemeAndHighlightTests
                 Assert.Equal(banned, labels.Single(t => t.Text == "异客").TextDecorations.Any(d => d.Location == TextDecorationLocation.Strikethrough));
                 Assert.Empty(labels.Single(t => t.Text == "乌有").TextDecorations);
                 Assert.Same(detail.FindResource("DangerBrush"), detail.EffectText.Inlines.FirstInline!.Foreground);
-                if (capture) Save(detail.Frame, Path.Combine(shots.FullName, $"{theme}-{night}-providers.png"));
+                if (capture) Save(detail.Frame, Path.Combine(shots, $"{theme}-{night}-providers.png"));
                 tip.Close();
             }
             CheckProviders(false);

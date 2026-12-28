@@ -196,10 +196,7 @@ public partial class ThemeAndHighlightTests
                 overlay.UpdateLayout();
                 var image = new RenderTargetBitmap(800, 450, 96, 96, PixelFormats.Pbgra32);
                 image.Render(layer);
-                var png = new PngBitmapEncoder();
-                png.Frames.Add(BitmapFrame.Create(image));
-                using var output = File.Create(Path.Combine(TestOutput.Directory, $"markers-{source}-{name}.png"));
-                png.Save(output);
+                UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, $"markers-{source}-{name}.png"));
             }
             Render("expanded");
             scanner.AutomaticPurchaseTracking = false;
@@ -480,7 +477,7 @@ public partial class ThemeAndHighlightTests
         var routes = (CheckBox)view.FindName("EnemyRouteToggle");
         var hint = (TextBlock)view.FindName("InGameHint");
         var plan = typeof(DeployView).GetField("_plan", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "overlay-options")).FullName;
+        var output = Path.Combine(TestOutput.Directory, "overlay-options");
 
         view.UpdateLayout();
         double height = footer.ActualHeight, routeTop = routes.TranslatePoint(new Point(), footer).Y;
@@ -525,10 +522,7 @@ public partial class ThemeAndHighlightTests
             var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight),
                 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(root);
-            var png = new PngBitmapEncoder();
-            png.Frames.Add(BitmapFrame.Create(bitmap));
-            using var file = File.Create(Path.Combine(output, $"{night}-{scale * 100:F0}-{state}.png"));
-            png.Save(file);
+            UiVisualAssertions.SaveOptional(bitmap, Path.Combine(output, $"{night}-{scale * 100:F0}-{state}.png"));
         }
     }, $"{nameof(OverlayOptionsKeepOneRowAcrossHints)}-{night}-{scale}");
 
@@ -653,10 +647,7 @@ public partial class ThemeAndHighlightTests
             view.UpdateLayout();
             var image = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             image.Render(view);
-            var png = new PngBitmapEncoder();
-            png.Frames.Add(BitmapFrame.Create(image));
-            using var file = File.Create(Path.Combine(TestOutput.Directory, $"map-pivot-{page}-{width}-{night}.png"));
-            png.Save(file);
+            UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, $"map-pivot-{page}-{width}-{night}.png"));
         }
         try
         {

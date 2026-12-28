@@ -348,8 +348,6 @@ public sealed class ForceTopmostViewTests(WpfTestHost ui)
     {
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth), (int)Math.Ceiling(element.ActualHeight), 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(element);
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var file = File.Create(path); encoder.Save(file);
+        UiVisualAssertions.SaveOptional(bitmap, path);
     }
 }
