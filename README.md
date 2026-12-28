@@ -284,6 +284,12 @@ python fetch_spdatabase.py --skip-bosses --skip-enemies
 
 </details>
 
+## 代码签名
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation
+
+[代码签名政策（Code signing policy）](CODE_SIGNING_POLICY.md)
+
 ## 致谢
 
 ### 上游项目

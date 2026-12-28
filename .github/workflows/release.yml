@@ -5,6 +5,16 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      signing_policy:
+        description: Signing policy for a package check without publishing
+        type: choice
+        required: true
+        default: test-signing
+        options:
+          - test-signing
+          - release-signing
 
 permissions:
   contents: write
@@ -14,9 +24,11 @@ jobs:
   build:
     runs-on: windows-latest
     env:
-      PACKAGE_NAME: hongxue-stronghold-companion-${{ github.ref_name }}-win-x64
+      PACKAGE_NAME: hongxue-stronghold-companion-${{ github.event_name == 'push' && github.ref_name || 'sign-test' }}-win-x64
+      SIGNING_POLICY: ${{ github.event_name == 'push' && 'release-signing' || inputs.signing_policy }}
     steps:
       - name: Validate release tag
+        if: github.event_name == 'push'
         shell: pwsh
         env:
           REF_NAME: ${{ github.ref_name }}
@@ -60,7 +72,7 @@ jobs:
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
-          $version = $env:REF_NAME.TrimStart('v')
+          $version = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { '0.0.0' } else { $env:REF_NAME.TrimStart('v') }
           "VERSION=$version" >> $env:GITHUB_ENV
       - name: Publish Windows x64
         shell: pwsh
@@ -97,6 +109,32 @@ jobs:
           ./.github/scripts/Test-PortableLauncher.ps1
           ./.github/scripts/Test-LegacyPortableLauncher.ps1
           ./.github/scripts/Prepare-PortablePackage.ps1 -PackageDirectory "publish/$env:PACKAGE_NAME" -Version $env:VERSION -Commit (git rev-parse HEAD)
+      - name: Stage portable binaries
+        shell: pwsh
+        run: ./.github/scripts/Set-PortableSignatures.ps1 -PackageDirectory "publish/$env:PACKAGE_NAME" -InputDirectory sign-input
+      - name: Upload unsigned binaries
+        id: unsigned
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: unsigned-binaries-${{ github.run_attempt }}
+          path: sign-input/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Sign portable binaries
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: hongxue-stronghold-companion
+          artifact-configuration-slug: portable-binaries-zip
+          signing-policy-slug: ${{ env.SIGNING_POLICY }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: sign-output
+      - name: Verify and install signed binaries
+        shell: pwsh
+        run: ./.github/scripts/Set-PortableSignatures.ps1 -PackageDirectory "publish/$env:PACKAGE_NAME" -OutputDirectory sign-output -SigningPolicy $env:SIGNING_POLICY
       - name: Zip release assets
         shell: pwsh
         run: |
@@ -112,13 +150,13 @@ jobs:
       - name: Verify package
         shell: pwsh
         env:
-          PACKAGE_TAG: ${{ github.ref_name }}
+          PACKAGE_TAG: ${{ github.event_name == 'push' && github.ref_name || 'sign-test' }}
         run: |
           $ErrorActionPreference = 'Stop'
           Set-StrictMode -Version Latest
 
           $tag = $env:PACKAGE_TAG
-          $expected = $tag.TrimStart('v')
+          $expected = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { '0.0.0' } else { $tag.TrimStart('v') }
           $zip = "publish/hongxue-stronghold-companion-$tag-win-x64.zip"
           $zipInfo = Get-Item -LiteralPath $zip
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -139,6 +177,13 @@ jobs:
               throw 'ZIP 必须只包含一个与压缩包同名的顶层文件夹'
             }
             $packageRoot = $topLevel[0].FullName
+            foreach ($signed in Get-ChildItem -LiteralPath sign-output -File -Recurse) {
+              $relative = [IO.Path]::GetRelativePath((Resolve-Path sign-output).Path, $signed.FullName)
+              $packed = Join-Path $packageRoot $relative
+              if ((Get-FileHash -LiteralPath $packed).Hash -cne (Get-FileHash -LiteralPath $signed.FullName).Hash) {
+                throw "包内文件与验签结果不一致: $relative"
+              }
+            }
             $appRoot = Join-Path $packageRoot 'app'
             $rootNames = @(Get-ChildItem -LiteralPath $packageRoot -Force | ForEach-Object Name | Sort-Object)
             $allowed = @('HongxueCompanion.exe', 'app', 'licenses', 'update-layout.json', '使用说明.txt', '问题排查指南.md') | Sort-Object
@@ -246,12 +291,14 @@ jobs:
             Remove-Item -LiteralPath $verify -Recurse -Force
           }
       - name: Generate and verify the incremental update
+        if: github.event_name == 'push'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE_TAG: ${{ github.ref_name }}
         run: RELEASE_CHECKSUM_BASH="$(cygpath -am "$BASH")" python -B .github/scripts/create_release_delta.py
       - name: Create GitHub Release
+        if: github.event_name == 'push'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -274,7 +321,7 @@ jobs:
             "${assets[@]}"
 
       - name: Trigger MirrorChyanUploading
-        if: ${{ github.repository_owner == 'bingyunhe' }}
+        if: github.event_name == 'push' && github.repository_owner == 'bingyunhe'
         shell: bash
         run: |
           gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release.yml -f tag="$RELEASE_TAG"
