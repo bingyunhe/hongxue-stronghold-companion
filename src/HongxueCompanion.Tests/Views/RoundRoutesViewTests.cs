@@ -166,6 +166,65 @@ public sealed class RoundRoutesViewTests(WpfTestHost ui)
         }
     }, $"EnemyDetails-{theme}-{night}");
 
+    [Theory, Trait("Category", "UI")]
+    [InlineData(false, 280)]
+    [InlineData(true, 310)]
+    public Task BalancedPlanFollowsCurrentBossAndForecast(bool night, int width) => ui.RunAsync(() =>
+    {
+        ThemeManager.Apply(GameShopTheme.Closure, night);
+        var data = GarrisonRoundRoutesTests.DataDirectory;
+        var view = new DeployView();
+        var operators = new JsonDataStore(data).LoadOperatorsAsync().GetAwaiter().GetResult().ToDictionary(o => o.Name);
+        view.Initialize(operators, [], GarrisonBoardStore.LoadAsync(data).GetAwaiter().GetResult(),
+            new TrackingViewModel(), new SettingsManager(Path.Combine(Path.GetTempPath(), $"boss-plan-{Guid.NewGuid():N}")),
+            new DeployPoolState { ManualMap = "desert_steel", Owned = ["塔露拉", "灰喉", "角峰", "乌啾"] },
+            false, GarrisonRoundRouteStore.LoadAsync(data).GetAwaiter().GetResult());
+        var host = new Window { Content = view, Width = width, Height = 600, WindowStyle = WindowStyle.None,
+            ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Left = -20000, Top = -20000 };
+        host.SetResourceReference(Window.BackgroundProperty, "PanelBackgroundBrush");
+        try
+        {
+            host.Show();
+            var hud = new ShopEconomy(14, 4, 5, false, "规程等级8", true);
+            var forecast = Enumerable.Range(1, 15).Select(r => new ForecastRow(r, "", "", r == 14)
+                { Boss = r == 14 ? "假想敌：胄" : null }).ToArray();
+            view.SetRoundRouteContext(hud, new(14, []));
+            WaitFor("首领 ·");
+            view.SetForecast(forecast);
+            WaitFor("首领覆盖 2/2 名输出");
+            var row = (WrapPanel)view.FindName("ChecksRow");
+            var label = Assert.Single(Descendants<TextBlock>(row), t =>
+                t.Inlines.OfType<System.Windows.Documents.Run>().Any(run => run.Text == "首领覆盖 2/2 名输出"));
+            label.BringIntoView();
+            Pump();
+            var card = (Border)view.FindName("BoardCard");
+            var background = Composite(((SolidColorBrush)card.Background).Color, ((SolidColorBrush)host.Background).Color);
+            double contrast = Contrast(((SolidColorBrush)label.Foreground).Color, background);
+            Assert.True(contrast >= 4.5, $"Coverage contrast {contrast:F2}");
+            Assert.True(label.TranslatePoint(new Point(label.ActualWidth, 0), row).X <= row.ActualWidth + 1);
+            Save(host, Path.Combine(TestOutput.Directory, $"boss-coverage-{night}-{width}.png"));
+
+            view.SetRoundRouteContext(hud, new(14, []) { Leaders = ["假想敌：铳"], IsPartial = true });
+            WaitFor("首领 ·");
+            Assert.Contains(view.CurrentPlan!.Placed, p => p.Notes.Any(n => n.Contains("首领移动路线")));
+            view.SetRoundRouteContext(hud with { Round = 15 }, new(15, []) { Leaders = ["假想敌：茧"] });
+            WaitFor("隐秘核心");
+            Assert.Contains(view.CurrentPlan!.Checks, c => c.Text == "首领覆盖 2/2 名输出");
+        }
+        finally { host.Close(); }
+
+        void WaitFor(string prefix)
+        {
+            var previous = view.CurrentPlan;
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                Pump();
+                return view.CurrentPlan is { } plan && !ReferenceEquals(plan, previous) &&
+                    plan.Checks.Any(c => c.Text.StartsWith(prefix, StringComparison.Ordinal));
+            }, 6000), prefix);
+        }
+    }, $"BalancedBoss-{night}");
+
     [Fact, Trait("Category", "UI")]
     public Task MovingBossManualBoardChangesSideWithoutAutomaticScan() => ui.RunAsync(() =>
     {

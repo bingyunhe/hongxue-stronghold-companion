@@ -234,6 +234,7 @@ public partial class DeployView : UserControl
     {
         bool previewing = _previewRound.HasValue;
         var boss = CurrentOpeningBoss;
+        var target = PlacementBoss;
         _forecasts = rows;
         bool bossChanged = boss != CurrentOpeningBoss;
         if (bossChanged) _routeMap = null;
@@ -241,6 +242,7 @@ public partial class DeployView : UserControl
         if (previewing && !_previewRound.HasValue) _expandedGates.Clear();
         if (_ready && _shownPage == Page.Main && (previewing || bossChanged)) DrawBoard();
         else NextRound.IsEnabled = _routeRound < LastRouteRound;
+        if (_ready && !ShowingLive && target != PlacementBoss) UpdateWavePlan();
     }
 
     internal void PreviewRound(int number)
@@ -269,6 +271,8 @@ public partial class DeployView : UserControl
              && _routeEnemies.Bounties.SequenceEqual(enemies.Bounties) && _routeEnemies.BountyLanes.SequenceEqual(enemies.BountyLanes)
              && _routeEnemies.Counts.SequenceEqual(enemies.Counts) && _routeEnemies.BountyCounts.SequenceEqual(enemies.BountyCounts)))) return;
         var previousMap = CurrentMap;
+        var previousWave = PlacementWave;
+        var previousBoss = PlacementBoss;
         if (_routeRound != round || _routeMode != mode)
         {
             _expandedGates.Clear();
@@ -297,11 +301,18 @@ public partial class DeployView : UserControl
         }
         if (_shownPage == Page.Main) DrawBoard();
         else RefreshBoardRoutes();
-        if (_state.Mode == PlacementMode.Balanced || ShowingLive) return;
+        if (ShowingLive) return;
+        if (_state.Mode == PlacementMode.Balanced &&
+            (previousWave < 14 && PlacementWave < 14 || previousWave == PlacementWave && previousBoss == PlacementBoss)) return;
+        UpdateWavePlan();
+    }
+
+    private void UpdateWavePlan()
+    {
+        _planCts?.Cancel();
         if (_dirty)
         {
             _replanTimer.Stop();
-            _planCts?.Cancel();
             Reevaluate();
         }
         else ScheduleReplan();
@@ -401,6 +412,19 @@ public partial class DeployView : UserControl
         _replanTimer.Start();
     }
 
+    private int PlacementWave => _routeRound is int round ? _roundRouteStore?.PlacementWaveRound(_routeMode, round) ?? 0 : 0;
+
+    private string? PlacementBoss
+    {
+        get
+        {
+            if (PlacementWave < 14 || _routeRound is not int round) return null;
+            var row = _forecasts.ElementAtOrDefault(round - 1);
+            return _routeEnemies?.Leaders.FirstOrDefault() ?? CurrentOpeningBoss ??
+                row?.Recorded?.Leaders.FirstOrDefault() ?? row?.Planned?.Leaders.FirstOrDefault() ?? row?.Boss;
+        }
+    }
+
     private PlacementOptions Options() => new()
     {
         FieldCount = _state.FieldCount,
@@ -409,7 +433,8 @@ public partial class DeployView : UserControl
         PreferredMembers = _tracking?.CurrentMapLineup is { } source && _state.MapLineupId == source.Id
             ? _tracking.TrackedOperators.SelectMany(e => e.Origins.Where(o => o.LineupId == source.Id && o.StageId == source.SelectedStageId)
                 .Select((_, copy) => PlacementKeys.Of(e.Name, copy))).ToHashSet() : null,
-        WaveRound = _routeRound is int round ? _roundRouteStore?.PlacementWaveRound(_routeMode, round) ?? 0 : 0,
+        WaveRound = PlacementWave,
+        BossName = PlacementBoss,
         RoundRoutes = _state.Mode != PlacementMode.Balanced && _routeEnemies?.IsPartial == false && CurrentMap is { } map
             ? RoundRoutesFor(map) : null,
     };
@@ -1382,7 +1407,7 @@ public partial class DeployView : UserControl
     private void Undo()
     {
         if (_recommended is null) return;
-        if (_state.Mode != PlacementMode.Balanced)
+        if (_state.Mode != PlacementMode.Balanced || PlacementWave >= 14)
         {
             _ = ReplanAsync();
             return;
