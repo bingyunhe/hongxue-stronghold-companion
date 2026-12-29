@@ -56,7 +56,7 @@ public partial class VersionChangesView : UserControl
                     Changed = Count(v, c, "调整", "~")
                 }),
             Baseline = v.Baseline ? "赛季起点" : $"对比基线  {versions[i - 1].DisplayName}",
-            Action = v.Baseline ? "查看开季规模  ›" : "查看明细  ›"
+            Action = v.Baseline ? "查看开季规模  ›" : $"查看 {v.Changes.Length} 条明细  ›"
         }).Reverse().ToArray();
         var selected = versions.FirstOrDefault(v => v.Id == _selected?.Id);
         if (selected == null) ShowTimeline();
@@ -83,6 +83,13 @@ public partial class VersionChangesView : UserControl
 
     private void OnVersionClick(object sender, RoutedEventArgs e) => SelectVersion((GameVersion)((Button)sender).Tag);
 
+    private void OnDetailSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Leave room for wrapped filters and the card list, scrolling notes in whole lines.
+        double lineHeight = Notes.LineHeight;
+        NotesScroll.MaxHeight = lineHeight * Math.Clamp(Math.Floor((e.NewSize.Height - 240) / lineHeight), 2, 8);
+    }
+
     private void SelectVersion(GameVersion version)
     {
         CloseDetails();
@@ -92,7 +99,8 @@ public partial class VersionChangesView : UserControl
         Timeline.Visibility = Visibility.Collapsed;
         Detail.Visibility = Visibility.Visible;
         Notes.Text = string.Join("\n", version.Notes);
-        Notes.Visibility = version.Notes.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+        NotesScroll.ScrollToHome();
+        NotesCard.Visibility = version.Notes.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
         Overview.Visibility = version.Baseline ? Visibility.Visible : Visibility.Collapsed;
         Rows.Visibility = Filters.Visibility = version.Baseline ? Visibility.Collapsed : Visibility.Visible;
         Empty.Visibility = Visibility.Collapsed;
@@ -168,62 +176,7 @@ public partial class VersionChangesView : UserControl
             RenderHealth(panel, comparison);
             return;
         }
-        bool historical = comparison.Status != "";
-        string previousTitle = Title("上一版本", comparison.PreviousName);
-        string currentTitle = Title("当前版本", comparison.CurrentName);
-        string selectedTitle = historical ? Title("选中版本", comparison.SelectedName) : currentTitle;
-        foreach (string key in comparison.Fields(null))
-        {
-            string? old = entry.Before.GetValueOrDefault(key);
-            string? selected = entry.After.GetValueOrDefault(key);
-            string? current = comparison.Current.GetValueOrDefault(key);
-            FrameworkElement heading = key is "普通特质" or "精锐特质"
-                ? Badge(key[..2], key[..2])
-                : Label(key, "TextSecondaryBrush");
-            heading.HorizontalAlignment = HorizontalAlignment.Left;
-            heading.Margin = new Thickness(0, 7, 0, 0);
-            panel.Children.Add(heading);
-            if (old != null) AddLine(previousTitle, old, selected, "DangerBrush", "DangerBrush", true);
-            if (selected != null)
-            {
-                if (entry.Change == "新增")
-                    AddLine(selectedTitle, selected, old, "SuccessBrush", "SuccessTextBrush");
-                else if (historical)
-                    AddLine(selectedTitle, selected, old, "WarningBrush", "WarningTextBrush");
-                else
-                    AddLine(selectedTitle, selected, old, "AccentBrush", "AccentBrush");
-            }
-            if (current != selected && comparison.Status == "后续再改")
-                AddLine(currentTitle, current ?? "已移出", selected, "AccentBrush", "AccentBrush", current == null);
-        }
-
-        static string Title(string role, string name) => name.Contains('（') ? $"{role} · {name}" : $"{role}（{name}）";
-
-        void AddLine(string title, string value, string? other, string rail, string ink, bool removed = false)
-        {
-            var block = new StackPanel();
-            block.Children.Add(Label(title, ink));
-            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 18 };
-            foreach (var (text, changed) in VersionComparison.Diff(value, other ?? ""))
-            {
-                var run = new Run(text);
-                if (changed)
-                {
-                    run.FontWeight = FontWeights.SemiBold;
-                    run.SetResourceReference(TextElement.ForegroundProperty, removed ? "DangerBrush" : "SuccessTextBrush");
-                }
-                line.Inlines.Add(run);
-            }
-            block.Children.Add(line);
-            var frame = new Border
-            {
-                CornerRadius = new CornerRadius(0, 5, 5, 0), BorderThickness = new Thickness(3, 0, 0, 0),
-                Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(8, 4, 7, 4), Child = block
-            };
-            frame.SetResourceReference(Border.BackgroundProperty, "SectionBackgroundBrush");
-            frame.SetResourceReference(Border.BorderBrushProperty, rail);
-            panel.Children.Add(frame);
-        }
+        RenderSections(panel, comparison);
     }
 
     private static TextBlock Label(string text, string ink)

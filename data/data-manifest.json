@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "dataVersion": "2026.12.29.3",
+  "dataVersion": "2026.12.29.4",
   "minAppVersion": "1.13.3",
   "files": [
     {
@@ -8415,13 +8415,13 @@
     },
     {
       "path": "version_changes.json",
-      "size": 493689,
-      "sha256": "f6f8f1899eb9e8d6f60c6cf99cc93532773a9d07636e8c07226e110822fb8251"
+      "size": 490041,
+      "sha256": "621037580a52d10c3e4f4082a4657fe352c4f96e89c6855bff8f2e05e8b19c8d"
     },
     {
       "path": "version_notes.json",
-      "size": 396,
-      "sha256": "37084ef0aa410e616096a69ea02cfdb7adfb5bc5afa3003c53b214ecc9ae57c3"
+      "size": 913,
+      "sha256": "a4dac16158e5aa274ae3afd51a5a89c930493b8ca296194f9ba66699a0ab624f"
     }
   ],
   "deleted": []

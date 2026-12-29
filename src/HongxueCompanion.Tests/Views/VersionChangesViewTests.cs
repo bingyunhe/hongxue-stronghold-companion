@@ -96,8 +96,9 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
         Assert.Equal("协议开放 → 1.0.1", view.Chain.Text);
         Choose(view.Types, "调整");
         var titles = Descendants<TextBlock>(First(view)).Select(t => t.Text).ToArray();
-        Assert.Contains("上一版本（协议开放）", titles);
-        Assert.Contains("当前版本（1.0.1）", titles);
+        Assert.DoesNotContain(titles, t => t.Contains("上一版本") || t.Contains("当前版本"));
+        Assert.Equal(["附加盟约", "无", " → ", "精准"], titles.Where(t => t is "附加盟约" or "无" or " → " or "精准"));
+        Assert.Contains(Descendants<TextBlock>(First(view)), t => InlineText(t) == "+4 → +3");
     }, nameof(TimelineUsesSeasonNamesAndDottedFallback));
 
     [Fact]
@@ -113,12 +114,15 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
         Click(view.Back);
         Click(cards[0]);
         Assert.Equal("1.0.1 → 1.0.1（12-23 热修）", view.Chain.Text);
-        Assert.Contains("当前版本 · 1.0.1（12-23 热修）", Descendants<TextBlock>(First(view)).Select(t => t.Text));
+        Assert.True(view.NotesCard.IsVisible);
+        Assert.Equal(string.Join("\n", data.VersionChanges[2].Notes), view.Notes.Text);
+        Assert.Contains("敌方强化 · 后台按回合生效", Descendants<TextBlock>(First(view)).Select(t => t.Text));
         Assert.Equal(12, view.Rows.Items.Count);
         Click(view.Back);
         Click(cards[1]);
         Assert.Equal("协议开放 → 1.0.1 → 1.0.1（12-23 热修）", view.Chain.Text);
-        Assert.Contains("沿用至今 · 1.0.1（12-23 热修）", Descendants<TextBlock>(First(view)).Select(t => t.Text));
+        Assert.False(view.NotesCard.IsVisible);
+        Assert.Contains("沿用至今", Descendants<TextBlock>(First(view)).Select(t => t.Text));
         Assert.Equal(data.VersionChanges[1].Changes.Length, view.Rows.Items.Count);
         Choose(view.Categories, "干员");
         Choose(view.Types, "移除");
@@ -167,11 +171,13 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
         Assert.Contains(view.Rows.Items.Cast<VersionComparison>(), v => v.Status == "沿用至今");
         Assert.Contains(view.Rows.Items.Cast<VersionComparison>(), v => v.Status == "后续再改");
         var lines = Descendants<TextBlock>(First(view)).Select(t => string.Concat(t.Inlines.OfType<Run>().Select(r => r.Text))).ToArray();
-        Assert.Contains("当前版本（V3.2）", lines);
-        Assert.Contains("5", lines);
+        Assert.Single(lines, t => t == "当前（V3.2）");
+        Assert.Contains("阶位  5", lines);
         Choose(view.Categories, "策略");
         var states = Descendants<TextBlock>(First(view)).Select(t => string.Concat(t.Inlines.OfType<Run>().Select(r => r.Text))).ToArray();
-        Assert.Equal(["上一版本（协议开放）", "24", "选中版本（1.0.1）", "18", "当前版本（V3.2）", "21"], states.TakeLast(6));
+        Assert.Contains("协议开放 → 1.0.1 → V3.2", view.Chain.Text);
+        Assert.Equal(["初始生命", "24", " → ", "18", "当前（V3.2）", "初始生命  21"],
+            states.SkipWhile(t => t != "初始生命").Take(6));
         Save(panel, Path.Combine(Output, "three-states.png"));
         Click(First(view));
         Assert.NotNull(PinnedDetails.Current);
@@ -252,6 +258,8 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
         Assert.IsType<EnemyBounties>(Assert.Single(Descendants<EnemyDetails>(PinnedDetails.Current!)).Content);
     }, nameof(CatalogueCardsAndNoEmptyPopups));
 
+    private static string InlineText(TextBlock block) => string.Concat(block.Inlines.OfType<Run>().Select(r => r.Text));
+
     private static void ClearSearch(VersionChangesView view)
     {
         var clear = Assert.Single(Descendants<Button>(view.Search), b => b.IsVisible);
@@ -265,15 +273,154 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
     {
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight),
             96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(root);
+        bitmap.Render(root is Window window ? (FrameworkElement)window.Content : root);
         if (name != null) UiVisualAssertions.SaveOptional(bitmap, Path.Combine(Output, name + ".png"));
         return bitmap;
     }
+
+    [Theory]
+    [Trait("Layer", "ThemeMatrix")]
+    [InlineData(GameShopTheme.Terminal)]
+    [InlineData(GameShopTheme.Ursus)]
+    [InlineData(GameShopTheme.Closure)]
+    public Task SemanticCardsAndInlineContrast(GameShopTheme theme) => WithPanel((panel, data) =>
+    {
+        var view = panel.VersionView;
+        var ratios = new Dictionary<string, double>();
+        Click(Descendants<Button>(view.Versions).ElementAt(1));
+        foreach (bool night in new[] { false, true })
+        {
+            string mode = $"{theme}-{(night ? "dark" : "light")}";
+            ThemeManager.Apply(theme, night);
+            panel.Width = 400;
+            Pump();
+            string[] names = theme == GameShopTheme.Closure
+                ? ["镜匠", "截云", "乌有", "维伊", "折光", "黑键", "艾丽妮", "极光", "萨尔贡", "炎", "谢拉格", "叙拉古",
+                   "卡西米尔", "不融信念", "出航时刻", "二重奏", "量体裁衣", "定期存折", "隐秘核心", "雪原"]
+                : ["折光", "极光", "萨尔贡", "不融信念"];
+            foreach (string name in names)
+            {
+                var match = data.VersionChanges[1].Changes.First(c => c.Name == name || c.Kind == name || c.Name.StartsWith(name));
+                Choose(view.Categories, match.Category);
+                view.Search.Text = name;
+                Pump();
+                var card = First(view);
+                var row = Assert.IsType<VersionComparison>(card.DataContext);
+                Assert.True(row.Entry.Name.Contains(name) || row.Entry.Kind == name);
+                var blocks = Descendants<TextBlock>(card).Where(t => t.IsVisible).ToArray();
+                var text = blocks.Select(InlineText).ToArray();
+                Assert.DoesNotContain(text, t => t.Contains("上一版本") || t.Contains("选中版本"));
+                var frame = Descendants<Border>(card).First(b => b.Name == "Frame");
+                Capture(frame, $"{mode}-{name}");
+                foreach (var arrow in blocks.Where(t => t.Text == " → " && t.Parent is WrapPanel))
+                {
+                    var rowPanel = (WrapPanel)arrow.Parent;
+                    var oldValue = Assert.IsType<TextBlock>(Assert.IsType<Border>(rowPanel.Children[1]).Child);
+                    var newValue = Assert.IsType<TextBlock>(Assert.IsType<Border>(rowPanel.Children[3]).Child);
+                    var strike = Assert.Single(oldValue.TextDecorations);
+                    Assert.Equal(TextDecorationLocation.Strikethrough, strike.Location);
+                    Assert.Same(oldValue.Foreground, strike.Pen.Brush);
+                    Assert.Empty(newValue.TextDecorations);
+                }
+                if (name is "炎" or "萨尔贡" or "谢拉格" or "量体裁衣")
+                {
+                    var header = Descendants<Border>(frame).Single(b => b.Child is DockPanel &&
+                        (b.Background == frame.FindResource("EliteTintBrush") || b.Background == frame.FindResource("AccentSoftBrush")));
+                    double radius = ((CornerRadius)frame.FindResource("RowCornerRadius")).TopLeft - .5;
+                    Assert.Equal(new CornerRadius(radius, radius, 0, 0), header.CornerRadius);
+                }
+                if (name is "折光" or "定期存折" or "黑键" or "炎")
+                    Assert.Contains(text, t => t.Contains('\u2009'));
+                if (name == "折光")
+                {
+                    Assert.Contains("+4 → +3", text);
+                    Assert.Contains("+8 → +6", text);
+                    Assert.Contains("休整期结束时", text);
+                    var pair = blocks.Single(t => InlineText(t) == "+4 → +3");
+                    UiVisualAssertions.EnsureVisibleForContrast(pair);
+                    var runs = pair.Inlines.OfType<Run>().ToArray();
+                    Assert.Equal(TextDecorations.Strikethrough, runs[0].TextDecorations);
+                    Assert.Equal(FontWeights.Bold, runs[2].FontWeight);
+                    var background = Assert.IsType<SolidColorBrush>(frame.FindResource("SectionBackgroundBrush")).Color;
+                    foreach (var run in new[] { runs[0], runs[2] })
+                    {
+                        var ink = Assert.IsType<SolidColorBrush>(run.Foreground).Color;
+                        var tint = Assert.IsType<SolidColorBrush>(run.Background).Color;
+                        var tintOnSurface = Composite(tint, background);
+                        double ratio = Ratio(Composite(ink, tintOnSurface), tintOnSurface);
+                        ratios[$"{mode}-{run.Text}"] = ratio;
+                        Assert.True(ratio >= 4.5, $"{mode} {run.Text} {ratio}");
+                    }
+                    foreach (int width in new[] { 280, 310 })
+                    {
+                        panel.Width = width;
+                        Pump();
+                        Assert.True(pair.ActualWidth > 0);
+                        Save(panel, Path.Combine(Output, $"{mode}-折光-{width}.png"));
+                    }
+                    panel.Width = 400;
+                    Pump();
+                }
+                if (name is "镜匠" or "截云" or "乌有")
+                {
+                    Assert.Contains(text, t => t.StartsWith("技能 "));
+                    Assert.DoesNotContain(text, t => t is "核心盟约" or "阶位" or "默认技能" or "默认模组");
+                    Assert.Single(text, t => t == "普通");
+                    Assert.Single(text, t => t == "精锐");
+                }
+                if (name == "维伊") Assert.DoesNotContain("普通", text);
+                if (name == "出航时刻")
+                {
+                    Assert.Contains("直接解锁", text);
+                    Assert.Contains(text, t => t.Contains("拖拽主动技能未变动"));
+                    Assert.DoesNotContain(text, t => t.Contains("选择一名调度中心"));
+                }
+                if (name == "萨尔贡")
+                {
+                    Assert.Single(text, t => t.Contains("制造一个流沙地面"));
+                    Assert.Contains("(800+4×层数)", text);
+                    Assert.Contains("(1200+8×层数)", text);
+                    Assert.Single(Descendants<System.Windows.Shapes.Line>(frame));
+                }
+                if (name is "极光" or "艾丽妮" or "谢拉格" or "叙拉古" or "不融信念" or "量体裁衣")
+                {
+                    Assert.Single(text, t => t == "原效果");
+                    Assert.Single(text, t => t == "现效果");
+                }
+                if (name == "不融信念")
+                {
+                    var note = blocks.SelectMany(t => t.Inlines.OfType<Run>()).Single(r => r.Text.StartsWith("<谢拉格不融冰>："));
+                    Assert.Equal(TextDecorations.Strikethrough, note.TextDecorations);
+                }
+            }
+        }
+        Directory.CreateDirectory(Output);
+        File.WriteAllText(Path.Combine(Output, $"inline-{theme}.json"), JsonSerializer.Serialize(ratios));
+    }, nameof(SemanticCardsAndInlineContrast) + theme);
 
     [Fact]
     public Task ScaledCardsAndPinnedThemeSwitch() => WithPanel((panel, data) =>
     {
         var view = panel.VersionView;
+        Click(Descendants<Button>(view.Versions).First());
+        foreach (int percent in new[] { 100, 125, 150 })
+        {
+            panel.UiScaleSlider.Value = percent;
+            Pump();
+            Capture(panel, $"hotfix-scale-{percent}");
+            var target = First(view);
+            var title = Descendants<TextBlock>(target).First(t => t.Text == "攻坚装备LXI");
+            var modifier = Descendants<TextBlock>(target).First(t => t.Name == "Modifier");
+            Assert.InRange(Math.Abs(title.TranslatePoint(default, target).Y - modifier.TranslatePoint(default, target).Y), 0, 5);
+            var notes = Assert.Single(Descendants<ScrollViewer>(view.NotesCard));
+            notes.ScrollToEnd();
+            Pump();
+            Assert.Equal(notes.ScrollableHeight, notes.VerticalOffset, 1);
+            notes.ScrollToHome();
+            Assert.True(view.Rows.ActualHeight >= 48, $"{percent}% leaves {view.Rows.ActualHeight} DIP for cards");
+        }
+        panel.UiScaleSlider.Value = 100;
+        Click(view.Back);
         Click(Descendants<Button>(view.Versions).ElementAt(1));
         foreach (int percent in new[] { 125, 150, 100 })
         {
@@ -364,7 +511,7 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
 
             var timeline = Descendants<Button>(view.Versions).ToArray();
             CheckBadge(timeline[0], "当前");
-            foreach (string count in new[] { "+3", "-2", "~52" })
+            foreach (string count in new[] { "+3", "-2", "~49" })
             {
                 var pill = Descendants<Border>(timeline[1]).First(b => b.Child is StackPanel stack &&
                     stack.Children.OfType<TextBlock>().Any(t => t.Text == count));
@@ -461,14 +608,17 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
             if (theme == GameShopTheme.Closure) Save(panel, Path.Combine(Output, $"traits-{night}.png"));
             Assert.Same(op.FindResource($"Tier{((VersionComparison)op.DataContext).Entry.Tier}Brush"),
                 Descendants<Border>(op).Single(b => b.Name == "IconFrame").BorderBrush);
-            CheckBadge(op, "普通");
-            CheckBadge(op, "精锐");
-            foreach (string label in new[] { "上一版本（协议开放）", "选中版本（1.0.1）" })
+            foreach (string label in new[] { "原效果", "现效果" })
             {
                 var frame = Descendants<Border>(op).First(b => b.BorderThickness.Left == 3 &&
                     b.Child is StackPanel stack && stack.Children[0] is TextBlock t && t.Text == label);
                 var content = (StackPanel)frame.Child;
                 Check(op, frame, label, ((TextBlock)content.Children[0]).Foreground, 6);
+                foreach (string rank in new[] { "普通", "精锐" })
+                {
+                    var badge = Descendants<Border>(content).Single(b => b.Child is TextBlock t && t.Text == rank);
+                    Check(op, badge, label + rank, ((TextBlock)badge.Child).Foreground);
+                }
                 foreach (string key in new[] { "TextPrimaryBrush", "DangerBrush", "SuccessTextBrush", "AccentBrush" })
                     Check(op, frame, "field-" + key, (Brush)op.FindResource(key), 6);
             }
@@ -489,7 +639,12 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
                 var badge = Descendants<Border>(target).Single(b => b.Name == "StatusBadge");
                 UiVisualAssertions.EnsureVisibleForContrast(badge);
                 var label = Assert.IsType<TextBlock>(badge.Child);
-                Assert.Equal($"{status} · V3.2", label.Text);
+                Assert.Equal(status == "沿用至今" ? status : $"{status} · V3.2", label.Text);
+                if (status == "后续移出")
+                {
+                    Assert.Single(Descendants<TextBlock>(target), t => t.Text == "当前（V3.2）");
+                    Assert.Contains(Descendants<TextBlock>(target), t => InlineText(t) == "已移出");
+                }
                 if (status == "后续移出" && theme == GameShopTheme.Closure)
                     Save(panel, Path.Combine(Output, $"removed-later-{night}.png"));
                 Assert.Same(target.FindResource(key), label.Foreground);

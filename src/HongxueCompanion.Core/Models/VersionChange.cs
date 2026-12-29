@@ -5,6 +5,8 @@ using HongxueCompanion.Core.Data;
 
 namespace HongxueCompanion.Core.Models;
 
+public sealed record VersionCovenant(string Text, bool Core);
+
 public sealed record VersionChange(string Category, string Key, string Name, string IconPath, string Kind,
     string Change, IReadOnlyDictionary<string, string> Before, IReadOnlyDictionary<string, string> After,
     IReadOnlyDictionary<string, double>? Percent = null, double? Multiplier = null, double? AbyssMultiplier = null,
@@ -16,10 +18,37 @@ public sealed record VersionChange(string Category, string Key, string Name, str
     public bool IsTierPending => false;
     public string Subtitle => Category switch
     {
-        "干员" => $"干员 · {Tier} 阶 · {(After.Count == 0 ? Before : After).GetValueOrDefault("核心盟约")}",
+        "干员" => Loadout,
+        _ when Kind == "敌方强化" => "敌方强化 · 后台按回合生效",
         "首领" => "首领 · 生命值",
         _ => Kind
     };
+
+    public IEnumerable<VersionCovenant> Covenants
+    {
+        get
+        {
+            if (Category != "干员") yield break;
+            var fields = After.Count == 0 ? Before : After;
+            foreach (string key in new[] { "核心盟约", "附加盟约" })
+            {
+                if (Change == "调整" && Before.GetValueOrDefault(key) != After.GetValueOrDefault(key)) continue;
+                if (fields.GetValueOrDefault(key) is not { } value || value == "无") continue;
+                foreach (string name in value.Split('、')) yield return new(name, key == "核心盟约");
+            }
+        }
+    }
+
+    private string Loadout
+    {
+        get
+        {
+            if (Change == "调整") return "";
+            var fields = After.Count == 0 ? Before : After;
+            return string.Join(" · ", new[] { fields.GetValueOrDefault("默认技能"), fields.GetValueOrDefault("默认模组") }
+                .Where(v => v is not (null or "无")));
+        }
+    }
 
     internal void Validate(DataAssetResolver resolver)
     {
@@ -159,7 +188,7 @@ public sealed record GameVersion(string Id, long StartTime, bool Baseline, IRead
 public sealed record VersionComparison(VersionChange Entry, string Status, IReadOnlyDictionary<string, string> Current,
     string PreviousName, string SelectedName, string CurrentName)
 {
-    public string StatusText => Status == "" ? "" : $"{Status} · {CurrentName}";
+    public string StatusText => Status is "" or "沿用至今" ? Status : $"{Status} · {CurrentName}";
 
     public IEnumerable<string> Fields(string? mode)
     {
@@ -173,48 +202,74 @@ public sealed record VersionComparison(VersionChange Entry, string Status, IRead
         return modes;
     }
 
-    // Keep the sign, thousands separators, decimal fraction and percent sign in the same token.
-    private static readonly Regex Tokens = new(@"[+-]?\d+(?:[,.]\d+)*%?(?![A-Za-z0-9])|[A-Za-z0-9]+|.", RegexOptions.Singleline);
-
-    public static IEnumerable<(string Text, bool Changed)> Diff(string text, string other)
+    // Compare the main sentence independently of trailing glossary lines.
+    public static bool IsRewrite(string before, string after)
     {
-        if (text == other || other.Length == 0 || (long)text.Length * other.Length > 1_000_000)
+        string Main(string value) => value.Split('\n', 2)[0];
+        string a = Main(before), b = Main(after);
+        if (a == b || a.Length == 0 || b.Length == 0) return false;
+        var parts = Diff(a, b);
+        int retained = parts.Where(p => p.Kind == DiffKind.Equal).Sum(p => Tokens.Count(p.Text));
+        int left = Tokens.Count(a), right = Tokens.Count(b);
+        // A short effect may be extended with a new clause while retaining the original.
+        return retained < .8 * Math.Min(left, right) && 2 * retained < .60 * (left + right);
+    }
+
+    private static readonly Regex Tokens = new(
+        @"<[^<>\r\n]+>|【[^【】\r\n]+】|[+-]?\([+-]?\d+(?:\.\d+)?[+-]\d+(?:\.\d+)?×层数\)%?|\d+[个名](?=[<【])|[+-]?\d+(?:[,.]\d+)*%?(?![A-Za-z0-9])|[A-Za-z0-9]+|.",
+        RegexOptions.Singleline);
+
+    public static IReadOnlyList<DiffPart> Diff(string before, string after)
+    {
+        if (before == after) return [new(DiffKind.Equal, before)];
+        var parts = new List<DiffPart>();
+        int oldStart = 0, newStart = 0;
+
+        void Replace(int oldEnd, int newEnd)
         {
-            yield return (text, text != other);
-            yield break;
+            if (oldStart < oldEnd) parts.Add(new(DiffKind.Delete, before[oldStart..oldEnd]));
+            if (newStart < newEnd) parts.Add(new(DiffKind.Insert, after[newStart..newEnd]));
         }
-        var left = Tokens.Matches(text);
-        var right = Tokens.Matches(other);
+
+        if (before.Length == 0 || after.Length == 0 || (long)before.Length * after.Length > 1_000_000)
+        {
+            Replace(before.Length, after.Length);
+            return parts;
+        }
+        var left = Tokens.Matches(before);
+        var right = Tokens.Matches(after);
+        bool Same(int i, int j) => left[i].ValueSpan.SequenceEqual(right[j].ValueSpan);
         var length = new int[left.Count + 1, right.Count + 1];
         for (int i = left.Count - 1; i >= 0; i--)
             for (int j = right.Count - 1; j >= 0; j--)
-                length[i, j] = left[i].ValueSpan.SequenceEqual(right[j].ValueSpan) ? 1 + length[i + 1, j + 1] :
+                length[i, j] = Same(i, j) ? 1 + length[i + 1, j + 1] :
                     Math.Max(length[i + 1, j], length[i, j + 1]);
-        var same = new bool[left.Count];
+
+        // Each common run closes a gap on both sides. Emit that gap in deletion/insertion order.
         for (int i = 0, j = 0; i < left.Count && j < right.Count;)
         {
-            if (left[i].ValueSpan.SequenceEqual(right[j].ValueSpan))
+            if (!Same(i, j))
             {
-                same[i++] = true;
-                j++;
+                if (length[i, j + 1] > length[i + 1, j]) j++;
+                else i++;
+                continue;
             }
-            else if (length[i, j + 1] > length[i + 1, j]) j++;
-            else i++;
+            int start = left[i].Index, other = right[j].Index;
+            do { i++; j++; } while (i < left.Count && j < right.Count && Same(i, j));
+            int end = left[i - 1].Index + left[i - 1].Length;
+            // Ignore isolated particles inside long replacements, keeping the two sides paired.
+            if (end - start == 1 && !char.IsAsciiLetterOrDigit(before[start]) &&
+                start - oldStart >= 2 && other - newStart >= 2 && i + 1 < left.Count && j + 1 < right.Count &&
+                !Same(i, j + 1) && !Same(i + 1, j) && !Same(i + 1, j + 1)) continue;
+            Replace(start, other);
+            parts.Add(new(DiffKind.Equal, before[start..end]));
+            oldStart = end;
+            newStart = right[j - 1].Index + right[j - 1].Length;
         }
-
-        // A lone shared character between long replacements is usually punctuation or a particle.
-        for (int i = 2; i + 2 < left.Count; i++)
-            if (same[i] && !same[i - 2] && !same[i - 1] && !same[i + 1] && !same[i + 2] &&
-                left[i].Length == 1 && !char.IsAsciiLetterOrDigit(text[left[i].Index]))
-                same[i] = false;
-
-        int start = 0;
-        for (int i = 1; i <= left.Count; i++)
-        {
-            if (i < left.Count && same[i] == same[i - 1]) continue;
-            int end = i < left.Count ? left[i].Index : text.Length;
-            yield return (text[start..end], !same[i - 1]);
-            start = end;
-        }
+        Replace(before.Length, after.Length);
+        return parts;
     }
 }
+
+public enum DiffKind { Equal, Delete, Insert }
+public readonly record struct DiffPart(DiffKind Kind, string Text);

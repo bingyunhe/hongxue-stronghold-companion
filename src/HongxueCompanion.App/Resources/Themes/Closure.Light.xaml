@@ -56,7 +56,7 @@
     <SolidColorBrush x:Key="Tier6Brush" Color="#FFC82838" />
     <SolidColorBrush x:Key="Tier6TintBrush" Color="#FFFCE6E8" />
     <SolidColorBrush x:Key="TierAvatar6Brush" Color="#FFFB7185" />
-    <SolidColorBrush x:Key="DangerBrush" Color="#FFB8333A" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#FFB33138" />
     <SolidColorBrush x:Key="DangerMutedBrush" Color="#CCD6454C" />
     <SolidColorBrush x:Key="DangerTintBrush" Color="#33D6454C" />
     <SolidColorBrush x:Key="DangerSoftBrush" Color="#1FD6454C" />
@@ -65,7 +65,7 @@
     <SolidColorBrush x:Key="DangerPressedBrush" Color="#AAD6454C" />
     <SolidColorBrush x:Key="SuccessBrush" Color="#FF2A9A62" />
     <SolidColorBrush x:Key="SuccessHoverBrush" Color="#DD2A9A62" />
-    <SolidColorBrush x:Key="SuccessTextBrush" Color="#FF1B7549" />
+    <SolidColorBrush x:Key="SuccessTextBrush" Color="#FF197046" />
     <SolidColorBrush x:Key="SuccessTintBrush" Color="#1F2A9A62" />
     <SolidColorBrush x:Key="SuccessBorderBrush" Color="#882A9A62" />
     <SolidColorBrush x:Key="WarningBrush" Color="#FFDD7230" />
@@ -89,7 +89,7 @@
     <SolidColorBrush x:Key="TextSecondaryBrush" Color="#FF4F4868" />
     <SolidColorBrush x:Key="BorderBrush" Color="#FFD8D1EA" />
     <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFFFF" />
-    <SolidColorBrush x:Key="AvailableBrush" Color="#FF1B7549" />
+    <SolidColorBrush x:Key="AvailableBrush" Color="#FF197046" />
     <SolidColorBrush x:Key="AvailableTintBrush" Color="#1F2A9A62" />
     <SolidColorBrush x:Key="AccentSolidBrush" Color="#FF6A52D9" />
     <SolidColorBrush x:Key="FinalBrush" Color="#FF2A9A62" />
