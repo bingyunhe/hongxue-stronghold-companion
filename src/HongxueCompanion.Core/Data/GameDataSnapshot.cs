@@ -29,6 +29,7 @@ public sealed class GameDataSnapshot
     public required BossDataService Bosses { get; init; }
     public required EnemyTypeDataService EnemyTypes { get; init; }
     public required EnemyCatalog EnemyCatalog { get; init; }
+    public required IPlacementSampleProvider PlacementSamples { get; init; }
     public required GarrisonBoardData BoardData { get; init; }
     public required GarrisonRoundRouteStore RoundRoutes { get; init; }
     public required LoadoutIconIndex LoadoutIcons { get; init; }
@@ -66,6 +67,7 @@ public sealed class GameDataSnapshot
     public static async Task<GameDataSnapshot> LoadAsync(DataAssetResolver resolver,
         IReadOnlyDictionary<string, CustomRosterEntry>? selectedCustom = null)
     {
+        var samples = PlacementSampleProvider.Load(resolver);
         if (resolver.IsHotDataActive)
         {
             foreach (var asset in resolver.ActiveManifest!.Files)
@@ -137,7 +139,7 @@ public sealed class GameDataSnapshot
             Strategies = (await store.LoadStrategiesAsync()).ToImmutableArray(),
             Tactics = tactics.ToImmutableArray(), Bounties = bounties.ToImmutableArray(),
             Bosses = bosses, EnemyTypes = types, EnemyCatalog = new(resolver),
-            BoardData = board, RoundRoutes = routes, LoadoutIcons = icons,
+            PlacementSamples = samples, BoardData = board, RoundRoutes = routes, LoadoutIcons = icons,
             SkinAvatarMap = (await store.LoadSkinAvatarMapAsync()).ToFrozenDictionary(),
             EffectCatalog = new(effects), ShopThemeRefs = theme, ThemeDetector = new(theme),
             SearchIndex = SearchMatch.Read(resolver), CoreNames = Names(true), AdditionalNames = Names(false),

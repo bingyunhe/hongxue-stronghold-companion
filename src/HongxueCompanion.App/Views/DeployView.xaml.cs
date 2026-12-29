@@ -136,10 +136,10 @@ public partial class DeployView : UserControl
 
     public void Initialize(IReadOnlyDictionary<string, Operator> operators, IEnumerable<CovenantInfo> covenants,
         GarrisonBoardData? board, TrackingViewModel tracking, SettingsManager settings, DeployPoolState state, bool showInGame,
-        GarrisonRoundRouteStore? roundRoutes = null)
+        GarrisonRoundRouteStore? roundRoutes = null, IPlacementSampleProvider? samples = null)
     {
         _operators = operators;
-        _planner = new PlacementPlanner(operators, covenants);
+        _planner = samples == null ? new(operators, covenants) : new(operators, covenants, samples);
         _board = board;
         _roundRouteStore = roundRoutes;
         _tracking = tracking;
@@ -164,7 +164,7 @@ public partial class DeployView : UserControl
     internal void ReloadGameData(GameDataSnapshot data)
     {
         _operators = data.Operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First());
-        _planner = new PlacementPlanner(_operators, data.Covenants);
+        _planner = new PlacementPlanner(_operators, data.Covenants, data.PlacementSamples);
         _planCts?.Cancel();
         _board = data.BoardData;
         _automaticMap = _automaticMap == null ? null : _board.Find(_automaticMap.Id);

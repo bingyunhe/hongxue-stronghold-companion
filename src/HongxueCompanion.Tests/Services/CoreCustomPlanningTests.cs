@@ -111,8 +111,9 @@ public class CoreCustomPlanningTests(Xunit.Abstractions.ITestOutputHelper output
         var baseline = new PlannedLineup(2, 1, [new("甲", null, []), new("乙", null, [])], new Dictionary<string, int>(), false)
             { AdditionalScore = 4 };
         var pair = baseline with { Operators = [new(Chen, null, []), new(Hoshi, null, [])], AdditionalScore = 2 };
-        Assert.Same(pair, LineupPlanner.BestCoreTeam([baseline, pair], baseline, Pair));
-        Assert.Null(LineupPlanner.BestCoreTeam([baseline, pair with { AdditionalScore = 1 },
+        var planner = new LineupPlanner([], []);
+        Assert.Same(pair, planner.BestCoreTeam([baseline, pair], baseline, Pair));
+        Assert.Null(planner.BestCoreTeam([baseline, pair with { AdditionalScore = 1 },
             pair with { ForcedTransforms = 1 }, pair with { MissingHealer = true },
             pair with { Operators = [new(Chen, null, [])], AdditionalScore = 5 }], baseline, Pair));
     }

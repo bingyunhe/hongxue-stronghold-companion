@@ -102,7 +102,7 @@ public sealed class AutoPlanner
                 var core = BossCovenantRanking.CoreCustomOperators(name)
                     .Where(n => !request.LockedOperators.Contains(n) && pool.Any(o => o.IsCustom && o.Name == n && o.CoreCovenants.Contains(name)))
                     .ToArray();
-                final = LineupPlanner.BestCoreTeam(result.AllLineups, final, core) ?? final;
+                final = _planner.BestCoreTeam(result.AllLineups, final, core) ?? final;
                 break;
             }
             if (final is not null) break;

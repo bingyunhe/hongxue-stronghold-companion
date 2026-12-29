@@ -29,12 +29,20 @@ public sealed class LineupPlanner
     private readonly HashSet<string> _coreNames;
 
     public LineupPlanner(IEnumerable<Operator> operators, IEnumerable<CovenantInfo> covenants)
+        : this(operators, covenants, PlacementSampleProvider.Builtin)
     {
+    }
+
+    public LineupPlanner(IEnumerable<Operator> operators, IEnumerable<CovenantInfo> covenants,
+        IPlacementSampleProvider samples)
+    {
+        Samples = samples;
         _operators = [.. operators.Where(o => o.RequiredStrategyId.Length == 0)];
         _covenants = [.. covenants];
         _coreNames = _covenants.Where(c => c.BondType == "SEASON").Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
     }
 
+    internal IPlacementSampleProvider Samples { get; }
     public IReadOnlyList<CovenantInfo> Covenants => _covenants;
 
     // ── Goal helpers (shared with the UI) ───────────────────────────────────
@@ -104,7 +112,7 @@ public sealed class LineupPlanner
         // Transform targets that are not in covenant data (tests, custom data) still count.
         allowed.AddRange(request.TransformAllowed.Where(n => !allowed.Contains(n) && !request.MissingCovenants.Contains(n) && !NoTransform.Contains(n) && _covenants.All(c => c.Name != n)));
 
-        var ctx = new SearchContext(request, candidates, allowed, _covenants,
+        var ctx = new SearchContext(this, request, candidates, allowed, _covenants,
             [.. request.LockedOperators.Select(n => indexByName[n])], maxResultsPerVariant, maxNodes, cancellationToken);
         var variants = new List<PlannerVariantResult>();
         foreach (var transforms in request.TransformOptions)
@@ -113,9 +121,9 @@ public sealed class LineupPlanner
         return new PlannerResult { Variants = variants, CandidateCount = candidates.Count };
     }
 
-    private static int Damage(string name) => PlacementDamageSamples.ByName.GetValueOrDefault(name).Normal;
+    private long Damage(string name) => Samples.GetDamage(name)?.Normal ?? 0;
 
-    internal static PlannedLineup? BestCoreTeam(IEnumerable<PlannedLineup> teams, PlannedLineup baseline,
+    internal PlannedLineup? BestCoreTeam(IEnumerable<PlannedLineup> teams, PlannedLineup baseline,
         IReadOnlyCollection<string> core)
     {
         if (core.Count == 0) return null;
@@ -138,6 +146,7 @@ public sealed class LineupPlanner
     /// </summary>
     private sealed class SearchContext
     {
+        private readonly LineupPlanner _planner;
         private readonly PlannerRequest _request;
         private readonly List<Operator> _ops;
         private readonly IReadOnlyList<CovenantInfo> _covenants;
@@ -177,10 +186,11 @@ public sealed class LineupPlanner
         private readonly HashSet<string> _visited = new(StringComparer.Ordinal);
         private static readonly IReadOnlyDictionary<int, string> NoTransforms = new Dictionary<int, string>();
 
-        public SearchContext(PlannerRequest request, List<Operator> ops, List<string> allowed,
+        public SearchContext(LineupPlanner planner, PlannerRequest request, List<Operator> ops, List<string> allowed,
             IReadOnlyList<CovenantInfo> covenants,
             List<int> locked, int maxResults, int maxNodes, CancellationToken ct)
         {
+            _planner = planner;
             _request = request; _ops = ops; _covenants = covenants; _coreNames = covenants
                 .Where(c => c.BondType == "SEASON").Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
             _allowedOrdered = allowed; _allowed = [.. allowed];
@@ -189,7 +199,7 @@ public sealed class LineupPlanner
                 .SelectMany(g => BossCovenantRanking.CoreCustomOperators(g.Name)
                     .Select(name => ops.FindIndex(o => o.IsCustom && o.Name == name && o.CoreCovenants.Contains(g.Name))))
                 .Where(i => i >= 0 && !_lockedSet.Contains(i) && locked.Count(j => ops[j].IsCustom && ops[j].Tier == ops[i].Tier) < 2)
-                .OrderByDescending(i => Damage(ops[i].Name)).ToArray();
+                .OrderByDescending(i => _planner.Damage(ops[i].Name)).ToArray();
             _native = ops.Select(o => o.CoreCovenants.Concat(o.AdditionalCovenants).ToHashSet(StringComparer.Ordinal)).ToArray();
             _harmony = _native.Select(c => c.Contains(CovenantCalculator.HarmonyCovenant)).ToArray();
             _used = new bool[ops.Count];
@@ -277,7 +287,7 @@ public sealed class LineupPlanner
                 Search(_coreCustom);
 
             PlannedLineup? Preferred() => (baseline ?? teams.FirstOrDefault()) is { } best
-                ? BestCoreTeam(teams, best, names) : null;
+                ? _planner.BestCoreTeam(teams, best, names) : null;
             var preferred = Preferred();
             if (_coreCustom.Length > 1 && (preferred == null || preferred.Operators.Count(o => names.Contains(o.Name)) < _coreCustom.Length))
             {
@@ -289,7 +299,7 @@ public sealed class LineupPlanner
             var ranked = teams.OrderBy(t => t.ForcedTransforms).ThenBy(t => t.FreeSlots)
                 .ThenByDescending(t => ReferenceEquals(t, preferred))
                 .ThenByDescending(t => t.AdditionalScore)
-                .ThenByDescending(t => t.Operators.Sum(o => Damage(o.Name)))
+                .ThenByDescending(t => t.Operators.Sum(o => _planner.Damage(o.Name)))
                 .ToList();
             _found = ranked.Take(_maxResults).ToList();
             if (_found.Count < 2) return;

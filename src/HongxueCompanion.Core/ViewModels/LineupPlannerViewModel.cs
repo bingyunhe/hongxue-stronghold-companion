@@ -433,14 +433,14 @@ public partial class LineupPlannerViewModel : ObservableObject
         public readonly LineupRoutePlanner Routes;
         public readonly AutoPlanner Auto;
 
-        public PlanningPool(IReadOnlyList<Operator> source, IReadOnlyList<CovenantInfo> covenants, bool onlyCurrentRun)
+        public PlanningPool(IReadOnlyList<Operator> source, LineupPlanner planner, bool onlyCurrentRun)
         {
             HasCarryInfo = source.Any(o => o.IsCustom && o.CarriedThisRun.HasValue);
             var restrict = onlyCurrentRun && HasCarryInfo;
             Operators = source.Select(o => o.ForPlanning(restrict)).ToArray();
             ByName = Operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-            Planner = new LineupPlanner(Operators, covenants);
-            Routes = new LineupRoutePlanner(Operators, covenants);
+            Planner = new LineupPlanner(Operators, planner.Covenants, planner.Samples);
+            Routes = new LineupRoutePlanner(Operators, planner.Covenants, planner.Samples);
             Auto = new AutoPlanner(Planner, Routes, Operators);
         }
 
@@ -491,7 +491,7 @@ public partial class LineupPlannerViewModel : ObservableObject
             equipmentRules.EquipmentToCovenant.ToDictionary(p => p.Key, p => p.Value));
         // Strategy-only pieces (“暴躁铁皮”) never appear in the shop pool, so neither planner uses them.
         _sourceOperators = operators.Where(o => o.RequiredStrategyId.Length == 0).ToList();
-        _pool = new(_sourceOperators, planner.Covenants, OnlyCurrentRun);
+        _pool = new(_sourceOperators, planner, OnlyCurrentRun);
         _strategyOperators = operators.Where(o => o.RequiredStrategyId.Length > 0).ToList();
         _autoCatalogStamp = AutoRouteArchive.CatalogStamp(operators, planner.Covenants);
         _allOperatorIcons = operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First().IconPath, StringComparer.Ordinal);
@@ -896,7 +896,7 @@ public partial class LineupPlannerViewModel : ObservableObject
 
     public void NotifyOperatorSelectionChanged()
     {
-        _pool = new(_sourceOperators, _planner.Covenants, OnlyCurrentRun);
+        _pool = new(_sourceOperators, _planner, OnlyCurrentRun);
         RestoreLocks(LockedOperators.Select(item => item.Name).ToArray());
         OnLockSearchTextChanged(LockSearchText);
         OnBansChanged();

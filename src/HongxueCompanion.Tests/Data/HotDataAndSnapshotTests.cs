@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
@@ -201,6 +202,93 @@ public sealed class HotDataAndSnapshotTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => Store.StageAndActivate(Stage, manifest, App,
             resolver => GarrisonRoundRouteStore.LoadAsync(resolver)));
         Assert.False((await Store.LoadAtStartupAsync(App, Validate)).IsHotDataActive);
+    }
+
+    private const string DamageFile = "placement_damage_samples.json";
+    private const string WaveFile = "placement_wave_samples.json";
+
+    private DataManifest SampleDelta(string path, string content)
+    {
+        File.WriteAllText(Path.Combine(Stage, path), content);
+        return new(1, "2099.1.1.1", App, [Asset(Stage, path)], []);
+    }
+
+    [Theory]
+    [InlineData(DamageFile, "{")]
+    [InlineData(DamageFile, "[]")]
+    [InlineData(DamageFile, """[{"name":"A","normal":-1,"elite":0}]""")]
+    [InlineData(DamageFile, """[{"name":"A","normal":0}]""")]
+    [InlineData(DamageFile, """[{"name":"A","normal":1,"elite":1},{"name":"A","normal":2,"elite":2}]""")]
+    [InlineData(WaveFile, "null")]
+    [InlineData(WaveFile, """[{"map":"x","waves":[],"bosses":[]}]""")]
+    public async Task BadSamplesCannotActivate(string path, string content)
+    {
+        var other = path == DamageFile ? WaveFile : DamageFile;
+        File.Copy(DataAssetResolver.Builtin.RequirePath(other), Path.Combine(Builtin, other));
+        var manifest = SampleDelta(path, content);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Store.StageAndActivate(Stage, manifest, App,
+            resolver => GameDataSnapshot.LoadAsync(resolver)));
+        Assert.True(Store.IsBadVersion(manifest.DataVersion));
+        Assert.False((await Store.LoadAtStartupAsync(App, Validate)).IsHotDataActive);
+    }
+
+    [Theory]
+    [InlineData("invalid")]
+    [InlineData("short")]
+    [InlineData("long")]
+    [InlineData("empty")]
+    [InlineData("boss")]
+    [InlineData("mask")]
+    [InlineData("duplicate")]
+    [InlineData("stationary")]
+    public async Task InvalidHeatOrBodyIsRejected(string kind)
+    {
+        var map = JsonNode.Parse(File.ReadAllBytes(DataAssetResolver.Builtin.RequirePath(WaveFile)))![0]!.DeepClone();
+        var waves = map["waves"]!;
+        var boss = map["bosses"]!.AsArray().First(b => b!["isStationary"]!.GetValue<bool>())!;
+        var mask = boss["bodyMask"]!.AsArray();
+        switch (kind)
+        {
+            case "invalid": waves[0] = new string('!', 252); break;
+            case "short": waves[0] = Convert.ToBase64String(Enumerable.Repeat((byte)255, 188).ToArray()); break;
+            case "long": waves[0] = Convert.ToBase64String(Enumerable.Repeat((byte)255, 190).ToArray()); break;
+            case "empty": waves[0] = Convert.ToBase64String(new byte[189]); break;
+            case "boss": boss["heat"] = "AA=="; break;
+            case "mask": mask[0]![0] = 18; break;
+            case "duplicate": mask.Add(mask[0]!.DeepClone()); break;
+            case "stationary": mask.Clear(); break;
+        }
+        var manifest = SampleDelta(WaveFile, new JsonArray(map).ToJsonString());
+        var resolver = new DataAssetResolver(DataAssetResolver.Builtin.BuiltinDirectory, null, Stage, manifest);
+        await Assert.ThrowsAsync<InvalidDataException>(() => GameDataSnapshot.LoadAsync(resolver));
+    }
+
+    [Fact]
+    public async Task DamageOnlyDeltaKeepsBuiltinWavesAndIsolatesOldSnapshot()
+    {
+        var store = new HotDataStore(DataAssetResolver.Builtin.BuiltinDirectory, _root.FullName);
+        var original = await GameDataSnapshot.LoadAsync(DataAssetResolver.Builtin);
+        var manifest = SampleDelta(DamageFile, """[{"name":"折光","normal":123,"elite":456}]""");
+        var hot = await store.StageAndActivate(Stage, manifest, App, resolver => GameDataSnapshot.LoadAsync(resolver));
+        Assert.NotSame(original.PlacementSamples, hot.PlacementSamples);
+        Assert.Equal((123, 456), hot.PlacementSamples.GetDamage("折光"));
+        Assert.Equal((8228, 20974), original.PlacementSamples.GetDamage("折光"));
+        Assert.Equal(original.PlacementSamples.GetWave("city", 8)!.Value.ToArray(),
+            hot.PlacementSamples.GetWave("city", 8)!.Value.ToArray());
+    }
+
+    [Fact]
+    public async Task StartupQuarantinesBrokenSamplesAndReloadsBuiltin()
+    {
+        var store = new HotDataStore(DataAssetResolver.Builtin.BuiltinDirectory, _root.FullName);
+        var manifest = SampleDelta(WaveFile, "{");
+        // Simulate an older client that accepted the package without understanding the sample schema.
+        await store.StageAndActivate(Stage, manifest, App, Validate);
+        var data = await store.LoadAtStartupAsync(App, resolver => GameDataSnapshot.LoadAsync(resolver));
+        Assert.True(store.FellBackAtStartup);
+        Assert.True(store.IsBadVersion(manifest.DataVersion));
+        Assert.False(data.IsHotDataActive);
+        Assert.Equal(189, data.PlacementSamples.GetWave("city", 8)!.Value.Length);
     }
 
     [Fact]
