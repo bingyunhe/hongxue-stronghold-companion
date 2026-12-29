@@ -262,6 +262,14 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
 
     private static string VisibleText(Run run) => run.Text.Replace('\u00A0', ' ').Replace("\u2060", "");
 
+    private static IEnumerable<GlyphRun> Glyphs(Drawing drawing)
+    {
+        if (drawing is GlyphRunDrawing glyph) yield return glyph.GlyphRun;
+        if (drawing is DrawingGroup group)
+            foreach (var child in group.Children)
+                foreach (var run in Glyphs(child)) yield return run;
+    }
+
     private static void ClearSearch(VersionChangesView view)
     {
         var clear = Assert.Single(Descendants<Button>(view.Search), b => b.IsVisible);
@@ -428,11 +436,11 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
                         var right = runs[2].ContentEnd.GetCharacterRect(LogicalDirection.Backward);
                         Assert.Equal(left.Top, right.Top, 1);
                         Assert.Equal(left.Top, runs[1].ContentStart.GetCharacterRect(LogicalDirection.Forward).Top, 1);
-                        if (width == 310)
-                        {
-                            var han = pair.Inlines.OfType<Run>().Last(r => r.Text.EndsWith("层数"));
-                            Assert.Equal(left.Top, han.ContentEnd.GetCharacterRect(LogicalDirection.Backward).Top, 1);
-                        }
+                        // The break before the pair depends on font fallback. Compare glyph baselines per rendered line.
+                        var glyphs = Glyphs(VisualTreeHelper.GetDrawing(pair)).ToArray();
+                        Assert.NotEmpty(glyphs);
+                        int lines = (int)Math.Round(pair.ActualHeight / pair.LineHeight);
+                        Assert.Equal(lines, glyphs.Select(g => Math.Round(g.BaselineOrigin.Y, 1)).Distinct().Count());
                         Assert.InRange(right.Right, left.Left, pair.ActualWidth + 1);
                         if (width == 400) continue;
                         Capture(frame, $"{mode}-折光-card-{width}");
