@@ -1,0 +1,2141 @@
+{
+  "bosses": [
+    {
+      "enemyId": "enemy_9013_acstmk",
+      "enemyIndex": "SP08",
+      "name": "假想敌：胄",
+      "aliases": [],
+      "description": "被源石完全侵蚀的蒸汽甲胄，是根据源石灾难在全泰拉爆发的想象而设计的假想敌之一。源石在大地上蔓延，曾经的勇气、信念与荣耀皆归于晶尘，只留被晶簇撕裂的甲胄仍向那余晖落幕之地前行。",
+      "attackType": "远程",
+      "damageTypes": [
+        "PHYSIC",
+        "MAGIC"
+      ],
+      "abilityList": [
+        "随机选择目标发射射线造成法术伤害",
+        "【灭顶之灾】选择攻击力最高的干员对其发射一枚<刺胄之弹>，<刺胄之弹>到达目标位置时爆炸使目标及周围8格单位<$ba.stun>晕眩</>较长时间且每秒受到物理伤害；<刺胄之弹>飞行时对其造成数次攻击可将其击破",
+        "生命值低于一定比例时，受到的物理与法术伤害降低，【灭顶之灾】额外发射<刺胄之弹>",
+        "【死亡集群】周期性召唤无人机单位",
+        "隐秘核心",
+        "【旧日的剑与锤】在模拟中达成特定条件并进入隐秘核心回合时，<假想敌：胄>将获得<“斩胄之剑”>和<“破胄之锤”>以完全形态登场",
+        "<“斩胄之剑”>和<“破胄之锤”>初始无敌；被击落时受到伤害以一定比例传递给<假想敌：胄>",
+        "<“斩胄之剑”>和<“破胄之锤”>周期性飞向场上攻击力最低的一名干员并自爆，使目标及其周围8格的干员<$ba.stun>晕眩</>，每秒受到物理伤害，随后返回<假想敌：胄>身边；飞行途中失去无敌且受到一定次数伤害后会被击落；被击落后，视为地面单位且受到的伤害增加"
+      ],
+      "iconPath": "icons/bosses/enemy_9013_acstmk.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 249638,
+          "hiddenHp": 413683
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 312048,
+          "hiddenHp": 517104
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 416064,
+          "hiddenHp": 689472
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 520080,
+          "hiddenHp": 861840
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 624096,
+          "hiddenHp": 1034208
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 728112,
+          "hiddenHp": 1206576
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 832128,
+          "hiddenHp": 1378944
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 936144,
+          "hiddenHp": 1551312
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 1040160,
+          "hiddenHp": 1723680
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 1300200,
+          "hiddenHp": 2154600
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 1560240,
+          "hiddenHp": 2585520
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 1820280,
+          "hiddenHp": 3016440
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 2080320,
+          "hiddenHp": 3447360
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 2340360,
+          "hiddenHp": 3878280
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 2600400,
+          "hiddenHp": 4309200
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 2889333,
+          "hiddenHp": 4788000
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 3178267,
+          "hiddenHp": 5266800
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 3467200,
+          "hiddenHp": 5745600
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 3756133,
+          "hiddenHp": 6224400
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 4045067,
+          "hiddenHp": 6703200
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 4334000,
+          "hiddenHp": 7182000
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 312048,
+          "hiddenHp": 517104
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 1040160,
+          "hiddenHp": 1723680
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 2600400,
+          "hiddenHp": 4309200
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 6501000,
+          "hiddenHp": 10773000
+        }
+      ],
+      "stats": {
+        "atk": 650,
+        "def": 1000,
+        "magicResistance": 25,
+        "baseAttackTime": 4,
+        "moveSpeed": 0.1,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 8,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "惊吓",
+          "麻痹"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 750,
+        "def": 1200,
+        "magicResistance": 30,
+        "baseAttackTime": 4,
+        "moveSpeed": 0.1,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 8,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "惊吓",
+          "麻痹"
+        ]
+      }
+    },
+    {
+      "enemyId": "enemy_9017_achunt",
+      "enemyIndex": "SP12",
+      "name": "假想敌：铳",
+      "aliases": [],
+      "description": "被源石占据重塑的圣卫铳骑，是根据源石灾难在全泰拉爆发的想象而设计的假想敌之一。源石在大地上蔓延，夺去一切我们尊崇的事物并取而代之，当所有的秩序被粉碎，它即是秩序。\n",
+      "attackType": "远程",
+      "damageTypes": [
+        "PHYSIC"
+      ],
+      "abilityList": [
+        "优先攻击防御力最高的单位",
+        "攻击时附带<$ba.dt.erosion>侵蚀损伤</>",
+        "对同一个目标进行攻击时，攻击速度逐渐提升",
+        "【最终之罚】停止攻击，移动速度大幅提升，向全场防御力最高的单位冲锋。技能持续期间，无法被阻挡，并对经过的单位造成物理伤害",
+        "隐秘核心",
+        "【未尽的告解】在模拟中达成特定条件并进入隐秘核心回合时，场上出现<“碎铳之簧”>，同时<假想敌：铳>受到的物理与法术伤害大幅降低",
+        "【盲信之誓】与场上所有<“碎铳之簧”>连结，<“碎铳之簧”>受到伤害时以一定比例传递给<假想敌：铳>，处于【盲信之誓】连结上的我方单位每秒受到物理伤害",
+        "【末日布道】持续召唤场上所有<“碎铳之簧”>向自身移动，<“碎铳之簧”>移动速度大幅提升并免疫伤害，对经过的我方单位造成物理伤害"
+      ],
+      "iconPath": "icons/bosses/enemy_9017_achunt.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 116640,
+          "hiddenHp": 310003
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 145800,
+          "hiddenHp": 387504
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 194400,
+          "hiddenHp": 516672
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 243000,
+          "hiddenHp": 645840
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 291600,
+          "hiddenHp": 775008
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 340200,
+          "hiddenHp": 904176
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 388800,
+          "hiddenHp": 1033344
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 437400,
+          "hiddenHp": 1162512
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 486000,
+          "hiddenHp": 1291680
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 607500,
+          "hiddenHp": 1614600
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 729000,
+          "hiddenHp": 1937520
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 850500,
+          "hiddenHp": 2260440
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 972000,
+          "hiddenHp": 2583360
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 1093500,
+          "hiddenHp": 2906280
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 1215000,
+          "hiddenHp": 3229200
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 1350000,
+          "hiddenHp": 3588000
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 1485000,
+          "hiddenHp": 3946800
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 1620000,
+          "hiddenHp": 4305600
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 1755000,
+          "hiddenHp": 4664400
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 1890000,
+          "hiddenHp": 5023200
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 2025000,
+          "hiddenHp": 5382000
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 145800,
+          "hiddenHp": 387504
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 486000,
+          "hiddenHp": 1291680
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 1215000,
+          "hiddenHp": 3229200
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 3037500,
+          "hiddenHp": 8073000
+        }
+      ],
+      "stats": {
+        "atk": 750,
+        "def": 1100,
+        "magicResistance": 60,
+        "baseAttackTime": 4.5,
+        "moveSpeed": 0.4,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 2,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "吸引"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 750,
+        "def": 1100,
+        "magicResistance": 60,
+        "baseAttackTime": 4.5,
+        "moveSpeed": 0.4,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 2,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "吸引"
+        ]
+      }
+    },
+    {
+      "enemyId": "enemy_9021_acduml",
+      "enemyIndex": "SP16",
+      "name": "假想敌：管",
+      "aliases": [],
+      "description": "由源石创造再现的“女皇之声”，是根据源石灾难在全泰拉爆发的想象而设计的假想敌之一。源石在大地上蔓延，淹没一切赞美与斥责。晶体棱面泛起的余音，不过是源石的另一个名字。",
+      "attackType": "远程",
+      "damageTypes": [
+        "MAGIC"
+      ],
+      "abilityList": [
+        "在场时持续召唤【暗色的喟叹】形态<“余音”>；生命值低于一定比例时，召唤间隔缩短",
+        "优先攻击【暗色的喟叹】形态<“余音”>",
+        "【裂管之奏】选择场上所有【暗色的喟叹】形态<“余音”>进行一次三连击，造成范围法术伤害和<$ba.dt.apoptosis>凋亡损伤</>",
+        "隐秘核心",
+        "在模拟中达成特定条件并进入隐秘核心回合时，<假想敌：弦>将与<假想敌：管>同时登场"
+      ],
+      "iconPath": "icons/bosses/enemy_9021_acduml.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 254016,
+          "hiddenHp": 540634
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 317520,
+          "hiddenHp": 675792
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 423360,
+          "hiddenHp": 901056
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 529200,
+          "hiddenHp": 1126320
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 635040,
+          "hiddenHp": 1351584
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 740880,
+          "hiddenHp": 1576848
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 846720,
+          "hiddenHp": 1802112
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 952560,
+          "hiddenHp": 2027376
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 1058400,
+          "hiddenHp": 2252640
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 1323000,
+          "hiddenHp": 2815800
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 1587600,
+          "hiddenHp": 3378960
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 1852200,
+          "hiddenHp": 3942120
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 2116800,
+          "hiddenHp": 4505280
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 2381400,
+          "hiddenHp": 5068440
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 2646000,
+          "hiddenHp": 5631600
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 2940000,
+          "hiddenHp": 6257333
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 3234000,
+          "hiddenHp": 6883067
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 3528000,
+          "hiddenHp": 7508800
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 3822000,
+          "hiddenHp": 8134533
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 4116000,
+          "hiddenHp": 8760267
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 4410000,
+          "hiddenHp": 9386000
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 317520,
+          "hiddenHp": 675792
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 1058400,
+          "hiddenHp": 2252640
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 2646000,
+          "hiddenHp": 5631600
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 6615000,
+          "hiddenHp": 14079000
+        }
+      ],
+      "stats": {
+        "atk": 300,
+        "def": 700,
+        "magicResistance": 50,
+        "baseAttackTime": 3,
+        "moveSpeed": 1,
+        "massLevel": 7,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "惊吓",
+          "麻痹",
+          "吸引"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 300,
+        "def": 700,
+        "magicResistance": 50,
+        "baseAttackTime": 3,
+        "moveSpeed": 1,
+        "massLevel": 7,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "惊吓",
+          "麻痹",
+          "吸引"
+        ]
+      }
+    },
+    {
+      "enemyId": "enemy_1521_dslily",
+      "enemyIndex": "SVK",
+      "name": "盐风主教昆图斯",
+      "aliases": [],
+      "description": "混入灾后伊比利亚的深海教会成员之一，真诚地用自己的理念篡改了律法，追求着个体的完美姿态，却根本无法参透海洋的意愿。话说回来，谁又能呢？",
+      "attackType": "远程",
+      "damageTypes": [
+        "PHYSIC"
+      ],
+      "abilityList": [
+        "同时攻击防御最高的两个单位",
+        "【大潮】对所有我方单位造成法术和<$ba.dt.neural>神经损伤</>",
+        "【崩坍】对若干我方单位造成物理伤害",
+        "【断裂生殖】召唤子代缠绕我方单位使其<$ba.stun>晕眩</>",
+        "【物种爆发】战斗经过较长时间后扣除所有目标生命"
+      ],
+      "iconPath": "icons/bosses/enemy_1521_dslily.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 251712
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 314640
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 419520
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 524400
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 629280
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 734160
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 839040
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 943920
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 1048800
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 1311000
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 1573200
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 1835400
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 2097600
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 2359800
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 2622000
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 2913333
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 3204667
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 3496000
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 3787333
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 4078667
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 4370000
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 314640
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 1048800
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 2622000
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 6555000
+        }
+      ],
+      "stats": {
+        "atk": 380,
+        "def": 500,
+        "magicResistance": 50,
+        "baseAttackTime": 3.5,
+        "moveSpeed": 0.1,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 99,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "麻痹"
+        ]
+      },
+      "hiddenStats": null
+    },
+    {
+      "enemyId": "enemy_9032_aclionk",
+      "enemyIndex": "ALS",
+      "name": "阿利斯泰尔，帝国余晖",
+      "aliases": [
+        "帝国余晖"
+      ],
+      "description": "帝国最后的余晖，生锈冠冕下的幽灵。反驳他，反驳维多利亚无上的荣光与权力，他会审视，他可以宽恕。",
+      "attackType": "远程",
+      "damageTypes": [
+        "PHYSIC"
+      ],
+      "abilityList": [
+        "生命值降至一半及以下时，防御力及法术抗性提升，【莫非王土】每次活化两件装备",
+        "【斥退】战斗经过较长时间后，对全场我方单位造成法术溅射伤害, 并扣除所有目标生命",
+        "【王权号令】锁定一个我方单位及其周围四格，对范围内目标造成一次高额物理伤害并在此范围内的地块上生成随机装备",
+        "【莫非王土】场上存在装备时，使一件装备活化，不同的装备将产生不同效果。"
+      ],
+      "iconPath": "icons/bosses/enemy_9032_aclionk.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 223776
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 279720
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 372960
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 466200
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 559440
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 652680
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 745920
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 839160
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 932400
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 1165500
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 1398600
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 1631700
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 1864800
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 2097900
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 2331000
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 2590000
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 2849000
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 3108000
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 3367000
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 3626000
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 3885000
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 279720
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 932400
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 2331000
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 5827500
+        }
+      ],
+      "stats": {
+        "atk": 820,
+        "def": 1030,
+        "magicResistance": 20,
+        "baseAttackTime": 8.2,
+        "moveSpeed": 0,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 3.4,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "眩晕",
+          "冻结",
+          "惊吓",
+          "麻痹"
+        ]
+      },
+      "hiddenStats": null
+    },
+    {
+      "enemyId": "enemy_9033_acdeer",
+      "enemyIndex": "SAM",
+      "name": "“萨米的意志”",
+      "aliases": [],
+      "description": "因萨米的一个念想从土石和冰雪中诞生，在这个念想得到满足前，它将在此矗立，阻挡一切生灵的去路。",
+      "attackType": "远程",
+      "damageTypes": [
+        "PHYSIC",
+        "MAGIC"
+      ],
+      "abilityList": [
+        "【冰凌】攻击时对整列的我方单位造成物理伤害",
+        "【自然涌动】使一名我方单位<$ba.stun>晕眩</>并持续受到法术伤害",
+        "生命值低于一半时，受到的物理和法术伤害降低，【冰凌】和【自然涌动】额外选择一个目标",
+        "战斗经过较长时间后，对全场我方单位造成法术伤害，并扣除30目标生命"
+      ],
+      "iconPath": "icons/bosses/enemy_9033_acdeer.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 255974
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 319968
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 426624
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 533280
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 639936
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 746592
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 853248
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 959904
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 1066560
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 1333200
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 1599840
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 1866480
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 2133120
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 2399760
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 2666400
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 2962667
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 3258933
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 3555200
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 3851467
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 4147733
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 4444000
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 319968
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 1066560
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 2666400
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 6666000
+        }
+      ],
+      "stats": {
+        "atk": 800,
+        "def": 800,
+        "magicResistance": 40,
+        "baseAttackTime": 6,
+        "moveSpeed": 1,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "麻痹"
+        ]
+      },
+      "hiddenStats": null
+    },
+    {
+      "enemyId": "enemy_9029_acfnc",
+      "enemyIndex": "SP28",
+      "name": "假想敌：械",
+      "aliases": [],
+      "description": "由源石构建出的巨型自行机甲，是根据源石灾难在全泰拉爆发的想象而设计的假想敌之一。源石在大地上蔓延，一切过去的荣光与牺牲，在此刻化作无上的暴力与痛苦，在人们的眼前轰鸣不止。",
+      "attackType": "远程",
+      "damageTypes": [
+        "PHYSIC"
+      ],
+      "abilityList": [
+        "攻击命中时，在目标位置或周围可通行地块召唤<量变之械>",
+        "生命值低于50%时，召唤<冲击之械>；受到来自<冲击之械>方向的伤害降低",
+        "【洪流攻势】选择场上阻挡数最高的我方单位，在其周围召唤<量变之械>",
+        "隐秘核心",
+        "在模拟中达成特定条件并进入隐秘核心回合时，<假想敌：械>将获得强化，攻击会在多个目标间跳跃，每次跳跃伤害降低；登场时召唤<冲击之械>",
+        "【威光冲击】使<冲击之械>向两侧飞出并在经过数个我方单位或到达最远处时砸下，造成大量物理伤害；两个<冲击之械>之间的我方单位攻击速度大幅降低；<冲击之械>受到伤害时缓慢反向移动，若撞击<假想敌：械>，则销毁场上所有<冲击之械>",
+        "【衰颓与复兴】销毁并重新召唤<冲击之械>"
+      ],
+      "iconPath": "icons/bosses/enemy_9029_acfnc.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 153216,
+          "hiddenHp": 316008
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 191520,
+          "hiddenHp": 395010
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 255360,
+          "hiddenHp": 526680
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 319200,
+          "hiddenHp": 658350
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 383040,
+          "hiddenHp": 790020
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 446880,
+          "hiddenHp": 921690
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 510720,
+          "hiddenHp": 1053360
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 574560,
+          "hiddenHp": 1185030
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 638400,
+          "hiddenHp": 1316700
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 798000,
+          "hiddenHp": 1645875
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 957600,
+          "hiddenHp": 1975050
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 1117200,
+          "hiddenHp": 2304225
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 1276800,
+          "hiddenHp": 2633400
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 1436400,
+          "hiddenHp": 2962575
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 1596000,
+          "hiddenHp": 3291750
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 1773333,
+          "hiddenHp": 3657500
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 1950667,
+          "hiddenHp": 4023250
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 2128000,
+          "hiddenHp": 4389000
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 2305333,
+          "hiddenHp": 4754750
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 2482667,
+          "hiddenHp": 5120500
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 2660000,
+          "hiddenHp": 5486250
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 191520,
+          "hiddenHp": 395010
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 638400,
+          "hiddenHp": 1316700
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 1596000,
+          "hiddenHp": 3291750
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 3990000,
+          "hiddenHp": 8229375
+        }
+      ],
+      "stats": {
+        "atk": 650,
+        "def": 600,
+        "magicResistance": 30,
+        "baseAttackTime": 10,
+        "moveSpeed": 1,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "惊吓"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 750,
+        "def": 600,
+        "magicResistance": 30,
+        "baseAttackTime": 10,
+        "moveSpeed": 1,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "惊吓"
+        ]
+      }
+    },
+    {
+      "enemyId": "enemy_9035_acspider",
+      "enemyIndex": "SP29",
+      "name": "假想敌：茧",
+      "aliases": [],
+      "description": "受源石侵蚀而巨化的荒漠昆虫，是根据源石灾难在全泰拉爆发的想象而设计的假想敌之一。源石在大地上蔓延，生存机理所设定的成长路径被它强行扭曲，从而制造出恐惧与贪欲的代表物。",
+      "attackType": "远程",
+      "damageTypes": [
+        "PHYSIC"
+      ],
+      "abilityList": [
+        "对每个场地上当前生命值最高的3个我方单位造成远程物理伤害",
+        "每损失一定生命值时，进入伪装状态并获得物理和法术闪避",
+        "【淤困捕食】在若干我方单位所在地块召唤<淤困之茧>，捆绑目标（使其无法攻击、阻挡和开启技能）",
+        "隐秘核心",
+        "在模拟中达成特定条件并进入隐秘核心回合时，<假想敌：茧>将获得强化，普通攻击附加中毒并额外选择每个场地一名我方单位，【淤困捕食】目标数增加",
+        "【悲惨之雨】释放酸雨覆盖一片场地，使场地上所有我方单位攻击速度下降并持续受到真实伤害"
+      ],
+      "iconPath": "icons/bosses/enemy_9035_acspider.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 239040,
+          "hiddenHp": 408758
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 298800,
+          "hiddenHp": 510948
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 398400,
+          "hiddenHp": 681264
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 498000,
+          "hiddenHp": 851580
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 597600,
+          "hiddenHp": 1021896
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 697200,
+          "hiddenHp": 1192212
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 796800,
+          "hiddenHp": 1362528
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 896400,
+          "hiddenHp": 1532844
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 996000,
+          "hiddenHp": 1703160
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 1245000,
+          "hiddenHp": 2128950
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 1494000,
+          "hiddenHp": 2554740
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 1743000,
+          "hiddenHp": 2980530
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 1992000,
+          "hiddenHp": 3406320
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 2241000,
+          "hiddenHp": 3832110
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 2490000,
+          "hiddenHp": 4257900
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 2766667,
+          "hiddenHp": 4731000
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 3043333,
+          "hiddenHp": 5204100
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 3320000,
+          "hiddenHp": 5677200
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 3596667,
+          "hiddenHp": 6150300
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 3873333,
+          "hiddenHp": 6623400
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 4150000,
+          "hiddenHp": 7096500
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 298800,
+          "hiddenHp": 510948
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 996000,
+          "hiddenHp": 1703160
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 2490000,
+          "hiddenHp": 4257900
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 6225000,
+          "hiddenHp": 10644750
+        }
+      ],
+      "stats": {
+        "atk": 500,
+        "def": 800,
+        "magicResistance": 30,
+        "baseAttackTime": 2.5,
+        "moveSpeed": 1,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "惊吓"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 500,
+        "def": 800,
+        "magicResistance": 30,
+        "baseAttackTime": 2.5,
+        "moveSpeed": 1,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "惊吓"
+        ]
+      }
+    },
+    {
+      "enemyId": "enemy_9037_aceel",
+      "enemyIndex": "SP31",
+      "name": "假想敌：鳍",
+      "aliases": [],
+      "description": "受源石侵蚀而产生突变进化的恐鱼，是根据源石灾难在全泰拉爆发的想象而设计的假想敌之一。源石的污染渗透进生物的本质，将合理从进化的过程中剥离，诞生出虚妄的生命。",
+      "attackType": "近战",
+      "damageTypes": [
+        "MAGIC"
+      ],
+      "abilityList": [
+        "攻击附带<$ba.dt.neural>神经损伤</>",
+        "未被阻挡时获得特殊护盾，使自身受到的物理与法术伤害降低；被阻挡时消耗特殊护盾，并使下次攻击造成的伤害提升",
+        "【离子环波】对范围内所有我方单位造成法术伤害并附带<$ba.dt.neural>神经损伤</>",
+        "隐秘核心",
+        "在模拟中达成特定条件并进入隐秘核心回合时，<假想敌：鳍>将获得强化，攻击会在多个我方单位间跳跃，每次跳跃伤害降低",
+        "连续攻击同一目标时提升该次攻击造成的伤害，并增加跳跃次数",
+        "在场时变为雷暴天气，周期性雷击站位密集的我方单位"
+      ],
+      "iconPath": "icons/bosses/enemy_9037_aceel.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 133056,
+          "hiddenHp": 314760
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 166320,
+          "hiddenHp": 393450
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 221760,
+          "hiddenHp": 524600
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 277200,
+          "hiddenHp": 655750
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 332640,
+          "hiddenHp": 786900
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 388080,
+          "hiddenHp": 918050
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 443520,
+          "hiddenHp": 1049200
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 498960,
+          "hiddenHp": 1180350
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 554400,
+          "hiddenHp": 1311500
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 693000,
+          "hiddenHp": 1639375
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 831600,
+          "hiddenHp": 1967250
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 970200,
+          "hiddenHp": 2295125
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 1108800,
+          "hiddenHp": 2623000
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 1247400,
+          "hiddenHp": 2950875
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 1386000,
+          "hiddenHp": 3278750
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 1540000,
+          "hiddenHp": 3643056
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 1694000,
+          "hiddenHp": 4007361
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 1848000,
+          "hiddenHp": 4371667
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 2002000,
+          "hiddenHp": 4735972
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 2156000,
+          "hiddenHp": 5100278
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 2310000,
+          "hiddenHp": 5464583
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 166320,
+          "hiddenHp": 393450
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 554400,
+          "hiddenHp": 1311500
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 1386000,
+          "hiddenHp": 3278750
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 3465000,
+          "hiddenHp": 8196875
+        }
+      ],
+      "stats": {
+        "atk": 750,
+        "def": 600,
+        "magicResistance": 30,
+        "baseAttackTime": 5,
+        "moveSpeed": 0.8,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "浮空",
+          "吸引"
+        ]
+      },
+      "hiddenStats": {
+        "atk": 750,
+        "def": 600,
+        "magicResistance": 30,
+        "baseAttackTime": 5,
+        "moveSpeed": 0.8,
+        "massLevel": 9,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "沉默",
+          "浮空",
+          "吸引"
+        ]
+      }
+    },
+    {
+      "enemyId": "enemy_2124_dyjsfg",
+      "enemyIndex": "JU",
+      "name": "矩兽",
+      "aliases": [],
+      "description": "溯合制序，止攻泯灾，刚而难曲，以矩名之。",
+      "attackType": "无",
+      "damageTypes": [
+        "PHYSIC"
+      ],
+      "abilityList": [
+        "【明力】<$ba.stun>晕眩</>、<$ba.cold>寒冷</>、<$ba.frozen>冻结</>等<$ba.debuff>异常状态</>的持续时间大幅降低，受到的物理与法术伤害大幅降低，被阻挡或停止移动时伤害降低效果减少",
+        "【尚同】持续对周围造成物理伤害，每次被阻挡时对周围额外造成一次高额物理伤害",
+        "【非命】生命值首次低于50%时，自身占用阻挡数、攻击力与移动速度提升",
+        "【兼爱】自身被击倒或退场时，使场上除<后兽>以外的所有敌人退场，对场上所有友方单位造成一次无视<$ba.invisible>隐匿</>的高额物理伤害"
+      ],
+      "iconPath": "icons/bosses/enemy_2124_dyjsfg.png",
+      "hp": [
+        {
+          "mode": "mode_single_funny",
+          "name": "极速模拟",
+          "group": "single",
+          "hp": 95472
+        },
+        {
+          "mode": "mode_single_1",
+          "name": "规程等级1",
+          "group": "single",
+          "hp": 119340
+        },
+        {
+          "mode": "mode_single_2",
+          "name": "规程等级2",
+          "group": "single",
+          "hp": 159120
+        },
+        {
+          "mode": "mode_single_3",
+          "name": "规程等级3",
+          "group": "single",
+          "hp": 198900
+        },
+        {
+          "mode": "mode_single_4",
+          "name": "规程等级4",
+          "group": "single",
+          "hp": 238680
+        },
+        {
+          "mode": "mode_single_5",
+          "name": "规程等级5",
+          "group": "single",
+          "hp": 278460
+        },
+        {
+          "mode": "mode_single_6",
+          "name": "规程等级6",
+          "group": "single",
+          "hp": 318240
+        },
+        {
+          "mode": "mode_single_7",
+          "name": "规程等级7",
+          "group": "single",
+          "hp": 358020
+        },
+        {
+          "mode": "mode_single_8",
+          "name": "规程等级8",
+          "group": "single",
+          "hp": 397800
+        },
+        {
+          "mode": "mode_single_9",
+          "name": "规程等级9",
+          "group": "single",
+          "hp": 497250
+        },
+        {
+          "mode": "mode_single_10",
+          "name": "规程等级10",
+          "group": "single",
+          "hp": 596700
+        },
+        {
+          "mode": "mode_single_11",
+          "name": "规程等级11",
+          "group": "single",
+          "hp": 696150
+        },
+        {
+          "mode": "mode_single_12",
+          "name": "规程等级12",
+          "group": "single",
+          "hp": 795600
+        },
+        {
+          "mode": "mode_single_13",
+          "name": "规程等级13",
+          "group": "single",
+          "hp": 895050
+        },
+        {
+          "mode": "mode_single_14",
+          "name": "规程等级14",
+          "group": "single",
+          "hp": 994500
+        },
+        {
+          "mode": "mode_single_15",
+          "name": "规程等级15",
+          "group": "single",
+          "hp": 1105000
+        },
+        {
+          "mode": "mode_single_16",
+          "name": "规程等级16",
+          "group": "single",
+          "hp": 1215500
+        },
+        {
+          "mode": "mode_single_17",
+          "name": "规程等级17",
+          "group": "single",
+          "hp": 1326000
+        },
+        {
+          "mode": "mode_single_18",
+          "name": "规程等级18",
+          "group": "single",
+          "hp": 1436500
+        },
+        {
+          "mode": "mode_single_19",
+          "name": "规程等级19",
+          "group": "single",
+          "hp": 1547000
+        },
+        {
+          "mode": "mode_single_20",
+          "name": "规程等级20",
+          "group": "single",
+          "hp": 1657500
+        },
+        {
+          "mode": "mode_multi_funny",
+          "name": "标准模拟",
+          "group": "multi",
+          "hp": 119340
+        },
+        {
+          "mode": "mode_multi_normal",
+          "name": "险境模拟",
+          "group": "multi",
+          "hp": 397800
+        },
+        {
+          "mode": "mode_multi_hard",
+          "name": "绝境模拟",
+          "group": "multi",
+          "hp": 994500
+        },
+        {
+          "mode": "mode_multi_abyss",
+          "name": "终极模拟",
+          "group": "multi",
+          "hp": 2486250
+        }
+      ],
+      "stats": {
+        "atk": 1500,
+        "def": 1000,
+        "magicResistance": 10,
+        "baseAttackTime": 6,
+        "moveSpeed": 0.3,
+        "massLevel": 10,
+        "hpRecoveryPerSec": 0,
+        "rangeRadius": 0,
+        "elementalResistance": 0,
+        "elementalDamageResistance": 0,
+        "effectiveControls": [
+          "眩晕",
+          "冻结",
+          "睡眠",
+          "麻痹"
+        ]
+      },
+      "hiddenStats": null
+    }
+  ]
+}

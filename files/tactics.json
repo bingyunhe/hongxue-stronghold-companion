@@ -1,0 +1,397 @@
+[
+  {
+    "id": "allybuff_select_2_1",
+    "name": "歌蕾蒂娅的盟誓",
+    "desc": "【阿戈尔】【远见】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "阿戈尔",
+      "远见"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/歌蕾蒂娅.png",
+    "summary": "阿戈尔、远见 +15"
+  },
+  {
+    "id": "allybuff_select_2_2",
+    "name": "老鲤的盟誓",
+    "desc": "【炎】【投资人】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "炎",
+      "投资人"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/老鲤.png",
+    "summary": "炎、投资人 +15"
+  },
+  {
+    "id": "allybuff_select_2_3",
+    "name": "白铁的盟誓",
+    "desc": "【维多利亚】【助力】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "维多利亚",
+      "助力"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/白铁.png",
+    "summary": "维多利亚、助力 +15"
+  },
+  {
+    "id": "allybuff_select_2_4",
+    "name": "锏的盟誓",
+    "desc": "【谢拉格】【卡西米尔】【莱塔尼亚】层数+12，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "谢拉格",
+      "卡西米尔",
+      "莱塔尼亚"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/锏.png",
+    "summary": "谢拉格、卡西米尔、莱塔尼亚 +12"
+  },
+  {
+    "id": "allybuff_select_2_5",
+    "name": "佩佩的盟誓",
+    "desc": "【萨尔贡】【灵巧】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "萨尔贡",
+      "灵巧"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/佩佩.png",
+    "summary": "萨尔贡、灵巧 +15"
+  },
+  {
+    "id": "allybuff_select_2_6",
+    "name": "远牙的盟誓",
+    "desc": "【卡西米尔】【精准】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "卡西米尔",
+      "精准"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/远牙.png",
+    "summary": "卡西米尔、精准 +15"
+  },
+  {
+    "id": "allybuff_select_2_7",
+    "name": "斥罪的盟誓",
+    "desc": "【叙拉古】【突袭】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "叙拉古",
+      "突袭"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/斥罪.png",
+    "summary": "叙拉古、突袭 +15"
+  },
+  {
+    "id": "allybuff_select_2_8",
+    "name": "赫拉格的盟誓",
+    "desc": "【乌萨斯】【不屈】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "乌萨斯",
+      "不屈"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/赫拉格.png",
+    "summary": "乌萨斯、不屈 +15"
+  },
+  {
+    "id": "allybuff_select_2_9",
+    "name": "流明的盟誓",
+    "desc": "【伊比利亚】【聚合】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "伊比利亚",
+      "聚合"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/流明.png",
+    "summary": "伊比利亚、聚合 +15"
+  },
+  {
+    "id": "allybuff_select_2_10",
+    "name": "艾雅法拉的盟誓",
+    "desc": "【莱塔尼亚】【奥术】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "莱塔尼亚",
+      "奥术"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/艾雅法拉.png",
+    "summary": "莱塔尼亚、奥术 +15"
+  },
+  {
+    "id": "allybuff_select_2_11",
+    "name": "耶拉的盟誓",
+    "desc": "【谢拉格】【奇迹】层数+15，若存在其他队友则他们也获得",
+    "category": "盟誓",
+    "isTeamShared": true,
+    "covenants": [
+      "谢拉格",
+      "奇迹"
+    ],
+    "aidCovenant": "",
+    "iconPath": "icons/operators/耶拉.png",
+    "summary": "谢拉格、奇迹 +15"
+  },
+  {
+    "id": "allybuff_select_7_1",
+    "name": "炎盟约驰援",
+    "desc": "你获得1名随机【炎】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "炎"
+    ],
+    "aidCovenant": "炎",
+    "iconPath": "icons/covenants/炎.png",
+    "summary": "随机1名炎干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_7_2",
+    "name": "谢拉格驰援",
+    "desc": "你获得1名随机【谢拉格】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "谢拉格"
+    ],
+    "aidCovenant": "谢拉格",
+    "iconPath": "icons/covenants/谢拉格.png",
+    "summary": "随机1名谢拉格干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_7_3",
+    "name": "萨尔贡驰援",
+    "desc": "你获得1名随机【萨尔贡】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "萨尔贡"
+    ],
+    "aidCovenant": "萨尔贡",
+    "iconPath": "icons/covenants/萨尔贡.png",
+    "summary": "随机1名萨尔贡干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_7_4",
+    "name": "叙拉古驰援",
+    "desc": "你获得1名随机【叙拉古】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "叙拉古"
+    ],
+    "aidCovenant": "叙拉古",
+    "iconPath": "icons/covenants/叙拉古.png",
+    "summary": "随机1名叙拉古干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_7_5",
+    "name": "卡西米尔驰援",
+    "desc": "你获得1名随机【卡西米尔】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "卡西米尔"
+    ],
+    "aidCovenant": "卡西米尔",
+    "iconPath": "icons/covenants/卡西米尔.png",
+    "summary": "随机1名卡西米尔干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_7_6",
+    "name": "乌萨斯驰援",
+    "desc": "你获得1名随机【乌萨斯】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "乌萨斯"
+    ],
+    "aidCovenant": "乌萨斯",
+    "iconPath": "icons/covenants/乌萨斯.png",
+    "summary": "随机1名乌萨斯干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_7_7",
+    "name": "维多利亚驰援",
+    "desc": "你获得1名随机【维多利亚】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "维多利亚"
+    ],
+    "aidCovenant": "维多利亚",
+    "iconPath": "icons/covenants/维多利亚.png",
+    "summary": "随机1名维多利亚干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_7_8",
+    "name": "阿戈尔驰援",
+    "desc": "你获得1名随机【阿戈尔】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "阿戈尔"
+    ],
+    "aidCovenant": "阿戈尔",
+    "iconPath": "icons/covenants/阿戈尔.png",
+    "summary": "随机1名阿戈尔干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_7_9",
+    "name": "伊比利亚驰援",
+    "desc": "你获得1名随机【伊比利亚】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "伊比利亚"
+    ],
+    "aidCovenant": "伊比利亚",
+    "iconPath": "icons/covenants/伊比利亚.png",
+    "summary": "随机1名伊比利亚干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_7_10",
+    "name": "莱塔尼亚驰援",
+    "desc": "你获得1名随机【莱塔尼亚】干员棋子（不超过当前调度中心等级）",
+    "category": "驰援",
+    "isTeamShared": false,
+    "covenants": [
+      "莱塔尼亚"
+    ],
+    "aidCovenant": "莱塔尼亚",
+    "iconPath": "icons/covenants/莱塔尼亚.png",
+    "summary": "随机1名莱塔尼亚干员（≤本级）"
+  },
+  {
+    "id": "allybuff_select_11",
+    "name": "自愈",
+    "desc": "我方单位每次受到伤害时回复50点生命值；若存在其他队友则他们也获得此效果",
+    "category": "战斗",
+    "isTeamShared": true,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "每次受伤回复50生命"
+  },
+  {
+    "id": "allybuff_select_13",
+    "name": "火力",
+    "desc": "休整期结束时若整备区至少有3个单位，我方所有干员无视敌人20法术抗性；若存在其他队友则他们也获得此效果",
+    "category": "战斗",
+    "isTeamShared": true,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "整备区≥3单位，无视20法抗"
+  },
+  {
+    "id": "allybuff_select_14",
+    "name": "征召",
+    "desc": "开始作战时若场上至少有一行存在3名干员，所有干员的再部署时间-50%；若存在其他队友则他们也获得此效果",
+    "category": "战斗",
+    "isTeamShared": true,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "同排≥3名干员，再部署-50%"
+  },
+  {
+    "id": "allybuff_select_18",
+    "name": "无瑕",
+    "desc": "干员在生命值为满时，攻击力、防御力+30%；若存在其他队友则他们也获得此效果",
+    "category": "战斗",
+    "isTeamShared": true,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "满血时攻防+30%"
+  },
+  {
+    "id": "allybuff_select_19",
+    "name": "锐利",
+    "desc": "休整期结束时若整备区为空，我方所有干员无视敌人30%的防御力；若存在其他队友则他们也获得此效果",
+    "category": "战斗",
+    "isTeamShared": true,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "整备区为空，无视30%防御"
+  },
+  {
+    "id": "allybuff_select_1",
+    "name": "列装",
+    "desc": "你获得2件随机1阶装备，若存在其他队友则他们也获得",
+    "category": "补给",
+    "isTeamShared": true,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "获得2件随机1阶装备"
+  },
+  {
+    "id": "allybuff_select_3",
+    "name": "财富",
+    "desc": "你获得1资金，若存在其他队友则他们也获得",
+    "category": "补给",
+    "isTeamShared": true,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "获得1资金"
+  },
+  {
+    "id": "allybuff_select_4",
+    "name": "补给",
+    "desc": "你接下来的2次刷新变为免费（可叠加），若存在其他队友则他们也获得",
+    "category": "补给",
+    "isTeamShared": true,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "接下来2次刷新免费（可叠加）"
+  },
+  {
+    "id": "allybuff_select_5",
+    "name": "整备",
+    "desc": "你接下来购买的1件装备变为进阶品质",
+    "category": "补给",
+    "isTeamShared": false,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "下次购买的1件装备变为进阶品质"
+  },
+  {
+    "id": "allybuff_select_6",
+    "name": "升华",
+    "desc": "你接下来购买的1名干员变为精锐状态",
+    "category": "补给",
+    "isTeamShared": false,
+    "covenants": [],
+    "aidCovenant": "",
+    "iconPath": "",
+    "summary": "下次购买的1名干员变为精锐状态"
+  }
+]

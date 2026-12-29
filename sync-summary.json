@@ -1,0 +1,33 @@
+{
+  "status": "changed",
+  "publishedAt": "2026-12-30T04:09:49.088774+08:00",
+  "mode": "sync-upstream",
+  "dataVersion": "2026.12.30.1",
+  "fileCount": 1684,
+  "changes": {
+    "added": [
+      "icons/enemies/enemy_10163_mnctur_2.png",
+      "icons/enemies/enemy_1103_wdkght_2.png",
+      "icons/enemies/enemy_1104_lfkght.png",
+      "icons/enemies/enemy_1405_boomer_2.png",
+      "icons/enemies/enemy_1429_lrwzrd_2.png"
+    ],
+    "deleted": [],
+    "modified": [
+      "version_changes.json",
+      "version_notes.json"
+    ]
+  },
+  "counts": {
+    "added": 5,
+    "deleted": 0,
+    "modified": 2
+  },
+  "classification": "auto_publish",
+  "reasons": [],
+  "bundle": {
+    "path": "bundles/data-json.zip",
+    "size": 490968,
+    "sha256": "b08e256aba901103da790ccc91f1c0dab9d4e776cceb82115052cec636922848"
+  }
+}

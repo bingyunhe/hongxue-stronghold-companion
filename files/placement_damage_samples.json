@@ -1,0 +1,1057 @@
+[
+  {
+    "name": "Mechanist(卫戍协议)",
+    "normal": 11039,
+    "elite": 20024
+  },
+  {
+    "name": "Misery(卫戍协议)",
+    "normal": 10999,
+    "elite": 11803
+  },
+  {
+    "name": "Miss.Christine",
+    "normal": 7352,
+    "elite": 12483
+  },
+  {
+    "name": "Mon3tr",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "Pith(卫戍协议)",
+    "normal": 27976,
+    "elite": 43063
+  },
+  {
+    "name": "Raidian(卫戍协议)",
+    "normal": 7579,
+    "elite": 17088
+  },
+  {
+    "name": "Sharp(卫戍协议)",
+    "normal": 18125,
+    "elite": 21140
+  },
+  {
+    "name": "Stormeye(卫戍协议)",
+    "normal": 21689,
+    "elite": 28461
+  },
+  {
+    "name": "Touch(卫戍协议)",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "W",
+    "normal": 29735,
+    "elite": 45492
+  },
+  {
+    "name": "乌啾",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "乌尔比安",
+    "normal": 57884,
+    "elite": 59500
+  },
+  {
+    "name": "予愿安洁莉娜",
+    "normal": 109419,
+    "elite": 143299
+  },
+  {
+    "name": "云迹",
+    "normal": 29511,
+    "elite": 44097
+  },
+  {
+    "name": "仇白",
+    "normal": 59114,
+    "elite": 71775
+  },
+  {
+    "name": "令",
+    "normal": 6103,
+    "elite": 11532
+  },
+  {
+    "name": "伊内丝",
+    "normal": 14787,
+    "elite": 16780
+  },
+  {
+    "name": "伊桑",
+    "normal": 34019,
+    "elite": 55728
+  },
+  {
+    "name": "伊芙利特",
+    "normal": 10687,
+    "elite": 17065
+  },
+  {
+    "name": "伺夜",
+    "normal": 45805,
+    "elite": 57643
+  },
+  {
+    "name": "余",
+    "normal": 43057,
+    "elite": 55430
+  },
+  {
+    "name": "佩佩",
+    "normal": 43468,
+    "elite": 65067
+  },
+  {
+    "name": "信仰搅拌机",
+    "normal": 39442,
+    "elite": 47635
+  },
+  {
+    "name": "假日威龙陈",
+    "normal": 43591,
+    "elite": 70286
+  },
+  {
+    "name": "傀影",
+    "normal": 14293,
+    "elite": 11622
+  },
+  {
+    "name": "克莱门莎",
+    "normal": 69330,
+    "elite": 68644
+  },
+  {
+    "name": "冻河",
+    "normal": 44506,
+    "elite": 52881
+  },
+  {
+    "name": "凛御银灰",
+    "normal": 43940,
+    "elite": 56030
+  },
+  {
+    "name": "凯尔希",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "凯尔希·思衡托",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "凯瑟琳",
+    "normal": 9304,
+    "elite": 6199
+  },
+  {
+    "name": "初雪",
+    "normal": 10331,
+    "elite": 18621
+  },
+  {
+    "name": "刻俄柏",
+    "normal": 15145,
+    "elite": 28502
+  },
+  {
+    "name": "华法琳",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "卡涅利安",
+    "normal": 49134,
+    "elite": 60001
+  },
+  {
+    "name": "卡达",
+    "normal": 9953,
+    "elite": 17692
+  },
+  {
+    "name": "历阵锐枪芬",
+    "normal": 14585,
+    "elite": 20284
+  },
+  {
+    "name": "可露希尔",
+    "normal": 44029,
+    "elite": 77517
+  },
+  {
+    "name": "史尔特尔",
+    "normal": 45496,
+    "elite": 49731
+  },
+  {
+    "name": "号角",
+    "normal": 19690,
+    "elite": 38149
+  },
+  {
+    "name": "司霆惊蛰",
+    "normal": 61996,
+    "elite": 61978
+  },
+  {
+    "name": "吉星",
+    "normal": 32774,
+    "elite": 51217
+  },
+  {
+    "name": "哈洛德",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "国度",
+    "normal": 55215,
+    "elite": 76618
+  },
+  {
+    "name": "圣约送葬人",
+    "normal": 52562,
+    "elite": 59682
+  },
+  {
+    "name": "圣聆初雪",
+    "normal": 136793,
+    "elite": 142371
+  },
+  {
+    "name": "地灵",
+    "normal": 10915,
+    "elite": 19634
+  },
+  {
+    "name": "塑心",
+    "normal": 18636,
+    "elite": 46750
+  },
+  {
+    "name": "塔露拉",
+    "normal": 108544,
+    "elite": 123872
+  },
+  {
+    "name": "塞雷娅",
+    "normal": 11064,
+    "elite": 13959
+  },
+  {
+    "name": "复奏",
+    "normal": 18065,
+    "elite": 48033
+  },
+  {
+    "name": "夏栎",
+    "normal": 8959,
+    "elite": 9568
+  },
+  {
+    "name": "夕",
+    "normal": 27199,
+    "elite": 35693
+  },
+  {
+    "name": "多萝西",
+    "normal": 22257,
+    "elite": 22321
+  },
+  {
+    "name": "夜莺",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "奥尔佳",
+    "normal": 17382,
+    "elite": 24699
+  },
+  {
+    "name": "奥斯塔",
+    "normal": 34535,
+    "elite": 53700
+  },
+  {
+    "name": "妮芙",
+    "normal": 17952,
+    "elite": 21864
+  },
+  {
+    "name": "娜仁图亚",
+    "normal": 81060,
+    "elite": 95523
+  },
+  {
+    "name": "娜斯提",
+    "normal": 10688,
+    "elite": 17173
+  },
+  {
+    "name": "安哲拉",
+    "normal": 12312,
+    "elite": 22495
+  },
+  {
+    "name": "安洁莉娜",
+    "normal": 18518,
+    "elite": 37218
+  },
+  {
+    "name": "宴",
+    "normal": 17455,
+    "elite": 23309
+  },
+  {
+    "name": "寒檀",
+    "normal": 25158,
+    "elite": 42802
+  },
+  {
+    "name": "山",
+    "normal": 64030,
+    "elite": 79662
+  },
+  {
+    "name": "嵯峨",
+    "normal": 19468,
+    "elite": 26044
+  },
+  {
+    "name": "左乐",
+    "normal": 38945,
+    "elite": 39598
+  },
+  {
+    "name": "帕拉斯",
+    "normal": 31582,
+    "elite": 44284
+  },
+  {
+    "name": "年",
+    "normal": 11711,
+    "elite": 14016
+  },
+  {
+    "name": "幽灵鲨",
+    "normal": 20680,
+    "elite": 45750
+  },
+  {
+    "name": "异客",
+    "normal": 26172,
+    "elite": 53903
+  },
+  {
+    "name": "弑君者",
+    "normal": 12716,
+    "elite": 21690
+  },
+  {
+    "name": "引星棘刺",
+    "normal": 32385,
+    "elite": 71431
+  },
+  {
+    "name": "归溟幽灵鲨",
+    "normal": 20616,
+    "elite": 35636
+  },
+  {
+    "name": "忍冬",
+    "normal": 20804,
+    "elite": 30082
+  },
+  {
+    "name": "怒潮凛冬",
+    "normal": 35715,
+    "elite": 53327
+  },
+  {
+    "name": "慕斯",
+    "normal": 17345,
+    "elite": 22062
+  },
+  {
+    "name": "截云",
+    "normal": 14087,
+    "elite": 32281
+  },
+  {
+    "name": "承曦格雷伊",
+    "normal": 31488,
+    "elite": 53409
+  },
+  {
+    "name": "折光",
+    "normal": 8228,
+    "elite": 20974
+  },
+  {
+    "name": "折桠",
+    "normal": 32297,
+    "elite": 40681
+  },
+  {
+    "name": "拉普兰德",
+    "normal": 43173,
+    "elite": 55715
+  },
+  {
+    "name": "拜松",
+    "normal": 9105,
+    "elite": 16218
+  },
+  {
+    "name": "推进之王",
+    "normal": 11839,
+    "elite": 17621
+  },
+  {
+    "name": "提丰",
+    "normal": 14915,
+    "elite": 29176
+  },
+  {
+    "name": "摆渡人",
+    "normal": 21678,
+    "elite": 46529
+  },
+  {
+    "name": "斥罪",
+    "normal": 52834,
+    "elite": 71641
+  },
+  {
+    "name": "斩业星熊",
+    "normal": 83310,
+    "elite": 96233
+  },
+  {
+    "name": "斯卡蒂",
+    "normal": 23898,
+    "elite": 19585
+  },
+  {
+    "name": "新约能天使",
+    "normal": 39886,
+    "elite": 43869
+  },
+  {
+    "name": "旅骨",
+    "normal": 8125,
+    "elite": 15968
+  },
+  {
+    "name": "早露",
+    "normal": 21167,
+    "elite": 27502
+  },
+  {
+    "name": "星极",
+    "normal": 19783,
+    "elite": 30485
+  },
+  {
+    "name": "星源",
+    "normal": 15152,
+    "elite": 37656
+  },
+  {
+    "name": "星熊",
+    "normal": 17060,
+    "elite": 22007
+  },
+  {
+    "name": "望",
+    "normal": 34744,
+    "elite": 34792
+  },
+  {
+    "name": "机械师",
+    "normal": 54603,
+    "elite": 66643
+  },
+  {
+    "name": "杰克",
+    "normal": 23928,
+    "elite": 42060
+  },
+  {
+    "name": "极光",
+    "normal": 16336,
+    "elite": 23054
+  },
+  {
+    "name": "林",
+    "normal": 61901,
+    "elite": 82934
+  },
+  {
+    "name": "棘刺",
+    "normal": 26669,
+    "elite": 30974
+  },
+  {
+    "name": "森蚺",
+    "normal": 24210,
+    "elite": 30424
+  },
+  {
+    "name": "歌蕾蒂娅",
+    "normal": 25163,
+    "elite": 26737
+  },
+  {
+    "name": "止颂",
+    "normal": 18032,
+    "elite": 21855
+  },
+  {
+    "name": "死芒",
+    "normal": 60335,
+    "elite": 88999
+  },
+  {
+    "name": "水月",
+    "normal": 48402,
+    "elite": 72748
+  },
+  {
+    "name": "水灯心",
+    "normal": 96149,
+    "elite": 111283
+  },
+  {
+    "name": "泡泡",
+    "normal": 11027,
+    "elite": 17875
+  },
+  {
+    "name": "波登可",
+    "normal": 8669,
+    "elite": 12824
+  },
+  {
+    "name": "泥岩",
+    "normal": 28498,
+    "elite": 39271
+  },
+  {
+    "name": "流明",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "浊心斯卡蒂",
+    "normal": 11540,
+    "elite": 22473
+  },
+  {
+    "name": "海沫",
+    "normal": 41829,
+    "elite": 46595
+  },
+  {
+    "name": "涤火杰西卡",
+    "normal": 19960,
+    "elite": 32727
+  },
+  {
+    "name": "淬羽赫默",
+    "normal": 8349,
+    "elite": 7706
+  },
+  {
+    "name": "深巡",
+    "normal": 26511,
+    "elite": 35010
+  },
+  {
+    "name": "深靛",
+    "normal": 9917,
+    "elite": 15870
+  },
+  {
+    "name": "渡桥",
+    "normal": 17562,
+    "elite": 26198
+  },
+  {
+    "name": "温蒂",
+    "normal": 28020,
+    "elite": 31250
+  },
+  {
+    "name": "溯光星源",
+    "normal": 20577,
+    "elite": 30711
+  },
+  {
+    "name": "澄闪",
+    "normal": 12996,
+    "elite": 29173
+  },
+  {
+    "name": "灰喉",
+    "normal": 16348,
+    "elite": 32159
+  },
+  {
+    "name": "灵知",
+    "normal": 24154,
+    "elite": 38780
+  },
+  {
+    "name": "烈夏",
+    "normal": 28978,
+    "elite": 50297
+  },
+  {
+    "name": "烛煌",
+    "normal": 42305,
+    "elite": 68104
+  },
+  {
+    "name": "焰尾",
+    "normal": 20590,
+    "elite": 27226
+  },
+  {
+    "name": "焰影苇草",
+    "normal": 42378,
+    "elite": 71624
+  },
+  {
+    "name": "煌",
+    "normal": 36246,
+    "elite": 46597
+  },
+  {
+    "name": "玛恩纳",
+    "normal": 40518,
+    "elite": 64014
+  },
+  {
+    "name": "珊比",
+    "normal": 58304,
+    "elite": 58040
+  },
+  {
+    "name": "琳琅诗怀雅",
+    "normal": 21622,
+    "elite": 23062
+  },
+  {
+    "name": "琴柳",
+    "normal": 16302,
+    "elite": 15811
+  },
+  {
+    "name": "瑕光",
+    "normal": 20799,
+    "elite": 29690
+  },
+  {
+    "name": "瑰盐",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "电弧",
+    "normal": 6495,
+    "elite": 14087
+  },
+  {
+    "name": "白铁",
+    "normal": 16615,
+    "elite": 15668
+  },
+  {
+    "name": "百炼嘉维尔",
+    "normal": 45746,
+    "elite": 49269
+  },
+  {
+    "name": "真理",
+    "normal": 7376,
+    "elite": 13175
+  },
+  {
+    "name": "真言",
+    "normal": 65036,
+    "elite": 67484
+  },
+  {
+    "name": "砾",
+    "normal": 10643,
+    "elite": 13072
+  },
+  {
+    "name": "空弦",
+    "normal": 32571,
+    "elite": 36765
+  },
+  {
+    "name": "纯烬艾雅法拉",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "维什戴尔",
+    "normal": 63014,
+    "elite": 85049
+  },
+  {
+    "name": "维伊",
+    "normal": 20769,
+    "elite": 45629
+  },
+  {
+    "name": "维娜·维多利亚",
+    "normal": 58611,
+    "elite": 86987
+  },
+  {
+    "name": "缄默德克萨斯",
+    "normal": 21482,
+    "elite": 29284
+  },
+  {
+    "name": "缇缇",
+    "normal": 80738,
+    "elite": 98417
+  },
+  {
+    "name": "缪尔赛思",
+    "normal": 13369,
+    "elite": 18576
+  },
+  {
+    "name": "罗比菈塔",
+    "normal": 7474,
+    "elite": 11280
+  },
+  {
+    "name": "耀骑士临光",
+    "normal": 32100,
+    "elite": 62104
+  },
+  {
+    "name": "老鲤",
+    "normal": 23112,
+    "elite": 30159
+  },
+  {
+    "name": "耶拉",
+    "normal": 9849,
+    "elite": 19530
+  },
+  {
+    "name": "能天使",
+    "normal": 31327,
+    "elite": 33237
+  },
+  {
+    "name": "至简",
+    "normal": 11488,
+    "elite": 15459
+  },
+  {
+    "name": "艾丝黛尔",
+    "normal": 25619,
+    "elite": 46848
+  },
+  {
+    "name": "艾丽妮",
+    "normal": 51276,
+    "elite": 43757
+  },
+  {
+    "name": "艾雅法拉",
+    "normal": 35685,
+    "elite": 68885
+  },
+  {
+    "name": "荒芜拉普兰德",
+    "normal": 30346,
+    "elite": 110322
+  },
+  {
+    "name": "莎草",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "莫斯提马",
+    "normal": 32520,
+    "elite": 42028
+  },
+  {
+    "name": "莫菲丝",
+    "normal": 105470,
+    "elite": 124292
+  },
+  {
+    "name": "莱伊",
+    "normal": 32565,
+    "elite": 41587
+  },
+  {
+    "name": "菲亚梅塔",
+    "normal": 12360,
+    "elite": 15455
+  },
+  {
+    "name": "蓝毒",
+    "normal": 15058,
+    "elite": 22374
+  },
+  {
+    "name": "蕾缪安",
+    "normal": 42417,
+    "elite": 54239
+  },
+  {
+    "name": "薇薇安娜",
+    "normal": 21859,
+    "elite": 27469
+  },
+  {
+    "name": "蛇屠箱",
+    "normal": 7369,
+    "elite": 12363
+  },
+  {
+    "name": "褐果",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "角峰",
+    "normal": 10065,
+    "elite": 10558
+  },
+  {
+    "name": "诗怀雅",
+    "normal": 12121,
+    "elite": 14328
+  },
+  {
+    "name": "谬因",
+    "normal": 13660,
+    "elite": 43344
+  },
+  {
+    "name": "贝洛内",
+    "normal": 44425,
+    "elite": 60972
+  },
+  {
+    "name": "赤刃明霄陈",
+    "normal": 119941,
+    "elite": 126610
+  },
+  {
+    "name": "赫德雷",
+    "normal": 28729,
+    "elite": 57817
+  },
+  {
+    "name": "赫拉格",
+    "normal": 14186,
+    "elite": 21894
+  },
+  {
+    "name": "车尔尼",
+    "normal": 20716,
+    "elite": 32456
+  },
+  {
+    "name": "远牙",
+    "normal": 21778,
+    "elite": 24370
+  },
+  {
+    "name": "迷迭香",
+    "normal": 40876,
+    "elite": 58125
+  },
+  {
+    "name": "逻各斯",
+    "normal": 24003,
+    "elite": 93092
+  },
+  {
+    "name": "遥",
+    "normal": 14433,
+    "elite": 32451
+  },
+  {
+    "name": "郁金香(卫戍协议)",
+    "normal": 34862,
+    "elite": 54157
+  },
+  {
+    "name": "酒神",
+    "normal": 28502,
+    "elite": 96375
+  },
+  {
+    "name": "重岳",
+    "normal": 26723,
+    "elite": 30288
+  },
+  {
+    "name": "野鬃",
+    "normal": 7960,
+    "elite": 11331
+  },
+  {
+    "name": "铃兰",
+    "normal": 4743,
+    "elite": 8420
+  },
+  {
+    "name": "银灰",
+    "normal": 39071,
+    "elite": 56150
+  },
+  {
+    "name": "铸铁",
+    "normal": 13810,
+    "elite": 17320
+  },
+  {
+    "name": "锏",
+    "normal": 54874,
+    "elite": 64634
+  },
+  {
+    "name": "锡人",
+    "normal": 13895,
+    "elite": 33569
+  },
+  {
+    "name": "镜匠",
+    "normal": 26115,
+    "elite": 34071
+  },
+  {
+    "name": "闪灵",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "阿",
+    "normal": 20423,
+    "elite": 26630
+  },
+  {
+    "name": "阿斯卡纶",
+    "normal": 107857,
+    "elite": 120246
+  },
+  {
+    "name": "阿米娅",
+    "normal": 37603,
+    "elite": 47281
+  },
+  {
+    "name": "陈",
+    "normal": 19646,
+    "elite": 28218
+  },
+  {
+    "name": "陨星",
+    "normal": 16737,
+    "elite": 36189
+  },
+  {
+    "name": "隐德来希",
+    "normal": 83792,
+    "elite": 101860
+  },
+  {
+    "name": "雪猎",
+    "normal": 23388,
+    "elite": 30253
+  },
+  {
+    "name": "霍尔海雅",
+    "normal": 16041,
+    "elite": 35408
+  },
+  {
+    "name": "霜叶",
+    "normal": 15927,
+    "elite": 21782
+  },
+  {
+    "name": "青枳",
+    "normal": 8299,
+    "elite": 16416
+  },
+  {
+    "name": "领主·Sharp",
+    "normal": 47604,
+    "elite": 60760
+  },
+  {
+    "name": "风丸",
+    "normal": 27300,
+    "elite": 32554
+  },
+  {
+    "name": "风笛",
+    "normal": 22538,
+    "elite": 28703
+  },
+  {
+    "name": "风絮",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "魔王",
+    "normal": 0,
+    "elite": 0
+  },
+  {
+    "name": "鸿雪",
+    "normal": 25050,
+    "elite": 30241
+  },
+  {
+    "name": "麦哲伦",
+    "normal": 6783,
+    "elite": 12752
+  },
+  {
+    "name": "黍",
+    "normal": 9234,
+    "elite": 12581
+  },
+  {
+    "name": "黑",
+    "normal": 15942,
+    "elite": 22514
+  },
+  {
+    "name": "黑键",
+    "normal": 26121,
+    "elite": 40970
+  }
+]
