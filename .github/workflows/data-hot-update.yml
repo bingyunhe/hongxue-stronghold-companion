@@ -90,6 +90,15 @@ jobs:
             $sha = $channel.Split()[0]
             $manifest = Join-Path $env:RUNNER_TEMP 'previous.json'
             gh api "repos/$env:GITHUB_REPOSITORY/contents/data-manifest.json?ref=$sha" -H 'Accept: application/vnd.github.raw+json' > $manifest
+            if ($env:MODE -ne 'publish-from-main') {
+              $entry = (Get-Content $manifest -Raw | ConvertFrom-Json).files | Where-Object path -eq 'version_changes.json'
+              if ($entry -and $entry.sha256 -ne (Get-FileHash data/version_changes.json).Hash) {
+                $history = Join-Path $env:RUNNER_TEMP 'previous-versions.json'
+                gh api "repos/$env:GITHUB_REPOSITORY/contents/files/version_changes.json?ref=$sha" -H 'Accept: application/vnd.github.raw+json' > $history
+                if ((Get-FileHash $history).Hash -ne $entry.sha256) { throw 'Version archive checksum mismatch' }
+                "VERSION_ARCHIVE=$history" >> $env:GITHUB_ENV
+              }
+            }
             "channel=$sha" >> $env:GITHUB_OUTPUT
           }
           if ($bot) { "bot=$($bot.Split()[0])" >> $env:GITHUB_OUTPUT }
@@ -101,7 +110,9 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install --only-binary=:all: Pillow
-          python -B data/sync_upstream.py --output-dir $env:CANDIDATE
+          $options = @('--output-dir', $env:CANDIDATE)
+          if ($env:VERSION_ARCHIVE) { $options += @('--version-archive', $env:VERSION_ARCHIVE) }
+          python -B data/sync_upstream.py @options
 
       - name: Build channel
         id: build

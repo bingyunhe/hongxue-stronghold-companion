@@ -6,7 +6,7 @@ from stat import FILE_ATTRIBUTE_REPARSE_POINT
 
 from output_batch import validate_paths
 
-DATA_VERSION = "2026.12.29.2"
+DATA_VERSION = "2026.12.29.3"
 EXCLUDED = {"maa_resource", "model", "tests", "icons/skin_avatars"}
 
 
