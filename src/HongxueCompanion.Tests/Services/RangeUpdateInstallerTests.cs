@@ -251,6 +251,46 @@ public sealed class RangeUpdateInstallerTests : IDisposable
         Assert.Null(_service.PendingScriptPath);
     }
 
+    [Theory]
+    [InlineData("range")]
+    [InlineData("delta")]
+    public async Task RestoredTreeMustPassSignatureCheckBeforePreparingScript(string route)
+    {
+        const string launcher = "HongxueCompanion.exe";
+        _files[launcher] = "reused launcher"u8.ToArray();
+        BuildPackage();
+        _delta = BuildDelta();
+        var installed = Path.Combine(_service.MainDirectory, launcher);
+        string? staged = null;
+        var service = new UpdateService(_http, _service.CurrentVersion)
+        {
+            MainDirectory = _service.MainDirectory,
+            DownloadCacheDirectory = _service.DownloadCacheDirectory,
+            SignatureVerifier = new(path =>
+            {
+                if (path == installed) return new(0, "Publisher", "CA");
+                staged = path;
+                Assert.Equal(_files[launcher], File.ReadAllBytes(path));
+                return new(PortableSignatureVerifier.NoSignature, "", "");
+            })
+        };
+        var info = await service.CheckForUpdateAsync(githubToken: Guid.NewGuid().ToString("N"));
+        Assert.NotNull(info?.Delta);
+        if (route == "delta") info = info with { Manifest = null };
+
+        var error = await Assert.ThrowsAsync<UpdateIntegrityException>(() => service.DownloadAndApplyUpdateAsync(info));
+        Assert.True(error.IsDelta);
+        Assert.Contains(launcher, error.Message);
+        Assert.NotNull(staged);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(staged)));
+        Assert.True(File.Exists(installed));
+        Assert.Null(service.PendingScriptPath);
+        Assert.Null(service.PendingStagingDir);
+        Assert.Equal(route == "range", _ranges.Count > 0);
+        Assert.Equal(route == "delta", _requests.Contains("delta"));
+        Assert.DoesNotContain("full", _requests);
+    }
+
     private HttpResponseMessage Respond(HttpRequestMessage request)
     {
         var uri = request.RequestUri!;
