@@ -286,6 +286,7 @@ public partial class SidePanelWindow : Window
         TrackingView.DeployPage.RoundEnemyPanel.DataContext = enemyVm;
         enemyVm.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName == nameof(EnemyViewModel.CurrentMode)) VersionView.RefreshMode();
             if (e.PropertyName == nameof(EnemyViewModel.Forecast))
                 TrackingView.DeployPage.SetForecast(enemyVm.Forecast);
         };
@@ -2163,6 +2164,7 @@ public partial class SidePanelWindow : Window
         EnemyVm.ReloadCatalog(data);
         SetCodexBosses(data.Bosses.Bosses);
         SetCodexTactics(data.Tactics);
+        SetVersionChanges(data);
         HistoryView.ReloadGameData(data);
         ((ListBoxItem)CodexSegment.Items[0]).Tag = _allOperators.Count(o => !o.IsRotatedOut);
         ((ListBoxItem)CodexSegment.Items[1]).Tag = _allEquipment.Count;
@@ -2190,8 +2192,14 @@ public partial class SidePanelWindow : Window
         ((ListBoxItem)CodexSegment.Items[3]).Tag = bosses.Count;
     }
 
+    internal void SetVersionChanges(GameDataSnapshot data)
+    {
+        ((ListBoxItem)CodexSegment.Items[5]).Tag = data.VersionChanges.Count;
+        VersionView.Reload(this, data);
+    }
+
     private void OnCodexWidthChanged(object sender, SizeChangedEventArgs e)
-        => ((ListBox)sender).Tag = e.NewSize.Width < 245;
+        => ((ListBox)sender).Tag = e.NewSize.Width < 330;
 
     private Task PopulateReferenceAsync(int index, ReferenceCatalogueView page)
     {
@@ -2211,9 +2219,10 @@ public partial class SidePanelWindow : Window
         int index = CodexSegment.SelectedIndex;
         OperatorView.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
         EquipmentView.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
-        ReferenceHost.Visibility = index >= 2 ? Visibility.Visible : Visibility.Collapsed;
+        VersionView.Visibility = index == 5 ? Visibility.Visible : Visibility.Collapsed;
+        ReferenceHost.Visibility = index is >= 2 and <= 4 ? Visibility.Visible : Visibility.Collapsed;
         Task portraitsReady = Task.CompletedTask;
-        if (index >= 2)
+        if (index is >= 2 and <= 4)
         {
             if (!_referencePages.TryGetValue(index, out var page))
             {
@@ -2223,7 +2232,7 @@ public partial class SidePanelWindow : Window
             }
             ReferenceHost.Content = page;
         }
-        if (IsLoaded) PageTransition.SlideIn(index switch { 0 => OperatorView, 1 => EquipmentView, _ => ReferenceHost }, fromY: 8);
+        if (IsLoaded) PageTransition.SlideIn(index switch { 0 => OperatorView, 1 => EquipmentView, 5 => VersionView, _ => ReferenceHost }, fromY: 8);
         await portraitsReady;
     }
 

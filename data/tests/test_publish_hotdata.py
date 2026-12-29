@@ -184,6 +184,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(["recognition_signature_changes"], result["reasons"])
         self.assertEqual(lock, publish.read(self.out / "upstream-lock.json"))
         self.assertEqual([1], publish.read(self.out / "files/operators.json"))
+        self.assertEqual([1], publish.read(self.out / "files/version_changes.json"))
         self.assertEqual(b"\x00", (self.out / "files/template/field-sprites.bin").read_bytes())
         with ZipFile(self.out / publish.BUNDLE) as archive:
             for name in samples:

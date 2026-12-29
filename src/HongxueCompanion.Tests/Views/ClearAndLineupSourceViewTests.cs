@@ -221,15 +221,12 @@ internal static class ClearAndLineupSourceViewTests
     public static void VerifyReferenceCodex(bool night)
     {
         string folder = Directory.CreateTempSubdirectory("codex-reference-").FullName;
-        var data = Path.Combine(AppContext.BaseDirectory, "data");
-        var store = new JsonDataStore(data);
-        var operators = Await(store.LoadOperatorsAsync());
-        operators.AddRange(Await(store.LoadCustomOperatorsAsync()));
-        var (equipment, _) = Await(store.LoadEquipmentAsync());
-        var strategies = Await(store.LoadStrategiesAsync());
-        var bosses = new BossDataService();
-        Await(bosses.LoadAsync(data));
-        var calculator = new CovenantCalculator(operators, [], new Dictionary<string, string>());
+        var data = Await(GameDataSnapshot.LoadAsync(DataAssetResolver.Builtin));
+        var operators = data.Operators;
+        var equipment = data.Equipment;
+        var strategies = data.Strategies;
+        var bosses = data.Bosses;
+        var calculator = data.CovenantCalculator;
         var panel = new SidePanelWindow(new(), new(), new(), new(), new(), new(),
             new LineupViewModel(new LineupStore(Path.Combine(folder, "lineups"), calculator.EquipmentRules), calculator),
             new LineupShareService(calculator.EquipmentRules, Path.Combine(folder, "share")), operators, equipment,
@@ -239,8 +236,9 @@ internal static class ClearAndLineupSourceViewTests
         try
         {
             panel.SetCodexBosses(bosses.Bosses);
-            var tactics = Await(store.LoadTacticsAsync());
+            var tactics = data.Tactics;
             panel.SetCodexTactics(tactics);
+            panel.SetVersionChanges(data);
             panel.Show();
             Pump();
             var segment = (ListBox)panel.FindName("CodexSegment");
@@ -278,7 +276,9 @@ internal static class ClearAndLineupSourceViewTests
                 shot.Render(drawing);
                 UiVisualAssertions.SaveOptional(shot, Path.Combine(TestOutput.Directory, $"{kind}-pinned-{night}-{scale}.png"));
             }
-            var counts = new[] { operators.Count(op => !op.IsRotatedOut), equipment.Count, strategies.Count, bosses.Bosses.Count, CodexBounty.Load().Length };
+            var counts = new[] { operators.Count(op => !op.IsRotatedOut), equipment.Count, strategies.Count,
+                bosses.Bosses.Count, CodexBounty.Load().Length, data.VersionChanges.Count };
+            segment.Items.Count.Should().Be(counts.Length);
             var times = new List<object>();
             foreach (double scale in new[] { 1d, 1.25 })
             {

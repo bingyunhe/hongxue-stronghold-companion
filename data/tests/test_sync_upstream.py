@@ -137,6 +137,17 @@ class RouteTests(unittest.TestCase):
 
 
 class SyncTests(unittest.TestCase):
+    def test_version_history_generated_with_curated_notes(self):
+        self.assertIn("version_changes", sync.OUTPUTS)
+        self.assertNotIn("version_notes", sync.OUTPUTS)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sync.shutil, "copytree"), \
+                patch.object(sync.subprocess, "run") as run:
+            out = Path(tmp)
+            sync.generate(out, out, {"sha256": {}, "artCommit": "local", "gameCommit": "local"}, None)
+            self.assertEqual((sync.DATA / "version_notes.json").read_bytes(),
+                             (out / "version_notes.json").read_bytes())
+            self.assertEqual("build_version_changes.py", run.call_args.args[0][2].name)
+
     def test_no_network_when_local_table_is_missing(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(upstream, "fetch") as request:
             with self.assertRaises(FileNotFoundError):

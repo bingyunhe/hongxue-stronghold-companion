@@ -361,11 +361,13 @@
                                     <ListBoxItem Content="策略" />
                                     <ListBoxItem Content="首领" />
                                     <ListBoxItem Content="机变" />
+                                    <ListBoxItem Content="版本" />
                                 </ListBox>
                             </Border>
                             <Grid>
                                 <views:OperatorBrowseView x:Name="OperatorView" />
                                 <views:EquipmentBrowseView x:Name="EquipmentView" Visibility="Collapsed" />
+                                <views:VersionChangesView x:Name="VersionView" Visibility="Collapsed" />
                                 <ContentControl x:Name="ReferenceHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Visibility="Collapsed" />
                             </Grid>
                         </DockPanel>

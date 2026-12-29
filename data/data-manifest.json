@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "dataVersion": "2026.12.29.1",
+  "dataVersion": "2026.12.29.2",
   "minAppVersion": "1.13.3",
   "files": [
     {
@@ -8387,6 +8387,16 @@
       "path": "template/op_card.png",
       "size": 41434,
       "sha256": "cb4101dc4b872ba7578ab7d5cd4baf9e4dd04df8698cdfbdfe717b098bd79261"
+    },
+    {
+      "path": "version_changes.json",
+      "size": 147037,
+      "sha256": "029d26f3db87e8144f19c9f48d5921ba5cacd6f50ccee19d7bc6421824765161"
+    },
+    {
+      "path": "version_notes.json",
+      "size": 267,
+      "sha256": "2a510ff09222ae6daeccda5e26c2e42dd8f52ac3091c0fcc77934bd7beacd505"
     }
   ],
   "deleted": []
