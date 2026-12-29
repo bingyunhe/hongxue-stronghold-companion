@@ -1791,7 +1791,7 @@ public class OcrScannerServiceTests
     [InlineData("坚守盾牌", false, true)]
     public async Task PurchasePipelineReadsPendingFundsWithoutWaitingForPeriodicHud(string purchased, bool eligible, bool unreliableFunds)
     {
-        var reader = CreateEconomyReader();
+        var reader = CreateEconomyReader(() => _purchaseTick);
         var money = 4;
         _ocr.Setup(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), It.Is<int>(x => x > 1700), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()))
             .Returns((byte[] _, int x, int y, int _, int _) => Task.FromResult<IReadOnlyList<OcrTextResult>>([new(money.ToString(), (x, y, 20, 30))]));
@@ -1800,6 +1800,9 @@ public class OcrScannerServiceTests
             new ShopReader(_ocr.Object, _names) { Theme = GameShopTheme.Closure }, _ocr.Object, new(), _names)
         {
             CaptureTick = () => _purchaseTick, EconomyReader = reader,
+            EconomyUtcNow = () => DateTime.UnixEpoch.AddMilliseconds(_purchaseTick),
+            // Other scanners can change the shared recent frames between Observe and Begin.
+            ScanSamples = new(),
             PurchaseTargets = () => catalog,
             AutomaticPurchaseTracking = true,
         };
@@ -1825,9 +1828,10 @@ public class OcrScannerServiceTests
         results.Should().Equal(eligible ? new[] { purchased } : []);
         if (eligible)
         {
-            var sample = RecognitionDiagnostics.Samples.Freeze().First(s => s.Kind == "商店购买核对" &&
+            var sample = scanner.ScanSamples.Freeze().Single(s => s.Kind == "商店购买核对" &&
                 s.Frames.Any(f => f.Image.Length == _purchaseBmp!.Length) && s.Result.Contains(purchased));
             sample.Frames.Length.Should().BeGreaterThan(1);
+            Assert.Contains(sample.Frames, f => !f.Image.AsSpan().SequenceEqual(sample.Frames[^1].Image));
         }
         int expectedCalls = eligible && unreliableFunds ? 6 : 4;
         _ocr.Verify(e => e.RecognizeLineAsync(It.IsAny<byte[]>(), It.Is<int>(x => x > 1700), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<int>()),

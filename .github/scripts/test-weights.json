@@ -427,5 +427,7 @@
   "HongxueCompanion.Tests.Views.UiVisualAssertionsTests": 0.0029,
   "HongxueCompanion.Tests.Views.UpdateDialogTests": 0.2151,
   "HongxueCompanion.Tests.Views.UpdateHistoryViewTests": 2.6845,
-  "HongxueCompanion.Tests.Views.UpdateProxyViewTests": 0.6543
+  "HongxueCompanion.Tests.Views.UpdateProxyViewTests": 0.6543,
+  "HongxueCompanion.Tests.Views.VersionChangesViewTests": 3.0520,
+  "HongxueCompanion.Tests.Views.WhatsNewViewTests": 1.1613
 }
