@@ -216,7 +216,9 @@ public sealed record VersionComparison(VersionChange Entry, string Status, IRead
     }
 
     private static readonly Regex Tokens = new(
-        @"<[^<>\r\n]+>|【[^【】\r\n]+】|[+-]?\([+-]?\d+(?:\.\d+)?[+-]\d+(?:\.\d+)?×层数\)%?|\d+[个名](?=[<【])|[+-]?\d+(?:[,.]\d+)*%?(?![A-Za-z0-9])|[A-Za-z0-9]+|.",
+        @"<[^<>\r\n]+>|【[^【】\r\n]+】|[+-]?\([+-]?\d+(?:\.\d+)?[+-]\d+(?:\.\d+)?×层数\)%?|\d+[个名](?=[<【])|" +
+        @"[+-]?\d+(?:[,.]\d+)*%?\([+-]?\d+(?:[,.]\d+)*%?\)|[一两二三四五六七八九十]\([一两二三四五六七八九十]\)|" +
+        @"[+-]?\d+(?:[,.]\d+)*%?(?![A-Za-z0-9])|[A-Za-z0-9]+|.",
         RegexOptions.Singleline);
 
     public static IReadOnlyList<DiffPart> Diff(string before, string after)

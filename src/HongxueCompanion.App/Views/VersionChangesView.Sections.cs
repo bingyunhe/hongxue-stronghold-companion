@@ -31,8 +31,9 @@ public partial class VersionChangesView
                     [Plain(section.Label + "  " + (section.Current?.Body ?? "已移出"))]));
         }
 
-        var ranks = sections.Where(s => s.Kind == VersionSectionKind.Rank && Show(s)).ToArray();
-        if (ranks.Length > 0) RenderRanks(panel, ranks, removed ? null : current);
+        bool traits = entry.Category == "干员";
+        var ranks = sections.Where(s => s.Kind == VersionSectionKind.Rank && (traits || Show(s))).ToArray();
+        if (ranks.Any(Show)) RenderRanks(panel, ranks, removed ? null : current, traits);
 
         var effects = sections.Where(s => s.Kind is not (VersionSectionKind.Property or VersionSectionKind.Rank)).ToArray();
         foreach (var section in effects.Where(Show))
@@ -100,17 +101,36 @@ public partial class VersionChangesView
     private static string? Rail(VersionSection section) =>
         section.Before == null ? "SuccessBrush" : section.Selected == null ? "DangerBrush" : null;
 
-    private void RenderRanks(StackPanel panel, VersionSection[] ranks, string? current)
+    private sealed record MergedRank(string Text, IReadOnlyList<InlineDiffPart> Parts);
+
+    private void RenderRanks(StackPanel panel, VersionSection[] ranks, string? current, bool traits)
     {
-        var box = new StackPanel();
+        var normal = traits ? ranks.FirstOrDefault(s => s.Label == "普通") : null;
+        var elite = traits ? ranks.FirstOrDefault(s => s.Label == "精锐") : null;
+        var before = Merge(normal?.Before, elite?.Before);
+        var selected = Merge(normal?.Selected, elite?.Selected);
+        bool later = current != null && ranks.Any(s => s.ChangedLater);
+        var latest = later ? Merge(normal?.Current, elite?.Current, normal?.Selected?.Heading ?? "") : null;
         bool rewrite = ranks.Any(s => s.IsRewrite);
+        bool inline = (before != null || ranks.All(s => s.Before == null)) &&
+                      (selected != null || ranks.All(s => s.Selected == null));
+        bool legend = latest != null || (rewrite ? before != null || selected != null : inline);
+        var box = new StackPanel();
         string heading = Heading(ranks[0]);
-        if (heading != "" || rewrite)
+        if (heading != "" || rewrite || legend)
         {
             var header = new DockPanel();
-            if (rewrite)
+            if (rewrite || legend)
             {
-                var tag = Label(heading == "" ? "效果重做" : "特质重做", "TextSecondaryBrush");
+                string tagText = heading == "" ? "效果重做" : "特质重做";
+                var tag = Label(rewrite ? tagText : "", "TextSecondaryBrush");
+                if (rewrite && legend) tag.FontSize = 10;
+                if (legend)
+                {
+                    tag.Inlines.Add(new Run(rewrite ? " · 普通 " : "普通 "));
+                    tag.Inlines.Add(EliteRun("(精锐)"));
+                }
+                tag.Margin = new Thickness(4, 0, 0, 0);
                 DockPanel.SetDock(tag, Dock.Right);
                 header.Children.Add(tag);
             }
@@ -120,20 +140,48 @@ public partial class VersionChangesView
 
         if (rewrite)
         {
-            box.Children.Add(ComparisonBox("原效果", "DangerBrush",
+            box.Children.Add(ComparisonBox("原效果", "DangerBrush", before != null ? [MergedBody(before)] :
                 ranks.Where(s => s.Before != null).Select(s => Rank(s.Label, Plain(s.Before!.Body)))));
-            box.Children.Add(ComparisonBox("现效果", "SuccessBrush",
+            box.Children.Add(ComparisonBox("现效果", "SuccessBrush", selected != null ? [MergedBody(selected)] :
                 ranks.Where(s => s.Selected != null).Select(s => Rank(s.Label, Plain(s.Selected!.Body)))));
+        }
+        else if (inline)
+        {
+            box.Children.Add(MergedBody(selected ?? before!, before?.Text));
         }
         else
         {
             foreach (var section in ranks)
                 box.Children.Add(Rank(section.Label, InlineBody(section.Before?.Body, section.Selected?.Body)));
         }
-        if (current != null && ranks.Any(s => s.ChangedLater))
-            box.Children.Add(ComparisonBox(current, "AccentBrush", ranks.Where(s => s.ChangedLater)
-                .Select(s => Rank(s.Label, Plain(CurrentBody(s))))));
+        if (later)
+            box.Children.Add(ComparisonBox(current!, "AccentBrush", latest != null ? [MergedBody(latest)] :
+                ranks.Where(s => traits || s.ChangedLater).Select(s => Rank(s.Label, Plain(CurrentBody(s))))));
         panel.Children.Add(Frame(box, Rail(ranks[0])));
+
+        static MergedRank? Merge(VersionValue? a, VersionValue? b, string? selectedHeading = null)
+        {
+            if (a == null || b == null || a.Heading != b.Heading) return null;
+            var prefix = selectedHeading != null && a.Heading != "" && a.Heading != selectedHeading
+                ? a.Heading + " · " : "";
+            var parts = InlineDiffFormatter.Format(prefix + a.Body, prefix + b.Body);
+            return parts == null ? null : new(string.Concat(parts.Select(p => p.Text)), parts);
+        }
+    }
+
+    private static TextBlock MergedBody(MergedRank rank, string? before = null)
+    {
+        var body = InlineBody(before ?? rank.Text, rank.Text, rank.Parts);
+        body.FontSize = 11.5;
+        body.Margin = new Thickness(0, 3, 0, 0);
+        return body;
+    }
+
+    private static Run EliteRun(string text)
+    {
+        var run = new Run(text) { FontWeight = FontWeights.Bold };
+        run.SetResourceReference(TextElement.ForegroundProperty, "EliteTextBrush");
+        return run;
     }
 
     private DockPanel Rank(string label, TextBlock body)
@@ -304,50 +352,47 @@ public partial class VersionChangesView
 
     private static Run Caption(string value)
     {
-        var run = new Run(value) { FontWeight = FontWeights.SemiBold, FontSize = 11 };
+        var run = new Run(value) { FontWeight = FontWeights.SemiBold };
         run.SetResourceReference(TextElement.ForegroundProperty, "TextSecondaryBrush");
         return run;
     }
 
-    private static TextBlock InlineBody(string? old, string? next)
+    private static TextBlock InlineBody(string? old, string? next, IReadOnlyList<InlineDiffPart>? merged = null)
     {
         if (old == null || next == null) return Plain(next ?? old ?? "无");
         var body = Body();
+        int offset = 0;
         var left = old.Split('\n');
         var right = next.Split('\n');
         for (int i = 0; i < Math.Max(left.Length, right.Length); i++)
         {
-            if (i > 0) body.Inlines.Add(new LineBreak());
+            if (i > 0)
+            {
+                body.Inlines.Add(new LineBreak());
+                offset++;
+            }
             var parts = VersionComparison.Diff(left.ElementAtOrDefault(i) ?? "", right.ElementAtOrDefault(i) ?? "");
             for (int j = 0; j < parts.Count; j++)
             {
                 var part = parts[j];
                 if (part.Kind == DiffKind.Equal)
                 {
-                    TooltipText.AppendWithBadges(body, part.Text, comparing: false);
+                    AppendEqual(body, part.Text, merged, offset);
+                    offset += part.Text.Length;
                     continue;
                 }
                 // Thin spaces belong to the presentation only. Keep the diff and the original strings intact.
                 if (j > 0 && IsHan(parts[j - 1].Text[^1])) body.Inlines.Add(new Run("\u2009"));
                 bool paired = part.Kind == DiffKind.Delete && j + 1 < parts.Count && parts[j + 1].Kind == DiffKind.Insert;
                 string replacement = paired ? parts[++j].Text : "";
-                // Keep a short replacement together; long formula pairs can break only at the arrow.
-                if (paired && part.Text.Length + replacement.Length <= 12)
+                AppendChange(body, part.Text, part.Kind == DiffKind.Delete);
+                if (part.Kind == DiffKind.Insert) offset += part.Text.Length;
+                if (paired)
                 {
-                    var pair = new TextBlock();
-                    AppendChange(pair, part.Text, true);
-                    pair.Inlines.Add(Caption(" → "));
-                    AppendChange(pair, replacement, false);
-                    body.Inlines.Add(new InlineUIContainer(pair) { BaselineAlignment = BaselineAlignment.Center });
-                }
-                else
-                {
-                    AppendChange(body, part.Text, part.Kind == DiffKind.Delete);
-                    if (paired)
-                    {
-                        body.Inlines.Add(Caption(" → "));
-                        AppendChange(body, replacement, false);
-                    }
+                    bool shortPair = part.Text.Length + replacement.Length <= 16;
+                    body.Inlines.Add(Caption(shortPair ? "\u00A0→\u00A0" : " →\u00A0"));
+                    AppendChange(body, replacement, false);
+                    offset += replacement.Length;
                 }
                 if (j + 1 < parts.Count && IsHan(parts[j + 1].Text[0])) body.Inlines.Add(new Run("\u2009"));
             }
@@ -357,6 +402,29 @@ public partial class VersionChangesView
         static bool IsHan(char c) => c is >= '\u3400' and <= '\u9fff';
     }
 
+    // Use formatter positions so literal parentheses and formulae never acquire elite styling.
+    private static void AppendEqual(TextBlock body, string text, IReadOnlyList<InlineDiffPart>? merged, int offset)
+    {
+        int start = 0;
+        if (merged != null)
+        {
+            int index = -offset;
+            foreach (var part in merged)
+            {
+                if (index >= text.Length) break;
+                if (part.IsElite && index >= 0 && index + part.Text.Length <= text.Length)
+                {
+                    TooltipText.AppendWithBadges(body, text[start..index], comparing: true);
+                    body.Inlines.Add(new Run("\u2060"));
+                    body.Inlines.Add(EliteRun(part.Text));
+                    start = index + part.Text.Length;
+                }
+                index += part.Text.Length;
+            }
+        }
+        TooltipText.AppendWithBadges(body, text[start..], comparing: merged != null);
+    }
+
     private static void AppendChange(TextBlock body, string text, bool deleted)
     {
         var run = new Run(text) { FontWeight = deleted ? FontWeights.SemiBold : FontWeights.Bold };
@@ -364,11 +432,9 @@ public partial class VersionChangesView
         run.SetResourceReference(TextElement.ForegroundProperty, deleted ? "DangerBrush" : "SuccessTextBrush");
         run.SetResourceReference(TextElement.BackgroundProperty, deleted ? "DangerSoftBrush" : "SuccessTintBrush");
         if (text.Contains("×层数") && text.Length <= 22)
-        {
-            var formula = new TextBlock();
-            formula.Inlines.Add(run);
-            body.Inlines.Add(new InlineUIContainer(formula) { BaselineAlignment = BaselineAlignment.Center });
-        }
-        else body.Inlines.Add(run);
+            run.Text = string.Join("\u2060", text.ToCharArray());
+        else if (text.Length <= 16 && text.Contains('('))
+            run.Text = text.Replace("(", "\u2060(");
+        body.Inlines.Add(run);
     }
 }
