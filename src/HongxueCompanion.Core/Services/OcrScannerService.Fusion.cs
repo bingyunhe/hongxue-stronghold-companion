@@ -187,7 +187,7 @@ public partial class OcrScannerService
             if (next.View == ViewOwnership.Spectating && before.View != next.View)
             {
                 _reviewNames = null;
-                RecognitionDiagnostics.Samples.ClearRecent();
+                ScanSamples.ClearRecent();
             }
         }
         if (shopChanged) GameStateUpdated?.Invoke(_gameState);

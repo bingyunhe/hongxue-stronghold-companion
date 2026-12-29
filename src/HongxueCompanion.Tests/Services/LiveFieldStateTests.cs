@@ -11,9 +11,24 @@ public class LiveFieldStateTests
     {
         IntPtr game = 42;
         var handles = new Queue<IntPtr>([7, 0, 0, game]);
-        Assert.True(await OcrScannerService.WaitForGameForegroundAsync(game, handles.Dequeue, CancellationToken.None));
+        using var cancellation = new CancellationTokenSource();
+        long elapsed = 0;
+        Task Delay(int milliseconds, CancellationToken token)
+        {
+            Assert.Equal(cancellation.Token, token);
+            Assert.Equal(20, milliseconds);
+            elapsed += milliseconds;
+            Assert.True(elapsed <= 600);
+            return Task.CompletedTask;
+        }
+
+        Assert.True(await OcrScannerService.WaitForGameForegroundAsync(game, handles.Dequeue, cancellation.Token, () => elapsed, Delay));
         Assert.Empty(handles);
-        Assert.False(await OcrScannerService.WaitForGameForegroundAsync(game, () => 7, CancellationToken.None));
+        Assert.Equal(60, elapsed);
+
+        elapsed = 0;
+        Assert.False(await OcrScannerService.WaitForGameForegroundAsync(game, () => 7, cancellation.Token, () => elapsed, Delay));
+        Assert.Equal(600, elapsed);
     }
 
     [Theory]

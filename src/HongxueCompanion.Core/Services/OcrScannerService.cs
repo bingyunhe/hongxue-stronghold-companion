@@ -59,6 +59,8 @@ public partial class OcrScannerService : IDisposable
     private (ulong Hash, int Width, int Height, GameConnectionService? Connection, long Capture, int Run, int Dialog, bool Uncovered, BoardRecognizer? ManualView, bool BossRound)? _checkedFrame;
     private int _shopReadRun = -1;
     internal Func<long> CaptureTick { get; init; } = () => Environment.TickCount64;
+    internal Func<DateTime> EconomyUtcNow { get; init; } = () => DateTime.UtcNow;
+    internal RecognitionSampleHistory ScanSamples { get; init; } = RecognitionDiagnostics.Samples;
     private DateTimeOffset? _captureEpoch;
     private DateTimeOffset CapturedAt(long tick) =>
         (_captureEpoch ??= DateTimeOffset.UtcNow.AddMilliseconds(-CaptureTick())).AddMilliseconds(tick);
@@ -730,7 +732,7 @@ public partial class OcrScannerService : IDisposable
         if (cards.Count != _gameState.ShopItems.Count) return false;
         if (EconomyReader != null && Arbitration.Economy.Needs(FrameEvidence.VisualHud))
         {
-            if (DateTime.UtcNow >= _nextEconomyRead || EconomyReader.WalletPixelsChanged(pixels)) return false;
+            if (EconomyUtcNow() >= _nextEconomyRead || EconomyReader.WalletPixelsChanged(pixels)) return false;
             if (_automaticPurchaseTracking && _lastObservedBalance.Length > 0)
             {
                 balance ??= EconomyReader.SampleMoneyPixels(pixels);
@@ -1004,7 +1006,7 @@ public partial class OcrScannerService : IDisposable
             }
             if (_runEnded) { diagnosticFrame = null; return; }
 
-            var samples = RecognitionDiagnostics.Samples;
+            var samples = ScanSamples;
             var frame = FrameArbitration(Pixels() is { } currentPixels && BoardRecognizer.BoardControls(currentPixels).Spectating);
             bool spectating = frame.Spectating;
             if (spectating) InvalidateShopLayout();
@@ -1732,7 +1734,7 @@ public partial class OcrScannerService : IDisposable
         ShopEconomy? previous;
         lock (_runLock)
         {
-            bool calibrationDue = DateTime.UtcNow >= _nextEconomyRead;
+            bool calibrationDue = EconomyUtcNow() >= _nextEconomyRead;
             if (revision != _runRevision || !forceFundsRead && (!calibrationDue || purchaseOnly)) return default;
             bool sameRun = _purchaseEconomyRun == revision;
             var known = sameRun ? _purchaseEconomy : null;
@@ -1785,7 +1787,7 @@ public partial class OcrScannerService : IDisposable
                     _economy.Current is { IsPreparation: true } last && read.Round == last.Round &&
                     read.Mode == last.Mode && read.Money == last.Money && EconomyReader!.WalletRemainingMs is > 0 and var remaining)
                     interval = TimeSpan.FromMilliseconds(Math.Min(6000, remaining));
-                _nextEconomyRead = DateTime.UtcNow + interval;
+                _nextEconomyRead = EconomyUtcNow() + interval;
             }
             var fusion = Fusion;
             var previous = _economy.Current;
@@ -1838,7 +1840,7 @@ public partial class OcrScannerService : IDisposable
             _nextSteadyShopScan = 0;
             _fastPurchaseUntil = 0;
             _lastFieldDrag = null;
-            RecognitionDiagnostics.Samples.ClearRecent();
+            ScanSamples.ClearRecent();
             _economy.Reset();
             _liveState?.Clear();
             _otherViewState = null;

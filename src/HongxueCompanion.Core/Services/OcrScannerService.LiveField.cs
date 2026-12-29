@@ -690,14 +690,20 @@ public partial class OcrScannerService
 
     internal static readonly TimeSpan ManualRecognitionLimit = TimeSpan.FromSeconds(8);
 
-    public static async Task<bool> WaitForGameForegroundAsync(IntPtr game, Func<IntPtr> foreground, CancellationToken token)
+    public static Task<bool> WaitForGameForegroundAsync(IntPtr game, Func<IntPtr> foreground, CancellationToken token)
+    {
+        var timer = Stopwatch.StartNew();
+        return WaitForGameForegroundAsync(game, foreground, token, () => timer.ElapsedMilliseconds, Task.Delay);
+    }
+
+    internal static async Task<bool> WaitForGameForegroundAsync(IntPtr game, Func<IntPtr> foreground, CancellationToken token,
+        Func<long> elapsedMilliseconds, Func<int, CancellationToken, Task> delay)
     {
         // SetForegroundWindow may succeed before the desktop has finished handing off focus.
-        var timer = Stopwatch.StartNew();
         while (foreground() != game)
         {
-            if (timer.ElapsedMilliseconds >= 600) return false;
-            await Task.Delay(20, token);
+            if (elapsedMilliseconds() >= 600) return false;
+            await delay(20, token);
         }
         return true;
     }
