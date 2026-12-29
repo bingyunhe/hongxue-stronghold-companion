@@ -2,6 +2,17 @@ param([string]$ResultsDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+function Test-SameJobExecution($Job, $Prior) {
+    if ($Job.id -eq $Prior.id) { return $true }
+    # GitHub may copy a successful job under a new ID and run_attempt.
+    # Require the same runner and the complete execution interval in that case.
+    foreach ($field in 'runner_id', 'started_at', 'completed_at') {
+        if (!$Job.PSObject.Properties[$field] -or !$Prior.PSObject.Properties[$field] -or
+            !$Job.$field -or $Job.$field -ne $Prior.$field) { return $false }
+    }
+    return $true
+}
+
 function Resolve-TestGroupArtifactSelection {
     param(
         [Parameter(Mandatory)][string[]]$TestGroupNames,
@@ -10,28 +21,43 @@ function Resolve-TestGroupArtifactSelection {
         [Parameter(Mandatory)][scriptblock]$GetArtifacts
     )
 
+    $jobs = @(& $GetJobs $CurrentAttempt)
+    $currentJobs = @{}
     $selected = @{}
-    for ($attempt = $CurrentAttempt; $attempt -ge 1 -and $selected.Count -lt $TestGroupNames.Count; $attempt--) {
-        $jobs = @(& $GetJobs $attempt)
-        foreach ($group in $TestGroupNames) {
-            if ($selected.ContainsKey($group)) { continue }
-            # An attempt can include jobs carried forward from an earlier execution.
-            $executions = @($jobs | Where-Object {
-                if (![string]::Equals($_.name, "Public tests ($group)", [StringComparison]::Ordinal)) { return $false }
-                if ($_.run_attempt -isnot [int] -and $_.run_attempt -isnot [long]) { throw "Invalid run_attempt for $group" }
-                $_.run_attempt -eq $attempt
-            })
-            if (!$executions.Count) { continue }
-            if ($executions.Count -ne 1) { throw "Duplicate jobs for $group in attempt $attempt" }
-            $job = $executions[0]
-            if ($job.status -cne 'completed' -or $job.conclusion -cne 'success') {
-                throw "Invalid $group attempt $attempt ($($job.status), $($job.conclusion))"
-            }
-            $selected[$group] = $attempt
+    foreach ($group in $TestGroupNames) {
+        $executions = @($jobs | Where-Object { [string]::Equals($_.name, "Public tests ($group)", [StringComparison]::Ordinal) })
+        if (!$executions.Count) { throw "Missing jobs for $group in attempt $CurrentAttempt" }
+        if ($executions.Count -ne 1) { throw "Duplicate jobs for $group in attempt $CurrentAttempt" }
+        $job = [pscustomobject]$executions[0]
+        if ($job.status -cne 'completed' -or $job.conclusion -cne 'success') {
+            throw "Invalid $group attempt $CurrentAttempt ($($job.status), $($job.conclusion))"
         }
+        if ($job.run_attempt -isnot [int] -and $job.run_attempt -isnot [long]) { throw "Invalid run_attempt for $group" }
+        if (!$job.PSObject.Properties['id'] -or ($job.id -isnot [int] -and $job.id -isnot [long]) -or $job.id -le 0) {
+            throw "Invalid job ID for $group"
+        }
+        $currentJobs[$group] = $job
+        $selected[$group] = $CurrentAttempt
     }
-    $missing = @($TestGroupNames | Where-Object { !$selected.ContainsKey($_) })
-    if ($missing.Count) { throw "Missing jobs for $($missing -join ', ')" }
+
+    for ($attempt = 1; $attempt -lt $CurrentAttempt; $attempt++) {
+        $earlier = @(& $GetJobs $attempt)
+        foreach ($group in $TestGroupNames) {
+            if ($selected[$group] -ne $CurrentAttempt) { continue }
+            $job = $currentJobs[$group]
+            foreach ($entry in $earlier) {
+                if (![string]::Equals($entry.name, $job.name, [StringComparison]::Ordinal)) { continue }
+                $prior = [pscustomobject]$entry
+                if (!(Test-SameJobExecution $job $prior)) { continue }
+                if ($prior.status -cne 'completed' -or $prior.conclusion -cne 'success') {
+                    throw "Invalid $group attempt $attempt ($($prior.status), $($prior.conclusion))"
+                }
+                $selected[$group] = $attempt
+                break
+            }
+        }
+        if ($CurrentAttempt -notin $selected.Values) { break }
+    }
 
     $artifacts = @(& $GetArtifacts)
     foreach ($group in $TestGroupNames) {

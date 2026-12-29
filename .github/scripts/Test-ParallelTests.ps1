@@ -121,19 +121,29 @@ try {
     Write-Output 'PASS TRX weights, method and class means, Unicode, ordering and merge'
 
     . "$PSScriptRoot/Resolve-TestGroupArtifacts.ps1"
-    $firstJobs = foreach ($group in $testGroupNames) {
-        @{ name = "Public tests ($group)"; run_attempt = 1; status = 'completed'; conclusion = 'success' }
-    }
     $ids = 1..$testGroupNames.Count
+    function Copy-TestJobs($Jobs, $Attempt) {
+        foreach ($original in $Jobs) {
+            $copy = $original.Clone()
+            $copy.run_attempt = $Attempt
+            $copy
+        }
+    }
+    $firstJobs = foreach ($n in $ids) {
+        @{ name = "Public tests ($($testGroupNames[$n-1]))"; id = 100000000000L + $n; run_attempt = 1
+           status = 'completed'; conclusion = 'success' }
+    }
     $firstArtifacts = foreach ($n in $ids) {
         @{ name = "test-results-1-$($testGroupNames[$n-1])"; id = $n; expired = $false }
     }
     $selectionCases = @('first', 'partial', 'summary-only', 'double-digits', 'carried', 'failed', 'cancelled',
-        'skipped', 'unfinished', 'unknown', 'invalid-attempt', 'duplicate-job', 'missing-job', 'duplicate-artifact', 'missing-artifact', 'expired')
+        'shard-7', 'copied-jobs', 'three-attempts', 'full-rerun', 'missing-original', 'missing-id', 'zero-id', 'negative-id', 'string-id', 'fractional-id',
+        'skipped', 'unfinished', 'unknown', 'invalid-attempt', 'duplicate-job', 'missing-job', 'duplicate-artifact', 'missing-artifact', 'missing-artifact-id', 'expired')
     foreach ($case in $selectionCases) {
-        $latest = $firstJobs[2].Clone()
-        $latest.run_attempt = 2
-        $byAttempt = @{ 1 = $firstJobs; 2 = @($latest) }
+        $secondJobs = Copy-TestJobs $firstJobs 2
+        $latest = $secondJobs[2]
+        $latest.id = 203
+        $byAttempt = @{ 1 = $firstJobs; 2 = $secondJobs }
         $newArtifact = @{ name = 'test-results-2-shard-3'; id = 23; expired = $false }
         $packages = $firstArtifacts + $newArtifact
         $current = 2
@@ -142,15 +152,60 @@ try {
         $errorPattern = $null
         switch ($case) {
             'first' { $current = 1; $expectedIds = $ids }
-            'summary-only' { $byAttempt[2] = @(@{ name = 'Windows .NET tests' }); $expectedIds = $ids }
+            'summary-only' { $byAttempt[2] += @{ name = 'Windows .NET tests'; id = 299 }; $latest.id = $firstJobs[2].id; $expectedIds = $ids }
             'double-digits' {
                 $current = 10
-                $byAttempt[10] = @($latest.Clone())
-                $byAttempt[10][0].run_attempt = 10
+                $byAttempt[10] = Copy-TestJobs $secondJobs 10
+                $byAttempt[10][2].id = 1003
                 $packages += @{ name = 'test-results-10-shard-3'; id = 103; expired = $false }
                 $expectedIds[2] = 103
             }
-            'carried' { $byAttempt[2] += $firstJobs + @{ name = 'Public tests (shard-3) extra'; run_attempt = 2 } }
+            'carried' { $secondJobs[0].run_attempt = 1; $byAttempt[2] += @{ name = 'Public tests (shard-3) extra'; id = 209; run_attempt = 2 } }
+            { $_ -in 'shard-7','copied-jobs','missing-original' } {
+                $latest.id = $firstJobs[2].id
+                $secondJobs[6].id = 207
+                $packages = $firstArtifacts + @{ name = 'test-results-2-shard-7'; id = 27; expired = $false }
+                $expectedIds = $ids.Clone()
+                $expectedIds[6] = 27
+                if ($case -eq 'copied-jobs') {
+                    $byAttempt[1] = foreach ($n in $ids) {
+                        $old = $firstJobs[$n-1].Clone()
+                        $old.runner_id = $n
+                        $old.started_at = '2026-12-29T01:27:20Z'
+                        $old.completed_at = '2026-12-29T01:32:17Z'
+                        $secondJobs[$n-1] = $old.Clone()
+                        $secondJobs[$n-1].run_attempt = 2
+                        $secondJobs[$n-1].id = 200 + $n
+                        $old
+                    }
+                    $secondJobs[6].started_at = '2026-12-29T01:45:21Z'
+                    $secondJobs[6].completed_at = '2026-12-29T01:48:44Z'
+                }
+                if ($case -eq 'missing-original') {
+                    $packages = $packages[1..8] + @{ name = 'test-results-2-shard-1'; id = 21; expired = $false }
+                    $errorPattern = 'test-results-1-shard-1, found 0'
+                }
+            }
+            'three-attempts' {
+                $current = 3
+                $byAttempt[3] = Copy-TestJobs $secondJobs 3
+                $byAttempt[3][6].id = 307
+                $packages += @{ name = 'test-results-3-shard-7'; id = 37; expired = $false }
+                $expectedIds[6] = 37
+            }
+            'full-rerun' {
+                $packages = $firstArtifacts.Clone()
+                foreach ($n in $ids) {
+                    $secondJobs[$n-1].id = 200 + $n
+                    $packages += @{ name = "test-results-2-shard-$n"; id = 20 + $n; expired = $false }
+                    $expectedIds[$n-1] = 20 + $n
+                }
+            }
+            'missing-id' { $latest.Remove('id'); $errorPattern = 'Invalid job ID for shard-3' }
+            'zero-id' { $latest.id = 0; $errorPattern = 'Invalid job ID for shard-3' }
+            'negative-id' { $latest.id = -1; $errorPattern = 'Invalid job ID for shard-3' }
+            'string-id' { $latest.id = '203'; $errorPattern = 'Invalid job ID for shard-3' }
+            'fractional-id' { $latest.id = 2.5; $errorPattern = 'Invalid job ID for shard-3' }
             'failed' { $latest.conclusion = 'failure'; $errorPattern = 'Invalid shard-3 attempt 2' }
             'cancelled' { $latest.conclusion = 'cancelled'; $errorPattern = 'Invalid shard-3 attempt 2' }
             'skipped' { $latest.conclusion = 'skipped'; $errorPattern = 'Invalid shard-3 attempt 2' }
@@ -158,9 +213,10 @@ try {
             'unknown' { $latest.conclusion = $null; $errorPattern = 'Invalid shard-3 attempt 2' }
             'invalid-attempt' { $latest.run_attempt = $null; $errorPattern = 'Invalid run_attempt for shard-3' }
             'duplicate-job' { $byAttempt[2] += $latest; $errorPattern = 'Duplicate jobs for shard-3' }
-            'missing-job' { $byAttempt[1] = $firstJobs[0..($firstJobs.Count-2)]; $errorPattern = "Missing jobs for $($testGroupNames[-1])" }
+            'missing-job' { $byAttempt[2] = $secondJobs[0..($secondJobs.Count-2)]; $errorPattern = "Missing jobs for $($testGroupNames[-1])" }
             'duplicate-artifact' { $packages += $newArtifact; $errorPattern = 'test-results-2-shard-3, found 2' }
             'missing-artifact' { $packages = $firstArtifacts; $errorPattern = 'test-results-2-shard-3, found 0' }
+            'missing-artifact-id' { $newArtifact.id = $null; $errorPattern = 'Missing artifact ID for test-results-2-shard-3' }
             'expired' { $newArtifact.expired = $true; $errorPattern = 'Expired .*test-results-2-shard-3' }
         }
         try {
@@ -183,11 +239,13 @@ try {
             if (($args -join ' ') -cne 'api --paginate --slurp mock/jobs?per_page=100') { throw 'Missing pagination' }
             ConvertTo-Json -Depth 5 -InputObject @(@{ jobs = $firstJobs[0..2] }, @{ jobs = $firstJobs[3..($firstJobs.Count-1)] })
         }
-        $selection = Resolve-TestGroupArtifactSelection $testGroupNames 2 {
+        $requests = [Collections.Generic.List[int]]::new()
+        $selection = Resolve-TestGroupArtifactSelection $testGroupNames 1 {
             param($number)
-            if ($number -ne 2) { throw 'Unnecessary request for an earlier attempt' }
-            Get-TestRunItems mock/jobs jobs | ForEach-Object { $_.run_attempt = 2; $_ }
-        } { $firstArtifacts | ForEach-Object { $_.name = $_.name.Replace('results-1-', 'results-2-'); $_ } }
+            $requests.Add($number)
+            Get-TestRunItems mock/jobs jobs
+        } { $firstArtifacts }
+        if (($requests -join ',') -cne '1') { throw 'Expected one request for the first attempt' }
         if (($selection.ArtifactId -join ',') -cne ($ids -join ',')) { throw 'Missing paginated results' }
     }
     Write-Output 'PASS paginated job selection and early stop'
