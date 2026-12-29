@@ -27,7 +27,8 @@ public sealed class UpdateTransferTests
         File.WriteAllText(Path.Combine(app.FullName, "update-layout.json"),
             """{"formatVersion":1,"executable":"app/HongxueCompanion.exe"}""");
         var program = Path.Combine(runtime.FullName, "HongxueCompanion.exe");
-        File.WriteAllText(program, "old");
+        var oldProgram = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "HongxueCompanion.exe"));
+        File.WriteAllBytes(program, oldProgram);
         var profile = Path.Combine(root.FullName, relative);
         Directory.CreateDirectory(profile);
         var tracking = Path.Combine(profile, "tracking.json");
@@ -63,7 +64,7 @@ public sealed class UpdateTransferTests
                 await prepare();
                 File.Exists(service.PendingScriptPath).Should().BeTrue();
             }
-            File.ReadAllText(program).Should().Be("old");
+            Assert.Equal(oldProgram, File.ReadAllBytes(program));
             File.ReadAllText(tracking).Should().Be("[]");
         }
         finally

@@ -43,7 +43,7 @@ public record UpdateInfo(
     public bool FromMirrorChyan { get; init; }
 }
 
-/// <summary>Thrown when the downloaded package does not match the published SHA-256.</summary>
+/// <summary>Thrown when the package fails checksum or Authenticode verification.</summary>
 public class UpdateIntegrityException(string message) : Exception(message)
 {
     public bool IsDelta { get; init; }
@@ -85,6 +85,7 @@ public partial class UpdateService
     }
 
     internal string MainDirectory { get; init; } = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+    internal PortableSignatureVerifier SignatureVerifier { get; init; } = PortableSignatureVerifier.Default;
     public Version CurrentVersion { get; }
 
     /// <summary>
@@ -299,7 +300,7 @@ public partial class UpdateService
         CleanupStaleUpdateDirs();
         var tempDir = Directory.CreateTempSubdirectory("ASPAssistant-Update-").FullName;
         bool mirrorPatch = false;
-        bool restoringGitHubDelta = false;
+        bool allowFullFallback = false;
         try
         {
             var zipPath = Path.Combine(tempDir, Path.GetFileName(info.AssetName));
@@ -309,6 +310,7 @@ public partial class UpdateService
                 var release = await TryDownloadMirrorChyanAsync(info, mirrorCdk, zipPath, fullOnly, progress, ct);
                 expectedHash = release?.Sha256;
                 mirrorPatch = release?.UpdateType == "incremental";
+                allowFullFallback = mirrorPatch;
                 if (expectedHash is null)
                 {
                     SetTransferStatus($"{DownloadNotice}，正在检查 GitHub 备用下载");
@@ -337,7 +339,7 @@ public partial class UpdateService
                     var executable = await TryRestoreRangesAsync(info, manifest, checksumsText, appDir, extractDir, progress, ct);
                     if (executable is not null)
                     {
-                        await PrepareScriptAsync(extractDir, executable, true);
+                        await VerifyAndPrepareScriptAsync(extractDir, executable, true);
                         return null;
                     }
                 }
@@ -363,20 +365,23 @@ public partial class UpdateService
             else if (delta is null) ZipFile.ExtractToDirectory(zipPath, extractDir);
             else
             {
-                restoringGitHubDelta = true;
+                allowFullFallback = true;
                 await Task.Run(() => DeltaInstaller.Restore(zipPath, appDir, extractDir,
                     CurrentVersion.ToString(3), info.Version, ct), ct);
-                restoringGitHubDelta = false;
+                allowFullFallback = false;
             }
 
             // Resolve the source directory inside the zip: release.yml zips publish/win-x64,
             // so the archive usually has a single root folder.
             var subDirs = Directory.GetDirectories(extractDir);
             var sourceDir = subDirs.Length == 1 && Directory.GetFiles(extractDir).Length == 0 ? subDirs[0] : extractDir;
-            await PrepareScriptAsync(sourceDir, ResolvePackageExecutable(sourceDir), mirrorPatch || delta is not null);
+            var newExecutable = ResolvePackageExecutable(sourceDir);
+            // 还原结束后，签名拒绝必须直接报告，不能被 Mirror 酱的完整包回退吞掉。
+            allowFullFallback = false;
+            await VerifyAndPrepareScriptAsync(sourceDir, newExecutable, mirrorPatch || delta is not null);
             return null;
         }
-        catch (Exception ex) when ((mirrorPatch || restoringGitHubDelta) && !ct.IsCancellationRequested &&
+        catch (Exception ex) when (allowFullFallback && !ct.IsCancellationRequested &&
             ex is InvalidDataException or JsonException or FileNotFoundException or DirectoryNotFoundException or UpdateIntegrityException)
         {
             SetTransferStatus(mirrorPatch ? "Mirror酱 增量包无法还原，正在重新请求完整包" : "增量包无法还原，正在重新下载完整包");
@@ -388,8 +393,10 @@ public partial class UpdateService
         }
         return info;
 
-        async Task PrepareScriptAsync(string sourceDir, string newExecutable, bool incremental)
+        async Task VerifyAndPrepareScriptAsync(string sourceDir, string newExecutable, bool incremental)
         {
+            var error = await Task.Run(() => SignatureVerifier.CheckUpdate(appDir, sourceDir, newExecutable), ct);
+            if (error is not null) throw IntegrityFailure($"{error}，已停止更新", incremental);
             progress?.Report(0.96);
             var parentDir = Path.GetDirectoryName(appDir) ?? appDir;
             var stamp = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
