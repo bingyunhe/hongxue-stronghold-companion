@@ -206,15 +206,46 @@ public sealed class VersionChangesTests : IDisposable
             return string.Concat(parts.Select(p => p.Text));
         }
 
-        static void RoundTrip(string before, string after)
-        {
-            var diff = VersionComparison.Diff(before, after);
-            Assert.Equal(before, string.Concat(diff.Where(p => p.Kind != DiffKind.Insert).Select(p => p.Text)));
-            Assert.Equal(after, string.Concat(diff.Where(p => p.Kind != DiffKind.Delete).Select(p => p.Text)));
-        }
-
         void Check(string layout, string expected) =>
             Assert.True(expected == string.Join(" ", layouts[layout]), $"{layout} {string.Join(" ", layouts[layout])}");
+    }
+
+    private static void RoundTrip(string before, string after)
+    {
+        var diff = VersionComparison.Diff(before, after);
+        Assert.Equal(before, string.Concat(diff.Where(p => p.Kind != DiffKind.Insert).Select(p => p.Text)));
+        Assert.Equal(after, string.Concat(diff.Where(p => p.Kind != DiffKind.Delete).Select(p => p.Text)));
+        for (int i = 1; i < diff.Count; i++) Assert.NotEqual(diff[i - 1].Kind, diff[i].Kind);
+    }
+
+    [Fact]
+    public async Task EveryShippedFieldRoundTripsIncludingHotfixes()
+    {
+        var versions = await GameVersion.LoadAsync(DataAssetResolver.Builtin);
+        Assert.Equal(12, versions[2].Changes.Length);
+        foreach (var row in versions.SelectMany(v => v.Changes))
+            foreach (string key in row.Before.Keys.Union(row.After.Keys))
+                RoundTrip(row.Before.GetValueOrDefault(key, ""), row.After.GetValueOrDefault(key, ""));
+    }
+
+    [Theory]
+    [InlineData("身前一格", "自身及")]
+    [InlineData("甲乙丙", "自甲乙并")]
+    [InlineData("【炎】层数", "使【炎】及")]
+    [InlineData("甲乙", "前甲上甲后")]
+    public void RepeatedPhraseStaysWithUnchangedText(string original, string added)
+    {
+        Assert.Equal([new DiffPart(DiffKind.Insert, added), new(DiffKind.Equal, original)],
+            VersionComparison.Diff(original, added + original));
+        Assert.Equal([new DiffPart(DiffKind.Delete, added), new(DiffKind.Equal, original)],
+            VersionComparison.Diff(added + original, original));
+    }
+
+    [Fact]
+    public void SlidingNeverSplitsNumericTokens()
+    {
+        Assert.Equal([new DiffPart(DiffKind.Insert, "自"), new(DiffKind.Equal, "1"), new(DiffKind.Insert, "及11"),
+            new(DiffKind.Equal, "层")], VersionComparison.Diff("1层", "自1及11层"));
     }
 
     [Fact]

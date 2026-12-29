@@ -9,6 +9,8 @@ public static partial class InlineDiffFormatter
 {
     // Each named group represents one family of interchangeable terms.
     [GeneratedRegex(@"(?<number>[+-]?[0-9]+(?:\.[0-9]+)?%?)" +
+        @"|(?<basis>价格|等级)(?<twice>2倍|两倍)?(?=的(?:【[^【】\r\n]+】)*层数)" +
+        @"|(?<tag>【[^【】\r\n]+】)+" +
         @"|(?<speed>(?:略微|小幅度|一定程度|较大幅度|大幅度)?缩短)" +
         @"|(?<force>小力|中等力度|较大力|大力)|(?<range>(?:大幅度)?扩大)" +
         @"|(?<jump>(?:以短暂间隔)?跳跃)|(?<effect>则?附带)")]
@@ -39,6 +41,20 @@ public static partial class InlineDiffFormatter
     /// <summary>Null means the two descriptions need separate lines.</summary>
     public static IReadOnlyList<InlineDiffPart>? Format(string normal, string elite)
     {
+        var parts = FormatBody(normal, elite);
+        if (parts != null || !elite.EndsWith('）')) return parts;
+
+        // Strip at most one complete elite-only note. The rest must match on its own.
+        int start = elite.LastIndexOf('（');
+        if (start <= 0 || normal.AsSpan().EndsWith(elite.AsSpan(start))) return null;
+        var note = elite.AsSpan(start + 1, elite.Length - start - 2);
+        if (note.IsWhiteSpace() || note.Contains('）')) return null;
+        var body = FormatBody(normal, elite[..start]);
+        return body == null ? null : [.. body, new($"({note})", IsElite: true)];
+    }
+
+    private static IReadOnlyList<InlineDiffPart>? FormatBody(string normal, string elite)
+    {
         if (normal == elite) return [new(normal)];
         if (normal.Length == elite.Length)
         {
@@ -46,7 +62,8 @@ public static partial class InlineDiffFormatter
             if (IsChineseNumber(normal[i]) && IsChineseNumber(elite[i]))
             {
                 // Only one isolated numeral may differ. Do not split 十一 or 二十.
-                if (i > 0 && IsChineseNumber(normal[i - 1]) ||
+                if (normal.LastIndexOf('【', i) > normal.LastIndexOf('】', i) ||
+                    i > 0 && IsChineseNumber(normal[i - 1]) ||
                     i + 1 < normal.Length && IsChineseNumber(normal[i + 1]) ||
                     !normal.AsSpan(i + 1).SequenceEqual(elite.AsSpan(i + 1))) return null;
                 return [new(normal[..(i + 1)]), new($"({elite[i]})", true), new(normal[(i + 1)..])];
@@ -70,10 +87,24 @@ public static partial class InlineDiffFormatter
             if (a.Value == b.Value) continue;
             var category = a.Groups.Values.Skip(1).First(group => group.Success).Name;
             if (!b.Groups[category].Success || a.Value.EndsWith('%') != b.Value.EndsWith('%')) return null;
+            if (category == "tag")
+            {
+                if (!Tags(a).SequenceEqual(Tags(b))) return null;
+                continue;
+            }
+            if (category == "basis")
+            {
+                if (a.Value != b.Groups["basis"].Value || !b.Groups["twice"].Success) return null;
+                parts.Add(new($"({b.Groups["twice"].Value})", true));
+                continue;
+            }
             parts.Add(new($"({b.Value})", true));
         }
         if (!normal.AsSpan(start).SequenceEqual(elite.AsSpan(otherStart))) return null;
         if (start < normal.Length) parts.Add(new(normal[start..]));
         return parts;
+
+        static IEnumerable<string> Tags(Match match) =>
+            match.Groups["tag"].Captures.Select(c => c.Value).Order(StringComparer.Ordinal);
     }
 }
