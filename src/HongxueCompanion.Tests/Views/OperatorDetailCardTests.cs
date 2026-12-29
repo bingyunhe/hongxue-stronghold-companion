@@ -315,7 +315,7 @@ public partial class ThemeAndHighlightTests
         void Pump() => panel.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         void CheckWidth(OperatorDetailCard detail)
         {
-            double width = detail.IsPinned ? 312 : 288;
+            const double width = 312;
             Assert.Equal(width, detail.MaxWidth);
             Assert.Equal(width, detail.ActualWidth, 1);
             var pixels = detail.PointToScreen(new Point(detail.ActualWidth, 0)).X - detail.PointToScreen(new Point()).X;

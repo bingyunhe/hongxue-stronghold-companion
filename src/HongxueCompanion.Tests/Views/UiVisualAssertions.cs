@@ -9,6 +9,15 @@ namespace HongxueCompanion.Tests.Views;
 
 internal static class UiVisualAssertions
 {
+    internal static void AssertCenteredChevron(System.Windows.Shapes.Path arrow, FrameworkElement frame)
+    {
+        Assert.True(arrow.IsVisible);
+        var bounds = arrow.RenderedGeometry.Bounds;
+        Assert.False(bounds.IsEmpty);
+        var center = arrow.TranslatePoint(new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2), frame);
+        Assert.InRange(Math.Abs(center.Y - frame.ActualHeight / 2), 0, 0.5);
+    }
+
     internal static void AssertImagesEquivalent(BitmapSource expected, BitmapSource actual, int maxDiffPixels,
         int maxRgbDiff, string label = "image", string? context = null, Func<int, int, string>? hitTest = null)
     {

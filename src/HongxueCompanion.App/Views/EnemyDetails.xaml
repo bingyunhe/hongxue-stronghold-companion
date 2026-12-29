@@ -23,6 +23,7 @@
                             <controls:Avatar Width="44" Height="44" Source="{Binding IconPath}" Text="{Binding Name}" Margin="0,0,10,0"/>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <controls:VersionChangeBadge Category="敌人" EntryName="{Binding Name}"/>
                                 <TextBlock Text="{Binding Tags}" Foreground="{DynamicResource AccentBrush}" Margin="0,3,0,0" FontSize="11" TextWrapping="Wrap"/>
                             </StackPanel>
                         </DockPanel>
@@ -61,6 +62,7 @@
                             <controls:Avatar Width="44" Height="44" Source="{Binding Entries[0].Icon}" Text="{Binding Entries[0].Title}" Margin="0,0,10,0"/>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Entries[0].Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                <controls:VersionChangeBadge Category="机变" EntryName="{Binding Entries[0].Title}"/>
                                 <TextBlock Text="悬赏敌人" FontSize="11" Margin="0,3,0,0" Foreground="{DynamicResource WarningTextBrush}"/>
                             </StackPanel>
                         </DockPanel>

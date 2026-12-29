@@ -6,6 +6,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Interop;
+using Operator = HongxueCompanion.Core.Models.Operator;
 
 namespace HongxueCompanion.App.Controls;
 
@@ -21,6 +22,33 @@ public static class PanelToolTip
     private static readonly HashSet<ToolTip> OpenTips = [];
     internal static bool Enabled { get; private set; } = true;
     internal static bool PreferRight { get; private set; }
+
+    public static readonly DependencyProperty OperatorPreviewProperty = DependencyProperty.RegisterAttached(
+        "OperatorPreview", typeof(Operator), typeof(PanelToolTip), new PropertyMetadata(null, (d, e) =>
+        {
+            var target = (FrameworkElement)d;
+            target.ToolTipOpening -= OnOperatorOpening;
+            target.ToolTip = e.NewValue;
+            if (e.NewValue == null) return;
+            ToolTipService.SetInitialShowDelay(target, 250);
+            ToolTipService.SetBetweenShowDelay(target, 0);
+            ToolTipService.SetShowDuration(target, 60000);
+            target.ToolTipOpening += OnOperatorOpening;
+        }));
+
+    public static Operator? GetOperatorPreview(DependencyObject owner) => (Operator?)owner.GetValue(OperatorPreviewProperty);
+    public static void SetOperatorPreview(DependencyObject owner, Operator? value) => owner.SetValue(OperatorPreviewProperty, value);
+
+    private static void OnOperatorOpening(object sender, ToolTipEventArgs e)
+    {
+        e.Handled = true;
+        var target = (FrameworkElement)sender;
+        if (!Enabled || !target.IsVisible || GetOperatorPreview(target) is not { } op) return;
+        var panel = HoverDetails.FindPanel(target);
+        var preview = new OperatorDetailCard(op, false, panel?.LoadoutIcons, panel?.DefaultOperatorSkill(op.Name), null);
+        preview.FitToTarget(target, WindowUiScale.SourceScale(target));
+        new HoverDetails().Open(target, preview);
+    }
 
     public static readonly DependencyProperty CovenantProperty = DependencyProperty.RegisterAttached(
         "Covenant", typeof(string), typeof(PanelToolTip), new PropertyMetadata(null, (d, e) =>
@@ -98,7 +126,7 @@ public static class PanelToolTip
         else if (window is not TrackingGuideWindow && value is ToolTip tip) Configure(tip);
     }
 
-    internal static CustomPopupPlacement[] Sides(Window window, Point origin, Size popup)
+    internal static CustomPopupPlacement[] Sides(FrameworkElement window, Point origin, Size popup)
     {
         // WPF passes the measured popup and expects placements in device pixels.
         var corner = window.PointToScreen(new Point());

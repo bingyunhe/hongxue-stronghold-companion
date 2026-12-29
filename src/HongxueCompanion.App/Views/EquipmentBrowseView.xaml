@@ -44,7 +44,7 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <TextBox x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                    <TextBox controls:TextBoxClear.IsSearch="True" x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                              Background="Transparent" Foreground="{DynamicResource TextPrimaryBrush}"
                              BorderThickness="0" Padding="0" FontSize="12" VerticalContentAlignment="Center"
                              CaretBrush="{DynamicResource AccentBrush}" />
@@ -61,6 +61,15 @@
                 <ListBoxItem Content="转职" />
             </ListBox>
         </DockPanel>
+
+        <ItemsControl x:Name="TierBar" DockPanel.Dock="Top" ItemsSource="{Binding TierChips}" Focusable="False" Margin="10,8,6,0">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate><ToggleButton Style="{StaticResource TierCellToggle}" /></DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
 
         <!-- Collapsed: chosen conditions as removable tags -->
         <ItemsControl DockPanel.Dock="Top" Margin="10,8,10,0" Focusable="False"
@@ -100,18 +109,6 @@
                 </Border>
                 <ScrollViewer Style="{StaticResource FilterCardScroll}">
                     <StackPanel>
-                        <TextBlock Text="等阶" Style="{StaticResource FilterSectionTitle}" Margin="0,0,0,7" />
-                        <ItemsControl ItemsSource="{Binding TierChips}" Focusable="False" Margin="0,0,-4,0">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate><ToggleButton Style="{StaticResource TierCellToggle}" /></DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <Border Height="1" Margin="0,12" Background="{DynamicResource LineBrush}" />
-
                         <DockPanel Margin="0,0,0,7">
                             <ToggleButton DockPanel.Dock="Right" Style="{StaticResource MatchModeToggle}" IsChecked="{Binding CategoryMatchAll}" />
                             <TextBlock Text="功能分类" Style="{StaticResource FilterSectionTitle}" />

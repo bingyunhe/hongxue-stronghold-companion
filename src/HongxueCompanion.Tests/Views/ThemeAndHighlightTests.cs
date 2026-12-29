@@ -508,7 +508,7 @@ public partial class ThemeAndHighlightTests(WpfTestHost ui)
                         var card = Descendants<OperatorDetailCard>(tip).Single();
                         card.IsPinned.Should().BeFalse();
                         card.HintRow.Visibility.Should().Be(Visibility.Collapsed);
-                        card.ActualWidth.Should().BeApproximately(288, 1);
+                        card.ActualWidth.Should().BeApproximately(312, 1);
                         var banner = (Border)label.Parent;
                         banner.ActualWidth.Should().BeApproximately(card.ActualWidth, 1);
                         tip.ActualWidth.Should().BeApproximately(card.ActualWidth, 1);

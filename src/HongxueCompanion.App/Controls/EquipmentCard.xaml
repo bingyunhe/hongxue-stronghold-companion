@@ -33,6 +33,7 @@
                             </Border>
                             <ContentControl x:Name="PricePill" Style="{StaticResource DetailPricePill}"/>
                         </WrapPanel>
+                        <controls:VersionChangeBadge Category="装备" EntryName="{Binding Name}"/>
                         <WrapPanel Margin="0,5,0,0">
                             <ItemsControl x:Name="CategoryChips" ItemsSource="{Binding Categories}">
                                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -71,7 +72,7 @@
                         <ItemsControl x:Name="Providers">
                             <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate><DataTemplate>
-                                <Border x:Name="Chip" Margin="0,5,5,0" Padding="2,2,6,2" CornerRadius="4" BorderThickness="1"
+                                <Border x:Name="Chip" controls:PanelToolTip.OperatorPreview="{Binding Operator}" Margin="0,5,5,0" Padding="2,2,6,2" CornerRadius="4" BorderThickness="1"
                                         Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}">
                                     <StackPanel Orientation="Horizontal">
                                         <Image x:Name="Portrait" Width="18" Height="18" Stretch="UniformToFill" Margin="0,0,4,0"

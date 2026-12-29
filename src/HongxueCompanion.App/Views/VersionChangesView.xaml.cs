@@ -7,6 +7,7 @@ using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Windows;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
+using HongxueCompanion.Core.Services;
 using HongxueCompanion.Core.ViewModels;
 
 namespace HongxueCompanion.App.Views;
@@ -18,6 +19,9 @@ public partial class VersionChangesView : UserControl
     private IReadOnlyList<GameVersion> _versions = [];
     private VersionComparison[] _changes = [];
     private GameVersion? _selected;
+    internal sealed record ChangeLink(GameVersion Version, VersionChange Entry);
+    private readonly Dictionary<(string Category, string Name), ChangeLink> _latest = [];
+
     private readonly HoverDetails _hover = new();
     private PinnedDetails? _pin;
     private ReferenceCatalogueView? _tactics;
@@ -29,6 +33,8 @@ public partial class VersionChangesView : UserControl
         IsVisibleChanged += (_, _) => { if (!IsVisible) CloseDetails(); };
         Unloaded += (_, _) => CloseDetails();
     }
+
+    internal ChangeLink? LatestChange(string category, string name) => _latest.GetValueOrDefault((category, name));
 
     internal void Reload(SidePanelWindow panel, GameDataSnapshot data)
     {
@@ -42,6 +48,13 @@ public partial class VersionChangesView : UserControl
         CloseDetails();
         _tactics = null;
         _versions = versions;
+        _latest.Clear();
+        foreach (var version in versions)
+        {
+            if (version.Baseline) continue;
+            foreach (var change in version.Changes)
+                _latest[(change.Category, change.Name)] = new(version, change);
+        }
         Versions.ItemsSource = versions.Select((v, i) => new
         {
             Version = v,
@@ -90,11 +103,21 @@ public partial class VersionChangesView : UserControl
         NotesScroll.MaxHeight = lineHeight * Math.Clamp(Math.Floor((e.NewSize.Height - 240) / lineHeight), 2, 8);
     }
 
-    private void SelectVersion(GameVersion version)
+    internal void ShowChange(string versionId, string category, string name)
+    {
+        var version = _versions.FirstOrDefault(v => v.Id == versionId);
+        if (version == null || !version.Changes.Any(c => c.Category == category && c.Name == name)) return;
+        SelectVersion(version, category, name);
+        var target = Rows.Items.Cast<VersionComparison>().First(r => r.Entry.Name == name);
+        Rows.SelectedItem = target;
+        Rows.ScrollIntoView(target);
+    }
+
+    private void SelectVersion(GameVersion version, string? category = null, string name = "")
     {
         CloseDetails();
         int index = _versions.TakeWhile(v => v != version).Count();
-        bool reset = _selected?.Id != version.Id;
+        bool reset = category != null || _selected?.Id != version.Id;
         _selected = version;
         Timeline.Visibility = Visibility.Collapsed;
         Detail.Visibility = Visibility.Visible;
@@ -115,8 +138,9 @@ public partial class VersionChangesView : UserControl
         _changes = GameVersion.Compare(_versions, index).ToArray();
         if (reset)
         {
-            _category = _type = "全部";
-            Search.Clear();
+            _category = category ?? "全部";
+            _type = "全部";
+            Search.Text = name;
             Categories.ItemsSource = Chips(FilterChipKind.Category, ["全部", .. GameVersion.Categories]);
             Types.ItemsSource = Chips(FilterChipKind.TraitType, ["全部", "新增", "移除", "调整"]);
         }
@@ -130,7 +154,7 @@ public partial class VersionChangesView : UserControl
             if (kind == FilterChipKind.Category) _category = chip.Value;
             else _type = chip.Value;
             Filter(true);
-        }) { IsSelected = label == "全部" }).ToArray();
+        }) { IsSelected = label == (kind == FilterChipKind.Category ? _category : _type) }).ToArray();
 
     internal void RefreshMode()
     {
@@ -150,9 +174,15 @@ public partial class VersionChangesView : UserControl
         CloseDetails();
         string query = Search.Text.Trim();
         bool Match(string s) => s.Contains(query, StringComparison.OrdinalIgnoreCase);
+        // Historical enemies and kind labels can be absent from the current catalogue's search keys.
+        bool MatchesEntry(VersionChange entry) =>
+            SearchMatch.Matches(query, entry.Name, entry.Kind)
+            || SearchMatch.MatchesLineupName(query, entry.Name)
+            || SearchMatch.MatchesLineupName(query, entry.Kind)
+            || entry.Category == "首领" && _data.Bosses.Lookup(entry.Name)?.Aliases.Any(a => SearchMatch.MatchesLineupName(query, a)) == true;
         var rows = _changes.Where(r => (_category == "全部" || _category == r.Entry.Category)
             && (_type == "全部" || _type == r.Entry.Change)
-            && (query.Length == 0 || Match(r.Entry.Name) || Match(r.Entry.Kind) ||
+            && (MatchesEntry(r.Entry) ||
                 r.Entry.Before.Values.Concat(r.Entry.After.Values).Concat(r.Current.Values).Any(Match))).ToArray();
         Rows.ItemsSource = rows;
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;

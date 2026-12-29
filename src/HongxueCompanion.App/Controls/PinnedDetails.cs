@@ -122,7 +122,7 @@ internal sealed class PinnedDetails : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape) return;
+        if (e.Key != Key.Escape || TextBoxClear.CanClearSearch(e.OriginalSource)) return;
         e.Handled = true;
         Close();
     }

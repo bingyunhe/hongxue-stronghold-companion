@@ -51,7 +51,7 @@ public partial class OperatorDetailCard : UserControl
         InitializeComponent();
         IsPinned = isPinned;
         ShowPinHint = false;
-        Width = isPinned ? 312 : 288;
+        Width = 312;
         MaxHeight = 580;
         CloseButton.Visibility = Mode.Visibility = Tabs.Visibility = Visible(isPinned);
         Legend.Visibility = Visible(!isPinned);

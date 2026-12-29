@@ -74,8 +74,7 @@ public partial class EquipmentCard : UserControl
 
     private void RefreshProviders()
     {
-        var target = FindAncestor<HoverDetails>()?.PlacementTarget ?? this;
-        var panel = Window.GetWindow(target) as SidePanelWindow ?? Application.Current?.MainWindow as SidePanelWindow;
+        var panel = HoverDetails.FindPanel(this);
         if (panel == null || DataContext is not Equipment item || panel.EquipmentProviderIndex[item.Name] is not { Count: > 0 } providers)
         {
             Providers.ItemsSource = null;
@@ -86,6 +85,7 @@ public partial class EquipmentCard : UserControl
         Providers.ItemsSource = providers.Select(p => new
         {
             Provider = p,
+            Operator = panel.FindOperator(p.OperatorName),
             IsBanned = panel.IsOperatorUnavailable(p.OperatorName)
         }).ToArray();
         ProviderBar.Visibility = Visibility.Visible;

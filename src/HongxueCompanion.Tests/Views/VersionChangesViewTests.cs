@@ -1,6 +1,11 @@
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using HongxueCompanion.Core.Services;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -71,6 +76,366 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
             root.Delete(true);
         }
     }, name);
+
+    private static readonly string LinkOutput = Path.Combine(TestOutput.Directory, "codex-links");
+
+    private static bool Escape(TextBox input)
+    {
+        var key = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(input)!, 0, Key.Escape)
+            { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        input.RaiseEvent(key);
+        Pump();
+        return key.Handled;
+    }
+
+    [Fact]
+    public Task CodexLinksSearchAndTiers() => WithPanel((panel, data) =>
+    {
+        void Check(TextBox input)
+        {
+            Pump();
+            Assert.True(input.IsVisible);
+            var clear = Assert.IsType<Button>(input.Template.FindName("ClearTextButton", input));
+            Assert.Equal("清空搜索", AutomationProperties.GetName(clear));
+            Assert.False(clear.IsVisible);
+            input.Text = "一个足够长的检索词以验证文字不会与清空按钮重叠";
+            Pump();
+            Assert.True(clear.IsVisible);
+            var host = (ScrollViewer)input.Template.FindName("PART_ContentHost", input);
+            Assert.True(host.TranslatePoint(new Point(host.ActualWidth, 0), input).X <= clear.TranslatePoint(default, input).X);
+            ((IInvokeProvider)new ButtonAutomationPeer(clear)).Invoke();
+            Pump();
+            Assert.Empty(input.Text);
+            Assert.False(clear.IsVisible);
+            Assert.True(input.IsFocused);
+            input.Text = "jj";
+            Assert.True(Escape(input));
+            Assert.Empty(input.Text);
+            Assert.False(Escape(input));
+        }
+
+        var view = panel.VersionView;
+        Click(Descendants<Button>(view.Versions).ElementAt(1));
+        Check(view.Search);
+        panel.CodexSegment.SelectedIndex = 0;
+        Check(panel.OperatorView.SearchBox);
+        panel.CodexSegment.SelectedIndex = 1;
+        var gear = panel.EquipmentView;
+        Check(gear.SearchBox);
+        Assert.True(gear.TierBar.IsVisible);
+        Assert.False(gear.FilterToggle.IsChecked);
+        var tiers = Descendants<ToggleButton>(gear.TierBar).ToArray();
+        Assert.Equal(6, tiers.Length);
+        tiers[0].SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+        Pump();
+        Assert.Single(panel.EquipmentBrowseVm.ActiveChips);
+        Assert.Equal(data.Equipment.Count(e => e.Tier == 1), panel.EquipmentBrowseVm.MatchedCount);
+        Save(panel, Path.Combine(LinkOutput, "equipment-tier.png"));
+        gear.FilterToggle.IsChecked = true;
+        Pump();
+        Click(Descendants<Button>(gear).Single(b => b.Content as string == "重置"));
+        Assert.Empty(panel.EquipmentBrowseVm.ActiveChips);
+        Assert.Equal(data.Equipment.Count, panel.EquipmentBrowseVm.MatchedCount);
+        panel.CodexSegment.SelectedIndex = 3;
+        var reference = Assert.IsType<ReferenceCatalogueView>(panel.ReferenceHost.Content);
+        Check(reference.SearchBox);
+        reference.SearchBox.Text = "不存在的首领";
+        Pump();
+        var empty = Assert.Single(Descendants<EmptyState>(reference));
+        Assert.True(empty.IsVisible);
+        Assert.NotNull(empty.Icon);
+        Assert.NotEmpty(empty.Hint);
+        Save(panel, Path.Combine(LinkOutput, "empty.png"));
+        panel.MainTabs.SelectedItem = panel.LineupsTab;
+        panel.LineupsSegment.SelectedIndex = 0;
+        Check(panel.LineupView.SearchBox);
+    }, nameof(CodexLinksSearchAndTiers));
+
+    [Fact]
+    public Task CodexLinksNavigationAndInitials() => WithPanel((panel, data) =>
+    {
+        var view = panel.VersionView;
+        var patch = data.VersionChanges[1];
+        var previous = SearchMatch.Current;
+        try
+        {
+            SearchMatch.Apply(data.SearchIndex);
+            Click(Descendants<Button>(view.Versions).ElementAt(1));
+            foreach (var (query, name) in new[] { ("jj", "镜匠"), ("lyyh", "凛御银灰"), ("wwzdb", "无畏掷弹兵") })
+            {
+                view.Search.Text = query;
+                Assert.Contains(view.Rows.Items.Cast<VersionComparison>(), r => r.Entry.Name == name);
+            }
+            Assert.Null(view.LatestChange("装备", "镜匠"));
+            Assert.Null(view.LatestChange("装备", "盟约之币"));
+            Choose(view.Types, "移除");
+            panel.CodexSegment.SelectedIndex = 3;
+            Pump();
+            var reference = Assert.IsType<ReferenceCatalogueView>(panel.ReferenceHost.Content);
+            var row = Descendants<Button>(reference.Entries).First(b => b.IsVisible);
+            Click(row);
+            var pin = Assert.IsType<PinnedDetails>(PinnedDetails.Current);
+            var badge = Assert.Single(Descendants<VersionChangeBadge>(pin), b => b.IsVisible);
+            Assert.True(badge.IsHitTestVisible);
+            string boss = badge.EntryName!;
+            Assert.Equal("调整", badge.Tag);
+            Save(pin, Path.Combine(LinkOutput, "boss-pin.png"));
+            Click(badge);
+            Assert.Null(PinnedDetails.Current);
+            Assert.Same(panel.CodexTab, panel.MainTabs.SelectedItem);
+            Assert.Equal(5, panel.CodexSegment.SelectedIndex);
+            Assert.True(view.Detail.IsVisible);
+            Assert.Equal(boss, view.Search.Text);
+            Assert.All(view.Rows.Items.Cast<VersionComparison>(), r => Assert.Equal("首领", r.Entry.Category));
+            Assert.Equal(boss, Assert.IsType<VersionComparison>(view.Rows.SelectedItem).Entry.Name);
+            Assert.True(First(view).IsVisible);
+            panel.MainTabs.SelectedItem = panel.LineupsTab;
+            panel.ShowChange(patch.Id, "干员", "镜匠");
+            Pump();
+            Assert.Same(panel.CodexTab, panel.MainTabs.SelectedItem);
+            Assert.Equal("镜匠", Assert.IsType<VersionComparison>(view.Rows.SelectedItem).Entry.Name);
+            var target = First(view);
+            view.ShowDetails(target, false);
+            Pump();
+            var hover = Assert.Single(Descendants<VersionChangeBadge>(HoverDetails.Current!));
+            Assert.True(hover.IsVisible);
+            Assert.False(hover.IsHitTestVisible);
+            Click(target);
+            Assert.True(Assert.Single(Descendants<VersionChangeBadge>(PinnedDetails.Current!)).IsHitTestVisible);
+            view.Search.Focus();
+            Assert.True(Escape(view.Search));
+            Assert.Empty(view.Search.Text);
+            Click(First(view));
+            Assert.NotNull(PinnedDetails.Current);
+            Assert.True(Escape(view.Search));
+            Assert.Null(PinnedDetails.Current);
+        }
+        finally { SearchMatch.Apply(previous); }
+    }, nameof(CodexLinksNavigationAndInitials));
+
+    private static void OpenPreview(FrameworkElement target)
+    {
+        var opening = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs),
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, [true], null)!;
+        target.RaiseEvent(opening);
+        Pump();
+        Assert.True(opening.Handled);
+    }
+
+    [Fact]
+    public Task CodexLinksOperatorPreviews() => WithPanel((panel, data) =>
+    {
+        panel.CodexSegment.SelectedIndex = 1;
+        Pump();
+        var cell = Descendants<EquipmentCell>(panel.EquipmentView).Single(e => e.DataContext is Equipment { Name: "盟约之币" });
+        cell.BringIntoView();
+        Pump();
+        OpenPreview(cell.CardBorder);
+        var parent = Assert.IsType<HoverDetails>(HoverDetails.Current);
+        var gear = Assert.Single(Descendants<EquipmentCard>(parent));
+        Assert.False(Assert.Single(Descendants<VersionChangeBadge>(gear)).IsVisible);
+        var chips = Descendants<Border>(gear.Providers).Where(b => b.Name == "Chip").ToArray();
+        Assert.Equal(3, chips.Length);
+        foreach (var chip in chips)
+        {
+            var op = Assert.IsType<Operator>(PanelToolTip.GetOperatorPreview(chip));
+            Assert.Contains(op, data.Operators);
+            OpenPreview(chip);
+            Assert.Same(parent, HoverDetails.Current);
+            Assert.Same(op, Assert.IsType<OperatorDetailCard>(parent.ChildDetails!.Content).DataContext);
+            Assert.True(parent.IsOpen);
+        }
+        var child = parent.ChildDetails!;
+        parent.Close();
+        Assert.False(child.IsOpen);
+
+        panel.CodexSegment.SelectedIndex = 4;
+        Pump();
+        var reference = Assert.IsType<ReferenceCatalogueView>(panel.ReferenceHost.Content);
+        reference.DecisionSegment.SelectedIndex = 1;
+        reference.SearchBox.Text = data.Tactics.First(t => t.AidCovenant == "炎").Name;
+        Pump();
+        Click(Descendants<Button>(reference.Entries).First(b => b.IsVisible));
+        Assert.Empty(reference.BannedAidOperators.Items);
+        var member = (Operator)reference.AidOperators.Items[0];
+        panel.BanVm.SetBans([member.Name]);
+        Pump();
+        Assert.DoesNotContain(member, reference.AidOperators.Items.Cast<Operator>());
+        Assert.Same(member, Assert.Single(reference.BannedAidOperators.Items.Cast<Operator>()));
+        var tile = Descendants<StackPanel>(reference.BannedAidOperators).Single(p => PanelToolTip.GetOperatorPreview(p) == member);
+        Assert.Contains(Descendants<TextBlock>(tile), t => t.IsVisible && t.Text == "已禁");
+        Save(PinnedDetails.Current!, Path.Combine(LinkOutput, "aid-banned.png"));
+        OpenPreview(tile);
+        Assert.Same(member, Assert.IsType<OperatorDetailCard>(HoverDetails.Current!.Content).DataContext);
+        panel.BanVm.ClearBans();
+        Pump();
+        Assert.Empty(reference.BannedAidOperators.Items);
+        Assert.Null(HoverDetails.Current);
+    }, nameof(CodexLinksOperatorPreviews));
+
+    [Fact]
+    public Task CodexLinksBossWidthsAndModes() => ui.RunAsync(() =>
+    {
+        var bosses = new BossDataService();
+        bosses.LoadAsync(Path.Combine(AppContext.BaseDirectory, "data")).GetAwaiter().GetResult();
+        var enemy = new EnemyViewModel();
+        var view = new ReferenceCatalogueView();
+        view.SetBosses(bosses.Bosses.OrderByDescending(b => b.Name == "假想敌：胄").ToArray(), enemy);
+        var host = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowActivated = false,
+            ShowInTaskbar = false, Left = -20000, Top = -20000, Width = 280, Height = 570, Content = view };
+        host.Show();
+        Pump();
+        TextBlock[] Health() => Descendants<TextBlock>(view.Entries).Where(t => t.IsVisible && t.Name == "HealthReference").ToArray();
+        void CheckHealth(string mode, string number)
+        {
+            Pump();
+            var value = Health().First();
+            Assert.Equal(number, value.Text);
+            Assert.Equal(mode, Descendants<TextBlock>((StackPanel)value.Parent).Single(t => t.Name == "HealthMode").Text);
+        }
+        CheckHealth("规程20", "4,334,000");
+        enemy.CurrentMode = "标准模拟";
+        CheckHealth("标准模拟", "312,048");
+        enemy.CurrentMode = "未知";
+        CheckHealth("规程20", "4,334,000");
+        view.SearchBox.Text = "规程20";
+        CheckHealth("规程20", "4,334,000");
+        view.SearchBox.Clear();
+
+        var ratios = new Dictionary<string, double>();
+        foreach (var theme in Enum.GetValues<GameShopTheme>())
+        foreach (bool night in new[] { false, true })
+        {
+            ThemeManager.Apply(theme, night);
+            Pump();
+            var value = Health().First();
+            var row = Descendants<Button>(view.Entries).First(b => b.IsAncestorOf(value));
+            var tile = (Border)row.Template.FindName("Tile", row);
+            Assert.Same(value.FindResource("DangerBrush"), value.Foreground);
+            Assert.Equal(FontWeights.Bold, value.FontWeight);
+            Assert.Equal(value.FindResource("NumberFontFamily"), value.FontFamily);
+            UiVisualAssertions.EnsureVisibleForContrast(value);
+            UiVisualAssertions.VerifyContrast(ratios, $"{theme}-{night}-boss", Capture(tile, null),
+                tile, tile, value.Foreground, new Point(5, tile.ActualHeight / 2));
+        }
+        Directory.CreateDirectory(LinkOutput);
+        File.WriteAllText(Path.Combine(LinkOutput, "contrast-boss.json"), JsonSerializer.Serialize(ratios));
+        foreach (int width in new[] { 280, 310, 400 })
+        foreach (double scale in new[] { 1d, 1.25, 1.5 })
+        {
+            ThemeManager.Apply(GameShopTheme.Closure, width == 310);
+            host.Width = width * scale;
+            view.LayoutTransform = new ScaleTransform(scale, scale);
+            Pump();
+            Assert.InRange(view.ActualWidth, width - 1, width + 1);
+            var values = Health();
+            Assert.NotEmpty(values);
+            foreach (var value in values)
+            {
+                Assert.NotEmpty(value.Text);
+                var row = Descendants<Button>(view.Entries).First(b => b.IsAncestorOf(value));
+                var title = Descendants<TextBlock>(row).Single(b => b != value && b.FontSize == 13);
+                var mode = Descendants<TextBlock>(row).Single(t => t.Name == "HealthMode");
+                var arrow = Descendants<System.Windows.Shapes.Path>(row).Single(p => p.Name == "Chevron");
+                UiVisualAssertions.AssertCenteredChevron(arrow, (Border)row.Template.FindName("Tile", row));
+                Assert.Same(mode.FindResource("TextSecondaryBrush"), mode.Foreground);
+                Assert.True(value.TranslatePoint(new Point(0, value.ActualHeight), row).Y <= mode.TranslatePoint(default, row).Y + 0.5);
+                Assert.Equal(value.TranslatePoint(new Point(value.ActualWidth, 0), row).X,
+                    mode.TranslatePoint(new Point(mode.ActualWidth, 0), row).X, 1);
+                Assert.True(title.ActualWidth >= 88, $"{width} @ {scale}: {title.ActualWidth}");
+                Assert.True(arrow.TranslatePoint(new Point(arrow.ActualWidth, 0), view).X <= view.ActualWidth - 10, $"{width} @ {scale}");
+                Assert.True(title.TranslatePoint(new Point(title.ActualWidth, 0), row).X <= value.TranslatePoint(default, row).X + 1);
+                Assert.True(value.TranslatePoint(new Point(value.ActualWidth, 0), row).X <= arrow.TranslatePoint(default, row).X + 1);
+            }
+            if (width == 280 || width == 400 && scale == 1 || width == 310 && scale == 1.5)
+            {
+                var bitmap = new RenderTargetBitmap((int)Math.Ceiling(host.ActualWidth), (int)Math.Ceiling(host.ActualHeight),
+                    96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(view);
+                UiVisualAssertions.SaveOptional(bitmap, Path.Combine(LinkOutput, $"boss-{width}-{scale * 100}.png"));
+            }
+        }
+        host.Close();
+    }, nameof(CodexLinksBossWidthsAndModes));
+
+    [Fact]
+    [Trait("Layer", "ThemeMatrix")]
+    public Task CodexLinksSixThemes() => WithPanel((panel, data) =>
+    {
+        var view = panel.VersionView;
+        var ratios = new Dictionary<string, double>();
+        var patch = data.VersionChanges[1];
+        foreach (var type in new[] { "调整", "新增", "移除" })
+        {
+            var entry = patch.Changes.First(c => c.Category == "干员" && c.Change == type);
+            panel.ShowChange(patch.Id, "干员", entry.Name);
+            Pump();
+            var target = First(view);
+            if (type == "新增")
+            {
+                view.ShowDetails(target, false);
+                Pump();
+                var preview = Assert.IsType<OperatorDetailCard>(HoverDetails.Current!.Content);
+                Assert.Equal(312, preview.ActualWidth, 1);
+                var readOnly = Assert.Single(Descendants<VersionChangeBadge>(preview));
+                Assert.False(Descendants<System.Windows.Shapes.Path>(readOnly).Single(p => p.Name == "Chevron").IsVisible);
+                foreach (bool night in new[] { false, true })
+                {
+                    ThemeManager.Apply(GameShopTheme.Closure, night);
+                    Pump();
+                    UiVisualAssertions.SaveOptional(Capture(preview, null), Path.Combine(LinkOutput, $"operator-hover-{night}.png"));
+                }
+            }
+            Click(target);
+            var window = Assert.IsType<PinnedDetails>(PinnedDetails.Current);
+            var badge = Assert.Single(Descendants<VersionChangeBadge>(window));
+            Assert.Equal(type, badge.Tag);
+            var clear = (Button)view.Search.Template.FindName("ClearTextButton", view.Search);
+            foreach (var theme in Enum.GetValues<GameShopTheme>())
+            foreach (bool night in new[] { false, true })
+            {
+                ThemeManager.Apply(theme, night);
+                Pump();
+                UiVisualAssertions.EnsureVisibleForContrast(badge);
+                var frame = Assert.Single(Descendants<OperatorDetailCard>(window));
+                Assert.Equal(312, frame.ActualWidth, 1);
+                var arrow = Descendants<System.Windows.Shapes.Path>(badge).Single(p => p.Name == "Chevron");
+                Assert.Same(badge.Foreground, arrow.Stroke);
+                UiVisualAssertions.AssertCenteredChevron(arrow, badge);
+                UiVisualAssertions.AssertCenteredChevron(arrow, Assert.Single(Descendants<TextBlock>(badge)));
+                UiVisualAssertions.VerifyContrast(ratios, $"{theme}-{night}-{type}", Capture(frame, null),
+                    badge, frame, badge.Foreground, new Point(4, badge.ActualHeight / 2));
+                UiVisualAssertions.EnsureVisibleForContrast(clear);
+                UiVisualAssertions.VerifyContrast(ratios, $"{theme}-{night}-clear", Capture(view.Search, null),
+                    clear, view.Search, clear.Foreground, new Point(2, 10));
+                if (type == "新增")
+                {
+                    var surface = ((SolidColorBrush)frame.Frame.Background).Color;
+                    foreach (var ink in new[] { "DangerBrush", "TextPrimaryBrush" })
+                    {
+                        var ratio = Ratio(((SolidColorBrush)frame.FindResource(ink)).Color, surface);
+                        Assert.True(ratio >= 4.5);
+                        ratios[$"{theme}-{night}-{ink}"] = Math.Round(ratio, 2);
+                    }
+                }
+                if (theme == GameShopTheme.Closure && type == "新增")
+                    Save(window, Path.Combine(LinkOutput, $"operator-{night}.png"));
+            }
+        }
+        panel.ShowChange(patch.Id, "装备", "定期存折");
+        Pump();
+        view.ShowDetails(First(view), false);
+        Pump();
+        Assert.False(Assert.Single(Descendants<VersionChangeBadge>(HoverDetails.Current!)).IsHitTestVisible);
+        Click(First(view));
+        var gearBadge = Assert.Single(Descendants<VersionChangeBadge>(PinnedDetails.Current!));
+        Assert.True(gearBadge.IsHitTestVisible);
+        Click(gearBadge);
+        Assert.Null(PinnedDetails.Current);
+        Assert.Equal("定期存折", view.Search.Text);
+        Directory.CreateDirectory(LinkOutput);
+        File.WriteAllText(Path.Combine(LinkOutput, "contrast-links.json"), JsonSerializer.Serialize(ratios));
+    }, nameof(CodexLinksSixThemes));
 
     [Fact]
     public Task TimelineUsesSeasonNamesAndDottedFallback() => WithPanel((panel, data) =>
@@ -147,7 +512,11 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
             var manifest = new DataManifest(1, "2099.1.1.1", "1.13.3", [HotDataAndSnapshotTests.Asset(stage.FullName, name)], []);
             var resolver = new DataAssetResolver(DataAssetResolver.Builtin.BuiltinDirectory, null, stage.FullName, manifest);
             var hot = GameDataSnapshot.LoadAsync(resolver).GetAwaiter().GetResult();
+            Assert.Equal(patch.Id, view.LatestChange("策略", "二重奏")!.Version.Id);
             panel.ReloadGameData(hot);
+            Assert.Equal("V3_2", view.LatestChange("策略", "二重奏")!.Version.Id);
+            Assert.Equal("移除", view.LatestChange("干员", patch.Changes[1].Name)!.Entry.Change);
+            Assert.Null(view.LatestChange("其他", data.VersionChanges[2].Changes[0].Name));
         }
         finally { stage.Delete(true); }
         Pump();
@@ -226,6 +595,10 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
             Assert.Null(HoverDetails.Current);
             var pinned = Assert.IsType<PinnedDetails>(PinnedDetails.Current);
             Assert.Same(target, pinned.Target);
+            var link = Assert.Single(Descendants<VersionChangeBadge>(pinned), b => b.IsVisible);
+            Assert.Equal(category, link.Category);
+            Assert.Equal(Assert.IsType<VersionComparison>(target.DataContext).Entry.Name, link.EntryName);
+            Assert.True(link.IsHitTestVisible);
             if (category is "干员" or "首领") Save(pinned, Path.Combine(Output, category + "-pinned.png"));
             Click(target);
             Assert.Null(PinnedDetails.Current);
@@ -252,10 +625,15 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
         Click(Descendants<Button>(view.Versions).First());
         Click(First(view));
         Assert.Contains(Descendants<TextBlock>(PinnedDetails.Current!), t => t.Text == tactic.Name);
+        Assert.Equal(tactic.Name, Assert.Single(Descendants<VersionChangeBadge>(PinnedDetails.Current!), b => b.IsVisible).EntryName);
         view.Search.Text = bounty.Title;
         Pump();
         Click(First(view));
         Assert.IsType<EnemyBounties>(Assert.Single(Descendants<EnemyDetails>(PinnedDetails.Current!)).Content);
+        var bountyLink = Assert.Single(Descendants<VersionChangeBadge>(PinnedDetails.Current!), b => b.IsVisible);
+        Click(bountyLink);
+        Assert.Null(PinnedDetails.Current);
+        Assert.Equal(bounty.Title, Assert.IsType<VersionComparison>(view.Rows.SelectedItem).Entry.Name);
     }, nameof(CatalogueCardsAndNoEmptyPopups));
 
     private static string InlineText(TextBlock block) => string.Concat(block.Inlines.OfType<Run>().Select(VisibleText));

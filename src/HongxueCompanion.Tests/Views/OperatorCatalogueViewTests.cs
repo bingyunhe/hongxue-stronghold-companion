@@ -244,7 +244,7 @@ internal static class OperatorCatalogueViewTests
             tooltip.Arrange(new Rect(tooltip.DesiredSize));
             Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             details.UpdateLayout();
-            details.ActualWidth.Should().BeApproximately(288, 1);
+            details.ActualWidth.Should().BeApproximately(312, 1);
             Desc<TextBlock>(details).Select(t => t.Text).Should().Contain(support.Name);
             var hover = Desc<OperatorDetailCard>(details).Single();
             hover.SkillName.Text.Should().Be("战术咏唱·双型");
