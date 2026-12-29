@@ -15,9 +15,20 @@ public sealed class HoverDetails : ContentControl
     private readonly Popup popup = new() { AllowsTransparency = true, StaysOpen = true, Placement = PlacementMode.Custom };
     private readonly DispatcherTimer closeTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private Window? window;
+    private HoverDetails? parent;
+    internal HoverDetails? ChildDetails { get; private set; }
     private IInputElement? trigger;
     internal static HoverDetails? Current { get; private set; }
     internal event EventHandler? Closed;
+
+    internal static SidePanelWindow? FindPanel(FrameworkElement element)
+    {
+        for (DependencyObject? current = element; current != null; current = VisualTreeHelper.GetParent(current))
+            if (current is HoverDetails { PlacementTarget: { } target }) return FindPanel(target);
+        var owner = Window.GetWindow(element);
+        while (owner != null && owner is not SidePanelWindow) owner = owner.Owner;
+        return owner as SidePanelWindow ?? Application.Current?.MainWindow as SidePanelWindow;
+    }
 
     public HoverDetails()
     {
@@ -30,7 +41,7 @@ public sealed class HoverDetails : ContentControl
         closeTimer.Tick += (_, _) =>
         {
             closeTimer.Stop();
-            if (!IsMouseOver && trigger?.IsMouseOver != true) Close();
+            if (!IsMouseOver && trigger?.IsMouseOver != true && ChildDetails == null) Close();
         };
     }
 
@@ -41,15 +52,24 @@ public sealed class HoverDetails : ContentControl
     internal void Open(FrameworkElement target, object model, DataTemplate? template = null, string? note = null,
         IInputElement? source = null)
     {
-        Current?.Close();
-        if (!target.IsVisible || Window.GetWindow(target) is not { } owner ||
+        // An operator preview inside a hover card must leave its source popup alive.
+        var host = model is OperatorDetailCard && Current?.IsAncestorOf(target) == true ? Current : null;
+        if (host == null) Current?.Close();
+        else host.ChildDetails?.Close();
+        if (!target.IsVisible || (host?.window ?? Window.GetWindow(target)) is not { } owner ||
             !PanelToolTip.Enabled && owner is not TrackingGuideWindow) return;
-        Current = this;
+        if (host == null) Current = this;
+        else
+        {
+            parent = host;
+            host.ChildDetails = this;
+        }
         window = owner;
         window.Deactivated += OnDeactivated;
-        window.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnOwnerScroll));
+        FrameworkElement anchor = host == null ? owner : host;
+        anchor.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnOwnerScroll));
         popup.PlacementTarget = target;
-        popup.CustomPopupPlacementCallback = (size, _, _) => PanelToolTip.Sides(owner, target.PointToScreen(new Point()), size);
+        popup.CustomPopupPlacementCallback = (size, _, _) => PanelToolTip.Sides(anchor, target.PointToScreen(new Point()), size);
         trigger = source ?? target;
         trigger.MouseEnter += CancelClose;
         trigger.MouseLeave += ScheduleClose;
@@ -74,6 +94,7 @@ public sealed class HoverDetails : ContentControl
 
     internal void Close()
     {
+        ChildDetails?.Close();
         closeTimer.Stop();
         if (PlacementTarget is not { } target) return;
         trigger!.MouseEnter -= CancelClose;
@@ -83,8 +104,15 @@ public sealed class HoverDetails : ContentControl
         target.IsVisibleChanged -= OnVisibilityChanged;
         target.DataContextChanged -= OnTargetChanged;
         window!.Deactivated -= OnDeactivated;
-        window.RemoveHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnOwnerScroll));
-        Current = null;
+        FrameworkElement anchor = parent == null ? window : parent;
+        anchor.RemoveHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnOwnerScroll));
+        if (parent != null)
+        {
+            parent.ChildDetails = null;
+            parent.closeTimer.Start();
+            parent = null;
+        }
+        else Current = null;
         popup.IsOpen = false;
         popup.CustomPopupPlacementCallback = null;
         popup.PlacementTarget = null;

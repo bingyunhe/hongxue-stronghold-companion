@@ -156,6 +156,7 @@
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                         <TextBlock x:Name="RoleLine" Text="{Binding Profile.RoleText}" TextWrapping="Wrap" Margin="0,1,0,0"
                                    FontSize="11" FontWeight="SemiBold" />
+                        <controls:VersionChangeBadge Category="干员" EntryName="{Binding Name}"/>
                     </StackPanel>
                 </DockPanel>
                 <DockPanel Margin="0,8,0,0">

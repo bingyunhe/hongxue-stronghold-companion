@@ -2192,10 +2192,25 @@ public partial class SidePanelWindow : Window
         ((ListBoxItem)CodexSegment.Items[3]).Tag = bosses.Count;
     }
 
+    internal Operator? FindOperator(string name) => _guideOperators.GetValueOrDefault(name);
+
+    internal event Action? VersionsChanged;
+
+    internal void ShowChange(string versionId, string category, string name)
+    {
+        if (CodexTab.Visibility != Visibility.Visible) return;
+        HoverDetails.Current?.Close();
+        PinnedDetails.Current?.Close();
+        MainTabs.SelectedItem = CodexTab;
+        CodexSegment.SelectedIndex = 5;
+        VersionView.ShowChange(versionId, category, name);
+    }
+
     internal void SetVersionChanges(GameDataSnapshot data)
     {
         ((ListBoxItem)CodexSegment.Items[5]).Tag = data.VersionChanges.Count;
         VersionView.Reload(this, data);
+        VersionsChanged?.Invoke();
     }
 
     private void OnCodexWidthChanged(object sender, SizeChangedEventArgs e)

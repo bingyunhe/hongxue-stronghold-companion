@@ -23,6 +23,16 @@
     <Geometry x:Key="IconStar">M 12 3.5 L 14.6 8.8 L 20.5 9.7 L 16.2 13.8 L 17.2 19.6 L 12 16.9 L 6.8 19.6 L 7.8 13.8 L 3.5 9.7 L 9.4 8.8 Z</Geometry>
     <Geometry x:Key="IconBan">M 12 4 A 8 8 0 1 0 12 20 A 8 8 0 1 0 12 4 Z M 6.5 17.5 L 17.5 6.5</Geometry>
     <Geometry x:Key="IconSearch">M 11 4 A 7 7 0 1 0 11 18 A 7 7 0 1 0 11 4 Z M 20 20 L 16 16</Geometry>
+    <Style x:Key="DetailChevron" TargetType="Path">
+        <Setter Property="Data" Value="M 1,1 L 5,5 1,9"/>
+        <Setter Property="Width" Value="6"/>
+        <Setter Property="Height" Value="10"/>
+        <Setter Property="StrokeThickness" Value="1.5"/>
+        <Setter Property="StrokeStartLineCap" Value="Round"/>
+        <Setter Property="StrokeEndLineCap" Value="Round"/>
+        <Setter Property="StrokeLineJoin" Value="Round"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
     <Geometry x:Key="IconFilter">M 4 5 L 20 5 L 14 12 L 14 18 L 10 20 L 10 12 Z</Geometry>
     <Geometry x:Key="IconDelete">M 5 7 L 19 7 M 10 7 L 10 4.5 L 14 4.5 L 14 7 M 7 7 L 8 20 L 16 20 L 17 7 M 10.5 11 L 10.5 16 M 13.5 11 L 13.5 16</Geometry>
     <Geometry x:Key="IconMore">M 5 12 L 5.01 12 M 12 12 L 12.01 12 M 19 12 L 19.01 12</Geometry>
@@ -1162,6 +1172,11 @@
                         </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="controls:TextBoxClear.IsSearch" Value="True">
+                            <Setter TargetName="ClearTextButton" Property="AutomationProperties.Name" Value="清空搜索"/>
+                            <Setter TargetName="ClearTextButton" Property="ToolTip" Value="清空搜索 (Esc)"/>
+                            <Setter TargetName="ClearTextButton" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                        </Trigger>
                         <Trigger Property="Text" Value=""><Setter TargetName="ClearTextButton" Property="Visibility" Value="Collapsed" /></Trigger>
                         <Trigger Property="IsReadOnly" Value="True"><Setter TargetName="ClearTextButton" Property="Visibility" Value="Collapsed" /></Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="frame" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}" /></Trigger>
@@ -1496,6 +1511,7 @@
                     </Border>
                     <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" />
                 </DockPanel>
+                <controls:VersionChangeBadge Category="盟约" EntryName="{Binding Name}"/>
                 <TextBlock Text="{Binding (controls:PanelToolTip.Note), RelativeSource={RelativeSource Self}, TargetNullValue=''}" FontSize="11"
                            Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap">
                     <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Margin" Value="0,0,0,6"/>
@@ -1789,6 +1805,7 @@
             </Border>
             <StackPanel>
                 <TextBlock Text="{Binding Boss.Name}" FontSize="14.5" Style="{StaticResource StrategyDetailsHeading}" Margin="{DynamicResource BossTitleMargin}"/>
+                <controls:VersionChangeBadge Category="首领" EntryName="{Binding Boss.Name}"/>
                 <ItemsControl ItemsSource="{Binding Tags}" Focusable="False">
                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate><DataTemplate>
@@ -1823,6 +1840,7 @@
                 </Border>
                 <StackPanel>
                     <TextBlock x:Name="StrategyTitle" Text="{Binding Name}" FontSize="14.5" Style="{StaticResource StrategyDetailsHeading}"/>
+                    <controls:VersionChangeBadge Category="策略" EntryName="{Binding Name}"/>
                     <DockPanel Margin="0,4,0,0">
                         <Border DockPanel.Dock="Right" CornerRadius="10" Padding="6,0" BorderThickness="1" Margin="4,0,0,0"
                                 Background="{DynamicResource DangerSoftBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" VerticalAlignment="Top">

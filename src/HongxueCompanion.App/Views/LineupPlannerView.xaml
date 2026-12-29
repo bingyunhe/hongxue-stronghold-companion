@@ -177,7 +177,7 @@
         <DataTemplate x:Key="PlannerOperatorDetails">
             <DockPanel>
                 <Border DockPanel.Dock="Top" CornerRadius="{DynamicResource RowCornerRadius}" Padding="8,4" Margin="0,0,0,6"
-                        Background="{DynamicResource CardBackgroundBrush}" MaxWidth="288"
+                        Background="{DynamicResource CardBackgroundBrush}" MaxWidth="312"
                         BorderBrush="{DynamicResource EliteBrush}" BorderThickness="1"
                         Visibility="{Binding PlacementTarget.DataContext.HasExtraInfo, RelativeSource={RelativeSource AncestorType=controls:HoverDetails}, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
                     <TextBlock Text="{Binding PlacementTarget.DataContext.ExtraInfo, RelativeSource={RelativeSource AncestorType=controls:HoverDetails}}"

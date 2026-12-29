@@ -252,11 +252,13 @@ internal static class WindowUiScale
         while (current is not null)
         {
             page ??= (UiScaleTarget?)current.GetValue(PageTargetProperty);
+            if (current is HoverDetails { PlacementTarget: { } hoverTarget }) return SourceScale(hoverTarget);
             if (current is ToolTip { PlacementTarget: { } tipTarget }) return SourceScale(tipTarget);
             if (current is ContextMenu { PlacementTarget: { } menuTarget }) return SourceScale(menuTarget);
             current = VisualTreeHelper.GetParent(current);
         }
         var window = target is null ? null : Window.GetWindow(target);
+        if (window is PinnedDetails pinned) return SourceScale(pinned.Target);
         if (window is SidePanelWindow side)
             return page is { } value ? side.Appearance.ScaleFor(value, side.Appearance.UiScale) : side.Appearance.UiScale;
         return window is not null ? ScaleOf(window) : _startupAppearance?.UiScale ?? 1;

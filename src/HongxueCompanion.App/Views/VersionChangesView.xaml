@@ -1,5 +1,6 @@
 <UserControl x:Class="HongxueCompanion.App.Views.VersionChangesView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:controls="clr-namespace:HongxueCompanion.App.Controls"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" FontWeight="Normal">
     <UserControl.Resources>
@@ -159,7 +160,7 @@
                 </Border>
                 <StackPanel x:Name="Filters">
                     <Grid Margin="0,5">
-                        <TextBox x:Name="Search" Style="{StaticResource CompactSingleLineTextBox}" TextChanged="OnSearch"
+                        <TextBox controls:TextBoxClear.IsSearch="True" x:Name="Search" Style="{StaticResource CompactSingleLineTextBox}" TextChanged="OnSearch"
                                  AutomationProperties.Name="搜索版本变动"/>
                         <TextBlock x:Name="Prompt" Margin="10,0" Text="搜索名称、效果或数值" VerticalAlignment="Center"
                                    IsHitTestVisible="False" Foreground="{DynamicResource TextSecondaryBrush}"/>

@@ -10,8 +10,24 @@ public static class TextBoxClear
 {
     public static RoutedUICommand ClearCommand { get; } = new("清空文字", "ClearText", typeof(TextBoxClear));
 
+    public static readonly DependencyProperty IsSearchProperty = DependencyProperty.RegisterAttached(
+        "IsSearch", typeof(bool), typeof(TextBoxClear), new PropertyMetadata(false));
+
+    public static bool GetIsSearch(DependencyObject obj) => (bool)obj.GetValue(IsSearchProperty);
+    public static void SetIsSearch(DependencyObject obj, bool value) => obj.SetValue(IsSearchProperty, value);
+
+    internal static bool CanClearSearch(object source) =>
+        source is TextBox { Text.Length: > 0, IsReadOnly: false } input && GetIsSearch(input);
+
     static TextBoxClear()
     {
+        EventManager.RegisterClassHandler(typeof(TextBox), Keyboard.PreviewKeyDownEvent,
+            new KeyEventHandler((sender, e) =>
+            {
+                if (e.Key != Key.Escape || !CanClearSearch(sender)) return;
+                ClearCommand.Execute(null, (TextBox)sender);
+                e.Handled = true;
+            }));
         EventManager.RegisterClassHandler(typeof(TextBox), TextBoxBase.TextChangedEvent,
             new TextChangedEventHandler((_, _) => CommandManager.InvalidateRequerySuggested()));
         CommandManager.RegisterClassCommandBinding(typeof(TextBox), new CommandBinding(ClearCommand,

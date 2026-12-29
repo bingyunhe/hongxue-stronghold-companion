@@ -43,6 +43,21 @@ public partial class ReferenceCatalogueView : UserControl
         public CodexTactic? Tactic { get; init; }
         public CodexBounty? Bounty { get; init; }
         public string HealthSearchText { get; init; } = "";
+        public string HealthMode { get; private set; } = "";
+        public string HealthReference { get; private set; } = "";
+
+        public void UpdateHealthReference(string? mode)
+        {
+            var levels = BossDetails!.Boss.Hp;
+            var level = levels.FirstOrDefault(h => h.Name == mode)
+                ?? levels.FirstOrDefault(h => h.Mode == VersionChange.Standard || h.Name == "规程等级20")
+                ?? levels.FirstOrDefault(h => h.Mode == VersionChange.Abyss || h.Name == "终极模拟");
+            HealthReference = level?.Hp.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) ?? "";
+            HealthMode = level == null ? "" : CompactMode(level.Name);
+            PropertyChanged?.Invoke(this, new(nameof(HealthMode)));
+            PropertyChanged?.Invoke(this, new(nameof(HealthReference)));
+        }
+
         public BitmapImage? Portrait { get; private set; }
         public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -65,7 +80,7 @@ public partial class ReferenceCatalogueView : UserControl
 
     private ILookup<string, CodexBounty>? _bountiesByName;
     private Entry[] _bountyRows = [], _tacticRows = [];
-    private Func<string, (int Level, Operator[] Members)>? _aidPool;
+    private Func<string, (int Level, Operator[] Members, Operator[] Banned)>? _aidPool;
     private bool _pinned;
     private EnemyViewModel? _runEnemy;
     private readonly HoverDetails _hover = new();
@@ -191,7 +206,8 @@ public partial class ReferenceCatalogueView : UserControl
         _aidPool = covenant =>
         {
             int level = tracking.IsTerminalLevelRestored && tracking.ManualTerminalLevel is null ? 0 : tracking.TerminalLevel;
-            return (level, AidMembers(covenant, level, operators, unavailable));
+            var (members, banned) = AidMembers(covenant, level, operators, unavailable);
+            return (level, members, banned);
         };
         _tacticRows = tactics.Select(t => new Entry(t.Name, t.Category, t.Effect, t.IconPath, "",
             t.IsTeamShared ? "全队共享" : "") { Tactic = t }).ToArray();
@@ -204,11 +220,16 @@ public partial class ReferenceCatalogueView : UserControl
         DecisionSegment.SelectionChanged += OnDecisionChanged;
     }
 
-    internal static Operator[] AidMembers(string covenant, int level, IReadOnlyList<Operator> operators,
-        Func<string, bool> unavailable) => operators
-        .Where(op => op.CoreCovenants.Contains(covenant) && op.IsAvailableForPlanning && !op.IsTierPending
-            && (level == 0 || op.Tier <= level) && !unavailable(op.Name))
-        .OrderBy(op => op.Tier).ThenBy(op => op.Name, StringComparer.Ordinal).ToArray();
+    internal static (Operator[] Members, Operator[] Banned) AidMembers(string covenant, int level,
+        IReadOnlyList<Operator> operators, Func<string, bool> unavailable)
+    {
+        var groups = operators
+            .Where(op => op.CoreCovenants.Contains(covenant) && op.IsAvailableForPlanning && !op.IsTierPending
+                && (level == 0 || op.Tier <= level))
+            .OrderBy(op => op.Tier).ThenBy(op => op.Name, StringComparer.Ordinal)
+            .ToLookup(op => unavailable(op.Name));
+        return (groups[false].ToArray(), groups[true].ToArray());
+    }
 
     internal void RefreshAidPool()
     {
@@ -217,9 +238,10 @@ public partial class ReferenceCatalogueView : UserControl
             AidSection.Visibility = Visibility.Collapsed;
             return;
         }
-        var (level, members) = _aidPool!(covenant);
+        var (level, members, banned) = _aidPool!(covenant);
         AidHeading.Text = level == 0 ? $"全部可选 · {members.Length} 人" : $"当前 {level} 本可随机 · {members.Length} 人";
         AidOperators.ItemsSource = members;
+        BannedAidOperators.ItemsSource = banned;
         AidSection.Visibility = Visibility.Visible;
     }
 
@@ -264,6 +286,8 @@ public partial class ReferenceCatalogueView : UserControl
         SetEntries("搜索目标、悬赏或奖励", _bountyRows);
     }
 
+    private static string CompactMode(string name) => name.Replace("规程等级", "规程");
+
     internal void SetBosses(IReadOnlyList<BossInfo> bosses, EnemyViewModel runEnemy)
     {
         if (_runEnemy != null) PropertyChangedEventManager.RemoveHandler(_runEnemy, OnRunModeChanged, nameof(EnemyViewModel.CurrentMode));
@@ -279,7 +303,7 @@ public partial class ReferenceCatalogueView : UserControl
         SetEntries("搜索首领、能力或难度", bosses.Select(b =>
         {
             var details = new BossDetails(b);
-            string hp = string.Join("\n", b.Hp.Select(h => $"{h.Name}　{h.Hp:N0}" +
+            string hp = string.Join("\n", b.Hp.Select(h => $"{h.Name}　{h.Hp:N0}　{CompactMode(h.Name)}" +
                 (h.HiddenHp is long hidden ? $"　隐秘 {hidden:N0}" : "")));
             var panel = details.Health.Panel!;
             string abilities = string.Join("\n", panel.NormalAbilities.Concat(panel.HiddenAbilities)
@@ -288,10 +312,12 @@ public partial class ReferenceCatalogueView : UserControl
             return new Entry(b.Name, string.Join(" · ", panel.Tags), b.Description ?? "", b.IconPath, "能力", abilities)
                 { BossDetails = details, HealthSearchText = hp };
         }));
+        foreach (var row in _rows) row.UpdateHealthReference(runEnemy.CurrentMode);
     }
 
     private void OnRunModeChanged(object? sender, PropertyChangedEventArgs e)
     {
+        foreach (var row in _rows) row.UpdateHealthReference(_runEnemy!.CurrentMode);
         if (BossDetailsHost.Content is BossDetails details) details.Health.CurrentMode = _runEnemy!.CurrentMode;
     }
 

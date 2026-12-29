@@ -156,7 +156,14 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
             {
                 var rows = Descendants<Button>(view.Entries).Where(b => view.Entries.Items.Contains(b.DataContext)).ToArray();
                 CheckEdges(rows);
-                Assert.All(rows, row => Assert.Equal(arrow, Descendants<TextBlock>(row).Any(t => t.Text == "›")));
+                foreach (var row in rows)
+                {
+                    var chevron = Descendants<System.Windows.Shapes.Path>(row).SingleOrDefault(p => p.Name == "Chevron");
+                    Assert.Equal(arrow, chevron != null);
+                    if (chevron == null) continue;
+                    Assert.Same(row.FindResource("TextSecondaryBrush"), chevron.Stroke);
+                    UiVisualAssertions.AssertCenteredChevron(chevron, (Border)row.Template.FindName("Tile", row));
+                }
                 return rows;
             }
             panel.CodexSegment.SelectedIndex = 3;
@@ -225,7 +232,8 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
             extras[2].SetRunEntry(false);
             for (int level = 0; level <= 6; level++)
             {
-                var actual = ReferenceCatalogueView.AidMembers(covenant, level, [.. defaults, .. extras], name => name == banned.Name);
+                var (actual, excluded) = ReferenceCatalogueView.AidMembers(covenant, level, [.. defaults, .. extras], name => name == banned.Name);
+                Assert.Equal(level == 0 || level >= banned.Tier ? new[] { banned } : [], excluded);
                 var expected = native.Except([banned]).Where(o => level == 0 || o.Tier <= level).ToList();
                 if (level is 0 or >= 5) expected.Add(extras[0]);
                 if (level is 0 or 6) expected.Add(extras[1]);

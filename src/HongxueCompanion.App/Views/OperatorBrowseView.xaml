@@ -62,7 +62,7 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
-                    <TextBox x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                    <TextBox controls:TextBoxClear.IsSearch="True" x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                              Background="Transparent" Foreground="{DynamicResource TextPrimaryBrush}"
                              BorderThickness="0" Padding="0" FontSize="12" VerticalContentAlignment="Center"
                              CaretBrush="{DynamicResource AccentBrush}" />
