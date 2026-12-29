@@ -7,10 +7,19 @@ namespace HongxueCompanion.Core.Models;
 
 public sealed record VersionChange(string Category, string Key, string Name, string IconPath, string Kind,
     string Change, IReadOnlyDictionary<string, string> Before, IReadOnlyDictionary<string, string> After,
-    IReadOnlyDictionary<string, double>? Percent = null)
+    IReadOnlyDictionary<string, double>? Percent = null, double? Multiplier = null, double? AbyssMultiplier = null,
+    EnemyProfile? Profile = null)
 {
+    public const string Standard = "mode_single_20";
+    public const string Abyss = "mode_multi_abyss";
     public int Tier => int.TryParse(After.GetValueOrDefault("阶位") ?? Before.GetValueOrDefault("阶位"), out int tier) ? tier : 0;
     public bool IsTierPending => false;
+    public string Subtitle => Category switch
+    {
+        "干员" => $"干员 · {Tier} 阶 · {(After.Count == 0 ? Before : After).GetValueOrDefault("核心盟约")}",
+        "首领" => "首领 · 生命值",
+        _ => Kind
+    };
 
     internal void Validate(DataAssetResolver resolver)
     {
@@ -18,9 +27,10 @@ public sealed record VersionChange(string Category, string Key, string Name, str
         {
             "干员" or "装备" or "策略" => Kind == Category,
             "盟约" => Kind is "核心盟约" or "附加盟约",
-            "首领" => Kind is "首领" or "强化首领",
-            "敌人" => Kind is "特殊敌人" or "悬赏",
-            "机变" => Kind is "机变" or "战术" or "地图",
+            "首领" => Kind is "首领" or "隐秘核心",
+            "敌人" => Kind is "特殊敌人" or "敌人池",
+            "机变" => Kind is "战术" or "悬赏",
+            "其他" => Kind is "敌方强化" or "地图",
             _ => false
         };
         if (!validKind || string.IsNullOrWhiteSpace(Key) || !GameVersion.ValidText(Name) ||
@@ -43,13 +53,25 @@ public sealed record VersionChange(string Category, string Key, string Name, str
                     !int.TryParse(value, out int hp) || hp <= 0))
                 throw new InvalidDataException($"版本字段无效：{Name} {field}");
         }
+        if (Profile != null && (Category != "敌人" || Profile.IconPath != IconPath || Profile.Name != Name ||
+            Profile.Abilities == null || Profile.Abilities.Any(s => !GameVersion.ValidText(s))))
+            throw new InvalidDataException($"历史敌人资料无效：{Name}");
         if (Category == "首领")
+        {
             foreach (var key in Before.Keys.Intersect(After.Keys))
             {
                 double expected = 100 * ((double)int.Parse(After[key]) / int.Parse(Before[key]) - 1);
                 if (Percent == null || !Percent.TryGetValue(key, out double percent) || Math.Abs(expected - percent) > .001)
                     throw new InvalidDataException($"首领血量变化比例无效：{Name}");
             }
+            foreach (var (key, value) in new[] { (Standard, Multiplier), (Abyss, AbyssMultiplier) })
+            {
+                double? expected = Before.ContainsKey(key) && After.ContainsKey(key)
+                    ? Math.Round((double)int.Parse(After[key]) / int.Parse(Before[key]), 3) : null;
+                if (value != expected)
+                    throw new InvalidDataException($"首领血量倍率无效：{Name}");
+            }
+        }
     }
 }
 
@@ -57,8 +79,19 @@ public sealed record GameVersion(string Id, long StartTime, bool Baseline, IRead
     ImmutableArray<VersionChange> Changes, string Summary, ImmutableArray<string> Notes)
 {
     private sealed record Timeline(string Season, ImmutableArray<GameVersion> Versions);
-    public static readonly ImmutableArray<string> Categories = ["干员", "装备", "盟约", "策略", "首领", "敌人", "机变"];
+    public static readonly ImmutableArray<string> Categories = ["干员", "装备", "盟约", "策略", "首领", "敌人", "机变", "其他"];
     public string Date => DateTimeOffset.FromUnixTimeSeconds(StartTime).ToOffset(TimeSpan.FromHours(8)).ToString("yyyy.MM.dd");
+    public string DisplayName
+    {
+        get
+        {
+            int at = Id.IndexOf('@');
+            string name = Services.SklandSeasonStatistics.VersionName(at < 0 ? Id : Id[..at]).Replace('_', '.');
+            if (at < 0) return name;
+            int suffix = Id.IndexOf('#');
+            return $"{name}（{Date[5..].Replace('.', '-')} 热修{(suffix < 0 ? "" : Id[suffix..])}）";
+        }
+    }
 
     internal static bool ValidText(string text) => !string.IsNullOrWhiteSpace(text) && !text.Contains("enemy_");
 
@@ -78,16 +111,20 @@ public sealed record GameVersion(string Id, long StartTime, bool Baseline, IRead
         if (data == null || data.Season != "act3autochess" || data.Versions.IsDefaultOrEmpty)
             throw new InvalidDataException("版本列表无效");
         var ids = new HashSet<string>();
+        string? bucket = null;
         long last = 0;
         foreach (var version in data.Versions)
         {
-            if (version == null || !Regex.IsMatch(version.Id ?? "", @"^V[0-9]+(_[0-9]+)+$") ||
-                !ids.Add(version.Id!) || version.StartTime <= last || version.StartTime > 253402271999 ||
+            if (version?.Id == null || !Regex.IsMatch(version.Id, @"^V[0-9]+(_[0-9]+)+(@[0-9]{4}-[0-9]{2}-[0-9]{2}(#[1-9][0-9]*)?)?$") ||
+                !ids.Add(version.Id) || version.StartTime <= last || version.StartTime > 253402271999 ||
                 version.Baseline != (last == 0) || version.Changes.IsDefault || version.Baseline && !version.Changes.IsEmpty ||
                 version.Counts == null || version.Counts.Count != Categories.Length ||
                 Categories.Any(c => version.Counts.GetValueOrDefault(c, -1) < 0) ||
                 !ValidText(version.Summary) || version.Notes.IsDefault || version.Notes.Any(n => !ValidText(n)))
                 throw new InvalidDataException("版本时间线、摘要或规模无效");
+            if (!version.Id.Contains('@')) bucket = version.Id;
+            else if (bucket == null || version.Id.Split('#')[0] != $"{bucket}@{version.Date.Replace('.', '-')}")
+                throw new InvalidDataException("热修版本或日期无效");
             var keys = new HashSet<(string, string)>();
             foreach (var row in version.Changes)
             {
@@ -106,25 +143,31 @@ public sealed record GameVersion(string Id, long StartTime, bool Baseline, IRead
         for (int i = index + 1; i < versions.Count; i++)
             foreach (var row in versions[i].Changes)
                 later[(row.Category, row.Key)] = row;
+        string previous = index == 0 ? "" : versions[index - 1].DisplayName;
+        string selected = versions[index].DisplayName;
+        string current = versions[^1].DisplayName;
         foreach (var row in versions[index].Changes)
         {
             var next = later.GetValueOrDefault((row.Category, row.Key));
             string status = index == versions.Count - 1 ? "" :
                 next == null ? "沿用至今" : next.Change == "移除" ? "后续移出" : "后续再改";
-            yield return new(row, status, (next ?? row).After);
+            yield return new(row, status, (next ?? row).After, previous, selected, current);
         }
     }
 }
 
-public sealed record VersionComparison(VersionChange Entry, string Status, IReadOnlyDictionary<string, string> Current)
+public sealed record VersionComparison(VersionChange Entry, string Status, IReadOnlyDictionary<string, string> Current,
+    string PreviousName, string SelectedName, string CurrentName)
 {
+    public string StatusText => Status == "" ? "" : $"{Status} · {CurrentName}";
+
     public IEnumerable<string> Fields(string? mode)
     {
         var keys = Entry.Before.Keys.Union(Entry.After.Keys).Union(Current.Keys);
         if (Entry.Category != "首领")
             return keys.Where(k => Entry.Before.GetValueOrDefault(k) != Entry.After.GetValueOrDefault(k) ||
                                    Entry.After.GetValueOrDefault(k) != Current.GetValueOrDefault(k));
-        var modes = new[] { mode, "mode_single_8", "mode_multi_abyss" }.OfType<string>().Intersect(keys).ToList();
+        var modes = new[] { VersionChange.Standard, VersionChange.Abyss, mode }.OfType<string>().Intersect(keys).ToList();
         if (!modes.Any(m => Entry.Before.GetValueOrDefault(m) != Entry.After.GetValueOrDefault(m)))
             modes.AddRange(keys.Where(m => Entry.Before.GetValueOrDefault(m) != Entry.After.GetValueOrDefault(m)).Take(1));
         return modes;

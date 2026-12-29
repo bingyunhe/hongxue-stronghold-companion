@@ -65,7 +65,7 @@
     <SolidColorBrush x:Key="DangerPressedBrush" Color="#AAD64545" />
     <SolidColorBrush x:Key="SuccessBrush" Color="#FF4C9A2A" />
     <SolidColorBrush x:Key="SuccessHoverBrush" Color="#DD4C9A2A" />
-    <SolidColorBrush x:Key="SuccessTextBrush" Color="#FF3B7D1F" />
+    <SolidColorBrush x:Key="SuccessTextBrush" Color="#FF38791D" />
     <SolidColorBrush x:Key="SuccessTintBrush" Color="#1F4C9A2A" />
     <SolidColorBrush x:Key="SuccessBorderBrush" Color="#884C9A2A" />
     <SolidColorBrush x:Key="WarningBrush" Color="#FFD2721F" />
@@ -83,13 +83,13 @@
     <SolidColorBrush x:Key="MasterBadgeTextBrush" Color="#FF1F6F78" />
     <SolidColorBrush x:Key="PrimaryActionBrush" Color="#FF0F7F76" />
     <SolidColorBrush x:Key="PrimaryActionHoverBrush" Color="#FF0B6C64" />
-    <SolidColorBrush x:Key="AccentBrush" Color="#FF0B7A71" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#FF0B776F" />
     <SolidColorBrush x:Key="TrackingBrush" Color="#FF4C9A2A" />
     <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FF132020" />
     <SolidColorBrush x:Key="TextSecondaryBrush" Color="#FF45555A" />
     <SolidColorBrush x:Key="BorderBrush" Color="#FFC5D2D0" />
     <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFFFF" />
-    <SolidColorBrush x:Key="AvailableBrush" Color="#FF3B7D1F" />
+    <SolidColorBrush x:Key="AvailableBrush" Color="#FF38791D" />
     <SolidColorBrush x:Key="AvailableTintBrush" Color="#1F4C9A2A" />
     <SolidColorBrush x:Key="AccentSolidBrush" Color="#FF11998D" />
     <SolidColorBrush x:Key="FinalBrush" Color="#FF4C9A2A" />
@@ -103,7 +103,7 @@
     <SolidColorBrush x:Key="TitleChipBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="TitleChipBorderBrush" Color="#FFC7D3D1" />
     <SolidColorBrush x:Key="TitleDecorBrush" Color="#FFC5D2D0" />
-    <SolidColorBrush x:Key="SettingsActiveBrush" Color="#FF0B7A71" />
+    <SolidColorBrush x:Key="SettingsActiveBrush" Color="#FF0B776F" />
     <SolidColorBrush x:Key="GuidePinnedBrush" Color="#FF11998D" />
     <SolidColorBrush x:Key="GuidePinnedTextBrush" Color="#FFFFFFFF" />
     <SolidColorBrush x:Key="TabBarBackgroundBrush" Color="#FFEEF2F2" />

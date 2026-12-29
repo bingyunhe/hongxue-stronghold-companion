@@ -6,6 +6,7 @@ Probe: python data/sync_upstream.py --check-upstream-lock PREVIOUS/upstream-lock
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -118,12 +119,31 @@ def snapshot(args, folder):
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(skill_icon, files))
     lock = {"gameCommit": commit, "artCommit": tree["commit"],
+            "observedDate": datetime.now(timezone(timedelta(hours=8))).date().isoformat(),
             "sha256": {p.relative_to(folder).as_posix(): sha256(p.read_bytes()).hexdigest()
                        for p in sorted(folder.rglob("*")) if p.is_file()}}
     return lock
 
 
-def generate(folder, out, lock, assets):
+def version_source(published):
+    baseline = DATA / "version_changes.json"
+    if not published:
+        return baseline
+    # The channel can have more hotfixes than main. Older channels have no snapshot.
+    previous = read(published)
+    current = read(baseline)
+    if "snapshot" not in previous or previous["season"] != current["season"]:
+        return baseline
+    ids = [v["id"] for v in current["versions"]]
+    history = [v["id"] for v in previous["versions"]]
+    if len(history) <= len(ids):
+        return baseline
+    if history[:len(ids)] != ids:
+        raise ValueError("频道版本记录与仓库归档不一致")
+    return published
+
+
+def generate(folder, out, lock, assets, version_archive=None):
     # Preserve hand-curated fields, retired operators, and existing PNGs without touching the baseline.
     for name in (*OUTPUTS, "garrison_maps", "enemies", "equipment_categories", "covenant_effects"):
         shutil.copyfile(DATA / f"{name}.json", out / f"{name}.json")
@@ -155,7 +175,10 @@ def generate(folder, out, lock, assets):
     run("../tools/fetch_skill_module_icons.py", *common, *art)
     run("build_custom_skills.py", "--gamedata", game, folder / "assets/skills", "--data", out)
     run("build_search_keys.py", "--output", out)
-    run("build_version_changes.py", *common)
+    version_args = ["--archive", version_source(version_archive)]
+    if "observedDate" in lock:
+        version_args.extend(["--as-of", lock["observedDate"]])
+    run("build_version_changes.py", *common, *version_args)
     # Keep Windows-generated JSON identical to Git's LF checkout and the reviewed manifest.
     for name in OUTPUTS:
         path = out / (name + ".json")
@@ -256,7 +279,7 @@ def coverage(folder, out):
 def sync(args, folder, out):
     lock = snapshot(args, folder)
     replay = (folder / "upstream-lock.json").is_file()
-    generate(folder, out, lock, folder / "assets" if replay else args.assets)
+    generate(folder, out, lock, folder / "assets" if replay else args.assets, args.version_archive)
     if lock["gameCommit"] == "torappu":
         for name in ("bounties", "strategies", "custom_operators", "custom_operator_profiles", "garrison_round_routes"):
             path = out / f"{name}.json"
@@ -306,6 +329,7 @@ def main(argv=None):
     parser.add_argument("--official-resource", type=Path)
     upstream.add_art(parser)
     parser.add_argument("--snapshot-dir", type=Path)
+    parser.add_argument("--version-archive", type=Path, help="上次已发布的 version_changes.json")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--check-upstream-lock", type=Path, help="仅查询两个 HEAD 和官方响应哈希")
     parser.add_argument("--dry-run", action="store_true", help="临时生成，指定 --output-dir 时仅保留报告")

@@ -1,3 +1,4 @@
+from datetime import date
 import json
 from pathlib import Path
 import sys
@@ -16,26 +17,54 @@ finally:
 class VersionTests(unittest.TestCase):
     def test_shipped_versions(self):
         rows = versions.read(DATA / "version_changes.json")["versions"]
-        base, patch = rows[:2]
+        base, patch, hotfix = rows
         self.assertEqual(("V3_1", "V3_1_1"), (base["id"], patch["id"]))
         self.assertTrue(base["baseline"])
         self.assertEqual([], base["changes"])
-        self.assertEqual(40, base["counts"]["机变"])
+        self.assertEqual(166, base["counts"]["机变"])
+        self.assertEqual(50, base["counts"]["其他"])  # 40 enemy modifiers plus 10 maps
+        self.assertEqual("V3_1_1@2026-12-23", hotfix["id"])
+        self.assertEqual(12, len(hotfix["changes"]))
+        self.assertEqual(["攻坚装备" + n for n in "LXI LXII LXIII LXIV LXV LXVI LXVII LXVIII LXIX LXX LXXI LXXII".split()],
+                         [x["name"] for x in hotfix["changes"] if (x["category"], x["change"]) == ("其他", "新增")])
         changes = patch["changes"]
         self.assertEqual(["定期存折"], [x["name"] for x in changes if x["category"] == "装备"])
         self.assertEqual({"炎", "谢拉格", "叙拉古", "萨尔贡", "卡西米尔"},
                          {x["name"] for x in changes if x["category"] == "盟约"})
-        self.assertEqual({"乌有", "矩"}, {x["name"] for x in changes if x["change"] == "移除"})
+        self.assertEqual({"乌有", "矩"}, {x["name"] for x in changes if x["category"] == "干员" and x["change"] == "移除"})
         self.assertEqual(16, sum(x["category"] == "首领" for x in changes))
-        for x in changes:
+        self.assertEqual(97, len(changes))
+        self.assertEqual({"联合政府军犬pro": "新增", "无畏掷弹兵": "移除", "神勇的帕拉杜利斯": "移除"},
+                         {x["name"]: x["change"] for x in changes if x["kind"] == "敌人池" and x["key"].startswith("CRITIC:")})
+        self.assertEqual(6, sum(x["kind"] == "特殊敌人" and x["change"] == "调整" for x in changes))
+        self.assertEqual(["攻坚装备LVIII", "攻坚装备LIX", "攻坚装备LX"],
+                         [x["name"] for x in changes if x["kind"] == "敌方强化"])
+        self.assertEqual(2, sum(x["kind"] == "地图" and x["category"] == "其他" for x in changes))
+        self.assertEqual({"战术", "悬赏"}, {x["kind"] for x in versions.read(DATA / "version_changes.json")["snapshot"]
+                                      if x["category"] == "机变"})
+        for x in changes + hotfix["changes"]:
+            self.assertNotEqual("机变", x["category"])
+            if x["category"] == "盟约":
+                for fields in (x["before"], x["after"]):
+                    self.assertEqual({"激活人数", "效果"}, fields.keys())
+                    self.assertIn("层数", fields["效果"])
+            if "profile" in x:
+                self.assertEqual(x["iconPath"], x["profile"]["iconPath"])
+                self.assertEqual(x["name"], x["profile"]["name"])
+                self.assertEqual(f'icons/enemies/{x["profile"]["enemyId"]}.png', x["iconPath"])
+                self.assertNotIn("enemy_", str(x["profile"]["abilities"]))
             self.assertTrue((DATA / x["iconPath"]).is_file())
-            text = json.dumps({k: v for k, v in x.items() if k != "iconPath"}, ensure_ascii=False)
+            text = json.dumps({k: v for k, v in x.items() if k not in ("iconPath", "profile")}, ensure_ascii=False)
             self.assertNotRegex(text, r"enemy_|identifier|chessIdList|showtag_")
         escort = next(x for x in changes if x["name"] == "马特奥的近卫")
         self.assertRegex(escort["after"]["普通随行"], "[一-龥]")
         boss = next(x for x in changes if x["name"] == "假想敌：胄")
         self.assertEqual(10, boss["percent"]["mode_single_8"])
         self.assertEqual(65, boss["percent"]["mode_multi_abyss"])
+
+        self.assertEqual((1.1, 1.65), (boss["multiplier"], boss["abyssMultiplier"]))
+        self.assertEqual(6, sum(x["kind"] == "隐秘核心" for x in changes))
+        self.assertEqual({"说明": "说明"}, versions.bond_text({"effectInfoDataDict": {}}, {"desc": "说明"}))
 
     def test_rolling_history_and_notes(self):
         ids = ["V3_1", "V3_1_1", "V3_2"]
@@ -52,13 +81,27 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(b["changes"][0]["after"], c["changes"][0]["before"])
         del rows["V3_1"]
         rows["V3_2"] = roster("30")
-        updated = versions.timeline(schedule, rows, first, {})
+        day = date(2026, 12, 23)
+        updated = versions.timeline(schedule, rows, first, {}, day)
         self.assertEqual([a, b], updated["versions"][:2])
-        self.assertEqual("30", updated["versions"][2]["changes"][0]["after"]["生命"])
+        self.assertEqual(c, updated["versions"][2])
+        hotfix = updated["versions"][3]
+        self.assertEqual("V3_2@2026-12-23", hotfix["id"])
+        self.assertEqual(c["changes"][0]["after"], hotfix["changes"][0]["before"])
+        self.assertEqual("30", hotfix["changes"][0]["after"]["生命"])
+        self.assertEqual(updated, versions.timeline(schedule, rows, updated, {}, day))
+        repeated = versions.timeline(schedule, {"V3_2": roster("32")}, updated, {}, day)
+        self.assertEqual("V3_2@2026-12-23#2", repeated["versions"][-1]["id"])
+        self.assertEqual("30", repeated["versions"][-1]["changes"][0]["before"]["生命"])
+        with self.assertRaisesRegex(ValueError, "热修日期"):
+            versions.timeline(schedule, {"V3_2": roster("32")}, updated, {}, date(2026, 12, 22))
+        schedule["V3_3"] = dict(startTime=hotfix["startTime"] + 86400, activityId=versions.SEASON)
+        future = versions.timeline(schedule, {"V3_3": roster("31")}, updated, {})
+        self.assertEqual(hotfix["changes"][0]["after"], future["versions"][-1]["changes"][0]["before"])
 
     def test_equipment_ignores_internal_number_but_tracks_price(self):
         season = dict(charShopChessDatas={}, charChessDataDict={}, garrisonDataDict={}, bondInfoDict={},
-                      bandDataListDict={}, bossInfoDict={}, specialEnemyInfoDict={}, stageDatasDict={},
+                      bandDataListDict={}, bossInfoDict={}, specialEnemyInfoDict={}, enemyInfoDict={}, stageDatasDict={},
                       trapShopChessDatas={"a": dict(itemLevel=1, itemType="EQUIP", shopLevelSortId=0)},
                       trapChessDataDict={"a": dict(effectId="id", identifier=4, purchasePrice=1)},
                       effectInfoDataDict={"id": dict(effectType="EQUIP", effectName="甲", effectDesc="效果")})
@@ -74,7 +117,7 @@ class VersionTests(unittest.TestCase):
         ids = ("V3_1", "V3_1_1", "V3_2")
         schedule = {key: dict(startTime=100 + i, activityId=versions.SEASON) for i, key in enumerate(ids)}
         seasons = {key: dict(charShopChessDatas={}, charChessDataDict={}, garrisonDataDict={},
-                             bondInfoDict={}, bandDataListDict={}, bossInfoDict={}, specialEnemyInfoDict={},
+                             bondInfoDict={}, bandDataListDict={}, bossInfoDict={}, specialEnemyInfoDict={}, enemyInfoDict={},
                              stageDatasDict={}, trapShopChessDatas={}, trapChessDataDict={},
                              effectInfoDataDict={}) for key in ids}
         seasons["V3_1_1"]["effectInfoDataDict"]["a"] = dict(effectType="ENEMY", effectName="机变",

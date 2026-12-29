@@ -30,61 +30,121 @@
             <Setter Property="Padding" Value="7,2"/>
             <Setter Property="Margin" Value="0,4,4,0"/>
         </Style>
+        <Style x:Key="ToneBadge" TargetType="Border" BasedOn="{StaticResource VersionBadge}">
+            <Setter Property="TextElement.FontSize" Value="11"/>
+            <Setter Property="TextElement.FontWeight" Value="SemiBold"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="Padding" Value="6,1"/>
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="新增">
+                    <Setter Property="Background" Value="{DynamicResource SuccessTintBrush}"/>
+                    <Setter Property="TextElement.Foreground" Value="{DynamicResource SuccessTextBrush}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="移除">
+                    <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}"/>
+                    <Setter Property="TextElement.Foreground" Value="{DynamicResource DangerBrush}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="调整">
+                    <Setter Property="Background" Value="{DynamicResource WarningTintBrush}"/>
+                    <Setter Property="TextElement.Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="当前">
+                    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                    <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentBrush}"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="精锐">
+                    <Setter Property="Background" Value="{DynamicResource EliteTintBrush}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource EliteBrush}"/>
+                    <Setter Property="BorderThickness" Value="1"/>
+                    <Setter Property="TextElement.Foreground" Value="{DynamicResource EliteTextBrush}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="CountNumber" TargetType="TextBlock">
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FontFamily" Value="{DynamicResource NumberFontFamily}"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Style.Triggers>
+                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+            </Style.Triggers>
+        </Style>
+        <ItemsPanelTemplate x:Key="Wrap"><WrapPanel/></ItemsPanelTemplate>
+        <DataTemplate x:Key="VersionItem">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="17"/>
+                    <ColumnDefinition/>
+                </Grid.ColumnDefinitions>
+                <Border Width="2" Margin="0,0,6,0" Background="{DynamicResource BorderBrush}"/>
+                <Ellipse x:Name="Dot" Width="10" Height="10" Margin="0,16,6,0" VerticalAlignment="Top"
+                         Fill="{DynamicResource CardBackgroundBrush}" Stroke="{DynamicResource BorderBrush}" StrokeThickness="2"/>
+                <Button Grid.Column="1" Style="{StaticResource VersionCard}" Tag="{Binding Version}" Click="OnVersionClick"
+                        AutomationProperties.Name="{Binding Version.DisplayName}">
+                    <StackPanel>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Version.Date}" VerticalAlignment="Top"
+                                       FontFamily="{DynamicResource NumberFontFamily}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            <WrapPanel>
+                                <TextBlock Text="{Binding Version.DisplayName}" TextWrapping="Wrap" FontSize="13" FontWeight="Bold" Margin="0,0,5,0"/>
+                                <Border x:Name="VersionState" Style="{StaticResource ToneBadge}" Tag="{Binding Badge}">
+                                    <TextBlock Text="{Binding Badge}"/>
+                                </Border>
+                            </WrapPanel>
+                        </DockPanel>
+                        <TextBlock Text="{Binding Version.Summary}" TextWrapping="Wrap" Margin="0,5,0,2" LineHeight="18"
+                                   FontSize="11.5" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                        <ItemsControl ItemsSource="{Binding Counts}" ItemsPanel="{StaticResource Wrap}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource VersionBadge}" Background="{DynamicResource SectionBackgroundBrush}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Category}" FontSize="11" VerticalAlignment="Center"/>
+                                            <TextBlock Style="{StaticResource CountNumber}" Text="{Binding Total}"/>
+                                            <TextBlock Style="{StaticResource CountNumber}" Text="{Binding Added}" Foreground="{DynamicResource SuccessTextBrush}"/>
+                                            <TextBlock Style="{StaticResource CountNumber}" Text="{Binding Removed}" Foreground="{DynamicResource DangerBrush}"/>
+                                            <TextBlock Style="{StaticResource CountNumber}" Text="{Binding Changed}" Foreground="{DynamicResource WarningTextBrush}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,6,0,0">
+                            <DockPanel TextElement.FontSize="11">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Action}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"/>
+                                <TextBlock Text="{Binding Baseline}" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                            </DockPanel>
+                        </Border>
+                    </StackPanel>
+                </Button>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Badge}" Value="">
+                    <Setter TargetName="VersionState" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Badge}" Value="当前">
+                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource AccentBrush}"/>
+                    <Setter TargetName="Dot" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
         <DataTemplate x:Key="Chip">
-            <RadioButton GroupName="{Binding Kind}" Style="{StaticResource FilterChipToggle}" Padding="7,0"
+            <RadioButton GroupName="{Binding Kind}" Style="{StaticResource FilterChipToggle}" Padding="6,0" Height="23"
                          FocusVisualStyle="{x:Null}" AutomationProperties.Name="{Binding Label}"/>
         </DataTemplate>
-        <ItemsPanelTemplate x:Key="Wrap"><WrapPanel/></ItemsPanelTemplate>
     </UserControl.Resources>
     <Grid Margin="10,10,0,0">
         <ScrollViewer x:Name="Timeline" Style="{StaticResource SidePanelScrollViewer}">
-            <ItemsControl x:Name="Versions">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Button Style="{StaticResource VersionCard}" Tag="{Binding Version}" Click="OnVersionClick" AutomationProperties.Name="{Binding Version.Id}">
-                            <StackPanel>
-                                <DockPanel>
-                                    <Border Width="3" Height="12" Background="{DynamicResource AccentSolidBrush}" Margin="0,0,6,0"/>
-                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Version.Date}" FontSize="12" VerticalAlignment="Center"
-                                               FontFamily="{DynamicResource NumberFontFamily}" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <WrapPanel>
-                                        <TextBlock Text="{Binding Version.Id}" FontSize="15" FontWeight="Bold" Margin="0,0,6,0"/>
-                                        <ItemsControl ItemsSource="{Binding Badges}" ItemsPanel="{StaticResource Wrap}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Border Style="{StaticResource VersionBadge}" Margin="0,0,4,0" Background="{DynamicResource AccentSoftBrush}">
-                                                        <TextBlock Text="{Binding}" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
-                                                    </Border>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </WrapPanel>
-                                </DockPanel>
-                                <TextBlock Text="{Binding Version.Summary}" TextWrapping="Wrap" Margin="0,7,0,4" LineHeight="19"/>
-                                <ItemsControl ItemsSource="{Binding Counts}" ItemsPanel="{StaticResource Wrap}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Style="{StaticResource VersionBadge}">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding Key}" FontSize="11" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="{Binding Value}" Margin="4,0,0,0" FontWeight="Bold" FontFamily="{DynamicResource NumberFontFamily}"/>
-                                                </StackPanel>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <TextBlock Text="{Binding Action}" Margin="0,8,0,0" HorizontalAlignment="Right" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
-                            </StackPanel>
-                        </Button>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <ItemsControl x:Name="Versions" ItemTemplate="{StaticResource VersionItem}"/>
         </ScrollViewer>
         <DockPanel x:Name="Detail" Visibility="Collapsed">
             <StackPanel DockPanel.Dock="Top" Margin="0,0,10,6">
                 <DockPanel>
                     <Button x:Name="Back" Content="‹ 时间线" Style="{StaticResource SmallActionButton}" Click="OnBack" Margin="0,0,8,0"/>
-                    <TextBlock x:Name="Chain" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right">
+                        <TextBlock x:Name="Chain" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                    </Viewbox>
                 </DockPanel>
                 <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" MaxHeight="76">
                     <TextBlock x:Name="Notes" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
@@ -92,11 +152,9 @@
                 <StackPanel x:Name="Filters">
                     <Grid Margin="0,8">
                         <TextBox x:Name="Search" Style="{StaticResource CompactSingleLineTextBox}" TextChanged="OnSearch"
-                                 AutomationProperties.Name="搜索版本变动" Padding="9,0,32,0"/>
+                                 AutomationProperties.Name="搜索版本变动"/>
                         <TextBlock x:Name="Prompt" Margin="10,0" Text="搜索名称、效果或数值" VerticalAlignment="Center"
                                    IsHitTestVisible="False" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                        <Button x:Name="Clear" Style="{StaticResource RowIconButton}" HorizontalAlignment="Right" Margin="0,0,5,0"
-                                Tag="{StaticResource IconClose}" Click="OnClear" Visibility="Collapsed" AutomationProperties.Name="清空搜索"/>
                     </Grid>
                     <ItemsControl x:Name="Categories" ItemsPanel="{StaticResource Wrap}" ItemTemplate="{StaticResource Chip}"/>
                     <ItemsControl x:Name="Types" ItemsPanel="{StaticResource Wrap}" ItemTemplate="{StaticResource Chip}"/>
@@ -113,36 +171,33 @@
                                     AutomationProperties.Name="{Binding Entry.Name}">
                                 <StackPanel>
                                     <DockPanel>
-                                        <Image Width="34" Height="34" Margin="0,0,8,0" VerticalAlignment="Top"
-                                               Source="{Binding Entry.IconPath, Converter={StaticResource DetailsLocalImage}}" Stretch="UniformToFill"/>
+                                        <Grid Width="34" Height="34" VerticalAlignment="Top" Margin="0,0,8,0">
+                                            <Border x:Name="Portrait" Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="6">
+                                                <Image x:Name="Icon" Source="{Binding Entry.IconPath, Converter={StaticResource DetailsLocalImage}}" Stretch="UniformToFill">
+                                                    <Image.Clip><RectangleGeometry Rect="0,0,34,34" RadiusX="6" RadiusY="6"/></Image.Clip>
+                                                </Image>
+                                            </Border>
+                                            <Border x:Name="IconFrame" BorderBrush="{DynamicResource BorderBrush}" CornerRadius="6" BorderThickness="1.5"/>
+                                        </Grid>
                                         <StackPanel>
-                                            <WrapPanel>
-                                                <TextBlock Text="{Binding Entry.Name}" TextWrapping="Wrap" FontSize="14" FontWeight="Bold"/>
-                                                <TextBlock DataContext="{Binding Entry}" Style="{StaticResource OperatorNameTier}"/>
-                                            </WrapPanel>
-                                            <WrapPanel>
-                                                <TextBlock Text="{Binding Entry.Kind}" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                                <TextBlock Text="{Binding Entry.Change}" VerticalAlignment="Center" Margin="6,0" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
-                                                <Border x:Name="StatusBadge" Margin="0" Padding="6,1">
-                                                    <Border.Style>
-                                                        <Style TargetType="Border" BasedOn="{StaticResource VersionBadge}">
-                                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding Status}" Value="">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding Status}" Value="后续再改">
-                                                                    <Setter Property="Background" Value="{DynamicResource WarningTintBrush}"/>
-                                                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                                                                    <Setter Property="TextElement.FontWeight" Value="SemiBold"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding Status}" Value="后续移出">
-                                                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource DangerBrush}"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Border.Style>
-                                                    <TextBlock Text="{Binding Status}" FontSize="11"/>
+                                            <DockPanel>
+                                                <Border x:Name="ChangeBadge" DockPanel.Dock="Right" Style="{StaticResource ToneBadge}" Tag="{Binding Entry.Change}"
+                                                        VerticalAlignment="Top" Margin="4,0,0,0">
+                                                    <TextBlock Text="{Binding Entry.Change}"/>
+                                                </Border>
+                                                <WrapPanel>
+                                                    <TextBlock Text="{Binding Entry.Name}" TextWrapping="Wrap" FontSize="13.5" FontWeight="Bold"/>
+                                                    <TextBlock x:Name="Tier" DataContext="{Binding Entry}" Style="{StaticResource OperatorNameTier}"/>
+                                                    <Border x:Name="HiddenCore" Visibility="Collapsed" Style="{StaticResource ToneBadge}" Tag="精锐" Margin="5,0,0,0">
+                                                        <TextBlock Text="隐秘核心"/>
+                                                    </Border>
+                                                </WrapPanel>
+                                            </DockPanel>
+                                            <WrapPanel Margin="0,2,0,0">
+                                                <TextBlock Text="{Binding Entry.Subtitle}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                           TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                                <Border x:Name="StatusBadge" Style="{StaticResource ToneBadge}" Tag="当前">
+                                                    <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap"/>
                                                 </Border>
                                             </WrapPanel>
                                         </StackPanel>
@@ -150,6 +205,36 @@
                                     <StackPanel Loaded="OnFieldsLoaded" DataContextChanged="OnFieldsChanged"/>
                                 </StackPanel>
                             </Button>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Entry.Category}" Value="干员">
+                                    <Setter TargetName="IconFrame" Property="BorderBrush" Value="{Binding Foreground, ElementName=Tier}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Entry.Tier}" Value="5">
+                                    <Setter TargetName="Tier" Property="Foreground" Value="{DynamicResource EliteTextBrush}"/>
+                                    <Setter TargetName="IconFrame" Property="BorderBrush" Value="{DynamicResource Tier5Brush}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Entry.Category}" Value="盟约">
+                                    <Setter TargetName="Portrait" Property="Background" Value="{DynamicResource TierAvatarBackgroundBrush}"/>
+                                    <Setter TargetName="Portrait" Property="Padding" Value="4"/>
+                                    <Setter TargetName="Icon" Property="Stretch" Value="Uniform"/>
+                                    <Setter TargetName="Icon" Property="Clip" Value="{x:Null}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Entry.Category}" Value="其他">
+                                    <Setter TargetName="Portrait" Property="Background" Value="{DynamicResource TierAvatarBackgroundBrush}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Entry.Kind}" Value="隐秘核心">
+                                    <Setter TargetName="HiddenCore" Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Status}" Value="">
+                                    <Setter TargetName="StatusBadge" Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Status}" Value="后续再改">
+                                    <Setter TargetName="StatusBadge" Property="Tag" Value="调整"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Status}" Value="后续移出">
+                                    <Setter TargetName="StatusBadge" Property="Tag" Value="移除"/>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>

@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using HongxueCompanion.App.Controls;
 using HongxueCompanion.App.Windows;
@@ -40,17 +42,31 @@ public partial class VersionChangesView : UserControl
         CloseDetails();
         _tactics = null;
         _versions = versions;
-        Versions.ItemsSource = versions.Reverse().Select(v => new
+        Versions.ItemsSource = versions.Select((v, i) => new
         {
             Version = v,
-            Badges = new[] { v == versions[^1] ? "当前" : "", v.Baseline ? "初始基线" : "" }.Where(s => s.Length > 0),
-            Counts = GameVersion.Categories.Select(c => new KeyValuePair<string, int>(c,
-                v.Baseline ? v.Counts[c] : v.Changes.Count(row => row.Category == c))).Where(pair => pair.Value > 0),
-            Action = v.Baseline ? "查看开季规模  ›" : $"查看 {v.Changes.Length} 条变动  ›"
-        }).ToArray();
+            Badge = i == versions.Count - 1 ? "当前" : v.Baseline ? "初始基线" : "",
+            Counts = GameVersion.Categories.Where(c => v.Baseline ? v.Counts[c] > 0 : v.Changes.Any(r => r.Category == c))
+                .Select(c => new
+                {
+                    Category = c,
+                    Total = v.Baseline ? v.Counts[c].ToString() : "",
+                    Added = Count(v, c, "新增", "+"),
+                    Removed = Count(v, c, "移除", "-"),
+                    Changed = Count(v, c, "调整", "~")
+                }),
+            Baseline = v.Baseline ? "赛季起点" : $"对比基线  {versions[i - 1].DisplayName}",
+            Action = v.Baseline ? "查看开季规模  ›" : "查看明细  ›"
+        }).Reverse().ToArray();
         var selected = versions.FirstOrDefault(v => v.Id == _selected?.Id);
         if (selected == null) ShowTimeline();
         else SelectVersion(selected);
+
+        static string Count(GameVersion v, string category, string type, string sign)
+        {
+            int count = v.Changes.Count(r => r.Category == category && r.Change == type);
+            return count > 0 ? sign + count : "";
+        }
     }
 
     private void ShowTimeline()
@@ -82,11 +98,12 @@ public partial class VersionChangesView : UserControl
         Empty.Visibility = Visibility.Collapsed;
         if (version.Baseline)
         {
-            Chain.Text = $"{version.Id}  ·  初始基线";
+            Chain.Text = $"{version.DisplayName}  ·  初始基线";
             Summary.Text = version.Summary + "\n\n" + string.Join("\n", GameVersion.Categories.Select(c => $"{c}    {version.Counts[c]}"));
             return;
         }
-        Chain.Text = $"{_versions[index - 1].Id} → {version.Id}" + (index < _versions.Count - 1 ? $" → {_versions[^1].Id}" : "");
+        Chain.Text = $"{_versions[index - 1].DisplayName} → {version.DisplayName}" +
+                     (index < _versions.Count - 1 ? $" → {_versions[^1].DisplayName}" : "");
         _changes = GameVersion.Compare(_versions, index).ToArray();
         if (reset)
         {
@@ -107,8 +124,6 @@ public partial class VersionChangesView : UserControl
             Filter(true);
         }) { IsSelected = label == "全部" }).ToArray();
 
-    private void OnClear(object sender, RoutedEventArgs e) => Search.Clear();
-
     internal void RefreshMode()
     {
         if (_selected is { Baseline: false } && _category is "全部" or "首领")
@@ -119,7 +134,6 @@ public partial class VersionChangesView : UserControl
     {
         if (Prompt == null) return;
         Prompt.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Clear.Visibility = Search.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Filter(true);
     }
 
@@ -149,35 +163,48 @@ public partial class VersionChangesView : UserControl
         panel.Children.Clear();
         if (panel.DataContext is not VersionComparison comparison) return;
         var entry = comparison.Entry;
-        var levels = _data.Bosses.Bosses.FirstOrDefault(b => b.Name == entry.Name)?.Hp;
-        var mode = levels?.FirstOrDefault(l => l.Name == _panel.EnemyVm.CurrentMode)?.Mode;
-        foreach (string key in comparison.Fields(mode))
+        if (entry.Category == "首领")
+        {
+            RenderHealth(panel, comparison);
+            return;
+        }
+        bool historical = comparison.Status != "";
+        string previousTitle = Title("上一版本", comparison.PreviousName);
+        string currentTitle = Title("当前版本", comparison.CurrentName);
+        string selectedTitle = historical ? Title("选中版本", comparison.SelectedName) : currentTitle;
+        foreach (string key in comparison.Fields(null))
         {
             string? old = entry.Before.GetValueOrDefault(key);
             string? selected = entry.After.GetValueOrDefault(key);
             string? current = comparison.Current.GetValueOrDefault(key);
-            bool hp = entry.Category == "首领";
-            var level = hp ? levels?.FirstOrDefault(l => l.Mode == key) : null;
-            string title = hp ? level?.Name ?? "其他模式" : key;
-            if (level?.Group == "multi") title = "联机 · " + title;
-            if (entry.Percent?.TryGetValue(key, out double percent) == true)
-                title += $"   {percent:+0.##;-0.##;0}%";
-            var heading = new TextBlock { Text = title, FontSize = 11, Margin = new Thickness(0, 7, 0, 2) };
-            heading.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
+            FrameworkElement heading = key is "普通特质" or "精锐特质"
+                ? Badge(key[..2], key[..2])
+                : Label(key, "TextSecondaryBrush");
+            heading.HorizontalAlignment = HorizontalAlignment.Left;
+            heading.Margin = new Thickness(0, 7, 0, 0);
             panel.Children.Add(heading);
-            string Value(string? s) => hp && s != null ? int.Parse(s).ToString("N0") : s ?? "—";
-            if (old != null) AddLine("前版", Value(old), Value(selected), true);
-            if (selected != null) AddLine(comparison.Status == "" ? "本版" : "选中", Value(selected), Value(old), false);
-            if (comparison.Status != "") AddLine("当前", current == null ? "已移出" : Value(current), Value(selected), current == null);
+            if (old != null) AddLine(previousTitle, old, selected, "DangerBrush", "DangerBrush", true);
+            if (selected != null)
+            {
+                if (entry.Change == "新增")
+                    AddLine(selectedTitle, selected, old, "SuccessBrush", "SuccessTextBrush");
+                else if (historical)
+                    AddLine(selectedTitle, selected, old, "WarningBrush", "WarningTextBrush");
+                else
+                    AddLine(selectedTitle, selected, old, "AccentBrush", "AccentBrush");
+            }
+            if (current != selected && comparison.Status == "后续再改")
+                AddLine(currentTitle, current ?? "已移出", selected, "AccentBrush", "AccentBrush", current == null);
         }
 
-        void AddLine(string label, string value, string other, bool removed)
+        static string Title(string role, string name) => name.Contains('（') ? $"{role} · {name}" : $"{role}（{name}）";
+
+        void AddLine(string title, string value, string? other, string rail, string ink, bool removed = false)
         {
-            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 19 };
-            var prefix = new Run(label + "  ") { FontSize = 11 };
-            prefix.SetResourceReference(TextElement.ForegroundProperty, "TextSecondaryBrush");
-            line.Inlines.Add(prefix);
-            foreach (var (text, changed) in VersionComparison.Diff(value, other))
+            var block = new StackPanel();
+            block.Children.Add(Label(title, ink));
+            var line = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 18 };
+            foreach (var (text, changed) in VersionComparison.Diff(value, other ?? ""))
             {
                 var run = new Run(text);
                 if (changed)
@@ -187,7 +214,96 @@ public partial class VersionChangesView : UserControl
                 }
                 line.Inlines.Add(run);
             }
-            panel.Children.Add(line);
+            block.Children.Add(line);
+            var frame = new Border
+            {
+                CornerRadius = new CornerRadius(0, 5, 5, 0), BorderThickness = new Thickness(3, 0, 0, 0),
+                Margin = new Thickness(0, 4, 0, 0), Padding = new Thickness(8, 4, 7, 4), Child = block
+            };
+            frame.SetResourceReference(Border.BackgroundProperty, "SectionBackgroundBrush");
+            frame.SetResourceReference(Border.BorderBrushProperty, rail);
+            panel.Children.Add(frame);
+        }
+    }
+
+    private static TextBlock Label(string text, string ink)
+    {
+        var label = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 11, FontWeight = FontWeights.SemiBold };
+        label.SetResourceReference(TextBlock.ForegroundProperty, ink);
+        return label;
+    }
+
+    private Border Badge(string text, string tone) => new()
+    {
+        Style = (Style)FindResource("ToneBadge"), Tag = tone,
+        Child = new TextBlock { Text = text }
+    };
+
+    private void RenderHealth(StackPanel panel, VersionComparison comparison)
+    {
+        var entry = comparison.Entry;
+        var badges = new WrapPanel { Margin = new Thickness(0, 7, 0, 0) };
+        AddMultiplier(entry.Multiplier, "");
+        AddMultiplier(entry.AbyssMultiplier, "终极模拟 ");
+        if (badges.Children.Count > 0) panel.Children.Add(badges);
+        var levels = _data.Bosses.Bosses.FirstOrDefault(b => b.Name == entry.Name)?.Hp;
+        var mode = levels?.FirstOrDefault(l => l.Name == _panel.EnemyVm.CurrentMode)?.Mode;
+        var cells = new UniformGrid { Columns = 2, Margin = new Thickness(0, 0, -5, 0) };
+        panel.Children.Add(cells);
+        foreach (string key in comparison.Fields(mode))
+        {
+            var level = levels?.FirstOrDefault(l => l.Mode == key);
+            string title = key switch
+            {
+                VersionChange.Standard => "规程等级 20",
+                VersionChange.Abyss => "终极模拟",
+                _ => (level?.Group == "multi" ? "联机 · " : "") + (level?.Name ?? "其他模式")
+            };
+            var content = new StackPanel();
+            content.Children.Add(Label(title, "TextSecondaryBrush"));
+            var before = entry.Before.GetValueOrDefault(key);
+            var selected = entry.After.GetValueOrDefault(key);
+            var current = comparison.Current.GetValueOrDefault(key);
+            AddHealth(before, selected, "");
+            if (current != selected) AddHealth(selected, current, "当前 ");
+            var cell = new Border
+            {
+                CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 4, 6, 5),
+                Margin = new Thickness(0, 5, 5, 0), Child = content
+            };
+            cell.SetResourceReference(Border.BackgroundProperty, "SectionBackgroundBrush");
+            cells.Children.Add(cell);
+
+            void AddHealth(string? from, string? to, string prefix)
+            {
+                int a = from == null ? 0 : int.Parse(from);
+                int b = to == null ? 0 : int.Parse(to);
+                var line = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold };
+                line.SetResourceReference(TextBlock.FontFamilyProperty, "NumberFontFamily");
+                string Format(int hp) => hp == 0 ? "—" : hp.ToString("N0", CultureInfo.InvariantCulture);
+                line.Inlines.Add(new Run(prefix + Format(a)));
+                line.Inlines.Add(new Run(" → "));
+                var value = new Run(Format(b));
+                value.SetResourceReference(TextElement.ForegroundProperty,
+                    b > a ? "DangerBrush" : b < a ? "SuccessTextBrush" : "TextPrimaryBrush");
+                line.Inlines.Add(value);
+                content.Children.Add(new Viewbox
+                {
+                    StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left,
+                    Child = line
+                });
+            }
+        }
+
+        void AddMultiplier(double? ratio, string prefix)
+        {
+            if (ratio == null) return;
+            var badge = Badge(FormattableString.Invariant($"{prefix}×{ratio:0.###}"),
+                ratio > 1 ? "移除" : ratio < 1 ? "新增" : "");
+            badge.Margin = new Thickness(0, 0, 5, 0);
+            badge.Padding = new Thickness(7, 2, 7, 2);
+            badge.Child.SetValue(TextElement.FontSizeProperty, 13d);
+            badges.Children.Add(badge);
         }
     }
 
@@ -283,11 +399,11 @@ public partial class VersionChangesView : UserControl
                 details.Health.CurrentMode = _panel.EnemyVm.CurrentMode;
                 details.Health.OtherBossHpExpanded = !details.Health.HasCurrentBossHp;
                 return new EnemyDetails { Content = details };
-            case "敌人" when row.Kind == "悬赏":
+            case "机变" when row.Kind == "悬赏":
                 var bounty = _data.Bounties.FirstOrDefault(b => b.Id == row.Key);
                 return bounty == null ? null : new EnemyDetails { Content = new EnemyBounties(
                     _data.Bounties.Where(b => b.Title == bounty.Title).ToArray()) };
-            case "敌人" when _data.EnemyCatalog.Find("enemy_" + row.Key) is { } enemy:
+            case "敌人" when (_data.EnemyCatalog.Find("enemy_" + row.Key.Split(':')[^1]) ?? row.Profile) is { } enemy:
                 return new EnemyDetails { Content = enemy };
             case "策略" when _data.Strategies.FirstOrDefault(s => s.Id == row.Key) is { } strategy:
                 return new Border { Style = (Style)FindResource("StrategyDetailsFrame"),

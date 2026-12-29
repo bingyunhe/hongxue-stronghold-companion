@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "dataVersion": "2026.12.29.2",
+  "dataVersion": "2026.12.29.3",
   "minAppVersion": "1.13.3",
   "files": [
     {
@@ -579,6 +579,11 @@
       "sha256": "44e98245dd1bc3c9a7642baa88c026eef88104560e69fd196666ccc26737551e"
     },
     {
+      "path": "icons/enemies/enemy_10163_mnctur_2.png",
+      "size": 40144,
+      "sha256": "a4c83c2abd9894b242608b820db91f3c01c73643f8d8da3401fb44c3d7f2a7ca"
+    },
+    {
       "path": "icons/enemies/enemy_1017_defdrn.png",
       "size": 42059,
       "sha256": "e533a8aebcc3fd99abbb8822e8b74caaae0f739fd20dffc4bd20f9dd9606a473"
@@ -712,6 +717,16 @@
       "path": "icons/enemies/enemy_1092_mdgint.png",
       "size": 43589,
       "sha256": "0d85b3e41e42f53063762c15881b92a96f5b1232dc5e8568979db6f4321d8598"
+    },
+    {
+      "path": "icons/enemies/enemy_1103_wdkght_2.png",
+      "size": 46853,
+      "sha256": "f3b26e595a8df133d746076a83768b2cd26d5d03d4c909698fa200228d50dfdb"
+    },
+    {
+      "path": "icons/enemies/enemy_1104_lfkght.png",
+      "size": 44660,
+      "sha256": "67462615e1b159f1abdfb744209f879e2ff9f0e6eb2c2dade53aa695d25dda83"
     },
     {
       "path": "icons/enemies/enemy_1104_lfkght_3.png",
@@ -1354,6 +1369,11 @@
       "sha256": "ca522aa492f9a9c55c3fee8b4f4276016cfb5f6cda95a93e9ef74ffad44548ab"
     },
     {
+      "path": "icons/enemies/enemy_1405_boomer_2.png",
+      "size": 45801,
+      "sha256": "59bdc200cdc0faf4e9f00cd828f9589d374a7d3b3c3c5ceee5122c4b60ccaf9d"
+    },
+    {
       "path": "icons/enemies/enemy_1406_chghmr.png",
       "size": 45529,
       "sha256": "a3e13200578738def5e191519d4ee9d880a321ce46ef9739b04d1263b373797f"
@@ -1402,6 +1422,11 @@
       "path": "icons/enemies/enemy_1429_lrwzrd.png",
       "size": 10435,
       "sha256": "6778ee0810949aef938fab787a892b2511576c3d092437653ce0edfc669097ad"
+    },
+    {
+      "path": "icons/enemies/enemy_1429_lrwzrd_2.png",
+      "size": 41850,
+      "sha256": "83048821c29b129022cc77359241694da1ca049215f3186c2ff8efe276b26771"
     },
     {
       "path": "icons/enemies/enemy_1430_lrrook.png",
@@ -8390,13 +8415,13 @@
     },
     {
       "path": "version_changes.json",
-      "size": 147037,
-      "sha256": "029d26f3db87e8144f19c9f48d5921ba5cacd6f50ccee19d7bc6421824765161"
+      "size": 493689,
+      "sha256": "f6f8f1899eb9e8d6f60c6cf99cc93532773a9d07636e8c07226e110822fb8251"
     },
     {
       "path": "version_notes.json",
-      "size": 267,
-      "sha256": "2a510ff09222ae6daeccda5e26c2e42dd8f52ac3091c0fcc77934bd7beacd505"
+      "size": 396,
+      "sha256": "37084ef0aa410e616096a69ea02cfdb7adfb5bc5afa3003c53b214ecc9ae57c3"
     }
   ],
   "deleted": []

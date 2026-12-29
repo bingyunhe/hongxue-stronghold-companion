@@ -137,16 +137,33 @@ class RouteTests(unittest.TestCase):
 
 
 class SyncTests(unittest.TestCase):
+    def test_channel_hotfix_extends_main(self):
+        baseline = sync.DATA / "version_changes.json"
+        data = sync.read(baseline)
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path(tmp) / "previous.json"
+            upstream.write_json(previous, data)
+            self.assertEqual(baseline, sync.version_source(previous))
+            data["versions"].append({"id": "V3_1_1@2026-12-24"})
+            upstream.write_json(previous, data)
+            self.assertEqual(previous, sync.version_source(previous))
+            data["versions"][1]["id"] = "V3_2"
+            upstream.write_json(previous, data)
+            with self.assertRaisesRegex(ValueError, "归档不一致"):
+                sync.version_source(previous)
+
     def test_version_history_generated_with_curated_notes(self):
         self.assertIn("version_changes", sync.OUTPUTS)
         self.assertNotIn("version_notes", sync.OUTPUTS)
         with tempfile.TemporaryDirectory() as tmp, patch.object(sync.shutil, "copytree"), \
                 patch.object(sync.subprocess, "run") as run:
             out = Path(tmp)
-            sync.generate(out, out, {"sha256": {}, "artCommit": "local", "gameCommit": "local"}, None)
+            sync.generate(out, out, {"sha256": {}, "artCommit": "local", "gameCommit": "local",
+                                     "observedDate": "2026-12-24"}, None)
             self.assertEqual((sync.DATA / "version_notes.json").read_bytes(),
                              (out / "version_notes.json").read_bytes())
             self.assertEqual("build_version_changes.py", run.call_args.args[0][2].name)
+            self.assertEqual(["--as-of", "2026-12-24"], run.call_args.args[0][-2:])
 
     def test_no_network_when_local_table_is_missing(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(upstream, "fetch") as request:
