@@ -22,6 +22,11 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def normalize_field(text):
+    # Only discard layout padding after a game tag, never spaces within the body.
+    return re.sub(r"(<[^<>\r\n]+>)[ \t]+", r"\1", text)
+
+
 def bond_text(season, bond):
     key = bond.get("effectId")
     effect = season["effectInfoDataDict"].get(key)
@@ -51,7 +56,7 @@ def catalogue(season, meta, chars, enemies, data):
             return re.sub(r"enemy_[A-Za-z0-9_]+", lambda match: enemies[match[0]], str(text))
 
         rows[identity] = dict(category=category, key=key, name=translate(name), iconPath=icon,
-                              kind=kind or category, fields={k: translate(v) for k, v in fields.items()})
+                              kind=kind or category, fields={k: normalize_field(translate(v)) for k, v in fields.items()})
 
     shops = {v.get("tmplId") or v["charId"]: v for v in season["charShopChessDatas"].values()}
     modules = read(data / "loadout_icons.json")["modules"]

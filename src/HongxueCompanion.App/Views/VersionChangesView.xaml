@@ -13,6 +13,9 @@
                             <ContentPresenter HorizontalAlignment="Stretch"/>
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="Tag" Value="敌方强化">
+                                <Setter TargetName="Frame" Property="Padding" Value="6,4"/>
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccentBorderBrush}"/>
                             </Trigger>
@@ -138,7 +141,7 @@
         <ScrollViewer x:Name="Timeline" Style="{StaticResource SidePanelScrollViewer}">
             <ItemsControl x:Name="Versions" ItemTemplate="{StaticResource VersionItem}"/>
         </ScrollViewer>
-        <DockPanel x:Name="Detail" Visibility="Collapsed">
+        <DockPanel x:Name="Detail" Visibility="Collapsed" SizeChanged="OnDetailSizeChanged">
             <StackPanel DockPanel.Dock="Top" Margin="0,0,10,6">
                 <DockPanel>
                     <Button x:Name="Back" Content="‹ 时间线" Style="{StaticResource SmallActionButton}" Click="OnBack" Margin="0,0,8,0"/>
@@ -146,11 +149,16 @@
                         <TextBlock x:Name="Chain" VerticalAlignment="Center" FontWeight="SemiBold"/>
                     </Viewbox>
                 </DockPanel>
-                <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" MaxHeight="76">
-                    <TextBlock x:Name="Notes" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                </ScrollViewer>
+                <Border x:Name="NotesCard" Background="{DynamicResource SectionBackgroundBrush}"
+                        BorderBrush="{DynamicResource AccentBrush}" BorderThickness="3,0,0,0"
+                        CornerRadius="{DynamicResource RowCornerRadius}" Padding="8,4,0,4" Margin="0,6,0,0">
+                    <ScrollViewer x:Name="NotesScroll" Style="{StaticResource SidePanelScrollViewer}" MaxHeight="136">
+                        <TextBlock x:Name="Notes" TextWrapping="Wrap" FontSize="11.5" LineHeight="17"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                    </ScrollViewer>
+                </Border>
                 <StackPanel x:Name="Filters">
-                    <Grid Margin="0,8">
+                    <Grid Margin="0,5">
                         <TextBox x:Name="Search" Style="{StaticResource CompactSingleLineTextBox}" TextChanged="OnSearch"
                                  AutomationProperties.Name="搜索版本变动"/>
                         <TextBlock x:Name="Prompt" Margin="10,0" Text="搜索名称、效果或数值" VerticalAlignment="Center"
@@ -165,13 +173,13 @@
                          VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.VirtualizationMode="Recycling">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Button Style="{StaticResource VersionCard}" Click="OnPin" ToolTipOpening="OnPreview"
+                            <Button Style="{StaticResource VersionCard}" Tag="{Binding Entry.Kind}" Click="OnPin" ToolTipOpening="OnPreview"
                                     ToolTip="{Binding Entry.Name}" ToolTipService.InitialShowDelay="250"
                                     ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000"
                                     AutomationProperties.Name="{Binding Entry.Name}">
                                 <StackPanel>
                                     <DockPanel>
-                                        <Grid Width="34" Height="34" VerticalAlignment="Top" Margin="0,0,8,0">
+                                        <Grid x:Name="Avatar" Width="34" Height="34" VerticalAlignment="Top" Margin="0,0,8,0">
                                             <Border x:Name="Portrait" Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="6">
                                                 <Image x:Name="Icon" Source="{Binding Entry.IconPath, Converter={StaticResource DetailsLocalImage}}" Stretch="UniformToFill">
                                                     <Image.Clip><RectangleGeometry Rect="0,0,34,34" RadiusX="6" RadiusY="6"/></Image.Clip>
@@ -187,16 +195,42 @@
                                                 </Border>
                                                 <WrapPanel>
                                                     <TextBlock Text="{Binding Entry.Name}" TextWrapping="Wrap" FontSize="13.5" FontWeight="Bold"/>
+                                                    <TextBlock x:Name="Modifier" Visibility="Collapsed" Text="{Binding Entry.Subtitle}"
+                                                               Margin="4,0,0,0" VerticalAlignment="Center" FontSize="10"
+                                                               Foreground="{DynamicResource TextSecondaryBrush}"/>
                                                     <TextBlock x:Name="Tier" DataContext="{Binding Entry}" Style="{StaticResource OperatorNameTier}"/>
                                                     <Border x:Name="HiddenCore" Visibility="Collapsed" Style="{StaticResource ToneBadge}" Tag="精锐" Margin="5,0,0,0">
                                                         <TextBlock Text="隐秘核心"/>
                                                     </Border>
                                                 </WrapPanel>
                                             </DockPanel>
-                                            <WrapPanel Margin="0,2,0,0">
-                                                <TextBlock Text="{Binding Entry.Subtitle}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"
-                                                           TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                                <Border x:Name="StatusBadge" Style="{StaticResource ToneBadge}" Tag="当前">
+                                            <WrapPanel>
+                                                <ItemsControl ItemsSource="{Binding Entry.Covenants}" ItemsPanel="{StaticResource Wrap}" Focusable="False">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border x:Name="Covenant" Style="{StaticResource ToneBadge}" Padding="5,1" Margin="0,3,4,0">
+                                                                <TextBlock Text="{Binding Text}" FontSize="10.5"/>
+                                                            </Border>
+                                                            <DataTemplate.Triggers>
+                                                                <DataTrigger Binding="{Binding Core}" Value="True">
+                                                                    <Setter TargetName="Covenant" Property="Tag" Value="当前"/>
+                                                                </DataTrigger>
+                                                            </DataTemplate.Triggers>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <TextBlock x:Name="Subtitle" FontSize="11" VerticalAlignment="Center" Margin="0,3,6,0"
+                                                           TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Text" Value="{Binding Entry.Subtitle}"/>
+                                                            <Style.Triggers>
+                                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <Border x:Name="StatusBadge" Style="{StaticResource ToneBadge}" Tag="当前" Margin="0,3,0,0">
                                                     <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap"/>
                                                 </Border>
                                             </WrapPanel>
@@ -221,6 +255,14 @@
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding Entry.Category}" Value="其他">
                                     <Setter TargetName="Portrait" Property="Background" Value="{DynamicResource TierAvatarBackgroundBrush}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Entry.Kind}" Value="敌方强化">
+                                    <Setter TargetName="Modifier" Property="Visibility" Value="Visible"/>
+                                    <Setter TargetName="Subtitle" Property="Visibility" Value="Collapsed"/>
+                                    <Setter TargetName="Avatar" Property="Width" Value="20"/>
+                                    <Setter TargetName="Avatar" Property="Height" Value="20"/>
+                                    <Setter TargetName="Avatar" Property="Margin" Value="0,0,5,0"/>
+                                    <Setter TargetName="Icon" Property="Clip" Value="{x:Null}"/>
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding Entry.Kind}" Value="隐秘核心">
                                     <Setter TargetName="HiddenCore" Property="Visibility" Value="Visible"/>

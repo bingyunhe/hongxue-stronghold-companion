@@ -126,6 +126,11 @@ public sealed class VersionChangesTests : IDisposable
         Assert.All(GameVersion.Compare(versions, 2), c => Assert.Empty(c.Status));
         Assert.All(GameVersion.Compare(versions, 1), c => Assert.Equal("沿用至今", c.Status));
         var rows = GameVersion.Compare([versions[0], versions[1], Third(versions[1])], 1).ToArray();
+        Assert.Equal("沿用至今", rows[2].StatusText);
+        Assert.Equal("后续再改 · V3.2", rows[0].StatusText);
+        Assert.Equal("后续移出 · V3.2", rows[1].StatusText);
+        Assert.Equal("阶位", Assert.Single(VersionSection.Compare(rows[0]), section => section.ChangedLater).Label);
+        Assert.All(VersionSection.Compare(rows[1]), section => Assert.Null(section.Current));
         Assert.Equal("后续再改", rows[0].Status);
         Assert.Equal("5", rows[0].Current["阶位"]);
         Assert.Equal("后续移出", rows[1].Status);
@@ -143,12 +148,61 @@ public sealed class VersionChangesTests : IDisposable
     }
 
     [Fact]
+    public async Task AllShippedCardsUseTheExpectedLayout()
+    {
+        var versions = await GameVersion.LoadAsync(DataAssetResolver.Builtin);
+        var rows = GameVersion.Compare(versions, 1).ToArray();
+        Assert.Equal(94, rows.Length);
+        var layouts = new Dictionary<string, List<string>>();
+        foreach (var row in rows)
+        {
+            var entry = row.Entry;
+            var sections = VersionSection.Compare(row).Where(s => s.Changed).ToArray();
+            Assert.NotEmpty(sections);
+            Assert.DoesNotContain(sections, section => section.ChangedLater);
+            foreach (var section in sections)
+            {
+                string before = section.Before?.Body ?? "", after = section.Selected?.Body ?? "";
+                var diff = VersionComparison.Diff(before, after);
+                Assert.Equal(before, string.Concat(diff.Where(p => p.Kind != DiffKind.Insert).Select(p => p.Text)));
+                Assert.Equal(after, string.Concat(diff.Where(p => p.Kind != DiffKind.Delete).Select(p => p.Text)));
+            }
+            string layout = entry.Change != "调整" ? entry.Change : entry.Category == "首领" ? "血量" :
+                sections.All(s => s.Kind == VersionSectionKind.Property) ? "属性" :
+                sections.Any(s => s.IsRewrite) ? "重做" : "行内";
+            if (!layouts.TryGetValue(layout, out var list)) layouts[layout] = list = [];
+            list.Add(entry.Name);
+            if (entry.Name == "不融信念")
+            {
+                Assert.False(sections.Single(s => s.Label == "被动效果").IsRewrite);
+                Assert.True(sections.Single(s => s.Label == "进阶").IsRewrite);
+            }
+            if (entry.Name == "出航时刻") Assert.Equal("技能解锁", Assert.Single(sections).Label);
+            if (entry.Category == "盟约") Assert.Equal(VersionSectionKind.Party, Assert.Single(sections).Kind);
+        }
+
+        Check("新增", "截云 诗怀雅 镜匠 联合政府军犬pro 攻坚装备LVIII 攻坚装备LIX 攻坚装备LX");
+        Check("移除", "乌有 矩 无畏掷弹兵 神勇的帕拉杜利斯");
+        Check("属性", "维伊 海沫 余 初雪 灵知 幽灵鲨 归溟幽灵鲨 铃兰 荒芜拉普兰德 溯光星源 真理 星源 二重奏 出航时刻 " +
+            "马特奥的近卫 注能魂灵法骸 粹影魂灵法骸 “左手”泰特斯·白杨 假想敌：影役 假想敌：丛生 雪原（隐匿格） 宫殿（蓝箭头）");
+        Check("行内", "折光 黑键 棘刺 引星棘刺 艾丝黛尔 泡泡 森蚺 凛御银灰 复奏 奥斯塔 贝洛内 慕斯 哈洛德 霍尔海雅 深靛 " +
+            "卡达 史尔特尔 承曦格雷伊 杰克 拜松 焰尾 陨星 冻河 拉普兰德 地灵 定期存折 炎 萨尔贡 卡西米尔");
+        Check("重做", "艾丽妮 极光 忍冬 角峰 W 隐德来希 宴 锏 老鲤 褐果 铸铁 蕾缪安 谢拉格 叙拉古 不融信念 量体裁衣");
+        Check("血量", "假想敌：胄 假想敌：铳 假想敌：管 盐风主教昆图斯 阿利斯泰尔，帝国余晖 “萨米的意志” 假想敌：胄 假想敌：铳 " +
+            "假想敌：管 假想敌：械 假想敌：茧 假想敌：鳍 假想敌：械 假想敌：茧 假想敌：鳍 矩兽");
+
+        void Check(string layout, string expected) =>
+            Assert.True(expected == string.Join(" ", layouts[layout]), $"{layout} {string.Join(" ", layouts[layout])}");
+    }
+
+    [Fact]
     public void DiffKeepsCommonPhrases()
     {
-        Assert.Equal([("攻击", false), ("+3%", true), ("，持续", false), ("5", true), ("秒", false)],
+        Assert.Equal([new DiffPart(DiffKind.Equal, "攻击"), new(DiffKind.Delete, "+3%"), new(DiffKind.Insert, "+4%"),
+            new(DiffKind.Equal, "，持续"), new(DiffKind.Delete, "5"), new(DiffKind.Insert, "6"), new(DiffKind.Equal, "秒")],
             VersionComparison.Diff("攻击+3%，持续5秒", "攻击+4%，持续6秒"));
-        Assert.Equal([("新增", true)], VersionComparison.Diff("新增", ""));
-        Assert.Equal([("相同", false)], VersionComparison.Diff("相同", "相同"));
+        Assert.Equal([new DiffPart(DiffKind.Delete, "新增")], VersionComparison.Diff("新增", ""));
+        Assert.Equal([new DiffPart(DiffKind.Equal, "相同")], VersionComparison.Diff("相同", "相同"));
     }
 
     [Theory]
@@ -158,10 +212,13 @@ public sealed class VersionChangesTests : IDisposable
     [InlineData("-12.5%", "+12.5%")]
     [InlineData("LV18", "LV21")]
     [InlineData("3D", "3A")]
+    [InlineData("(800+4×层数)", "(1200+8×层数)")]
+    [InlineData("+(40+0.3×层数)%", "+(80+1.5×层数)%")]
+    [InlineData("【奥术】", "【精准】")]
     public void DiffKeepsValuesWhole(string before, string after)
     {
-        Assert.Equal([(before, true)], VersionComparison.Diff(before, after));
-        Assert.Equal([(after, true)], VersionComparison.Diff(after, before));
+        Assert.Equal([new DiffPart(DiffKind.Delete, before), new(DiffKind.Insert, after)], VersionComparison.Diff(before, after));
+        Assert.Equal([new DiffPart(DiffKind.Delete, after), new(DiffKind.Insert, before)], VersionComparison.Diff(after, before));
     }
 
     [Theory]
@@ -171,7 +228,7 @@ public sealed class VersionChangesTests : IDisposable
     {
         string old = $"获得资金{shared}额外奖励";
         string next = $"提高攻速{shared}移动单位";
-        Assert.Equal([("开局", false), (old, true), ("生效", false)],
+        Assert.Equal([new DiffPart(DiffKind.Equal, "开局"), new(DiffKind.Delete, old), new(DiffKind.Insert, next), new(DiffKind.Equal, "生效")],
             VersionComparison.Diff("开局" + old + "生效", "开局" + next + "生效"));
     }
 

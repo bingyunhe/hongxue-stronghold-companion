@@ -15,6 +15,12 @@ finally:
 
 
 class VersionTests(unittest.TestCase):
+    def test_only_horizontal_padding_after_tags_is_ignored(self):
+        body = "第 3 回合，A B + 2 > 1\n<战斗中>\n【炎】"
+        self.assertEqual("<获得时>" + body, versions.normalize_field("<获得时> \t " + body))
+        self.assertEqual("<获得时>【炎】", versions.normalize_field("<获得时> 【炎】"))
+        self.assertNotEqual(versions.normalize_field("<获得时> 层数+1"), versions.normalize_field("<获得时>层数+2"))
+
     def test_shipped_versions(self):
         rows = versions.read(DATA / "version_changes.json")["versions"]
         base, patch, hotfix = rows
@@ -33,7 +39,15 @@ class VersionTests(unittest.TestCase):
                          {x["name"] for x in changes if x["category"] == "盟约"})
         self.assertEqual({"乌有", "矩"}, {x["name"] for x in changes if x["category"] == "干员" and x["change"] == "移除"})
         self.assertEqual(16, sum(x["category"] == "首领" for x in changes))
-        self.assertEqual(97, len(changes))
+        self.assertEqual(94, len(changes))
+        self.assertFalse({"风絮", "可露希尔", "夕"}.intersection(x["name"] for x in changes))
+        star = next(x for x in changes if x["name"] == "溯光星源")
+        self.assertEqual({"附加盟约": ("奥术", "奥术、迅捷")},
+                         {k: (v, star["after"][k]) for k, v in star["before"].items() if star["after"][k] != v})
+        note = versions.read(DATA / "version_notes.json")[hotfix["id"]]
+        self.assertEqual(3, len(hotfix["notes"]))
+        self.assertEqual(note["notes"], hotfix["notes"])
+        self.assertEqual(note["summary"], hotfix["summary"])
         self.assertEqual({"联合政府军犬pro": "新增", "无畏掷弹兵": "移除", "神勇的帕拉杜利斯": "移除"},
                          {x["name"]: x["change"] for x in changes if x["kind"] == "敌人池" and x["key"].startswith("CRITIC:")})
         self.assertEqual(6, sum(x["kind"] == "特殊敌人" and x["change"] == "调整" for x in changes))
