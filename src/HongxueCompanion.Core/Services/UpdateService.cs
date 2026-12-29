@@ -291,8 +291,7 @@ public partial class UpdateService
         // 与启动时使用相同的配置根，检查路径时不触发配置迁移。
         var settingsDir = Path.GetFullPath(Environment.GetEnvironmentVariable("ASPASSISTANT_SETTINGS_DIR")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), UserSettingsDirectory.FolderName));
-        if (Path.TrimEndingDirectorySeparator(settingsDir).Equals(appDir, StringComparison.OrdinalIgnoreCase) ||
-            settingsDir.StartsWith(appDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (!IsProfileIsolated(settingsDir, appDir))
             throw new InvalidOperationException("用户配置位于安装目录内，未替换任何旧版文件。请先将配置迁出安装目录，调整 ASPASSISTANT_SETTINGS_DIR 后重新启动助手再更新。");
 
         // 每次尝试用独立目录：上一次的 update.ps1 可能仍被 PowerShell 占用，
@@ -437,6 +436,11 @@ public partial class UpdateService
     private sealed record PackageLayout(
         [property: JsonPropertyName("formatVersion")] int FormatVersion,
         [property: JsonPropertyName("executable")] string? Executable);
+
+    internal static bool IsProfileIsolated(string settingsDir, string appDir) =>
+        !Path.TrimEndingDirectorySeparator(settingsDir).Equals(appDir, StringComparison.OrdinalIgnoreCase) &&
+        !settingsDir.StartsWith(Path.EndsInDirectorySeparator(appDir) ? appDir : appDir + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase);
 
     public static string ResolveInstallationDirectory(string mainDirectory)
     {

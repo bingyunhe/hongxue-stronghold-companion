@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using HongxueCompanion.Core.Data;
 
 namespace HongxueCompanion.Core.Services.PassiveCapture;
 
@@ -82,6 +83,17 @@ public sealed class LocalRunTimelineStore(string directory)
 
     public RunTimeline[] Read()
     {
+        RunTimeline[] result = [];
+        WithMutex(path, () =>
+        {
+            try { result = ReadHistory(); }
+            catch (InvalidDataException ex) { ProfileLayout.Quarantine(path, "Timeline", ex); }
+        });
+        return result;
+    }
+
+    private RunTimeline[] ReadHistory()
+    {
         try
         {
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
@@ -89,7 +101,9 @@ public sealed class LocalRunTimelineStore(string directory)
             if (data == null || data.Any(run => run?.Rounds is not { Length: >= 1 and <= 15 } ||
                 !run.Rounds.Any(r => r?.Locked == true) || run.Mode == null || run.Boss == null || run.HiddenBoss == null ||
                 run.Rounds.Any(r => r?.Round is not (>= 1 and <= 15) || r.Actions == null || r.Bonds == null ||
-                    r.Units == null || r.Effects == null || r.Enemies == null || !ValidDetails(r))))
+                    r.Units == null || r.Effects == null || r.Enemies == null || r.Actions.Any(a => a == null)
+                    || r.Effects.Any(e => e == null) || r.Enemies.Any(e => e?.Name == null)
+                    || r.Bonds.Any(b => b?.Name == null) || r.Units.Any(u => u?.Name == null) || !ValidDetails(r))))
                 throw new InvalidDataException("本地复盘数据结构无效。");
             return data;
         }
@@ -102,7 +116,7 @@ public sealed class LocalRunTimelineStore(string directory)
     {
         WithMutex(path, () =>
         {
-            var history = Read();
+            var history = ReadHistory();
             // Reconnects preserve Start even for old drafts. Keep the original local link on promotion.
             var saved = history.FirstOrDefault(r => r.Start == run.Start && r.Mode == run.Mode);
             if (saved != null && saved.Id != run.Id)
@@ -142,12 +156,15 @@ public sealed class LocalRunTimelineStore(string directory)
             using var file = File.OpenRead(draftPath);
             var draft = JsonSerializer.Deserialize<RunTimelineDraft>(file);
             if (draft != null && draft.Valid()) return draft;
+            throw new InvalidDataException("本地复盘草稿结构无效。");
         }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
-        catch (JsonException) { /* Discard only the unreadable draft under the same lock. */ }
-        File.Delete(draftPath);
-        return null;
+        catch (Exception ex) when (ex is JsonException or InvalidDataException)
+        {
+            ProfileLayout.Quarantine(draftPath, "Timeline", ex);
+            return null;
+        }
     }
 
     public RunTimeline? PromoteMatchingDraft(IReadOnlyList<SklandHistoryRecord> history, SklandHistoryService catalogue)

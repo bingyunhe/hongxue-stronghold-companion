@@ -39,6 +39,28 @@ public sealed class ConfigurationArchiveTests : IDisposable
         Assert.Contains(entry.Origins, o => o.AlwaysTrack);
     }
 
+    [Fact]
+    public void LocalCrashAndQuarantineStayOutsidePortableFilesAndImportRollback()
+    {
+        var source = Profile("source", 1);
+        var destination = Profile("destination", 1);
+        var crash = CrashReportStore.TrySave(destination, new Exception("local"), "Dispatcher", true);
+        Assert.NotNull(crash);
+        File.WriteAllText(Path.Combine(source, "data", "last-crash.json"), "{");
+        File.WriteAllText(Path.Combine(source, "backups", "custom-operators.corrupt-20261229-010203123.bak"), "{");
+        var path = Path.Combine(_root, "full.zip");
+        ConfigurationArchive.Export(source, path, ConfigurationScope.Full);
+        ConfigurationArchive.StageImport(destination, path);
+        var result = ConfigurationArchive.ApplyPending(destination)!;
+        Assert.True(result.Succeeded);
+        Assert.Equal(crash, CrashReportStore.TryRead(destination));
+        foreach (var archive in new[] { path, Directory.GetFiles(Path.Combine(destination, "backups"), "导入前*.zip").Single() })
+        {
+            using var zip = ZipFile.OpenRead(archive);
+            Assert.DoesNotContain(zip.Entries, e => e.FullName.Contains("last-crash") || e.FullName.Contains(".corrupt-"));
+        }
+    }
+
     private string Profile(string name, double scale)
     {
         var path = Path.Combine(_root, name); Directory.CreateDirectory(Path.Combine(path, "lineups", "order"));
@@ -258,6 +280,10 @@ public sealed class ConfigurationArchiveTests : IDisposable
 
     [Theory]
     [InlineData("settings/../appearance.json")]
+    [InlineData("last-crash.json")]
+    [InlineData("data/last-crash.json")]
+    [InlineData("backups/skland-history.corrupt-20261229-010203123.bak")]
+    [InlineData("data/custom-operators.corrupt-20261229-010203123.bak")]
     [InlineData("settings/mirrorchyan.cdk")]
     [InlineData("settings/github.token")]
     [InlineData("github.token")]

@@ -54,7 +54,7 @@ public partial class SidePanelWindow
 
     private async void OnOpenFeedback(object sender, RoutedEventArgs e)
     {
-        FeedbackButton.IsEnabled = false;
+        CrashBanner.IsEnabled = FeedbackButton.IsEnabled = false;
         try
         {
             var overlay = CaptureOverlay();
@@ -64,14 +64,19 @@ public partial class SidePanelWindow
             var current = _dataReload?.Current.Resolver;
             var pending = _dataReload?.PendingSnapshot?.Resolver;
             var fellBack = _dataFellBack;
-            var report = await Task.Run(() => FeedbackReport.Prepare(overlay, passive, current, pending, fellBack));
-            new FeedbackWindow(report) { Owner = this }.ShowFeedbackDialog(DesktopScanner?.Invoke());
+            var report = await Task.Run(() => FeedbackReport.Prepare(overlay, passive, current, pending, fellBack,
+                _settingsManager.DirectoryPath));
+            if (!IsLoaded) return;
+            var dialog = new FeedbackWindow(report) { Owner = this };
+            if (sender == ExportCrash) dialog.ShowCrashIssue();
+            dialog.CrashExported += HideCrashBanner;
+            dialog.ShowFeedbackDialog(DesktopScanner?.Invoke());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             AppLogger.Warn("Feedback", $"Prepare failed: {ex.Message}");
             ShowToast("无法读取诊断记录，请检查日志目录权限后重试。");
         }
-        finally { FeedbackButton.IsEnabled = true; }
+        finally { CrashBanner.IsEnabled = FeedbackButton.IsEnabled = true; }
     }
 }

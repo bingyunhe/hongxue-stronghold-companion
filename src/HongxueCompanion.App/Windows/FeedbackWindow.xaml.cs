@@ -14,7 +14,15 @@ namespace HongxueCompanion.App.Windows;
 
 public partial class FeedbackWindow : Window
 {
-    private readonly FeedbackReport _report;
+    private FeedbackReport _report;
+    internal event Action? CrashExported;
+
+    internal void ShowCrashIssue()
+    {
+        FeedbackTabs.SelectedIndex = 1;
+        DescriptionBox.Text = _report.Crash?.Summary ?? "";
+    }
+
     private readonly string _mainDirectory;
     private readonly Action<ProcessStartInfo> _openGuideLocation;
     private readonly Action<Window, string> _showGuidePrompt;
@@ -49,6 +57,11 @@ public partial class FeedbackWindow : Window
         _showGuidePrompt = showGuidePrompt;
         InitializeComponent();
         WindowUiScale.PrepareCentered(this);
+        if (report.LocalChecks != null)
+        {
+            EnvironmentDetails.Text = report.LocalChecks;
+            EnvironmentPanel.Visibility = Visibility.Visible;
+        }
         foreach (var game in report.Samples.Where(s => s.GameRecords.Count > 0))
         {
             var check = new CheckBox { Content = game.Label, Tag = game, IsChecked = game.GameRecords.Any(r => r.Pending) };
@@ -193,7 +206,7 @@ public partial class FeedbackWindow : Window
             ? $"{(SingleScreenshotChoice.IsChecked == true ? "包含 1 张截图" : "0 张截图")}\n\n" +
                 (_report with { Selected = null }).PreviewSummary(Category, DescriptionBox.Text, StepsBox.Text)
             : BatchPanel.Visibility == Visibility.Visible
-                ? BatchSummary.Text + "\n\n" + _report.Environment + "\n\n" + string.Join("\n", BatchRecords()
+                ? BatchSummary.Text + "\n\n" + _report.Diagnostics + "\n\n" + string.Join("\n", BatchRecords()
                     .Select(r => FeedbackReport.Sanitize($"{r.Label} · {r.Result} {r.Note}")))
                 : BatchSummary.Text + "\n\n" + (_report with { Selected = SelectedRecord }).PreviewSummary("识别有误", "对局识别核对", "");
         PreviewBox.ScrollToHome();
@@ -254,6 +267,11 @@ public partial class FeedbackWindow : Window
         try
         {
             await Task.Run(() => report.Export(dialog.FileName, category, description, steps, include, records));
+            if (_report.Crash != null)
+            {
+                _report = _report with { Crash = null };
+                CrashExported?.Invoke();
+            }
             StatusText.Text = "反馈包已保存。可打开反馈页面，填写问题并手动附上 ZIP 文件。";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

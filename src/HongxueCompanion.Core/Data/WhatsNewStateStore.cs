@@ -31,7 +31,8 @@ public sealed class WhatsNewStateStore
             {
                 foreach (var path in Directory.EnumerateFiles(Path.Combine(settings.DirectoryPath, folder), "*", options))
                 {
-                    if (!path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && Path.GetFileName(path) != FileName)
+                    if (!path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && Path.GetFileName(path) != FileName
+                        && !Path.GetFileName(path).Equals(CrashReportStore.FileName, StringComparison.OrdinalIgnoreCase))
                         return true;
                 }
             }

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using HongxueCompanion.Core.Data;
 
 namespace HongxueCompanion.Core.Services;
 
@@ -22,7 +23,15 @@ public sealed class SklandHistoryCache(string path)
 
     public SklandHistorySnapshot Snapshot(string? account)
     {
-        return Snapshot(ReadArchive(), account);
+        return WithMutex(() =>
+        {
+            try { return Snapshot(ReadArchive(), account); }
+            catch (InvalidDataException ex)
+            {
+                ProfileLayout.Quarantine(filePath, "Skland", ex);
+                return Snapshot(new(null, []), account);
+            }
+        });
     }
 
     private static SklandHistorySnapshot Snapshot(Archive archive, string? account)
@@ -87,12 +96,14 @@ public sealed class SklandHistoryCache(string path)
         return rows;
     });
 
-    private T Update<T>(Func<Archive, T> change)
+    private T Update<T>(Func<Archive, T> change) => WithMutex(() => change(ReadArchive()));
+
+    private T WithMutex<T>(Func<T> action)
     {
         using var mutex = new Mutex(false, mutexName);
         try { mutex.WaitOne(); }
         catch (AbandonedMutexException) { /* The previous writer may have left a temporary file. */ }
-        try { return change(ReadArchive()); }
+        try { return action(); }
         finally { mutex.ReleaseMutex(); }
     }
 
@@ -114,7 +125,13 @@ public sealed class SklandHistoryCache(string path)
     {
         if (archive?.Accounts == null || archive.Accounts.Values.Any(records => records == null
             || records.Any(record => record == null || string.IsNullOrWhiteSpace(record.Id) || record.Operators == null
-                || record.EquipmentIds == null || record.Covenants == null || record.Bosses == null)))
+                || record.EquipmentIds == null || record.Covenants == null || record.Bosses == null
+                || record.ModeType == null || record.Difficulty == null || record.ModeLabel == null
+                || record.Operators.Any(op => op?.CharId == null || op.EquipmentIds == null)
+                || record.Covenants.Any(c => c?.Id == null) || record.Bosses.Any(b => b?.Id == null)
+                || record.Names is { } names && (names.Operators == null || names.Equipment == null ||
+                    names.Covenants == null || names.Skills == null || names.Modules == null ||
+                    names.Strategies == null || names.Bosses == null))))
             throw new InvalidDataException("本地森空岛历史战绩存档结构无效。");
         if (archive.Careers?.Values.Any(seasons => seasons == null || seasons.Values.Any(c =>
             c?.Seasons == null || c.Medals == null || c.Bp == null || c.Server == null

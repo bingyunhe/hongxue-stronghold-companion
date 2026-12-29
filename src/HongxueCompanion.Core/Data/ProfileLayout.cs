@@ -15,7 +15,7 @@ internal static class ProfileLayout
 
     internal static string? ArchivePath(string name, ConfigurationScope scope)
     {
-        if (scope == ConfigurationScope.Lineups) return null;
+        if (scope == ConfigurationScope.Lineups || name.Equals(CrashReportStore.FileName, StringComparison.OrdinalIgnoreCase)) return null;
         name = name.ToLowerInvariant();
         if (Preferences.Contains(name)) return "settings/" + name;
         if (name is "custom-operators.json" or "deploy-pool.json"
@@ -44,9 +44,39 @@ internal static class ProfileLayout
 
     internal static bool IsBackup(string name) =>
         name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)
+        || IsCorruptBackup(name);
+
+    internal static bool IsCorruptBackup(string name) =>
+        name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) && name.Contains(".corrupt-", StringComparison.OrdinalIgnoreCase)
         || name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
         && (name.StartsWith("tracking.corrupt-", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("deploy-pool.corrupt-", StringComparison.OrdinalIgnoreCase));
+
+    // Call under the same lock as the read. Never replace an earlier backup.
+    internal static void Quarantine(string path, string category, Exception error)
+    {
+        var data = new DirectoryInfo(Path.GetDirectoryName(path)!);
+        var root = data.Name.Equals("data", StringComparison.OrdinalIgnoreCase) ? data.Parent! : data;
+        var stamp = DateTime.Now;
+        try
+        {
+            RejectLink(path);
+            string name;
+            string destination;
+            do
+            {
+                name = $"{Path.GetFileNameWithoutExtension(path)}.corrupt-{stamp:yyyyMMdd-HHmmssfff}.bak";
+                destination = BackupPath(root.FullName, name);
+                stamp = stamp.AddMilliseconds(1);
+            } while (File.Exists(destination));
+            File.Move(path, destination);
+            AppLogger.Warn(category, $"{Path.GetFileName(path)} 损坏，已隔离至 backups/{name}，按空数据读取。{error.GetType().Name}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLogger.Warn(category, $"{Path.GetFileName(path)} 损坏，隔离失败，保留原件并按空数据读取。{ex.Message}");
+        }
+    }
 
     internal static void RejectLink(string path)
     {

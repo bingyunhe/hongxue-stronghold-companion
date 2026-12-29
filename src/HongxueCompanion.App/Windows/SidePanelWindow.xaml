@@ -203,6 +203,21 @@
                 </StackPanel>
             </Border>
 
+            <Border x:Name="CrashBanner" DockPanel.Dock="Top" Visibility="Collapsed" Padding="10,4,6,4"
+                    Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1">
+                <DockPanel>
+                    <Button x:Name="DismissCrash" DockPanel.Dock="Right" Content="✕" Width="26" Height="24"
+                            Style="{StaticResource DialogSecondaryButton}" MinWidth="0" Padding="0" Margin="4,0,0,0"
+                            Background="Transparent" BorderBrush="Transparent" Foreground="{DynamicResource TextPrimaryBrush}"
+                            ToolTip="关闭并清除崩溃摘要" AutomationProperties.Name="关闭并清除崩溃摘要" Click="OnDismissCrash"/>
+                    <Button x:Name="ExportCrash" DockPanel.Dock="Right" Content="导出诊断" Height="24" MinWidth="0"
+                            Style="{StaticResource DialogPrimaryButton}" Padding="8,0" FontSize="11" Click="OnOpenFeedback"/>
+                    <Ellipse Width="7" Height="7" Fill="{DynamicResource WarningBrush}" Margin="0,0,6,0"/>
+                    <TextBlock x:Name="CrashLabel" Text="上次运行异常退出" FontSize="12" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                </DockPanel>
+            </Border>
+
             <Border x:Name="WhatsNewBanner" DockPanel.Dock="Top" Padding="10,4,6,4"
                     Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBorderBrush}" BorderThickness="0,0,0,1">
                 <Border.Style>

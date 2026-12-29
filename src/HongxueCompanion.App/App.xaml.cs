@@ -97,32 +97,43 @@ public partial class App : Application
         }
     }
 
+    private volatile bool _mainWindowShown;
+
+    private string RecordCrash(Exception error, string source)
+    {
+        var runtime = _mainWindowShown;
+        var report = CrashReportStore.TrySave(_settingsManager?.DirectoryPath, error, source, runtime);
+        var stage = runtime ? "运行期间" : "启动阶段";
+        AppLogger.Error("App", $"{source} / {stage} / {error.GetType().Name}：{report?.Message}\n{report?.StackTrace}");
+        return report == null
+            ? $"{stage}发生错误，未能保存崩溃摘要。\n{error.GetType().Name}"
+            : $"{stage}发生错误。已保存脱敏崩溃摘要，下次启动助手可直接一键导出诊断包。\n\n{report.ExceptionType}：{report.Message}";
+    }
+
     public App()
     {
         // Catches exceptions before the WPF Dispatcher is running (e.g. DllNotFoundException
         // from MaaFramework native libs if VC++ Runtime is missing, or single-file extraction failures).
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
         {
-            AppLogger.Error("App", args.ExceptionObject.GetType().FullName!);
-            var ex = args.ExceptionObject as Exception;
-            AppLogger.Error("App", "Fatal unhandled exception",
-                ex ?? new Exception(args.ExceptionObject?.ToString()));
+            var ex = args.ExceptionObject as Exception ?? new Exception("未知异常");
+            var summary = RecordCrash(ex, "AppDomain");
             if (_updateStartup?.IsPending == true)
             {
-                _updateStartup.ReportFailure(ex?.Message ?? "程序启动失败");
+                _updateStartup.ReportFailure(ex.Message);
                 return;
             }
 
             var isDllMissing = ex is DllNotFoundException
-                || (ex?.InnerException is DllNotFoundException)
+                || ex.InnerException is DllNotFoundException
                 || args.ExceptionObject?.ToString()?.Contains("DllNotFoundException") == true;
 
             var message = isDllMissing
-                ? "缺少必要的运行库，程序无法启动。\n\n" +
+                ? "缺少必要的运行库。\n\n" +
                   "请先安装 Microsoft Visual C++ Redistributable（x64），然后重新运行：\n" +
                   "https://aka.ms/vs/17/release/vc_redist.x64.exe\n\n" +
-                  $"技术详情：\n{ex?.GetType().Name}: {ex?.Message}"
-                : $"程序启动时发生严重错误，请将以下信息反馈给开发者：\n\n{args.ExceptionObject}";
+                  summary
+                : summary;
 
             MessageBox.Show(
                 message,
@@ -140,7 +151,7 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) =>
         {
-            AppLogger.Error("App", "Unhandled UI exception", args.Exception);
+            var summary = RecordCrash(args.Exception, "Dispatcher");
             if (_updateStartup?.IsPending == true)
             {
                 _updateStartup.ReportFailure(args.Exception.Message);
@@ -149,7 +160,7 @@ public partial class App : Application
                 return;
             }
             MessageBox.Show(
-                $"启动时发生错误，请将以下信息反馈给开发者：\n\n{args.Exception}",
+                summary,
                 "鸿雪·卫戍助手错误",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
@@ -176,7 +187,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            AppLogger.Error("App", "Startup failed", ex);
+            var summary = RecordCrash(ex, "Dispatcher");
             if (_updateStartup?.IsPending == true)
             {
                 _updateStartup.ReportFailure(ex.Message);
@@ -191,11 +202,11 @@ public partial class App : Application
                 || ex.ToString().Contains("DllNotFoundException");
 
             var message = isDllMissing
-                ? "缺少必要的运行库，程序无法启动。\n\n" +
+                ? "缺少必要的运行库。\n\n" +
                   "请先安装 Microsoft Visual C++ Redistributable（x64），然后重新运行：\n" +
                   "https://aka.ms/vs/17/release/vc_redist.x64.exe\n\n" +
-                  $"技术详情：\n{ex.GetType().Name}: {ex.Message}"
-                : $"启动时发生错误，请将以下信息反馈给开发者：\n\n{ex}";
+                  summary
+                : summary;
 
             MessageBox.Show(
                 message,
@@ -1152,7 +1163,9 @@ public partial class App : Application
         _shopTrackingEntries = trackingVm.ShopTrackingEntries;
         MainWindow = _sidePanel;
         await sidePanel.InitWhatsNew(hadExistingProfile);
+        await sidePanel.InitCrashRecoveryAsync();
         _sidePanel.Show();
+        _mainWindowShown = true;
         if (_settingsManager.DeployPoolRecoveryNotice is { } recoveryNotice)
             ConfirmDialog.Tell(_sidePanel, "已恢复干员拥有状态", recoveryNotice);
         if (_ocrScanner.AutoRecognitionEnabled) _overlay.Show();

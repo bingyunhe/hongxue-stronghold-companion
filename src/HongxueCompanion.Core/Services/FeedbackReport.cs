@@ -54,6 +54,10 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
 {
     public RecognitionSample[] Samples { get; init; } = [];
     public RecognitionSample? Selected { get; init; }
+    public string? LocalChecks { get; init; }
+    public CrashReport? Crash { get; init; }
+    private string? ProfileDirectory { get; init; }
+    public string Diagnostics => Crash == null ? Environment : $"{Environment}\n\n{Crash.Format()}";
     private static string? _latestConnectionFailure;
     private string? ConnectionFailure { get; init; }
 
@@ -65,7 +69,7 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
     }
 
     public static FeedbackReport Prepare(OverlaySnapshot? overlay = null, PassiveCaptureSnapshot? passive = null,
-        DataAssetResolver? current = null, DataAssetResolver? pending = null, bool fellBack = false)
+        DataAssetResolver? current = null, DataAssetResolver? pending = null, bool fellBack = false, string? profileDirectory = null)
     {
         RecognitionSample[] samples = [..FieldFeedback.LoadGames(), ..RecognitionDiagnostics.Samples.Freeze()];
         var snapshot = RecognitionDiagnostics.Latest;
@@ -79,6 +83,9 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
         }
         if (overlay is not null) details += "\n\n" + overlay.Format();
         if (passive is not null) details += "\n\n" + passive.Format();
+        var checks = profileDirectory == null ? null : LocalEnvironmentCheck.Inspect(profileDirectory,
+            AppContext.BaseDirectory, overlay?.IsAdministrator == true, passive);
+        if (checks != null) details += "\n\n本机环境自检\n" + checks;
         var logs = "本次运行未找到可读取的日志。";
         var logPath = AppLogger.LogFilePath;
         if (logPath is not null)
@@ -101,7 +108,11 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
             }
         }
         return new(Sanitize(details), Sanitize(logs), snapshot is null ? null : snapshot with { Result = Sanitize(snapshot.Result) })
-        { Samples = samples, ConnectionFailure = Volatile.Read(ref _latestConnectionFailure) };
+        {
+            Samples = samples, ConnectionFailure = Volatile.Read(ref _latestConnectionFailure),
+            LocalChecks = checks, ProfileDirectory = profileDirectory,
+            Crash = profileDirectory == null ? null : CrashReportStore.TryRead(profileDirectory)
+        };
     }
 
     public string Preview(string category, string description, string steps) =>
@@ -112,7 +123,7 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
         FormatPreview(category, description, steps, SummarizeLogs());
 
     private string FormatPreview(string category, string description, string steps, string logs) =>
-        $"问题类型：{category}\n问题描述：\n{Sanitize(description)}\n\n复现步骤：\n{Sanitize(steps)}\n\n{Environment}" +
+        $"问题类型：{Sanitize(category)}\n问题描述：\n{Sanitize(description)}\n\n复现步骤：\n{Sanitize(steps)}\n\n{Diagnostics}" +
         (ConnectionFailure is null ? "" : $"\n\n本次运行最近一次模拟器连接失败：\n{ConnectionFailure}") + "\n\n识别记录：\n" +
         (Selected is { } sample ? $"{sample.Label}\n{Sanitize(sample.Result)}\n{Sanitize(string.Join("\n", sample.Actions))}\n" +
             string.Join("\n", sample.Frames.Select((f,i) => $"{i+1:00} · {f.Time:O} · {Sanitize(f.Step)}")) +
@@ -212,7 +223,7 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
                 {
                     using var zip = new ZipArchive(output, ZipArchiveMode.Create);
                     using (var writer = new StreamWriter(zip.CreateEntry("反馈说明.txt").Open(), Encoding.UTF8))
-                        writer.Write($"{Sanitize(category)}\n{Sanitize(description)}\n{Sanitize(steps)}\n{Environment}\n{ConnectionFailure}\n" +
+                        writer.Write($"{Sanitize(category)}\n{Sanitize(description)}\n{Sanitize(steps)}\n{Diagnostics}\n{ConnectionFailure}\n" +
                                      string.Join("\n", Logs.Split('\n').Where(line => IsSharedLog(line)).TakeLast(120)));
                     foreach (var game in records.Select(r => r.Game).OfType<Guid>().Distinct())
                     {
@@ -240,6 +251,8 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
                 }
             File.Move(pending, path);
             if (records is { Count: > 0 }) FieldFeedback.SaveStates(records,true);
+            if (Crash != null && ProfileDirectory != null && !CrashReportStore.TryClear(ProfileDirectory, Crash))
+                AppLogger.Warn("Feedback", "崩溃摘要已变化或无法清除。");
         }
         finally { File.Delete(pending); }
     }
@@ -283,9 +296,11 @@ public sealed record FeedbackReport(string Environment, string Logs, Recognition
         text = Regex.Replace(text, scheme + @"([^\s?""<>]+)\?[^\s""<>]*", "$1$2?<参数已隐藏>");
         text = Regex.Replace(text, scheme + @"[^\s/@?#""<>]+@", "$1<已隐藏>@");
         text = Regex.Replace(text, @"(?im)^.*?\b(?:cred|token|scanCode|scanId|uid)\b[""']?\s*[:=].*$", "<已隐藏>");
-        text = Regex.Replace(text, @"(?i)(\b(?:authorization|cookie|set-cookie|password|passwd|secret|cdk|api[_-]?key|access[_-]?token|refresh[_-]?token)\b[""']?\s*[:=])[^\r\n]*", "$1 <已隐藏>");
+        text = Regex.Replace(text, @"(?i)((?<![a-z0-9])(?:authorization|cookie|set-cookie|password|passwd|secret|cdk|api[_-]?key|access[_-]?token|refresh[_-]?token|token|username|用户名)[""']?\s*[:=：])[^\r\n]*", "$1 <已隐藏>");
         text = Regex.Replace(text, @"(?i)(?:github_pat_|gh[pousr]_)[a-z0-9_-]+|\bBearer[ \t]+[a-z0-9._~+/-]+=*", "<已隐藏>");
         text = Regex.Replace(text, @"(?i)(?<![a-z0-9])(?:[a-z]:[\\/]|\\\\)[^\r\n""<>|]*", "<本地路径>");
-        return text;
+        text = Regex.Replace(text, @"(?i)(?<![\w:/])/(?:users|home|mnt|opt|var|tmp|usr|private)/[^\r\n""<>|]*", "<本地路径>");
+        var user = System.Environment.UserName;
+        return user.Length == 0 ? text : text.Replace(user, "<本机用户>", StringComparison.OrdinalIgnoreCase);
     }
 }
