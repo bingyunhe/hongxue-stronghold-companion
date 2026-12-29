@@ -25,7 +25,7 @@ TABLES = ("activity", "character", "char_patch", "skill", "uniequip", "range", "
 OUTPUTS = ("operators", "custom_operators", "equipment", "covenants", "strategies", "bounties",
            "tactics", "bosses", "enemy_types", "operator_profiles", "custom_operator_profiles",
            "operator_details", "search_keys", "loadout_icons", "custom_skills", "skin_avatar_map",
-           "garrison_round_routes")
+           "garrison_round_routes", "version_changes")
 
 
 def read(path):
@@ -127,6 +127,8 @@ def generate(folder, out, lock, assets):
     # Preserve hand-curated fields, retired operators, and existing PNGs without touching the baseline.
     for name in (*OUTPUTS, "garrison_maps", "enemies", "equipment_categories", "covenant_effects"):
         shutil.copyfile(DATA / f"{name}.json", out / f"{name}.json")
+    if (DATA / "version_notes.json").is_file():
+        shutil.copyfile(DATA / "version_notes.json", out / "version_notes.json")
     shutil.copytree(DATA / "icons", out / "icons")
     # Additional PNGs are pinned with the snapshot after the first successful run.
     for name in lock["sha256"]:
@@ -153,6 +155,7 @@ def generate(folder, out, lock, assets):
     run("../tools/fetch_skill_module_icons.py", *common, *art)
     run("build_custom_skills.py", "--gamedata", game, folder / "assets/skills", "--data", out)
     run("build_search_keys.py", "--output", out)
+    run("build_version_changes.py", *common)
     # Keep Windows-generated JSON identical to Git's LF checkout and the reviewed manifest.
     for name in OUTPUTS:
         path = out / (name + ".json")

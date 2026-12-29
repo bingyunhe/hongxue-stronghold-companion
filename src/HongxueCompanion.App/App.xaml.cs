@@ -415,6 +415,7 @@ public partial class App : Application
         sidePanel.EnableSklandStartup();
         sidePanel.SetCodexBosses(bossDataService.Bosses);
         sidePanel.SetCodexTactics(data.Tactics);
+        sidePanel.SetVersionChanges(data);
         var effectCatalog = data.EffectCatalog;
         var timelineStore = new LocalRunTimelineStore(_settingsManager.DataDirectory);
         sidePanel.HistoryView.TimelineStore = timelineStore;

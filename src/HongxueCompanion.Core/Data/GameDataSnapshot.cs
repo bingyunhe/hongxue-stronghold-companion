@@ -24,6 +24,7 @@ public sealed class GameDataSnapshot
     public required IReadOnlyDictionary<string, string> JobChangeEquipmentToCovenant { get; init; }
     public required CovenantCalculator CovenantCalculator { get; init; }
     public required IReadOnlyList<Strategy> Strategies { get; init; }
+    public required IReadOnlyList<GameVersion> VersionChanges { get; init; }
     public required IReadOnlyList<CodexTactic> Tactics { get; init; }
     public required IReadOnlyList<CodexBounty> Bounties { get; init; }
     public required BossDataService Bosses { get; init; }
@@ -68,6 +69,7 @@ public sealed class GameDataSnapshot
         IReadOnlyDictionary<string, CustomRosterEntry>? selectedCustom = null)
     {
         var samples = PlacementSampleProvider.Load(resolver);
+        var versions = await GameVersion.LoadAsync(resolver);
         if (resolver.IsHotDataActive)
         {
             foreach (var asset in resolver.ActiveManifest!.Files)
@@ -137,6 +139,7 @@ public sealed class GameDataSnapshot
             JobChangeEquipmentToCovenant = mapping.ToFrozenDictionary(),
             CovenantCalculator = new(operators, covenants, mapping),
             Strategies = (await store.LoadStrategiesAsync()).ToImmutableArray(),
+            VersionChanges = versions,
             Tactics = tactics.ToImmutableArray(), Bounties = bounties.ToImmutableArray(),
             Bosses = bosses, EnemyTypes = types, EnemyCatalog = new(resolver),
             PlacementSamples = samples, BoardData = board, RoundRoutes = routes, LoadoutIcons = icons,

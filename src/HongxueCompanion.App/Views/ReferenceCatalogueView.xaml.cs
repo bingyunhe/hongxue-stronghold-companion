@@ -115,7 +115,15 @@ public partial class ReferenceCatalogueView : UserControl
         ShowDetails(portrait, true);
     }
 
-    private void ShowDetails(Button portrait, bool pin = false)
+    internal void ShowTactic(Button portrait, string id, bool pin)
+    {
+        if (_tacticRows.FirstOrDefault(row => row.Tactic?.Id == id) is not { } entry) return;
+        TacticDetails.Visibility = Visibility.Visible;
+        BountyDetails.Visibility = Visibility.Collapsed;
+        ShowDetails(portrait, pin, entry);
+    }
+
+    private void ShowDetails(Button portrait, bool pin = false, Entry? tactic = null)
     {
         if (!pin && _hover.PlacementTarget == portrait) return;
         CloseDetails();
@@ -145,7 +153,7 @@ public partial class ReferenceCatalogueView : UserControl
             boss.Health.OtherBossHpExpanded = !boss.Health.HasCurrentBossHp;
             BossDetailsHost.Content = boss;
         }
-        Entries.Tag = DetailsCard.DataContext = portrait.DataContext;
+        Entries.Tag = DetailsCard.DataContext = tactic ?? portrait.DataContext;
         RefreshAidPool();
         PinBadge.Tag = pin ? "Pinned" : null;
         PinnedLabel.Text = _pinned ? "已固定" : "单击固定";
