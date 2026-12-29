@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
+using HongxueCompanion.Core.Services;
 using HongxueCompanion.Tests.Data;
 
 namespace HongxueCompanion.Tests.Services;
@@ -163,9 +164,14 @@ public sealed class VersionChangesTests : IDisposable
             foreach (var section in sections)
             {
                 string before = section.Before?.Body ?? "", after = section.Selected?.Body ?? "";
-                var diff = VersionComparison.Diff(before, after);
-                Assert.Equal(before, string.Concat(diff.Where(p => p.Kind != DiffKind.Insert).Select(p => p.Text)));
-                Assert.Equal(after, string.Concat(diff.Where(p => p.Kind != DiffKind.Delete).Select(p => p.Text)));
+                RoundTrip(before, after);
+            }
+            var ranks = sections.Where(s => s.Kind == VersionSectionKind.Rank).ToDictionary(s => s.Label);
+            if (ranks.TryGetValue("普通", out var normal) && ranks.TryGetValue("精锐", out var elite))
+            {
+                var old = Merge(normal.Before, elite.Before);
+                var next = Merge(normal.Selected, elite.Selected);
+                if (old != null && next != null) RoundTrip(old, next);
             }
             string layout = entry.Change != "调整" ? entry.Change : entry.Category == "首领" ? "血量" :
                 sections.All(s => s.Kind == VersionSectionKind.Property) ? "属性" :
@@ -191,6 +197,22 @@ public sealed class VersionChangesTests : IDisposable
         Check("血量", "假想敌：胄 假想敌：铳 假想敌：管 盐风主教昆图斯 阿利斯泰尔，帝国余晖 “萨米的意志” 假想敌：胄 假想敌：铳 " +
             "假想敌：管 假想敌：械 假想敌：茧 假想敌：鳍 假想敌：械 假想敌：茧 假想敌：鳍 矩兽");
 
+        static string? Merge(VersionValue? normal, VersionValue? elite)
+        {
+            if (normal == null || elite == null) return "";
+            var parts = InlineDiffFormatter.Format(normal.Body, elite.Body);
+            if (parts == null) return null;
+            Assert.Equal(normal.Body, string.Concat(parts.Where(p => !p.IsElite).Select(p => p.Text)));
+            return string.Concat(parts.Select(p => p.Text));
+        }
+
+        static void RoundTrip(string before, string after)
+        {
+            var diff = VersionComparison.Diff(before, after);
+            Assert.Equal(before, string.Concat(diff.Where(p => p.Kind != DiffKind.Insert).Select(p => p.Text)));
+            Assert.Equal(after, string.Concat(diff.Where(p => p.Kind != DiffKind.Delete).Select(p => p.Text)));
+        }
+
         void Check(string layout, string expected) =>
             Assert.True(expected == string.Join(" ", layouts[layout]), $"{layout} {string.Join(" ", layouts[layout])}");
     }
@@ -208,6 +230,11 @@ public sealed class VersionChangesTests : IDisposable
     [Theory]
     [InlineData("945,600", "1,040,160")]
     [InlineData("3,940,000", "6,501,000")]
+    [InlineData("8(16)", "14(28)")]
+    [InlineData("+1(+2)", "+3(+6)")]
+    [InlineData("+25%(+50%)", "+25%(+75%)")]
+    [InlineData("-1,250.5(-2,501)", "-1,250.5(-2,502)")]
+    [InlineData("一(两)", "一(三)")]
     [InlineData("18", "21")]
     [InlineData("-12.5%", "+12.5%")]
     [InlineData("LV18", "LV21")]
