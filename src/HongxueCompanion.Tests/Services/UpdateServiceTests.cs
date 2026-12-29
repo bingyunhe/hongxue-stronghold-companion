@@ -1,5 +1,10 @@
 // Modified for ASP Assistant Regulation on 2026-11-09; see NOTICE.
+using System.IO.Compression;
 using System.Net.Http;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using HongxueCompanion.Core.Services;
 using FluentAssertions;
 
@@ -9,8 +14,129 @@ namespace HongxueCompanion.Tests.Services;
 /// 自动更新的纯逻辑：更新源覆盖、版本比较、SHA256 校验、更新脚本生成。
 /// 这些用例不访问网络，端到端流程另用本机假 feed 手工验证。
 /// </summary>
+[Collection("Update environment")]
 public class UpdateServiceTests
 {
+    [Theory]
+    [InlineData("github", true, "unsigned")]
+    [InlineData("github", true, "test")]
+    [InlineData("github", true, "tampered")]
+    [InlineData("github", false, "unsigned")]
+    [InlineData("github", false, "tampered")]
+    [InlineData("full", true, "unsigned")]
+    [InlineData("incremental", false, "tampered")]
+    public async Task VerifiedDownloadChecksSignaturesBeforeWritingScript(string route, bool signed, string incoming)
+    {
+        const string launcher = "HongxueCompanion.exe";
+        var files = new Dictionary<string, string>
+        {
+            [launcher] = "new",
+            ["update-layout.json"] = """{"formatVersion":1,"executable":"HongxueCompanion.exe"}"""
+        };
+        if (route == "incremental")
+        {
+            files["mirror-files.json"] = JsonSerializer.Serialize(new
+            {
+                Version = "v2.0.0", Directories = Array.Empty<string>(),
+                Files = files.ToDictionary(pair => pair.Key, pair =>
+                    Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pair.Value))))
+            });
+            files["changes.json"] = JsonSerializer.Serialize(new { modified = files.Keys });
+        }
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
+        {
+            foreach (var (name, content) in files)
+            {
+                using var entry = zip.CreateEntry(name).Open();
+                entry.Write(Encoding.UTF8.GetBytes(content));
+            }
+        }
+        var handler = new SignatureFeed(buffer.ToArray(), route);
+        using var http = new HttpClient(handler);
+        var root = Directory.CreateTempSubdirectory();
+        var installed = root.CreateSubdirectory("installed");
+        var current = Path.Combine(installed.FullName, launcher);
+        File.WriteAllText(current, "old");
+        string? staged = null;
+        var service = new UpdateService(http, new Version(1, 0, 0))
+        {
+            MainDirectory = installed.FullName, DownloadCacheDirectory = Path.Combine(root.FullName, "cache"),
+            SignatureVerifier = new(path =>
+            {
+                if (path == current)
+                    return signed ? new(0, "Publisher", "CA") : new(PortableSignatureVerifier.NoSignature, "", "");
+                staged = path;
+                Assert.Equal("new", File.ReadAllText(path));
+                return incoming switch
+                {
+                    "test" => new(0, "Publisher", "Test CA"),
+                    "tampered" => new(unchecked((int)0x80096010), "Publisher", "CA"),
+                    _ => new(PortableSignatureVerifier.NoSignature, "", "")
+                };
+            })
+        };
+        var info = new UpdateInfo("v2.0.0", "2.0.0", "", "https://fixture.test/package", "test.zip",
+            "https://fixture.test/sums") { FromMirrorChyan = route != "github" };
+        try
+        {
+            Task Prepare() => service.DownloadAndApplyUpdateAsync(info, mirrorCdk: Guid.NewGuid().ToString("N"));
+            if (!signed && incoming == "unsigned")
+            {
+                await Prepare();
+                Assert.True(File.Exists(service.PendingScriptPath));
+                Assert.NotNull(staged);
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<UpdateIntegrityException>(Prepare);
+                Assert.Equal(route == "incremental", error.IsDelta);
+                Assert.Equal(error.Message, service.LastError);
+                Assert.Contains(launcher, error.Message);
+                Assert.DoesNotContain(root.FullName, error.Message);
+                Assert.Null(service.PendingScriptPath);
+                Assert.Null(service.PendingStagingDir);
+                Assert.NotNull(staged);
+                Assert.False(Directory.Exists(Path.GetDirectoryName(Path.GetDirectoryName(staged))));
+            }
+            Assert.Equal(1, handler.Downloads);
+            Assert.Equal("old", File.ReadAllText(current));
+        }
+        finally
+        {
+            if (service.PendingScriptPath is { } script) Directory.Delete(Path.GetDirectoryName(script)!, true);
+            root.Delete(true);
+        }
+    }
+
+    private sealed class SignatureFeed(byte[] zip, string route) : HttpMessageHandler
+    {
+        public int Downloads { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var hash = Convert.ToHexString(SHA256.HashData(zip));
+            var uri = request.RequestUri!;
+            HttpContent content;
+            if (uri.Host == "mirrorchyan.com")
+            {
+                Assert.Contains("current_version", uri.Query);
+                content = JsonContent.Create(new { code = 0, data = new
+                {
+                    version_name = "v2.0.0", update_type = route, sha256 = hash, url = "https://fixture.test/package"
+                } });
+            }
+            else if (uri.AbsolutePath == "/sums") content = new StringContent($"{hash}  test.zip");
+            else
+            {
+                Assert.Equal("/package", uri.AbsolutePath);
+                Downloads++;
+                content = new ByteArrayContent(zip);
+            }
+            return Task.FromResult(new HttpResponseMessage { Content = content });
+        }
+    }
+
     [Fact]
     public void FeedUrl_UsesEnvironmentOverrideAndFallsBackToGitHub()
     {

@@ -52,7 +52,12 @@ public class UpdateDownloadTests
             foreach (var name in new[] { executable, Path.GetDirectoryName(executable) + "/data/test.json", Path.GetDirectoryName(executable) + "/runtimes/test.txt" })
             {
                 await using var writer = zip.CreateEntry(prefix + name.TrimStart('/')).Open();
-                await writer.WriteAsync(Encoding.UTF8.GetBytes("isolated download fixture; never executed"));
+                if (name == executable)
+                {
+                    await using var program = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "HongxueCompanion.exe"));
+                    await program.CopyToAsync(writer);
+                }
+                else await writer.WriteAsync(Encoding.UTF8.GetBytes("isolated download fixture; never executed"));
             }
             if (executable != "ASPAssistant.App.exe")
             {
