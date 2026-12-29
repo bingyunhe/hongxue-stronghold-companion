@@ -132,6 +132,7 @@ public static class ConfigurationArchive
     {
         if (path == "settings/settings.json" && scope != ConfigurationScope.Lineups) return path;
         if (path.Contains('\\') || path.Split('/').Any(part => part is "" or "." or ".." || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) || Path.IsPathRooted(path)) return null;
+        if (ProfileLayout.IsCorruptBackup(Path.GetFileName(path))) return null;
         if (scope != ConfigurationScope.Software && path.StartsWith("lineups/", StringComparison.Ordinal))
         {
             var parts = path.Split('/');

@@ -223,11 +223,21 @@ public class SettingsManager
 
     public async Task<List<CustomRosterEntry>> LoadCustomRosterAsync()
     {
-        string json;
-        try { json = await File.ReadAllTextAsync(Path.Combine(DataDirectory, "custom-operators.json")); }
+        var path = Path.Combine(DataDirectory, "custom-operators.json");
+        await _customSelectionLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var json = await File.ReadAllTextAsync(path).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            return ParseCustomRoster(doc.RootElement);
+        }
         catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return []; }
-        using var doc = JsonDocument.Parse(json);
-        return ParseCustomRoster(doc.RootElement);
+        catch (JsonException ex)
+        {
+            ProfileLayout.Quarantine(path, "Settings", ex);
+            return [];
+        }
+        finally { _customSelectionLock.Release(); }
     }
 
     internal static List<CustomRosterEntry> ParseCustomRoster(JsonElement root)

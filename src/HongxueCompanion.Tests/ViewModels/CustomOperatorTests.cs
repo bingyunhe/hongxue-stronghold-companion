@@ -146,7 +146,11 @@ public class CustomOperatorTests
         try
         {
             await File.WriteAllTextAsync(Path.Combine(directory, "data", "custom-operators.json"), json);
-            await Assert.ThrowsAsync<JsonException>(() => new SettingsManager(directory).LoadCustomOperatorSelectionAsync());
+            using var document = JsonDocument.Parse(json);
+            Assert.Throws<JsonException>(() => SettingsManager.ParseCustomRoster(document.RootElement));
+            Assert.Empty(await new SettingsManager(directory).LoadCustomOperatorSelectionAsync());
+            var backup = Assert.Single(Directory.GetFiles(Path.Combine(directory, "backups"), "custom-operators.corrupt-*.bak"));
+            Assert.Equal(json, await File.ReadAllTextAsync(backup));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
