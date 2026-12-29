@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "dataVersion": "2026.12.27.3",
+  "dataVersion": "2026.12.29.1",
   "minAppVersion": "1.13.3",
   "files": [
     {
@@ -8287,6 +8287,16 @@
       "path": "operators.json",
       "size": 103038,
       "sha256": "e905a8b92819e2f5ad24b67d78d861473f71eb1a6cd8c15c113f6d83714509a4"
+    },
+    {
+      "path": "placement_damage_samples.json",
+      "size": 15411,
+      "sha256": "90537ce3cac7a9e7d08974b99fe92c8f4f7caac3b974df8060e6326fb19f6f61"
+    },
+    {
+      "path": "placement_wave_samples.json",
+      "size": 197149,
+      "sha256": "eb0d100932eab040244db8118500f9a8a6a9eae389ecdfc8f9e3a5140cd18b5a"
     },
     {
       "path": "search_keys.json",

@@ -25,6 +25,8 @@ public sealed class HotDataChannelInteropTests(ITestOutputHelper output) : IDisp
             Assert.False(packaged.IsHotDataActive);
             Assert.Equal(baseline.DataVersion, packaged.DataVersion);
             Assert.NotEmpty(packaged.Operators);
+            Assert.NotNull(packaged.PlacementSamples.GetDamage("折光"));
+            Assert.Equal(189, packaged.PlacementSamples.GetWave("city", 8)!.Value.Length);
             return;
         }
 
@@ -47,6 +49,8 @@ public sealed class HotDataChannelInteropTests(ITestOutputHelper output) : IDisp
         using var archive = ZipFile.OpenRead(zip);
         var json = manifest.Files.Where(f => f.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
             .Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("placement_damage_samples.json", json);
+        Assert.Contains("placement_wave_samples.json", json);
         Assert.NotEmpty(json);
         Assert.Equal(json.Count, archive.Entries.Count);
         Assert.All(archive.Entries, entry => Assert.True(json.Remove(entry.FullName), entry.FullName));
@@ -71,6 +75,8 @@ public sealed class HotDataChannelInteropTests(ITestOutputHelper output) : IDisp
             Assert.Equal(manifest.DataVersion, snapshot.DataVersion);
             Assert.Equal(manifest.Files.Length, snapshot.ActiveManifest!.Files.Length);
             Assert.NotEmpty(snapshot.Operators);
+            Assert.NotNull(snapshot.PlacementSamples.GetDamage("折光"));
+            Assert.Equal(189, snapshot.PlacementSamples.GetWave("city", 8)!.Value.Length);
             output.WriteLine($"{Path.GetFileName(staging)} {snapshot.DataVersion} files={manifest.Files.Length} " +
                 $"operators={snapshot.Operators.Count} json={archive.Entries.Count} reused={reused} downloaded={downloaded}");
         }

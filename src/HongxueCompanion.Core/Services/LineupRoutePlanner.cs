@@ -70,12 +70,18 @@ public sealed class LineupRoutePlanner
     private readonly HashSet<string> _additionalNames;
 
     public LineupRoutePlanner(IEnumerable<Operator> operators, IEnumerable<CovenantInfo> covenants)
+        : this(operators, covenants, PlacementSampleProvider.Builtin)
+    {
+    }
+
+    public LineupRoutePlanner(IEnumerable<Operator> operators, IEnumerable<CovenantInfo> covenants,
+        IPlacementSampleProvider samples)
     {
         _operators = [.. operators];
         _byName = _operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         _covenants = covenants.GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         _additionalNames = _covenants.Values.Where(c => c.BondType != "SEASON").Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
-        _planner = new LineupPlanner(_operators, _covenants.Values);
+        _planner = new LineupPlanner(_operators, _covenants.Values, samples);
         _opCovenants = _byName.ToDictionary(kv => kv.Key, kv =>
         {
             var all = kv.Value.CoreCovenants.Concat(kv.Value.AdditionalCovenants).Distinct(StringComparer.Ordinal).ToArray();

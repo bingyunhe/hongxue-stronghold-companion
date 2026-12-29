@@ -390,7 +390,7 @@ public partial class App : Application
             operatorVm, equipmentVm, trackingVm, gameStateVm, banVm, enemyVm,
             lineupVm, lineupShareService,
             operators, equipment, data.Strategies, _settingsManager, gameTheme, sidePanelPosition,
-            new LineupPlanner(operators, covenantInfos), covenantInfos, appearance: appearance,
+            new LineupPlanner(operators, covenantInfos, data.PlacementSamples), covenantInfos, appearance: appearance,
             closeBehavior: await _settingsManager.LoadMainWindowCloseBehaviorAsync())
         {
             LoadoutIcons = data.LoadoutIcons
@@ -766,7 +766,7 @@ public partial class App : Application
         _ocrScanner.EnemyObstructed += (run, round, version, message) =>
             QueueDesktopNotice("识别小怪", message, () => _ocrScanner.IsEnemyNoticeCurrent(run, round, version));
         deploy.Initialize(operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First()), covenantInfos,
-            boardData, trackingVm, _settingsManager, deployState, deployState.ShowInGame, roundRoutes);
+            boardData, trackingVm, _settingsManager, deployState, deployState.ShowInGame, roundRoutes, data.PlacementSamples);
         sidePanel.InitBoardOverlay(showBoard, showRoutes, deployState);
         sidePanel.InitCustomRun(deployState);
         _ocrScanner.CustomOpeningRead += (reading, capture, run) => Dispatcher.Invoke(() =>

@@ -33,4 +33,7 @@ class ManifestTests(unittest.TestCase):
                 for key in included])
 
     def test_checked_in_baseline(self):
-        self.assertEqual(build_manifest.build(DATA), json.loads((DATA / "data-manifest.json").read_bytes()))
+        manifest = json.loads((DATA / "data-manifest.json").read_bytes())
+        self.assertEqual(build_manifest.build(DATA), manifest)
+        paths = {asset["path"] for asset in manifest["files"]}
+        self.assertTrue({"placement_damage_samples.json", "placement_wave_samples.json"} <= paths)

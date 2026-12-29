@@ -2148,7 +2148,7 @@ public partial class SidePanelWindow : Window
         _guideOperators = _allOperators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First());
         LoadoutIcons = data.LoadoutIcons;
         EquipmentProviderIndex = new(_allOperators, _allEquipment);
-        _lineupPlanner = new(_allOperators, _covenants);
+        _lineupPlanner = new(_allOperators, _covenants, data.PlacementSamples);
         _lineupShareService.UpdateEquipmentRules(data.CovenantCalculator.EquipmentRules);
         LineupVm.ReloadCalculator(data.CovenantCalculator);
         OperatorBrowseVm.LoadOperators([.. _allOperators]);

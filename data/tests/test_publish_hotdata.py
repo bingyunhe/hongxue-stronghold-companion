@@ -166,6 +166,10 @@ class PublishTests(unittest.TestCase):
             publish.build_channel(self.out)
 
     def test_review_candidate_overlay_preserves_templates_and_omits_reports(self):
+        samples = ("placement_damage_samples.json", "placement_wave_samples.json")
+        for name in samples:
+            self.assertNotIn(Path(name).stem, sync_upstream.OUTPUTS)
+            (self.data / name).write_bytes((upstream.DATA / name).read_bytes())
         candidate = self.root / "candidate"
         (candidate / "icons").mkdir(parents=True)
         for name in sync_upstream.OUTPUTS:
@@ -181,6 +185,11 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(lock, publish.read(self.out / "upstream-lock.json"))
         self.assertEqual([1], publish.read(self.out / "files/operators.json"))
         self.assertEqual(b"\x00", (self.out / "files/template/field-sprites.bin").read_bytes())
+        with ZipFile(self.out / publish.BUNDLE) as archive:
+            for name in samples:
+                expected = (upstream.DATA / name).read_bytes()
+                self.assertEqual(expected, (self.out / "files" / name).read_bytes())
+                self.assertEqual(expected, archive.read(name))
         self.assertFalse((self.out / "files/sync-report.json").exists())
         self.assertFalse((self.out / "files/data-diff.json").exists())
         upstream.write_json(candidate / "sync-report.json", {"classification": "auto_publish",

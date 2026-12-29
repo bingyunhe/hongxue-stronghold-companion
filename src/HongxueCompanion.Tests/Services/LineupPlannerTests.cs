@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 using FluentAssertions;
@@ -6,6 +7,29 @@ namespace HongxueCompanion.Tests.Services;
 
 public class LineupPlannerTests
 {
+    private sealed class DamageSamples(string preferred) : IPlacementSampleProvider
+    {
+        public (int Normal, int Elite)? GetDamage(string name) => name == preferred ? (100, 0) : (0, 200);
+        public ImmutableArray<byte>? GetWave(string mapId, int round) => null;
+        public PlacementBossSample? GetBoss(string mapId, string name, bool hidden) => null;
+    }
+
+    [Theory]
+    [InlineData("赤刃明霄陈")]
+    [InlineData("斩业星熊")]
+    public void CoreTieBreakUsesInjectedNormalDamage(string preferred)
+    {
+        string[] names = ["赤刃明霄陈", "斩业星熊"];
+        var ops = names.Select(name => new Operator
+            { Name = name, CoreCovenants = ["炎"], Tier = 5, IsCustom = true, IsSelectedCustom = true });
+        var planner = new LineupPlanner(ops, [Core("炎")], new DamageSamples(preferred));
+        var teams = planner.Solve(new()
+        {
+            Goals = [new("炎", 1, 1, false, true)], PeopleOptions = [1], TransformOptions = [0]
+        });
+        Assert.Equal(preferred, Assert.Single(teams.First().Operators).Name);
+    }
+
     [Fact]
     public void Plan_ReportsBranchLimitWhenCandidatesAreSkipped()
     {

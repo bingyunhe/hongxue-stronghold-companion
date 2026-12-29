@@ -1,3 +1,8 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
@@ -74,15 +79,114 @@ public class PlacementPlannerTests
 
     private static PlacementOptions Fast(int seed = 1) => new() { Iterations = 3000, Restarts = 3, Seed = seed };
 
+    // Captured on eb50b9a. Keep collection order, exact scores and every explanation in the baseline.
+    [Theory]
+    [InlineData("palace_arrows", PlacementMode.Balanced, 8, null, 11)]
+    [InlineData("palace", PlacementMode.Combat, 1, null, 23)]
+    [InlineData("desert_crates", PlacementMode.Stacking, 8, null, 37)]
+    [InlineData("desert_steel", PlacementMode.Balanced, 14, "假想敌：胄", 41)]
+    [InlineData("city", PlacementMode.Stacking, 14, "假想敌：铳", 53)]
+    [InlineData("snow", PlacementMode.Combat, 15, null, 67)]
+    [InlineData("desert_camo", PlacementMode.Combat, 15, "假想敌：铳", 79)]
+    public async Task GoldenPlacement(string mapId, PlacementMode mode, int round, string? boss, int seed)
+    {
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        var (planner, board) = await LoadAsync();
+        var routes = (await GarrisonRoundRouteStore.LoadAsync(DataDir))!;
+        var map = routes.BossMapFor(board.Find(mapId)!, "规程等级16", round);
+        var options = new PlacementOptions
+        {
+            Seed = seed, Iterations = 500, Restarts = 2, Mode = mode, WaveRound = round, BossName = boss
+        };
+        if (mapId == "palace_arrows")
+            options = options with { Pins = new Dictionary<string, PlacementPin> { ["塔露拉"] = new(new(2, 3), Facing.Up) } };
+        if (mapId == "palace")
+        {
+            var match = routes.Find(mapId, "规程等级16", round, ["源石虫", "普通囚犯"]);
+            Assert.Equal(GarrisonRouteStatus.Confirmed, match.Status);
+            Assert.Null(match.Grid);
+            Assert.Contains(match.Routes, r => r.Enemies.Values.Any(n => n.Min > 0));
+            options = options with { RoundRoutes = match };
+        }
+
+        var names = mode == PlacementMode.Stacking ? VictoriaPool : UrsusPool;
+        var pool = names.Select(n => new PlacementCandidate(n, n is "塔露拉" or "酒神")).ToArray();
+        var plan = planner.Plan(map, pool, options);
+        var placement = plan.Placed.ToDictionary(p => p.Key, p => (p.Cell, p.Facing));
+        var key = plan.Placed.First(p => !p.IsPinned).Key;
+        var alternatives = planner.Alternatives(map, pool, placement, key, options, count: 3);
+        placement[key] = (alternatives[0].Cell, alternatives[0].Facing);
+        var moved = planner.Evaluate(map, pool, placement, options);
+
+        Assert.Same(map, plan.Map);
+        Assert.Same(map, moved.Map);
+        var actual = string.Join("\n", Snapshot(plan),
+            Json("Alternatives", key, alternatives.Select(a => new object[] { a.Cell.Col, a.Cell.Row, a.Facing, a.Delta, a.Text })),
+            Snapshot(moved));
+        Assert.Equal(GoldenSnapshot(mapId), actual);
+    }
+
+    private static readonly JsonSerializerOptions SnapshotOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    private static string Json(params object[] values) => JsonSerializer.Serialize(values, SnapshotOptions);
+
+    private static string Snapshot(PlacementPlan plan) => string.Join("\n",
+    [
+        Json(plan.Combat, plan.Stacking, plan.Total, plan.ActiveCovenants),
+        .. plan.Placed.Select(p => Json(p.Key, p.Name, p.Cell.Col, p.Cell.Row, p.Facing, p.Role, p.IsPinned, p.Notes)),
+        Json("Bench", plan.Bench.Select(b => new[] { b.Name, b.Note })),
+        Json("Checks", plan.Checks.Select(c => new object[] { c.Text, c.Ok, c.IsHint }))
+    ]);
+
+    private sealed class TestSamples : IPlacementSampleProvider
+    {
+        public (int Normal, int Elite)? GetDamage(string name) => name == "A" ? (20_000, 80_000) : null;
+
+        public ImmutableArray<byte>? GetWave(string mapId, int round) =>
+            mapId == "fixture" && round == 8 ? Enumerable.Repeat((byte)255, 189).ToImmutableArray() : null;
+
+        public PlacementBossSample? GetBoss(string mapId, string name, bool hidden) =>
+            mapId == "fixture" && name == "B" && hidden
+                ? new([.. new byte[189]], true, new HashSet<BoardCell> { new(1, 0) })
+                : null;
+    }
+
+    [Fact]
+    public void InjectedSamplesSupplyDamageWavesAndHiddenBossBody()
+    {
+        var op = new Operator
+        {
+            Name = "A", Tier = 2,
+            Profile = new()
+            {
+                Position = "近战", Profession = "近卫",
+                NormalRange = new() { BaseRange = new AttackRange("r", [(1, 0)]) }
+            }
+        };
+        var planner = new PlacementPlanner(new Dictionary<string, Operator> { ["A"] = op }, [], new TestSamples());
+        var map = new GarrisonMap("fixture", "测试", 0, new[,] { { BoardCellType.Ground } }, []);
+        var layout = new Dictionary<string, (BoardCell, Facing)> { ["A"] = (new(0, 0), Facing.Right) };
+        var wave = planner.Evaluate(map, [new("A", true)], layout, new() { Mode = PlacementMode.Combat, WaveRound = 8 });
+        Assert.Contains(wave.Checks, c => c.Text.EndsWith($"预计火力覆盖 {2:0.0}"));
+
+        var boss = planner.Evaluate(map, [new("A", false)], layout, new() { WaveRound = 15, BossName = "B" });
+        Assert.Contains("常态可命中首领", boss.Find("A")!.Notes);
+        Assert.Contains(boss.Checks, c => c.Text.EndsWith($"预计火力覆盖 {1:0.0}"));
+    }
+
     [Fact]
     public void BossSamplesUseLeftBoardCoordinatesAndKeepOffBoardCells()
     {
         var body = (from x in Enumerable.Range(5, 5) from y in Enumerable.Range(0, 3) select new BoardCell(x, y)).ToHashSet();
-        Assert.Equal(10, PlacementWaveSamples.ByMap.Count);
-        foreach (var (map, waves) in PlacementWaveSamples.ByMap)
+        Assert.Equal(10, PlacementSampleProvider.Builtin.ByMap.Count);
+        foreach (var (map, waves) in PlacementSampleProvider.Builtin.ByMap)
         {
             Assert.Equal(16, waves.Length);
-            var bosses = PlacementWaveSamples.ByMapBoss.Where(p => p.Key.Map == map).ToList();
+            var bosses = PlacementSampleProvider.Builtin.ByMapBoss.Where(p => p.Key.Map == map).ToList();
             Assert.Equal(10, bosses.Count(p => !p.Key.Hidden));
             Assert.Equal(6, bosses.Count(p => p.Key.Hidden));
             foreach (var ((_, name, hidden), wave) in bosses)
@@ -337,8 +441,8 @@ public class PlacementPlannerTests
     {
         var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
         var custom = (await store.LoadCustomOperatorsAsync()).ToDictionary(o => o.Name);
-        Assert.Equal(69, custom.Keys.Count(PlacementDamageSamples.ByName.ContainsKey));
-        Assert.False(PlacementDamageSamples.ByName.ContainsKey("麒麟R夜刀"));
+        Assert.Equal(69, custom.Keys.Count(name => PlacementSampleProvider.Builtin.GetDamage(name).HasValue));
+        Assert.Null(PlacementSampleProvider.Builtin.GetDamage("麒麟R夜刀"));
         var planner = new PlacementPlanner(custom, []);
         var map = new GarrisonMap("desert_steel", "近身", 4, new[,] { { BoardCellType.Ground } }, []);
         var options = new PlacementOptions { BossName = "假想敌：胄", WaveRound = 14 };
@@ -578,4 +682,184 @@ public class PlacementPlannerTests
         state.SetCount("冻河", 0);
         state.IsOwned("冻河").Should().BeFalse();
     }
+
+    private static string GoldenSnapshot(string mapId) => mapId switch
+    {
+        "palace_arrows" => """
+            [316.5,45.7,420.2,["乌萨斯","协防干员","坚守"]]
+            ["维伊","维伊",2,2,"Right","Damage",false,["输出区覆盖 16.0"]]
+            ["塔露拉","塔露拉",2,3,"Up","Damage",true,["输出区覆盖 0.5"]]
+            ["烈夏","烈夏",3,3,"Right","Stacker",false,[]]
+            ["冻河","冻河",4,3,"Right","Stacker",false,["地块加成：攻速提升","站在第二接敌位，前排被突破就会先挨打","范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（9.4）"]]
+            ["机械师","机械师",5,3,"Right","Tank",false,["下路拦截点（离保护点 8 格）","下路阻挡 5.5/5（机械师3、冻河0.5、烈夏2）","同一行 4 人，触发"]]
+            ["奥尔佳","奥尔佳",4,1,"Right","Damage",false,["地块加成：攻速提升","输出区覆盖 4.4","第二接敌位（补位 + 输出）"]]
+            ["角峰","角峰",5,1,"Right","Tank",false,["上路拦截点（离保护点 10 格）","上路阻挡 5/5（角峰3、奥尔佳2）"]]
+            ["乌啾","乌啾",4,2,"Left","Support",false,["奶到 塔露拉、机械师、角峰、奥尔佳、维伊、烈夏、冻河"]]
+            ["Bench",[["Mon3tr",""],["折桠",""],["夏栎","在整备区也生效"],["霜叶",""]]]
+            ["Checks",[["乌萨斯 6",true,false],["上路阻挡 5/5",true,false],["下路阻挡 5.5/5",true,false],["2 人站蓝箭头 · 防线在蓝箭头前",true,true],["奶 乌啾",true,false]]]
+            ["Alternatives","维伊",[[4,0,"Down",-0.8,"地块加成：攻速提升"],[3,0,"Right",-18.6,"输出区覆盖 10.1"],[2,1,"Right",-26,"输出区覆盖 5.5"]]]
+            [315.7,45.7,419.4,["乌萨斯","协防干员","坚守"]]
+            ["塔露拉","塔露拉",2,3,"Up","Damage",true,["输出区覆盖 0.5"]]
+            ["烈夏","烈夏",3,3,"Right","Stacker",false,[]]
+            ["冻河","冻河",4,3,"Right","Stacker",false,["地块加成：攻速提升","站在第二接敌位，前排被突破就会先挨打","范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（9.4）"]]
+            ["机械师","机械师",5,3,"Right","Tank",false,["下路拦截点（离保护点 8 格）","下路阻挡 5.5/5（机械师3、冻河0.5、烈夏2）","同一行 4 人，触发"]]
+            ["维伊","维伊",4,0,"Down","Damage",false,["地块加成：攻速提升","输出区覆盖 19.8","站在第二接敌位，前排被突破就会先挨打"]]
+            ["奥尔佳","奥尔佳",4,1,"Right","Damage",false,["地块加成：攻速提升","输出区覆盖 4.4","第二接敌位（补位 + 输出）"]]
+            ["角峰","角峰",5,1,"Right","Tank",false,["上路拦截点（离保护点 10 格）","上路阻挡 5.5/5（角峰3、奥尔佳2、维伊0.5）"]]
+            ["乌啾","乌啾",4,2,"Left","Support",false,["奶到 塔露拉、烈夏、冻河、机械师、奥尔佳、角峰"]]
+            ["Bench",[["Mon3tr",""],["折桠",""],["夏栎","在整备区也生效"],["霜叶",""]]]
+            ["Checks",[["乌萨斯 6",true,false],["上路阻挡 5.5/5",true,false],["下路阻挡 5.5/5",true,false],["3 人站蓝箭头 · 防线在蓝箭头前",true,true],["奶 乌啾",true,false]]]
+            """,
+        "palace" => """
+            [360.4,39,577.6,["乌萨斯","协防干员"]]
+            ["烈夏","烈夏",3,3,"Left","Stacker",false,["D6 传送拦截点（离保护点 4 格）","在 D6 传送点周围，会周期性受伤"]]
+            ["冻河","冻河",3,2,"Right","Stacker",false,["在 D6 传送点周围，会周期性受伤","范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（11.8）"]]
+            ["Mon3tr","Mon3tr",3,1,"Right","Support",false,["奶到 冻河、角峰、塔露拉、折桠、奥尔佳、Mon3tr","第二接敌位（技能可阻挡，能顶前排）","周围八格 冻河、角峰 叠层上限 +30%"]]
+            ["塔露拉","塔露拉",4,1,"Right","Damage",false,["输出区覆盖 4.3","第二接敌位（补位 + 输出）"]]
+            ["折桠","折桠",5,1,"Down","Tank",false,["下路拦截点（离保护点 8 格）","下路阻挡 5.5/5（折桠3、塔露拉2、Mon3tr0.5）"]]
+            ["奥尔佳","奥尔佳",2,0,"Right","Damage",false,["输出区覆盖 3.5","第二接敌位（补位 + 输出）"]]
+            ["角峰","角峰",3,0,"Right","Tank",false,["上路拦截点（离保护点 7 格）","上路阻挡 5/5（角峰3、奥尔佳2）"]]
+            ["维伊","维伊",2,1,"Right","Damage",false,["输出区覆盖 29.8"]]
+            ["Bench",[["机械师",""],["乌啾",""],["夏栎","在整备区也生效"],["霜叶",""]]]
+            ["Checks",[["第 1 回合 · 规程模拟样本 · 预计火力覆盖 13.0",true,true],["乌萨斯 6",true,false],["上路阻挡 5/5",true,false],["下路阻挡 5.5/5",true,false],["奶 Mon3tr",true,false]]]
+            ["Alternatives","烈夏",[[2,3,"Up",-11.4,"D6 传送拦截点（离保护点 3 格）"],[1,3,"Right",-16.8,"D6 传送拦截点（离保护点 2 格）"],[0,3,"Right",-18.4,"D6 传送拦截点（离保护点 1 格）"]]]
+            [357.7,38.1,566.2,["乌萨斯","协防干员"]]
+            ["烈夏","烈夏",2,3,"Up","Stacker",false,["D6 传送拦截点（离保护点 3 格）","在 D6 传送点周围，会周期性受伤"]]
+            ["冻河","冻河",3,2,"Right","Stacker",false,["在 D6 传送点周围，会周期性受伤","范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（11.3）"]]
+            ["Mon3tr","Mon3tr",3,1,"Right","Support",false,["奶到 冻河、Mon3tr、塔露拉、折桠、奥尔佳、角峰","第二接敌位（技能可阻挡，能顶前排）","周围八格 冻河、角峰 叠层上限 +30%"]]
+            ["塔露拉","塔露拉",4,1,"Right","Damage",false,["输出区覆盖 4.3","第二接敌位（补位 + 输出）"]]
+            ["折桠","折桠",5,1,"Down","Tank",false,["下路拦截点（离保护点 8 格）","下路阻挡 5.5/5（折桠3、塔露拉2、Mon3tr0.5）"]]
+            ["奥尔佳","奥尔佳",2,0,"Right","Damage",false,["输出区覆盖 3.5","第二接敌位（补位 + 输出）"]]
+            ["角峰","角峰",3,0,"Right","Tank",false,["上路拦截点（离保护点 7 格）","上路阻挡 5/5（角峰3、奥尔佳2）"]]
+            ["维伊","维伊",2,1,"Right","Damage",false,["输出区覆盖 29.8"]]
+            ["Bench",[["机械师",""],["乌啾",""],["夏栎","在整备区也生效"],["霜叶",""]]]
+            ["Checks",[["第 1 回合 · 规程模拟样本 · 预计火力覆盖 12.3",true,true],["乌萨斯 6",true,false],["上路阻挡 5/5",true,false],["下路阻挡 5.5/5",true,false],["奶 Mon3tr",true,false]]]
+            """,
+        "desert_crates" => """
+            [245.7,77.4,1078.2,["助力","坚守","奇迹","维多利亚","远见"]]
+            ["白铁","白铁",1,0,"Right","Support",false,[]]
+            ["哈洛德","哈洛德",2,0,"Right","Support",false,["奶到 涤火杰西卡、哈洛德、塞雷娅、慕斯、维娜·维多利亚、罗比菈塔"]]
+            ["慕斯","慕斯",3,0,"Left","Stacker",false,[]]
+            ["罗比菈塔","罗比菈塔",4,0,"Left","Stacker",false,["第二接敌位（技能可阻挡，能顶前排）","同一行 5 人"]]
+            ["塞雷娅","塞雷娅",5,0,"Left","Tank",false,["上路拦截点（离保护点 9 格）","奶到 塞雷娅","上路阻挡 6/5（塞雷娅3、罗比菈塔2、慕斯1）","第二接敌位（补位 + 输出）","复制身前 罗比菈塔 的休整期结束时特质（叠层价值约 19.3）"]]
+            ["维娜·维多利亚","维娜·维多利亚",5,1,"Down","Damage",false,["输出区覆盖 4.3","第二接敌位（补位 + 输出）"]]
+            ["涤火杰西卡","涤火杰西卡",5,2,"Down","Tank",false,["下路拦截点（离保护点 11 格）","下路阻挡 7/5（涤火杰西卡3、维娜·维多利亚1、塞雷娅3）","按满层估算：场上 8 人都带装备，维多利亚 / 坚守各 +16 层"]]
+            ["酒神","酒神",4,2,"Up","Support",false,[]]
+            ["Bench",[["凯瑟琳","整备区也算盟约人数（远见）"],["云迹","整备区也算盟约人数（奇迹）"],["空弦","整备区也算盟约人数（远见）"],["星源","在整备区也生效"]]]
+            ["Checks",[["第 8 回合 · 规程模拟样本 · 预计火力覆盖 15.0",true,true],["维多利亚 6",true,false],["上路阻挡 6/5",true,false],["下路阻挡 7/5",true,false],["奶 哈洛德、塞雷娅",true,false]]]
+            ["Alternatives","白铁",[[0,0,"Right",-21.9,"朝右"],[0,3,"Right",-57.3,"朝右"],[1,3,"Left",-57.3,"朝左"]]]
+            [234.2,77.4,1056.3,["助力","坚守","奇迹","维多利亚","远见"]]
+            ["哈洛德","哈洛德",2,0,"Right","Support",false,["奶到 哈洛德、慕斯、罗比菈塔、塞雷娅、维娜·维多利亚、涤火杰西卡"]]
+            ["慕斯","慕斯",3,0,"Left","Stacker",false,[]]
+            ["罗比菈塔","罗比菈塔",4,0,"Left","Stacker",false,["第二接敌位（技能可阻挡，能顶前排）","同一行 5 人"]]
+            ["塞雷娅","塞雷娅",5,0,"Left","Tank",false,["上路拦截点（离保护点 9 格）","奶到 塞雷娅","上路阻挡 6/5（塞雷娅3、罗比菈塔2、慕斯1）","第二接敌位（补位 + 输出）","复制身前 罗比菈塔 的休整期结束时特质（叠层价值约 19.3）"]]
+            ["维娜·维多利亚","维娜·维多利亚",5,1,"Down","Damage",false,["输出区覆盖 4.3","第二接敌位（补位 + 输出）"]]
+            ["涤火杰西卡","涤火杰西卡",5,2,"Down","Tank",false,["下路拦截点（离保护点 11 格）","下路阻挡 7/5（涤火杰西卡3、维娜·维多利亚1、塞雷娅3）","按满层估算：场上 8 人都带装备，维多利亚 / 坚守各 +16 层"]]
+            ["白铁","白铁",0,0,"Right","Support",false,[]]
+            ["酒神","酒神",4,2,"Up","Support",false,[]]
+            ["Bench",[["凯瑟琳","整备区也算盟约人数（远见）"],["云迹","整备区也算盟约人数（奇迹）"],["空弦","整备区也算盟约人数（远见）"],["星源","在整备区也生效"]]]
+            ["Checks",[["第 8 回合 · 规程模拟样本 · 预计火力覆盖 14.1",true,true],["维多利亚 6",true,false],["上路阻挡 6/5",true,false],["下路阻挡 7/5",true,false],["奶 哈洛德、塞雷娅",true,false]]]
+            """,
+        "desert_steel" => """
+            [321.6,35.9,579.4,["乌萨斯","协防干员","灵巧"]]
+            ["烈夏","烈夏",3,3,"Right","Stacker",false,[]]
+            ["机械师","机械师",4,3,"Right","Tank",false,["下路拦截点（离保护点 5 格）","下路阻挡 5/5（机械师3、烈夏2）","同一行只有 2 人，未触发"]]
+            ["维伊","维伊",3,2,"Right","Damage",false,["常态可命中首领","输出区覆盖 19.5"]]
+            ["霜叶","霜叶",3,1,"Right","Damage",false,["常态可命中首领","输出区覆盖 2.4","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：奥尔佳、维伊、乌啾"]]
+            ["奥尔佳","奥尔佳",3,0,"Right","Damage",false,["常态可命中首领","输出区覆盖 3.5","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：霜叶、塔露拉"]]
+            ["塔露拉","塔露拉",4,0,"Right","Damage",false,["常态可命中首领","上路拦截点（离保护点 8 格）","输出区覆盖 3.4","上路阻挡 6/5（塔露拉2、奥尔佳2、霜叶2）"]]
+            ["冻河","冻河",4,2,"Right","Stacker",false,["范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（10.6）"]]
+            ["乌啾","乌啾",4,1,"Down","Support",false,["奶到 霜叶、机械师、烈夏、奥尔佳、维伊、塔露拉"]]
+            ["Bench",[["Mon3tr",""],["折桠",""],["夏栎","在整备区也生效"],["角峰",""]]]
+            ["Checks",[["首领覆盖 4/4 名输出",true,true],["首领 · 规程模拟样本 · 预计火力覆盖 5.3",true,true],["乌萨斯 6",true,false],["上路阻挡 6/5",true,false],["下路阻挡 5/5",true,false],["奶 乌啾",true,false]]]
+            ["Alternatives","烈夏",[[2,3,"Right",-4.5,"朝右"],[5,2,"Down",-45.2,"朝下"],[1,3,"Right",-49.7,"朝右"]]]
+            [317.1,35.9,575,["乌萨斯","协防干员","灵巧"]]
+            ["烈夏","烈夏",2,3,"Right","Stacker",false,[]]
+            ["机械师","机械师",4,3,"Right","Tank",false,["下路拦截点（离保护点 5 格）","下路阻挡 5/5（机械师3、烈夏2）","同一行只有 2 人，未触发"]]
+            ["维伊","维伊",3,2,"Right","Damage",false,["常态可命中首领","输出区覆盖 19.5"]]
+            ["霜叶","霜叶",3,1,"Right","Damage",false,["常态可命中首领","输出区覆盖 2.4","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：维伊、奥尔佳、乌啾"]]
+            ["奥尔佳","奥尔佳",3,0,"Right","Damage",false,["常态可命中首领","输出区覆盖 3.5","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：霜叶、塔露拉"]]
+            ["塔露拉","塔露拉",4,0,"Right","Damage",false,["常态可命中首领","上路拦截点（离保护点 8 格）","输出区覆盖 3.4","上路阻挡 6/5（塔露拉2、奥尔佳2、霜叶2）"]]
+            ["冻河","冻河",4,2,"Right","Stacker",false,["范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（10.6）"]]
+            ["乌啾","乌啾",4,1,"Down","Support",false,["奶到 机械师、维伊、霜叶、奥尔佳、塔露拉"]]
+            ["Bench",[["Mon3tr",""],["折桠",""],["夏栎","在整备区也生效"],["角峰",""]]]
+            ["Checks",[["首领覆盖 4/4 名输出",true,true],["首领 · 规程模拟样本 · 预计火力覆盖 5.3",true,true],["乌萨斯 6",true,false],["上路阻挡 6/5",true,false],["下路阻挡 5/5",true,false],["奶 乌啾",true,false]]]
+            """,
+        "city" => """
+            [167.3,73.8,811.8,["助力","坚守","奇迹","维多利亚","远见"]]
+            ["白铁","白铁",2,3,"Up","Support",false,[]]
+            ["云迹","云迹",2,1,"Down","Stacker",false,["橙色通道朝下：攻击提升"]]
+            ["维娜·维多利亚","维娜·维多利亚",2,0,"Down","Damage",false,["覆盖首领移动路线","橙色通道朝下：攻击提升","输出区覆盖 0.9"]]
+            ["空弦","空弦",3,0,"Down","Stacker",false,["身前 酒神：维多利亚 各 +3 层/回合"]]
+            ["罗比菈塔","罗比菈塔",4,3,"Up","Stacker",false,["第二接敌位（技能可阻挡，能顶前排）","同一行 4 人"]]
+            ["涤火杰西卡","涤火杰西卡",5,3,"Right","Tank",false,["第二接敌位（补位 + 输出）","按满层估算：场上 8 人都带装备，维多利亚 / 坚守各 +16 层"]]
+            ["塞雷娅","塞雷娅",6,3,"Left","Tank",false,["上路拦截点（离保护点 13 格）","下路拦截点（离保护点 13 格）","奶到 塞雷娅","上路阻挡 8/5（塞雷娅3、涤火杰西卡3、罗比菈塔2）","下路阻挡 8/5（塞雷娅3、涤火杰西卡3、罗比菈塔2）","复制身前 涤火杰西卡 的休整期结束时特质（叠层价值约 23.9）"]]
+            ["酒神","酒神",3,1,"Down","Support",false,[]]
+            ["Bench",[["凯瑟琳","整备区也算盟约人数（远见）"],["哈洛德",""],["慕斯",""],["星源","在整备区也生效"]]]
+            ["Checks",[["首领 · 规程模拟样本 · 预计火力覆盖 34.8",true,true],["维多利亚 4",true,false],["上路阻挡 8/5",true,false],["下路阻挡 8/5",true,false],["奶 塞雷娅",true,false]]]
+            ["Alternatives","白铁",[[1,3,"Right",-2.5,"朝右"],[0,3,"Right",-6.7,"朝右"],[2,2,"Down",-6.9,"橙色通道朝下：攻击提升"]]]
+            [167.3,73.8,809.3,["助力","坚守","奇迹","维多利亚","远见"]]
+            ["白铁","白铁",1,3,"Right","Support",false,[]]
+            ["云迹","云迹",2,1,"Down","Stacker",false,["橙色通道朝下：攻击提升"]]
+            ["维娜·维多利亚","维娜·维多利亚",2,0,"Down","Damage",false,["覆盖首领移动路线","橙色通道朝下：攻击提升","输出区覆盖 0.9"]]
+            ["空弦","空弦",3,0,"Down","Stacker",false,["身前 酒神：维多利亚 各 +3 层/回合"]]
+            ["罗比菈塔","罗比菈塔",4,3,"Up","Stacker",false,["第二接敌位（技能可阻挡，能顶前排）","同一行 4 人"]]
+            ["涤火杰西卡","涤火杰西卡",5,3,"Right","Tank",false,["第二接敌位（补位 + 输出）","按满层估算：场上 8 人都带装备，维多利亚 / 坚守各 +16 层"]]
+            ["塞雷娅","塞雷娅",6,3,"Left","Tank",false,["上路拦截点（离保护点 13 格）","下路拦截点（离保护点 13 格）","奶到 塞雷娅","上路阻挡 8/5（塞雷娅3、涤火杰西卡3、罗比菈塔2）","下路阻挡 8/5（塞雷娅3、涤火杰西卡3、罗比菈塔2）","复制身前 涤火杰西卡 的休整期结束时特质（叠层价值约 23.9）"]]
+            ["酒神","酒神",3,1,"Down","Support",false,[]]
+            ["Bench",[["凯瑟琳","整备区也算盟约人数（远见）"],["哈洛德",""],["慕斯",""],["星源","在整备区也生效"]]]
+            ["Checks",[["首领 · 规程模拟样本 · 预计火力覆盖 34.6",true,true],["维多利亚 4",true,false],["上路阻挡 8/5",true,false],["下路阻挡 8/5",true,false],["奶 塞雷娅",true,false]]]
+            """,
+        "snow" => """
+            [333.5,25.4,780.6,["乌萨斯","协防干员","灵巧"]]
+            ["冻河","冻河",2,3,"Right","Stacker",false,["范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（6.4）"]]
+            ["乌啾","乌啾",3,1,"Down","Support",false,["奶到 奥尔佳、乌啾、机械师、塔露拉、霜叶、冻河"]]
+            ["奥尔佳","奥尔佳",4,1,"Down","Damage",false,["输出区覆盖 4.6","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：乌啾、塔露拉、霜叶"]]
+            ["塔露拉","塔露拉",4,2,"Down","Damage",false,["输出区覆盖 4.3","第二接敌位（补位 + 输出）"]]
+            ["机械师","机械师",4,3,"Right","Tank",false,["下路拦截点（离保护点 9 格）","下路阻挡 7/5（机械师3、塔露拉2、奥尔佳2）","同一行只有 2 人，未触发"]]
+            ["霜叶","霜叶",4,0,"Down","Damage",false,["输出区覆盖 7.1","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：奥尔佳、折桠"]]
+            ["折桠","折桠",5,0,"Right","Tank",false,["上路拦截点（离保护点 9 格）","上路阻挡 5/5（折桠3、霜叶2）"]]
+            ["维伊","维伊",3,2,"Right","Damage",false,["输出区覆盖 21.4"]]
+            ["Bench",[["Mon3tr",""],["烈夏",""],["夏栎","在整备区也生效"],["角峰",""]]]
+            ["Checks",[["隐秘核心 · 规程模拟样本 · 预计火力覆盖 31.9",true,true],["乌萨斯 6",true,false],["上路阻挡 5/5",true,false],["下路阻挡 7/5",true,false],["奶 乌啾",true,false]]]
+            ["Alternatives","冻河",[[2,2,"Right",6.6,"范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（4.0）"],[3,0,"Down",-19.4,"站在第二接敌位，前排被突破就会先挨打"],[2,1,"Right",-29.2,"范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（0.0）"]]]
+            [324.8,21.1,787.2,["乌萨斯","协防干员","灵巧"]]
+            ["冻河","冻河",2,2,"Right","Stacker",false,["范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（4.0）"]]
+            ["乌啾","乌啾",3,1,"Down","Support",false,["奶到 冻河、乌啾、奥尔佳、塔露拉、机械师、霜叶"]]
+            ["奥尔佳","奥尔佳",4,1,"Down","Damage",false,["输出区覆盖 4.6","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：乌啾、塔露拉、霜叶"]]
+            ["塔露拉","塔露拉",4,2,"Down","Damage",false,["输出区覆盖 4.3","第二接敌位（补位 + 输出）"]]
+            ["机械师","机械师",4,3,"Right","Tank",false,["下路拦截点（离保护点 9 格）","下路阻挡 7/5（机械师3、塔露拉2、奥尔佳2）","同一行只有 1 人，未触发"]]
+            ["霜叶","霜叶",4,0,"Down","Damage",false,["输出区覆盖 7.1","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：奥尔佳、折桠"]]
+            ["折桠","折桠",5,0,"Right","Tank",false,["上路拦截点（离保护点 9 格）","上路阻挡 5/5（折桠3、霜叶2）"]]
+            ["维伊","维伊",3,2,"Right","Damage",false,["输出区覆盖 21.4"]]
+            ["Bench",[["Mon3tr",""],["烈夏",""],["夏栎","在整备区也生效"],["角峰",""]]]
+            ["Checks",[["隐秘核心 · 规程模拟样本 · 预计火力覆盖 33.3",true,true],["乌萨斯 6",true,false],["上路阻挡 5/5",true,false],["下路阻挡 7/5",true,false],["奶 乌啾",true,false]]]
+            """,
+        "desert_camo" => """
+            [280.5,29.4,699.8,["乌萨斯","协防干员","灵巧"]]
+            ["霜叶","霜叶",0,3,"Right","Damage",false,["覆盖首领移动路线","输出区覆盖 1.4","灵巧光环（周围四格攻速）：烈夏"]]
+            ["烈夏","烈夏",1,3,"Right","Stacker",false,[]]
+            ["冻河","冻河",2,3,"Right","Stacker",false,["站在第二接敌位，前排被突破就会先挨打","范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（7.2）"]]
+            ["奥尔佳","奥尔佳",3,3,"Right","Damage",false,["覆盖首领移动路线","输出区覆盖 6.8","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：冻河、塔露拉、夏栎"]]
+            ["塔露拉","塔露拉",4,3,"Right","Damage",false,["覆盖首领移动路线","上路拦截点（离保护点 5 格）","输出区覆盖 6.4","上路阻挡 4.5/5（塔露拉2、奥尔佳2、冻河0.5）","第二接敌位（补位 + 输出）"]]
+            ["机械师","机械师",5,3,"Left","Tank",false,["下路拦截点（离保护点 6 格）","下路阻挡 7/5（机械师3、塔露拉2、奥尔佳2）","同一行 6 人，触发"]]
+            ["夏栎","夏栎",3,2,"Down","Support",false,["奶到 冻河、烈夏、机械师、塔露拉、奥尔佳"]]
+            ["维伊","维伊",2,2,"Right","Damage",false,["覆盖首领移动路线","输出区覆盖 21.2"]]
+            ["Bench",[["Mon3tr",""],["乌啾",""],["折桠",""],["角峰",""]]]
+            ["Checks",[["隐秘核心 · 规程模拟样本 · 预计火力覆盖 32.0",true,true],["乌萨斯 5",true,false],["上路阻挡 4.5/5",false,false],["下路阻挡 7/5",true,false],["没人站在沼泽上",true,false],["奶 夏栎",true,false]]]
+            ["Alternatives","霜叶",[[5,2,"Down",-7.6,"覆盖首领移动路线"],[4,2,"Down",-10.3,"覆盖首领移动路线"],[3,1,"Down",-35.8,"覆盖首领移动路线"]]]
+            [284.7,29.4,692.2,["乌萨斯","协防干员","灵巧"]]
+            ["烈夏","烈夏",1,3,"Right","Stacker",false,[]]
+            ["冻河","冻河",2,3,"Right","Stacker",false,["站在第二接敌位，前排被突破就会先挨打","范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（7.2）"]]
+            ["奥尔佳","奥尔佳",3,3,"Right","Damage",false,["覆盖首领移动路线","输出区覆盖 6.8","第二接敌位（补位 + 输出）","灵巧光环（周围四格攻速）：冻河、塔露拉、夏栎"]]
+            ["塔露拉","塔露拉",4,3,"Right","Damage",false,["覆盖首领移动路线","上路拦截点（离保护点 5 格）","输出区覆盖 6.4","上路阻挡 4.5/5（塔露拉2、奥尔佳2、冻河0.5）","第二接敌位（补位 + 输出）"]]
+            ["机械师","机械师",5,3,"Left","Tank",false,["下路拦截点（离保护点 6 格）","下路阻挡 7/5（机械师3、塔露拉2、奥尔佳2）","同一行 5 人，触发"]]
+            ["霜叶","霜叶",5,2,"Down","Damage",false,["覆盖首领移动路线","输出区覆盖 11.0","灵巧光环（周围四格攻速）：机械师"]]
+            ["夏栎","夏栎",3,2,"Down","Support",false,["奶到 烈夏、冻河、奥尔佳、塔露拉、机械师"]]
+            ["维伊","维伊",2,2,"Right","Damage",false,["覆盖首领移动路线","输出区覆盖 21.2"]]
+            ["Bench",[["Mon3tr",""],["乌啾",""],["折桠",""],["角峰",""]]]
+            ["Checks",[["隐秘核心 · 规程模拟样本 · 预计火力覆盖 31.0",true,true],["乌萨斯 5",true,false],["上路阻挡 4.5/5",false,false],["下路阻挡 7/5",true,false],["没人站在沼泽上",true,false],["奶 夏栎",true,false]]]
+            """,
+        _ => throw new ArgumentOutOfRangeException(nameof(mapId))
+    };
 }

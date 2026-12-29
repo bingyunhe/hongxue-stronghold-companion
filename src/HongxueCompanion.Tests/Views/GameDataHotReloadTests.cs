@@ -34,6 +34,17 @@ public sealed class GameDataHotReloadTests(WpfTestHost ui)
             update(json);
             File.WriteAllText(Path.Combine(directory, name), json.ToJsonString());
         }
+        Change("placement_damage_samples.json", json =>
+        {
+            var entries = json.AsArray();
+            entries.Single(r => r!["name"]!.ToString() == "霜叶")!["normal"] = 80000;
+            entries.Single(r => r!["name"]!.ToString() == "斩业星熊")!["normal"] = 200000;
+        });
+        Change("placement_wave_samples.json", json =>
+        {
+            var map = json.AsArray().Single(r => r!["map"]!.ToString() == "desert_crates")!;
+            map["waves"]![0] = Convert.ToBase64String(Enumerable.Repeat((byte)255, 189).ToArray());
+        });
         Change("operators.json", json =>
         {
             var op = json["operators"]!.AsArray().Single(o => o!["name"]!.ToString() == "折光")!;
@@ -55,7 +66,8 @@ public sealed class GameDataHotReloadTests(WpfTestHost ui)
         });
         Directory.CreateDirectory(Path.Combine(directory, "icons", "operators"));
         File.Copy(source.RequirePath(Stable), Path.Combine(directory, Icon));
-        string[] files = ["operators.json", "search_keys.json", "bounties.json", "covenants.json", Icon];
+        string[] files = ["operators.json", "search_keys.json", "bounties.json", "covenants.json", Icon,
+            "placement_damage_samples.json", "placement_wave_samples.json"];
         return new(1, "2099.1.1.1", Version, [.. files.Select(path => HotDataAndSnapshotTests.Asset(directory, path))], []);
     }
 
@@ -215,6 +227,16 @@ public sealed class GameDataHotReloadTests(WpfTestHost ui)
                 new(rules, Path.Combine(root.FullName, "share")), data.Operators, data.Equipment, data.Strategies,
                 setting, GameShopTheme.Terminal, new() { FreeMovement = true }, covenants: data.Covenants)
                 { Width = 310, Height = 580, ShowActivated = false, ShowInTaskbar = false, Opacity = 0 };
+            var deploy = panel.TrackingView.DeployPage;
+            if (gate == "idle")
+            {
+                deploy.Initialize(data.Operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First()),
+                    data.Covenants, data.BoardData, tracking, setting,
+                    new() { ManualMap = "desert_crates", Owned = ["霜叶"], Mode = PlacementMode.Combat },
+                    false, data.RoundRoutes, data.PlacementSamples);
+                PumpUntil(() => deploy.CurrentPlan != null);
+            }
+            var originalPlan = deploy.CurrentPlan;
             panel.SetCodexTactics(data.Tactics);
             panel.CodexSegment.SelectedIndex = 4;
             var catalogue = Assert.IsType<ReferenceCatalogueView>(panel.ReferenceHost.Content);
@@ -296,16 +318,44 @@ public sealed class GameDataHotReloadTests(WpfTestHost ui)
             Assert.NotSame(data.EnemyCatalog, EnemyCatalog.Default);
             if (gate == "idle")
             {
+                PumpUntil(() => deploy.CurrentPlan != null && deploy.CurrentPlan != originalPlan);
+                Assert.NotEqual(originalPlan!.Total, deploy.CurrentPlan!.Total);
+                var samples = reload.Current.PlacementSamples;
+                Assert.Equal(80000, samples.GetDamage("霜叶")!.Value.Normal);
+                Assert.All(samples.GetWave("desert_crates", 0)!.Value, value => Assert.Equal(255, value));
+                Assert.NotEqual(80000, data.PlacementSamples.GetDamage("霜叶")!.Value.Normal);
+                Assert.Contains(data.PlacementSamples.GetWave("desert_crates", 0)!.Value, value => value != 255);
+                panel.PlannerVm.NotifyOperatorSelectionChanged();
+                var planner = Assert.IsType<LineupPlanner>(typeof(LineupPlannerViewModel).GetProperty("_planner",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(panel.PlannerVm));
+                Assert.Same(samples, planner.Samples);
+                var chen = new PlannedLineup(1, 0, [new("赤刃明霄陈", null, [])], new Dictionary<string, int>(), false);
+                var hoshi = chen with { Operators = [new("斩业星熊", null, [])] };
+                string[] pair = ["赤刃明霄陈", "斩业星熊"];
+                Assert.Same(hoshi, planner.BestCoreTeam([chen, hoshi], chen, pair));
+                Assert.Same(chen, new LineupPlanner([], []).BestCoreTeam([chen, hoshi], chen, pair));
+
                 File.WriteAllText(Path.Combine(stage, "operators.json"), "{");
                 var invalid = manifest with { DataVersion = "2099.1.1.2",
                     Files = [HotDataAndSnapshotTests.Asset(stage, "operators.json")] };
                 await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() => reload.StageAndActivateAsync(stage, invalid));
+                const string waveFile = "placement_wave_samples.json";
+                File.WriteAllText(Path.Combine(stage, waveFile), "[]");
+                var badSamples = manifest with { DataVersion = "2099.1.1.3",
+                    Files = [HotDataAndSnapshotTests.Asset(stage, waveFile)] };
+                await Assert.ThrowsAsync<InvalidDataException>(() => reload.StageAndActivateAsync(stage, badSamples));
+                Assert.Same(samples, reload.Current.PlacementSamples);
                 Assert.Equal(1, events);
                 Assert.Equal(manifest.DataVersion, reload.Current.DataVersion);
             }
             await reload.ResetToBuiltinAsync();
             Assert.Equal(2, events);
             Assert.False(reload.Current.IsHotDataActive);
+            if (gate == "idle")
+            {
+                PumpUntil(() => deploy.CurrentPlan?.Total == originalPlan!.Total);
+                Assert.Equal(data.PlacementSamples.GetDamage("霜叶"), reload.Current.PlacementSamples.GetDamage("霜叶"));
+            }
             Assert.Null(EnemyBounties.Find("离线悬赏"));
             Assert.Empty(catalogue.Entries.Items);
             Assert.False(SearchMatch.Matches("qxyz", "折光"));
