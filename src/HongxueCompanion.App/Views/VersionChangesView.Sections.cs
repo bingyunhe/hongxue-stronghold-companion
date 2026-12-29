@@ -116,6 +116,7 @@ public partial class VersionChangesView
                       (selected != null || ranks.All(s => s.Selected == null));
         bool legend = latest != null || (rewrite ? before != null || selected != null : inline);
         var box = new StackPanel();
+        Grid.SetIsSharedSizeScope(box, true);
         string heading = Heading(ranks[0]);
         if (heading != "" || rewrite || legend)
         {
@@ -184,16 +185,19 @@ public partial class VersionChangesView
         return run;
     }
 
-    private DockPanel Rank(string label, TextBlock body)
+    private Grid Rank(string label, TextBlock body)
     {
         body.FontSize = 11.5;
-        var row = new DockPanel { Margin = new Thickness(0, 3, 0, 0) };
+        var row = new Grid { Margin = new Thickness(0, 3, 0, 0) };
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto, SharedSizeGroup = "RankLabel" });
+        row.ColumnDefinitions.Add(new());
         var rank = Badge(label, label);
-        rank.Padding = new Thickness(4, 1, 4, 1);
+        rank.Padding = label == "精锐" ? new Thickness(3, 0, 3, 0) : new Thickness(4, 1, 4, 1);
         rank.Margin = new Thickness(0, 1, 6, 0);
         rank.VerticalAlignment = VerticalAlignment.Top;
         rank.Child.SetValue(TextElement.FontSizeProperty, 10d);
         row.Children.Add(rank);
+        Grid.SetColumn(body, 1);
         row.Children.Add(body);
         return row;
     }
@@ -323,15 +327,14 @@ public partial class VersionChangesView
     private static Border ComparisonBox(string title, string rail, IEnumerable<UIElement> rows)
     {
         var body = new StackPanel();
+        Grid.SetIsSharedSizeScope(body, true);
         body.Children.Add(Label(title, rail == "SuccessBrush" ? "SuccessTextBrush" : rail));
         foreach (var row in rows) body.Children.Add(row);
         var frame = new Border
         {
-            Child = body, Padding = new Thickness(8, 5, 7, 5), Margin = new Thickness(0, 4, 0, 0),
+            Child = body, Padding = new Thickness(6, 0, 0, 0), Margin = new Thickness(0, 6, 0, 0),
             BorderThickness = new Thickness(3, 0, 0, 0)
         };
-        frame.SetResourceReference(Border.CornerRadiusProperty, "ControlSmallCornerRadius");
-        frame.SetResourceReference(Border.BackgroundProperty, "CardBackgroundBrush");
         frame.SetResourceReference(Border.BorderBrushProperty, rail);
         return frame;
     }

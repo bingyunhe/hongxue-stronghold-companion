@@ -269,7 +269,44 @@ public sealed record VersionComparison(VersionChange Entry, string Status, IRead
             newStart = right[j - 1].Index + right[j - 1].Length;
         }
         Replace(before.Length, after.Length);
+        MergeSplitChanges(parts);
         return parts;
+    }
+
+    private static void MergeSplitChanges(List<DiffPart> parts)
+    {
+        // Slide a repeated common phrase to the edge of a single insertion or deletion.
+        // Only move whole tokens, so e.g. a shared "1" cannot come from the end of "11".
+        for (int i = 0; i + 1 < parts.Count; i++)
+        {
+            var first = parts[i];
+            var shared = parts[i + 1];
+            if (first.Kind == shared.Kind)
+            {
+                parts[i] = new(first.Kind, first.Text + shared.Text);
+                parts.RemoveAt(i + 1);
+            }
+            else
+            {
+                if (shared.Kind != DiffKind.Equal || i + 2 >= parts.Count || parts[i + 2].Kind != first.Kind)
+                    continue;
+                string last = parts[i + 2].Text;
+                int boundary = last.Length - shared.Text.Length;
+                if (last.EndsWith(shared.Text, StringComparison.Ordinal) &&
+                    Tokens.Matches(last).Any(t => t.Index == boundary))
+                    parts[i] = new(first.Kind, first.Text + shared.Text + last[..boundary]);
+                else if (first.Text.StartsWith(shared.Text, StringComparison.Ordinal) &&
+                         Tokens.Matches(first.Text).Any(t => t.Index + t.Length == shared.Text.Length))
+                {
+                    parts[i] = shared;
+                    parts[i + 1] = new(first.Kind, first.Text[shared.Text.Length..] + shared.Text + last);
+                }
+                else continue;
+                parts.RemoveAt(i + 2);
+            }
+            // Recheck both triples that could now overlap the merged part.
+            i = Math.Max(0, i - 2) - 1;
+        }
     }
 }
 

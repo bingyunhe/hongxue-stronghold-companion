@@ -262,6 +262,33 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
 
     private static string VisibleText(Run run) => run.Text.Replace('\u00A0', ' ').Replace("\u2060", "");
 
+    private static Border CheckComparison(TextBlock title, string rail)
+    {
+        var stack = Assert.IsType<StackPanel>(title.Parent);
+        var box = Assert.IsType<Border>(stack.Parent);
+        Assert.Equal(new Thickness(3, 0, 0, 0), box.BorderThickness);
+        Assert.Same(title.FindResource(rail), box.BorderBrush);
+        Assert.Null(box.Background);
+        Assert.Equal(default, box.CornerRadius);
+        return box;
+    }
+
+    private static void CheckRankAlignment(Button card)
+    {
+        var badges = Descendants<Border>(card).Where(b => b.Child is TextBlock { Text: "普通" or "精锐" }).ToArray();
+        Assert.Equal(2, badges.Length);
+        Assert.Equal(badges[0].ActualWidth, badges[1].ActualWidth);
+        Assert.Equal(badges[0].ActualHeight, badges[1].ActualHeight);
+        double Left(Border badge)
+        {
+            var grid = Assert.IsType<Grid>(badge.Parent);
+            var body = Assert.IsType<TextBlock>(grid.Children[1]);
+            Assert.True(body.ActualWidth > 0);
+            return body.TranslatePoint(default, card).X;
+        }
+        Assert.True(Math.Abs(Left(badges[0]) - Left(badges[1])) < .5);
+    }
+
     private static IEnumerable<GlyphRun> Glyphs(Drawing drawing)
     {
         if (drawing is GlyphRunDrawing glyph) yield return glyph.GlyphRun;
@@ -305,10 +332,10 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
             panel.Width = 400;
             Pump();
             string[] names = theme == GameShopTheme.Closure
-                ? ["镜匠", "截云", "乌有", "诗怀雅", "矩", "棘刺", "维伊", "折光", "黑键", "艾丝黛尔",
+                ? ["镜匠", "承曦格雷伊", "截云", "乌有", "诗怀雅", "矩", "棘刺", "复奏", "凛御银灰", "褐果", "维伊", "折光", "黑键", "艾丝黛尔",
                    "老鲤", "杰克", "拜松", "引星棘刺", "陨星", "艾丽妮", "极光", "萨尔贡", "炎", "谢拉格", "叙拉古",
                    "卡西米尔", "不融信念", "出航时刻", "二重奏", "量体裁衣", "定期存折", "隐秘核心", "雪原"]
-                : ["折光", "黑键", "老鲤", "极光", "萨尔贡", "不融信念"];
+                : ["镜匠", "承曦格雷伊", "棘刺", "复奏", "凛御银灰", "褐果", "折光", "黑键", "老鲤", "极光", "萨尔贡", "不融信念"];
             foreach (string name in names)
             {
                 var match = data.VersionChanges[1].Changes.First(c => c.Name == name || c.Kind == name || c.Name.StartsWith(name));
@@ -326,21 +353,50 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
                 var inlines = blocks.SelectMany(t => t.Inlines).ToArray();
                 Assert.All(inlines.OfType<InlineUIContainer>(), container => Assert.IsType<Border>(container.Child));
                 var bodyRuns = inlines.OfType<Run>().ToArray();
-                if (name is "折光" or "黑键" or "艾丝黛尔" or "老鲤" or "拜松" or "杰克" or "乌有" or "诗怀雅" or "陨星" or "引星棘刺")
+                if (name is "折光" or "黑键" or "艾丝黛尔" or "老鲤" or "拜松" or "杰克" or "乌有" or "诗怀雅" or "陨星" or "引星棘刺"
+                    or "褐果" or "截云" or "矩" or "棘刺" or "复奏" or "凛御银灰" or "镜匠")
                 {
                     Assert.Single(text, t => t.EndsWith("普通 (精锐)"));
                     Assert.DoesNotContain("普通", text);
                     Assert.DoesNotContain("精锐", text);
                     var legend = Assert.Single(bodyRuns, r => r.Text == "(精锐)");
-                    CheckElite(legend, "SectionBackgroundBrush");
+                    CheckElite(legend);
                     if (name is "黑键" or "拜松" or "乌有" or "诗怀雅" or "老鲤" or "陨星")
                     {
                         string value = name switch
                         {
                             "拜松" => "(+4)", "乌有" or "诗怀雅" => "(两)", "老鲤" => "(+2%)", _ => "(+2)"
                         };
-                        CheckElite(Assert.Single(bodyRuns, r => r.Text == value),
-                            name == "老鲤" ? "CardBackgroundBrush" : "SectionBackgroundBrush");
+                        CheckElite(Assert.Single(bodyRuns, r => r.Text == value));
+                    }
+                    if (name is "截云" or "矩") CheckElite(Assert.Single(bodyRuns, r => r.Text == "(两倍)"));
+                    if (name == "镜匠")
+                    {
+                        var body = Assert.Single(blocks, t => InlineText(t) == "使已激活的附加盟约层数+1(此干员在整备区也生效)");
+                        var trigger = Assert.Single(body.Inlines.OfType<InlineUIContainer>());
+                        Assert.Equal("休整期结束时", Assert.IsType<TextBlock>(Assert.IsType<Border>(trigger.Child).Child).Text);
+                        CheckElite(Assert.Single(body.Inlines.OfType<Run>(), r => r.Text == "(此干员在整备区也生效)"));
+                    }
+                    if (name == "凛御银灰")
+                    {
+                        var added = Assert.Single(bodyRuns, r => r.Background == frame.FindResource("SuccessTintBrush"));
+                        Assert.Equal("自身及", added.Text);
+                        CheckChange("自身及", false);
+                    }
+                    if (name == "棘刺")
+                    {
+                        Assert.Contains(text, t => t.Contains("价格(2倍)的层数（每回合至多叠加") && t.Contains("12(24) → 16(32)"));
+                        CheckElite(Assert.Single(bodyRuns, r => r.Text == "(2倍)"));
+                        Assert.DoesNotContain(bodyRuns, r => r.Text.Contains('（') && r.Foreground == frame.FindResource("EliteTextBrush"));
+                        CheckChange("【奥术】", false);
+                        CheckChange("12(24)", true);
+                        CheckChange("16(32)", false);
+                    }
+                    if (name == "复奏")
+                    {
+                        Assert.Contains(text, t => t.Contains("【莱塔尼亚】【叙拉古】层数") && t.Contains("+2(+4) → +3(+6)"));
+                        CheckChange("+2(+4)", true);
+                        CheckChange("+3(+6)", false);
                     }
                     if (name == "黑键") Assert.Contains(text, t => t.Contains("8(16) → 14(28)"));
                     if (name == "引星棘刺") Assert.Contains(text, t => t.Contains("+12(+24) → +16(+32)"));
@@ -373,15 +429,28 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
                     }
                 }
 
-                void CheckElite(Run run, string surface)
+                void CheckChange(string value, bool deleted)
+                {
+                    var run = Assert.Single(bodyRuns, r => VisibleText(r) == value);
+                    Assert.Same(frame.FindResource(deleted ? "DangerBrush" : "SuccessTextBrush"), run.Foreground);
+                    Assert.Same(frame.FindResource(deleted ? "DangerSoftBrush" : "SuccessTintBrush"), run.Background);
+                    if (deleted) Assert.Equal(TextDecorations.Strikethrough, run.TextDecorations);
+                    CheckContrast(value, run.Foreground, run.Background);
+                }
+                void CheckElite(Run run)
                 {
                     Assert.Same(frame.FindResource("EliteTextBrush"), run.Foreground);
                     Assert.Equal(FontWeights.Bold, run.FontWeight);
-                    var ink = Assert.IsType<SolidColorBrush>(run.Foreground).Color;
-                    var background = Assert.IsType<SolidColorBrush>(frame.FindResource(surface)).Color;
+                    CheckContrast(run.Text, run.Foreground);
+                }
+                void CheckContrast(string value, Brush foreground, Brush? tint = null)
+                {
+                    var ink = Assert.IsType<SolidColorBrush>(foreground).Color;
+                    var background = Assert.IsType<SolidColorBrush>(frame.FindResource("SectionBackgroundBrush")).Color;
+                    if (tint != null) background = Composite(Assert.IsType<SolidColorBrush>(tint).Color, background);
                     double ratio = Ratio(Composite(ink, background), background);
-                    ratios[$"{mode}-{name}-{run.Text}"] = ratio;
-                    Assert.True(ratio >= 4.5, $"{mode} {run.Text} {ratio}");
+                    ratios[$"{mode}-{name}-{value}"] = ratio;
+                    Assert.True(ratio >= 4.5, $"{mode} {value} {ratio}");
                 }
                 foreach (var arrow in blocks.Where(t => t.Text == " → " && t.Parent is WrapPanel))
                 {
@@ -454,11 +523,12 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
                     Assert.Contains(text, t => t.StartsWith("技能 "));
                     Assert.DoesNotContain(text, t => t is "核心盟约" or "阶位" or "默认技能" or "默认模组");
                 }
-                if (name is "镜匠" or "截云" or "棘刺" or "矩")
+                if (name == "承曦格雷伊")
                 {
                     Assert.DoesNotContain(text, t => t.Contains("(精锐)"));
                     Assert.Single(text, t => t == "普通");
                     Assert.Single(text, t => t == "精锐");
+                    CheckRankAlignment(card);
                 }
                 if (name == "定期存折")
                 {
@@ -480,10 +550,16 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
                     Assert.Equal(2, bodyRuns.Count(r => r.Text.Contains('\u2060') && r.Text.Contains('×')));
                     Assert.Single(Descendants<System.Windows.Shapes.Line>(frame));
                 }
-                if (name is "极光" or "艾丽妮" or "谢拉格" or "叙拉古" or "不融信念" or "量体裁衣")
+                if (name is "极光" or "艾丽妮" or "谢拉格" or "叙拉古" or "不融信念" or "量体裁衣" or "老鲤" or "褐果")
                 {
-                    Assert.Single(text, t => t == "原效果");
-                    Assert.Single(text, t => t == "现效果");
+                    foreach (var (label, rail) in new[] { ("原效果", "DangerBrush"), ("现效果", "SuccessBrush") })
+                    {
+                        var title = Assert.Single(blocks, t => t.Text == label);
+                        var box = CheckComparison(title, rail);
+                        CheckContrast(label, title.Foreground);
+                        foreach (var body in Descendants<TextBlock>(box).Where(t => t.LineHeight == 19))
+                            CheckContrast(label + "-正文", body.Foreground);
+                    }
                 }
                 if (name == "不融信念")
                 {
@@ -495,6 +571,31 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
         Directory.CreateDirectory(Output);
         File.WriteAllText(Path.Combine(Output, $"inline-{theme}.json"), JsonSerializer.Serialize(ratios));
     }, nameof(SemanticCardsAndInlineContrast) + theme);
+
+    [Fact]
+    public Task EliteNoteStaysGoldAfterValueChanges() => WithPanel((panel, data) =>
+    {
+        var view = panel.VersionView;
+        var patch = data.VersionChanges[1];
+        var source = patch.Changes.Single(c => c.Name == "镜匠");
+        Dictionary<string, string> Traits(int value) => new(source.After)
+        {
+            ["普通特质"] = $"持续叠加 · 使已激活的附加盟约层数+{value}(每回合)",
+            ["精锐特质"] = $"持续叠加 · 使已激活的附加盟约层数+{value}(每回合)（此干员在整备区也生效）"
+        };
+        var adjusted = source with { Change = "调整", Before = Traits(1), After = Traits(12) };
+        view.SetTimeline([data.VersionChanges[0], patch with { Changes = [adjusted] }]);
+        Pump();
+        Click(Descendants<Button>(view.Versions).First());
+        var card = First(view);
+        var body = Assert.Single(Descendants<TextBlock>(card), t => InlineText(t).Contains("+1 → +12(每回合)(此干员在整备区也生效)"));
+        var runs = body.Inlines.OfType<Run>().ToArray();
+        Assert.Same(card.FindResource("DangerSoftBrush"), Assert.Single(runs, r => r.Text == "+1").Background);
+        Assert.Same(card.FindResource("SuccessTintBrush"), Assert.Single(runs, r => r.Text == "+12").Background);
+        var note = Assert.Single(runs, r => r.Foreground == card.FindResource("EliteTextBrush"));
+        Assert.Equal("(此干员在整备区也生效)", note.Text);
+        Assert.Equal(FontWeights.Bold, note.FontWeight);
+    }, nameof(EliteNoteStaysGoldAfterValueChanges));
 
     [Fact]
     public Task RewrittenRanksAndLaterChangesMergeIndependently() => WithPanel((panel, data) =>
@@ -528,6 +629,8 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
         Assert.Contains(text, t => t.Contains("并额外获得资金"));
         Assert.Contains(text, t => t.Contains("1(2)资金"));
         Assert.Contains("当前（V3.2）", text);
+        CheckComparison(Descendants<TextBlock>(card).Single(t => t.Text == "当前（V3.2）"), "AccentBrush");
+        CheckRankAlignment(card);
         Assert.Contains(text, t => t.Contains("1(3)资金"));
         var gold = Descendants<TextBlock>(card).SelectMany(t => t.Inlines.OfType<Run>())
             .Where(r => r.Text is "(精锐)" or "(2)" or "(3)").ToArray();
@@ -564,11 +667,13 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
         panel.UiScaleSlider.Value = 100;
         Click(view.Back);
         Click(Descendants<Button>(view.Versions).ElementAt(1));
+        view.Search.Text = "承曦格雷伊";
         foreach (int percent in new[] { 125, 150, 100 })
         {
             panel.UiScaleSlider.Value = percent;
             Pump();
             Assert.Equal(percent / 100d, WindowUiScale.SourceScale(First(view)), 3);
+            CheckRankAlignment(First(view));
             Assert.True(view.Rows.ActualHeight > 0);
             view.ShowDetails(First(view), false);
             Pump();
@@ -577,6 +682,7 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
             Assert.IsType<OperatorDetailCard>(hover.Content);
             view.CloseDetails();
         }
+        ClearSearch(view);
         Click(First(view));
         var pinned = Assert.IsType<PinnedDetails>(PinnedDetails.Current);
         var card = Assert.Single(Descendants<OperatorDetailCard>(pinned));
@@ -760,7 +866,7 @@ public sealed class VersionChangesViewTests(WpfTestHost ui)
                 foreach (string key in new[] { "TextPrimaryBrush", "DangerBrush", "SuccessTextBrush", "AccentBrush" })
                     Check(op, frame, "field-" + key, (Brush)op.FindResource(key), 6);
             }
-            view.Search.Text = "棘刺";
+            view.Search.Text = "承曦格雷伊";
             Pump();
             CheckBadge(First(view), "普通");
             CheckBadge(First(view), "精锐");

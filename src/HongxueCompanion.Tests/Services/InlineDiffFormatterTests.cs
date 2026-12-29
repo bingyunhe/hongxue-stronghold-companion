@@ -1,4 +1,5 @@
 using System.Text.Json;
+using HongxueCompanion.Core.Data;
 using HongxueCompanion.Core.Models;
 using HongxueCompanion.Core.Services;
 
@@ -72,6 +73,9 @@ public class InlineDiffFormatterTests
     [InlineData("消耗 24 · 持续 5 秒", "消耗 22 · 持续 5 秒", "消耗 24(22) · 持续 5 秒", "(22)")]
     [InlineData("+1，-2", "+3，-4", "+1(+3)，-2(-4)", "(+3)(-4)")]
     [InlineData("每次+10%", "每次+10%", "每次+10%", "")]
+    [InlineData("【甲】【甲】【乙】层数+3", "【甲】【乙】【甲】层数+6", "【甲】【甲】【乙】层数+3(+6)", "(+6)")]
+    [InlineData("层数+1", "层数+2（整备区也生效）", "层数+1(+2)(整备区也生效)", "(+2)(整备区也生效)")]
+    [InlineData("层数+1（每回合）", "层数+2（每回合）", "层数+1(+2)（每回合）", "(+2)")]
     public void OnlyChangedNumbersAreHighlighted(string normal, string elite, string expected, string highlight)
     {
         var parts = InlineDiffFormatter.Format(normal, elite);
@@ -81,6 +85,52 @@ public class InlineDiffFormatterTests
     }
 
     [Theory]
+    [InlineData("棘刺", "售出价格(2倍)的层数（每回合至多叠加16(32)层）", "(2倍)(32)")]
+    [InlineData("旅骨", "售出价格(2倍)的层数", "(2倍)")]
+    [InlineData("截云", "等级(两倍)的【炎】层数", "(两倍)")]
+    [InlineData("矩", "等级(两倍)的【炎】层数", "(两倍)")]
+    [InlineData("复奏", "【莱塔尼亚】【叙拉古】层数+3(+6)", "(+6)")]
+    [InlineData("镜匠", "<休整期结束时>使已激活的附加盟约层数+1(此干员在整备区也生效)", "(此干员在整备区也生效)")]
+    public async Task CatalogueTraitsKeepNormalOrderAndEliteValues(string name, string expected, string highlights)
+    {
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var op = (await store.LoadOperatorsAsync()).Single(o => o.Name == name);
+        string normal = op.Normal.Traits[0].TraitDescription, elite = op.Elite.Traits[0].TraitDescription;
+        var parts = InlineDiffFormatter.Format(normal, elite);
+        Assert.NotNull(parts);
+        Assert.Equal(normal, string.Concat(parts.Where(p => !p.IsElite).Select(p => p.Text)));
+        Assert.Contains(expected, string.Concat(parts.Select(p => p.Text)));
+        Assert.Equal(highlights, string.Concat(parts.Where(p => p.IsElite).Select(p => p.Text)));
+        Assert.Equal(parts, InlineDiffFormatter.FormatRich(normal, elite)?.Body);
+    }
+
+    [Theory]
+    [InlineData("圣聆初雪")]
+    [InlineData("承曦格雷伊")]
+    public async Task DifferentConditionsOrExtraActionsStaySeparate(string name)
+    {
+        var store = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var op = (await store.LoadOperatorsAsync()).Single(o => o.Name == name);
+        Assert.Null(InlineDiffFormatter.Format(op.Normal.Traits[0].TraitDescription, op.Elite.Traits[0].TraitDescription));
+    }
+
+    [Theory]
+    [InlineData("价格的层数", "价格3倍的层数")]
+    [InlineData("价格的层数", "等级2倍的层数")]
+    [InlineData("价格2倍的层数", "价格的层数")]
+    [InlineData("等级的【炎】层数", "等级两倍的【冰】层数")]
+    [InlineData("攻击时获得层数", "攻击时获得2倍层数")]
+    [InlineData("【甲】【乙】层数+3", "【乙】【丙】层数+6")]
+    [InlineData("【甲一】【乙】层数+3", "【甲二】【乙】层数+3")]
+    [InlineData("【甲】【甲】【乙】层数+3", "【乙】【乙】【甲】层数+6")]
+    [InlineData("【甲】和【乙】层数+3", "【乙】和【甲】层数+6")]
+    [InlineData("【甲】【乙】层数+3", "【乙】【甲】层数-6并获得资金")]
+    [InlineData("层数+1", "层数+2（整备区（也生效））")]
+    [InlineData("层数+1", "层数+2（）")]
+    [InlineData("层数+1", "层数+2（未闭合")]
+    [InlineData("层数+1", "层数+2（甲）（乙）")]
+    [InlineData("层数+1（部署后）", "层数+2（整备区也生效）")]
+    [InlineData("攻击时层数+1", "受击时层数+2（整备区也生效）")]
     [InlineData("获得一件", "获得多件")]
     [InlineData("获得一件", "获得2件")]
     [InlineData("获得十一件", "获得十二件")]
