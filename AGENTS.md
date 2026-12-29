@@ -28,12 +28,14 @@
 - 通过 `DynamicResource` 复用主题画刷。切换明暗主题时，检查已打开的窗口是否同步更新。
 - WPF 单测窗体控制在 800×600 以内，按实际客户区尺寸断言。CI 桌面可能只有 1024×768。
 - 依赖未公开截图的测试必须标记 `[Trait("Category", "LocalScreenshot")]`。严禁删除已有断言。
+- 新增本机诊断文件或坏档文件时，同步核对 `ProfileLayout` 与 `ConfigurationArchive`，避免这些文件混入可分享的配置包。
 - 严禁提交私有游戏原图、构建产物、个人配置、凭证或含个人路径的未脱敏日志。
 
 ### 许可与操作边界
 
 - 本项目采用 Apache-2.0，禁止引入 GPL 等传染性许可代码。
-- 未经维护者明确要求，不得修改 `README.md`、`LICENSE`、`LICENSE.upstream`、`NOTICE` 及版权归属声明。
+- 未经维护者明确要求，不得修改 `README.md`、`README.en.md`、`CODE_SIGNING_POLICY.md`、`LICENSE`、`LICENSE.upstream`、`NOTICE` 及版权归属声明。
+- `.github/workflows/*.yml` 中所有外部 `uses:` 必须锁定到完整的 40 位提交 SHA，并保留 `# <tag>` 注释。
 - 禁止通过脚本强行启动或停止用户的助手或游戏进程。
 
 ## 常用验证命令
@@ -44,6 +46,7 @@
 dotnet test src/HongxueCompanion.Tests/HongxueCompanion.Tests.csproj -c Release --filter "<目标类或命名空间>&Category!=LocalScreenshot"
 python -B -m unittest discover -s data/tests -p "test_*.py"
 python -B .github/scripts/check_public_screenshot_fixtures.py src/HongxueCompanion.Tests
+python -B .github/scripts/check_release_readiness.py --static-only
 ```
 
 试运行前，先在当前终端将设置目录指向独立的临时目录，避免影响用户的阵容和追踪记录。
