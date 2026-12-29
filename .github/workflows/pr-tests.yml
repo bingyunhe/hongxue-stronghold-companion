@@ -43,6 +43,7 @@ jobs:
       - name: Check release safeguards
         run: |
           python3 -B -m unittest discover -s .github/scripts -p test_release_readiness.py
+          python3 -B -m unittest discover -s .github/scripts -p test_file_manifest.py
           python3 -B .github/scripts/check_release_readiness.py --static-only
       - id: scope
         shell: pwsh

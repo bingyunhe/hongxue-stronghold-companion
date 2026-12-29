@@ -1,5 +1,5 @@
 #requires -Version 7.4
-# Default: verify metadata and the two text attachments. Use -FullReplay on Windows x64
+# Default: verify metadata and the text attachments. Use -FullReplay on Windows x64
 # to download the ZIPs, run CaptureHelper and optionally replay -PreviousVersion.
 [CmdletBinding()]
 param(
@@ -28,6 +28,7 @@ function Get-VerifiedRelease([string]$Number, [string]$Directory, [switch]$BaseO
     $zips = @($package)
     if (!$BaseOnly) {
         $names += 'PACKAGE-MANIFEST.txt'
+        if ('file-manifest.json' -cin $release.assets.name) { $names += 'file-manifest.json' }
         $pattern = '^delta-v\d+\.\d+\.\d+-to-' + [regex]::Escape($tag) + '\.zip$'
         $deltas = @($release.assets.name | Where-Object { $_ -cmatch $pattern })
         $zips += $deltas
@@ -62,13 +63,15 @@ function Get-VerifiedRelease([string]$Number, [string]$Directory, [switch]$BaseO
 
     $sums = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($line in Get-Content -LiteralPath "$Directory/SHA256SUMS.txt") {
-        if ($line -cnotmatch '^([a-fA-F0-9]{64})  ([\w.-]+\.zip)$' -or $sums.ContainsKey($Matches[2])) {
+        if ($line -cnotmatch '^([a-fA-F0-9]{64})  ([\w.-]+\.zip|file-manifest\.json)$' -or $sums.ContainsKey($Matches[2])) {
             throw "Invalid checksum list for $tag."
         }
         $sums[$Matches[2]] = $Matches[1]
     }
-    if (!$BaseOnly -and $sums.Count -ne $zips.Count) { throw "Unexpected ZIP count for $tag." }
-    foreach ($name in $zips) {
+    $checked = $zips
+    if ('file-manifest.json' -cin $names) { $checked += 'file-manifest.json' }
+    if (!$BaseOnly -and $sums.Count -ne $checked.Count) { throw "Unexpected checksum count for $tag." }
+    foreach ($name in $checked) {
         if (!$sums.ContainsKey($name) -or $assets[$name].digest -ne "sha256:$($sums[$name])") {
             throw "SHA256SUMS mismatch: $name"
         }
@@ -85,6 +88,14 @@ function Get-VerifiedRelease([string]$Number, [string]$Directory, [switch]$BaseO
             throw "Package manifest mismatch for $tag."
         }
         Write-Host "PASS manifest for $tag ($($manifest.entries) entries)"
+        if ('file-manifest.json' -cin $names) {
+            $index = Get-Content -LiteralPath "$Directory/file-manifest.json" -Raw | ConvertFrom-Json
+            if ($index.Format -ne 1 -or $index.PackageName -cne $package -or $index.PackageSize -ne $size -or
+                $index.PackageSha256 -ne $sums[$package] -or $index.RootPrefix -cne "$folder/" -or
+                $index.Files.Count -ne [int]$manifest.entries) {
+                throw "File manifest mismatch for $tag."
+            }
+        }
     }
     if (!$FullReplay) {
         $head = Invoke-WebRequest -Method Head -Uri $assets[$package].url -ProgressAction SilentlyContinue @options

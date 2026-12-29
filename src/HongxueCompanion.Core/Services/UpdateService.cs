@@ -25,6 +25,7 @@ public record UpdateInfo(
     string? ChecksumsUrl)
 {
     public UpdateDelta? Delta { get; init; }
+    public UpdateManifest? Manifest { get; init; }
     public bool ForceFullPackage { get; init; }
     internal UpdateInfo? GitHubFallback { get; init; }
     public IReadOnlyList<PreviousRelease> PreviousReleases { get; init; } = [];
@@ -137,7 +138,7 @@ public partial class UpdateService
                 FromMirrorChyan = true, MirrorSize = mirrorSize,
                 PreviousReleases = PreviousReleases(version, []),
                 MirrorIncremental = release.UpdateType == "incremental",
-                FullSize = reference?.FullSize ?? 0, Delta = reference?.Delta, GitHubFallback = reference
+                FullSize = reference?.FullSize ?? 0, Delta = reference?.Delta, Manifest = reference?.Manifest, GitHubFallback = reference
             };
         }
 
@@ -221,6 +222,7 @@ public partial class UpdateService
 
             var patchName = $"delta-v{CurrentVersion.ToString(3)}-to-v{latestVersion}.zip";
             var patch = assets.FirstOrDefault(a => a.Name == patchName && a.Size > 0 && a.Size < asset.Size);
+            var manifest = assets.FirstOrDefault(a => a.Name == "file-manifest.json");
             return new UpdateInfo(
                 release.TagName,
                 latestVersion.ToString(),
@@ -230,6 +232,7 @@ public partial class UpdateService
                 checksums?.DownloadUrl)
             {
                 FullSize = asset.Size,
+                Manifest = manifest is null ? null : new(manifest.Name, manifest.DownloadUrl, manifest.Size),
                 PreviousReleases = PreviousReleases(latestVersion, stable.Skip(1)),
                 Delta = patch is not null && checksums is not null ? new(patch.Name, patch.DownloadUrl, patch.Size) : null
             };
@@ -321,6 +324,7 @@ public partial class UpdateService
                 }
             }
 
+            var extractDir = Path.Combine(tempDir, "extracted");
             var delta = !fullOnly && expectedHash is null ? info.Delta : null;
             if (delta is not null) zipPath = Path.Combine(tempDir, delta.Name);
             var selectedName = delta?.Name ?? info.AssetName;
@@ -329,6 +333,15 @@ public partial class UpdateService
                 if (string.IsNullOrWhiteSpace(info.ChecksumsUrl))
                     throw IntegrityFailure($"发布 {info.TagName} 缺少 {ChecksumsAssetName}，已停止更新");
                 var checksumsText = await _http.GetStringAsync(info.ChecksumsUrl, ct);
+                if (!fullOnly && info.Manifest is { } manifest)
+                {
+                    var executable = await TryRestoreRangesAsync(info, manifest, checksumsText, appDir, extractDir, progress, ct);
+                    if (executable is not null)
+                    {
+                        await PrepareScriptAsync(extractDir, executable, true);
+                        return null;
+                    }
+                }
                 expectedHash = ParseChecksum(checksumsText, selectedName)
                     ?? throw IntegrityFailure($"校验文件中没有 {selectedName} 的记录，已停止更新", delta is not null);
                 await DownloadPackageAsync(new Uri(delta?.Url ?? info.DownloadUrl), zipPath, info.Version, expectedHash, delta?.Size ?? info.FullSize, progress, ct);
@@ -346,7 +359,6 @@ public partial class UpdateService
             progress?.Report(0.92);
 
             // Extract zip
-            var extractDir = Path.Combine(tempDir, "extracted");
             Directory.CreateDirectory(extractDir);
             if (mirrorPatch) await Task.Run(() => MirrorPatchInstaller.Restore(zipPath, appDir, extractDir, info.TagName, ct), ct);
             else if (delta is null) ZipFile.ExtractToDirectory(zipPath, extractDir);
@@ -358,35 +370,11 @@ public partial class UpdateService
                 restoringGitHubDelta = false;
             }
 
-            progress?.Report(0.96);
-
             // Resolve the source directory inside the zip: release.yml zips publish/win-x64,
             // so the archive usually has a single root folder.
             var subDirs = Directory.GetDirectories(extractDir);
             var sourceDir = subDirs.Length == 1 && Directory.GetFiles(extractDir).Length == 0 ? subDirs[0] : extractDir;
-            var newExecutable = ResolvePackageExecutable(sourceDir);
-
-            var parentDir = Path.GetDirectoryName(appDir) ?? appDir;
-            var stamp = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
-            var scriptPath = Path.Combine(tempDir, "update.ps1");
-
-            var scriptContent = BuildUpdateScript(
-                Environment.ProcessId,
-                sourceDir,
-                appDir,
-                Path.Combine(mainDirectory, "HongxueCompanion.exe"),
-                Path.Combine(parentDir, $"ASPAssistant-Staging-{stamp}"),
-                Path.Combine(parentDir, $"ASPAssistant-backup-{stamp}"),
-                Path.Combine(tempDir, "update.log"),
-                newExecutable, mirrorPatch || delta is not null);
-
-            await File.WriteAllTextAsync(scriptPath, scriptContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct);
-
-            // 只记录脚本位置；真正的替换要等用户点“立即重启”后再启动，
-            // 否则脚本会在程序仍运行时白等并误报“无法重命名/已回滚”。
-            PendingScriptPath = scriptPath;
-            PendingStagingDir = Path.Combine(parentDir, $"ASPAssistant-Staging-{stamp}");
-            progress?.Report(1.0);
+            await PrepareScriptAsync(sourceDir, ResolvePackageExecutable(sourceDir), mirrorPatch || delta is not null);
             return null;
         }
         catch (Exception ex) when ((mirrorPatch || restoringGitHubDelta) && !ct.IsCancellationRequested &&
@@ -400,6 +388,32 @@ public partial class UpdateService
                 Directory.Delete(tempDir, true);
         }
         return info;
+
+        async Task PrepareScriptAsync(string sourceDir, string newExecutable, bool incremental)
+        {
+            progress?.Report(0.96);
+            var parentDir = Path.GetDirectoryName(appDir) ?? appDir;
+            var stamp = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
+            var scriptPath = Path.Combine(tempDir, "update.ps1");
+
+            var scriptContent = BuildUpdateScript(
+                Environment.ProcessId,
+                sourceDir,
+                appDir,
+                Path.Combine(mainDirectory, "HongxueCompanion.exe"),
+                Path.Combine(parentDir, $"ASPAssistant-Staging-{stamp}"),
+                Path.Combine(parentDir, $"ASPAssistant-backup-{stamp}"),
+                Path.Combine(tempDir, "update.log"),
+                newExecutable, incremental);
+
+            await File.WriteAllTextAsync(scriptPath, scriptContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct);
+
+            // 只记录脚本位置；真正的替换要等用户点“立即重启”后再启动，
+            // 否则脚本会在程序仍运行时白等并误报“无法重命名/已回滚”。
+            PendingScriptPath = scriptPath;
+            PendingStagingDir = Path.Combine(parentDir, $"ASPAssistant-Staging-{stamp}");
+            progress?.Report(1.0);
+        }
     }
 
     // The optional manifest is the package boundary: legacy releases have no layout file.

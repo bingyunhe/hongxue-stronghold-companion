@@ -147,6 +147,15 @@ jobs:
           Compress-Archive -LiteralPath "publish/$env:PACKAGE_NAME" -DestinationPath $zip
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $([IO.Path]::GetFileName($zip))" | Set-Content -LiteralPath "publish/SHA256SUMS.txt" -Encoding ascii
+      - name: Index and verify portable ZIP ranges
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B .github/scripts/create_file_manifest.py "publish/$PACKAGE_NAME.zip" publish
+          cd publish
+          sha256sum --text file-manifest.json >> SHA256SUMS.txt
+          bash ../.github/scripts/verify-mirror-checksum.sh "$PACKAGE_NAME.zip"
+          bash ../.github/scripts/verify-mirror-checksum.sh file-manifest.json
       - name: Verify package
         shell: pwsh
         env:
@@ -160,9 +169,11 @@ jobs:
           $zip = "publish/hongxue-stronghold-companion-$tag-win-x64.zip"
           $zipInfo = Get-Item -LiteralPath $zip
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          $checksum = Get-Content -LiteralPath 'publish/SHA256SUMS.txt' -Raw
-          if ($checksum.Trim() -cne "$hash  $($zipInfo.Name)") {
-            throw 'ZIP 实算 SHA256 或文件名与 SHA256SUMS.txt 不一致'
+          $indexHash = (Get-FileHash -LiteralPath 'publish/file-manifest.json' -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksums = Get-Content -LiteralPath 'publish/SHA256SUMS.txt'
+          if ($checksums.Count -ne 2 -or $checksums[0] -cne "$hash  $($zipInfo.Name)" -or
+              $checksums[1] -cne "$indexHash  file-manifest.json") {
+            throw 'ZIP 或文件清单的 SHA256 或文件名与 SHA256SUMS.txt 不一致'
           }
 
           $runnerTemp = (Get-Item -LiteralPath $env:RUNNER_TEMP).FullName
@@ -309,7 +320,7 @@ jobs:
             echo "Missing full package: publish/$PACKAGE_NAME.zip" >&2
             exit 1
           fi
-          assets=(publish/*.zip publish/SHA256SUMS.txt publish/PACKAGE-MANIFEST.txt)
+          assets=(publish/*.zip publish/file-manifest.json publish/SHA256SUMS.txt publish/PACKAGE-MANIFEST.txt)
           for asset in "${assets[@]}"; do
             if [[ ! -f "$asset" || ! -s "$asset" ]]; then
               echo "Missing or empty release asset: $asset" >&2
