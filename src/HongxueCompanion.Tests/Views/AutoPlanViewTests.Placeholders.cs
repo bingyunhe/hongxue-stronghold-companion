@@ -46,7 +46,8 @@ public sealed partial class AutoPlanViewTests
                 continue;
             }
             var avatar = Assert.Single(Descendants<Avatar>(row));
-            Assert.Equal(new Size(30, 30), avatar.RenderSize);
+            Assert.Equal(30, avatar.ActualWidth, 1e-6);
+            Assert.Equal(30, avatar.ActualHeight, 1e-6);
             Assert.Equal(option.IconPath, avatar.Source);
             Assert.Equal(option.Name, avatar.Text);
             if (option.IconPath.Length > 0)

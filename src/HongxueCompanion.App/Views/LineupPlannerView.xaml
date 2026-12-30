@@ -1264,6 +1264,7 @@
                                        Foreground="{DynamicResource TextSecondaryBrush}" />
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock x:Name="PlanTitle" Text="{Binding CompactTitle}" ToolTip="{Binding Title}" FontSize="13" FontWeight="Bold"
+                                           LineStackingStrategy="BlockLineHeight" LineHeight="18"
                                            Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                                 <Border Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="{DynamicResource PillCornerRadius}"
                                         Visibility="{Binding Source.MainGoal.IsCore, Converter={StaticResource InverseBoolToVis}}" Margin="5,0,0,0" Padding="4,1">
@@ -1276,7 +1277,9 @@
                                 <DataTemplate DataType="{x:Type vm:PlannerGoalPill}">
                                     <Border x:Name="pill" controls:PanelToolTip.Covenant="{Binding Name}" CornerRadius="5" Padding="4,1"
                                             Margin="0,0,3,2" BorderThickness="1" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="Transparent">
+                                        <!-- 跨系统字体回退时保持单行标签的行高，避免三张卡的高度误差累积。 -->
                                         <TextBlock x:Name="pillText" Text="{Binding Text}" FontSize="10.5" VerticalAlignment="Center"
+                                                   LineStackingStrategy="BlockLineHeight" LineHeight="13.34"
                                                    Foreground="{DynamicResource TextPrimaryBrush}" />
                                     </Border>
                                     <DataTemplate.Triggers>
@@ -1556,7 +1559,8 @@
                                           ItemTemplate="{StaticResource PlannerLockedChip}" ItemsPanel="{StaticResource PlannerWrap}" />
                         </StackPanel>
                     </HeaderedContentControl>
-                    <TextBlock x:Name="AutoStatusTextBlock" Text="{Binding AutoStatusText}" Style="{StaticResource PlannerHint}" Margin="0,3,0,4" />
+                    <TextBlock x:Name="AutoStatusTextBlock" Text="{Binding AutoStatusText}" Style="{StaticResource PlannerHint}"
+                               LineStackingStrategy="BlockLineHeight" LineHeight="13" Margin="0,2,0,3" />
                     <ProgressBar IsIndeterminate="True" Height="2" Foreground="{DynamicResource AccentBrush}" Background="Transparent" Margin="0,0,0,8"
                                  Visibility="{Binding IsAutoBusy, Converter={StaticResource BoolToVis}}" />
                     <ItemsControl x:Name="AutoPlansList" ItemsSource="{Binding AutoPlans}" ItemTemplate="{StaticResource AutoPlanCardTemplate}" />

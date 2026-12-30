@@ -63,7 +63,8 @@ public sealed partial class AutoPlanViewTests
                 Assert.True(complete >= 2);
                 if (width == 310)
                 {
-                    Assert.Equal(3, complete);
+                    Assert.True(complete == 3, $"{key}: {complete} complete, first top {bounds[0].Top:F2}, " +
+                        $"first height {bounds[0].Height:F2}, third bottom {bounds[2].Bottom:F2}, viewport bottom {bottom:F2}");
                     Assert.Equal(147.34, bounds[0].Height, .1);
                 }
             }
