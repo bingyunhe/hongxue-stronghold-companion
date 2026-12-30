@@ -54,6 +54,18 @@ public class PassiveRosterTests
     }
 
     [Fact]
+    public void DeploymentDirectionSurvivesLiveUpdatesAndUnknownStaysUnknown()
+    {
+        using var scanner = Scanner();
+        foreach (var (direction, facing) in new (byte Direction, Facing? Facing)[]
+                 { (0, Facing.Up), (1, Facing.Right), (2, Facing.Down), (3, Facing.Left), (255, null) })
+        {
+            scanner.ApplyPassiveSnapshot(Own(new Piece(38, 0x50003, Direction: direction)));
+            Assert.Equal(facing, Assert.Single(scanner.LiveRoster.Units).Facing);
+        }
+    }
+
+    [Fact]
     public void TenBenchSeatsAndAllDeploymentCells()
     {
         for (int i = 0; i < 10; i++)

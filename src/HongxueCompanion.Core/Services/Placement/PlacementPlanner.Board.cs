@@ -20,6 +20,28 @@ public sealed partial class PlacementPlanner
             }).ToArray();
             Deployable = map.AllCells().Where(c => c.Type is BoardCellType.Ground or BoardCellType.Special or BoardCellType.High)
                 .Select(c => c.Cell).ToArray();
+            // Boss approaches can extend beyond the visible grid. Keep each such cell distinct.
+            var routeCells = Routes.SelectMany(route => route).ToArray();
+            _first = Math.Min(map.FirstColumn, routeCells.Select(c => c.Col).DefaultIfEmpty(map.FirstColumn).Min());
+            _top = Math.Min(0, routeCells.Select(c => c.Row).DefaultIfEmpty().Min());
+            _columns = Math.Max(map.FirstColumn + map.ColumnCount, routeCells.Select(c => c.Col + 1).DefaultIfEmpty().Max()) - _first;
+            _rows = Math.Max(map.RowCount, routeCells.Select(c => c.Row + 1).DefaultIfEmpty().Max()) - _top;
+            Nearest = new (int Distance, int Index)[Routes.Length, Size];
+            for (int k = 0; k < Routes.Length; k++)
+                foreach (var (cell, _) in map.AllCells())
+                {
+                    int distance = int.MaxValue, nearest = 0;
+                    for (int j = 0; j < Routes[k].Length; j++)
+                    {
+                        int d = Math.Max(Math.Abs(cell.Col - Routes[k][j].Col), Math.Abs(cell.Row - Routes[k][j].Row));
+                        if (d < distance) { distance = d; nearest = j; }
+                    }
+                    Nearest[k, Slot(cell)] = (distance, nearest);
+                }
+            _main = new bool[Size];
+            _extra = new bool[Size];
+            foreach (var route in Routes)
+                foreach (var cell in route) _main[Slot(cell)] = true;
             Special = map.AllCells().Where(c => c.Type == BoardCellType.Special).Select(c => c.Cell).ToHashSet();
             Tile = Tiles.GetValueOrDefault(map.Id);
             if (map.Id == "palace")
@@ -28,25 +50,28 @@ public sealed partial class PlacementPlanner
                     int k = Array.IndexOf(r, PalaceTeleport.To);
                     if (k >= 0) { Extra = [r[k..]]; break; }
                 }
-            ExtraIndex = Extra.Select(r =>
-            {
-                var d = new Dictionary<BoardCell, int>();
-                for (int j = 0; j < r.Length; j++) d.TryAdd(r[j], j);
-                return d;
-            }).ToArray();
+            foreach (var route in Extra)
+                foreach (var cell in route) _extra[Slot(cell)] = true;
         }
 
         public GarrisonMap Map { get; }
         public BoardCell[][] Routes { get; }
+        public (int Distance, int Index)[,] Nearest { get; }
         public Dictionary<BoardCell, int>[] RouteIndex { get; }
         public BoardCell[][] Extra { get; } = [];
-        public Dictionary<BoardCell, int>[] ExtraIndex { get; }
         public BoardCell[] Deployable { get; }
         public HashSet<BoardCell> Special { get; }
         public TileEffect? Tile { get; }
 
         public bool Legal(OpInfo op, BoardCell cell) => GarrisonMap.CanDeploy(Map.At(cell), op.Melee);
-        public bool OnMainRoute(BoardCell c) => RouteIndex.Any(d => d.ContainsKey(c));
+        private readonly int _columns, _rows, _first, _top;
+        private readonly bool[] _main, _extra;
+        // The last slot is the empty sentinel for offsets beyond the board.
+        public int Size => _rows * _columns + 1;
+        public int Slot(BoardCell c) => (uint)(c.Col - _first) < _columns && (uint)(c.Row - _top) < _rows
+            ? (c.Row - _top) * _columns + c.Col - _first : Size - 1;
+        public bool OnMainRoute(BoardCell c) => _main[Slot(c)];
+        public bool OnExtraRoute(BoardCell c) => _extra[Slot(c)];
     }
 
     private sealed partial class Job
@@ -56,7 +81,13 @@ public sealed partial class PlacementPlanner
         private readonly List<string> _pool;
         private readonly List<string> _unplaceable;
         private readonly bool _singleHealer;
-        private readonly Dictionary<string, CovenantContext> _covCache = [];
+        private readonly Dictionary<ulong, CovenantContext> _covCache = [];
+        private readonly Breakdown _scratch;
+        private readonly double[] _dwell;
+        private readonly string?[] _occupants;
+        private readonly bool[] _blockers, _idle;
+        private readonly int[] _healed;
+        private readonly bool _hasHealer;
         private readonly ImmutableArray<byte> _wave;
         private readonly PlacementBossSample? _boss;
 
@@ -96,10 +127,19 @@ public sealed partial class PlacementPlanner
                 {
                     if (info.Role == PlacementRole.Damage && _boss is { IsStationary: true })
                         info.BossHits = BossHits(info, _boss.BodyMask);
+                    info.Index = Info.Count;
+                    info.LegalCells = Board.Deployable.Where(cell => Board.Legal(info, cell)).ToArray();
                     Info[c.Key] = info;
                 }
             }
             _pool = [.. Info.Keys];
+            _scratch = new(Board);
+            _dwell = new double[Board.Size];
+            _occupants = new string?[Board.Size];
+            _blockers = new bool[Board.Size];
+            _idle = new bool[Info.Count];
+            _healed = new int[Info.Count];
+            _hasHealer = Info.Values.Any(info => info.Healer);
             _singleHealer = Info.Values.Count(info => info.Healer) == 1;
         }
 

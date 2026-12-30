@@ -307,6 +307,49 @@
                             <Button x:Name="LeaveCorrectionButton" Click="OnLeaveCorrection" Margin="0,5,0,0" HorizontalAlignment="Center" Style="{StaticResource LinkButton}" />
                         </StackPanel>
                     </Border>
+                    <Border x:Name="MoveCard" Style="{StaticResource DeployCard}" Visibility="Collapsed">
+                        <StackPanel>
+                            <DockPanel>
+                                <CheckBox x:Name="MinimizeMoves" DockPanel.Dock="Right" Style="{StaticResource SwitchToggle}"
+                                          VerticalAlignment="Center" AutomationProperties.Name="最小换位"
+                                          Checked="OnMinimizeMovesChanged" Unchecked="OnMinimizeMovesChanged" />
+                                <TextBlock x:Name="MoveTitle" Text="最小换位" FontSize="13" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock x:Name="MoveSummary" TextWrapping="Wrap" FontSize="12" Margin="0,4,0,0"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="MoveDetails" TextWrapping="Wrap" FontSize="11" Margin="0,3,0,0"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="LayerCard" Style="{StaticResource DeployCard}" Visibility="Collapsed">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,2">
+                                <Border Width="3" Height="12" Margin="0,0,6,0" Background="{DynamicResource AccentSolidBrush}" />
+                                <TextBlock x:Name="LayerTitle" Text="预计每回合盟约叠层" FontSize="13" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                            </DockPanel>
+                            <ItemsControl x:Name="LayerRows">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="0,5,0,0">
+                                            <DockPanel>
+                                                <TextBlock x:Name="LayerValue" Text="{Binding Amount}" DockPanel.Dock="Right"
+                                                           FontSize="14" FontWeight="Bold" FontFamily="{DynamicResource NumberFontFamily}"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                                                <TextBlock x:Name="LayerName" Text="{Binding Name}" FontSize="12" FontWeight="Bold"
+                                                           Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                            </DockPanel>
+                                            <TextBlock x:Name="LayerSources" Text="{Binding Sources}" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock x:Name="ConditionalLayers" Margin="0,6,0,0" TextWrapping="Wrap" FontSize="11"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
                     <!-- Plan: checks + operators -->
                     <StackPanel x:Name="PlanPanel">
                         <UniformGrid x:Name="OperatorGrid" Columns="2" Margin="0,0,1,4" />

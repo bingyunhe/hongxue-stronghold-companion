@@ -38,7 +38,6 @@ public sealed partial class PlacementPlanner
     /// <summary>Covenants that count operators on the bench too.</summary>
     private static readonly HashSet<string> BenchCountedCovenants = ["远见", "奇迹", "投资人"];
     private static readonly HashSet<string> PositionalStackers = ["凛御银灰", "Mon3tr", "阿米娅", "华法琳", "铃兰", "塞雷娅", "罗比菈塔", "浊心斯卡蒂"];
-    private static readonly HashSet<string> RowOfThree = ["机械师", "歌蕾蒂娅"];
     private static readonly double[] RouteWeight = [1.0, 2.0];
     private const double BlockNeed = 5;
 
@@ -61,11 +60,11 @@ public sealed partial class PlacementPlanner
     private static readonly Regex CapPattern = new(@"至多叠加(\d+)层");
     private static readonly Regex AmountPattern = new(@"层数\+(\d+)");
     private static readonly Regex OncePattern = new(@"<获得时>.*?层数\+(\d+)");
-    private static readonly Regex SelfFrontPattern = new(@"自身(以|及)?及?身前一格干员已激活的盟约层数\+");
-    private static readonly Regex SelfFrontAmount = new(@"身前一格干员已激活的盟约层数\+(\d+)");
+    private static readonly Regex ConversionAmount = new(@"转化(\d+)层");
+    private static readonly Regex ExtraAmount = new(@"额外\+(\d+)");
+    private static readonly Regex CapBoost = new(@"叠层上限\+(\d+)");
+    private static readonly Regex NamedCovenant = new(@"【([^】]+)】");
     private static readonly Regex SkillBlockPattern = new(@"(?<!身前一格[^。；]*)阻挡数\+");
-    private static readonly Dictionary<string, double> SelfFrontOverrides = new() { ["旅骨"] = 3 };
-    private static readonly Dictionary<string, double> SelfBack = new() { ["青枳"] = 3, ["佩佩"] = 3 };
 
     private static double Number(Regex pattern, string text, double fallback = 0)
     {
@@ -77,9 +76,25 @@ public sealed partial class PlacementPlanner
 
     private enum BossHit { None, Skill, Normal }
 
+    private readonly record struct LayerRate(string Name, double Amount, double Cap, double PerRound);
+
     private sealed class OpInfo
     {
+        public int Index;
+        public BoardCell[] LegalCells = [];
         public required string Name;
+        public required double RangeScale;
+        public required bool NeedsRow;
+        public required double Boost;
+        public required double ExtraPerEvent;
+        public required int FrontDistance;
+        public required double AuraScale;
+        public required bool Battle;
+        public required bool RoundEnd;
+        public required bool Temporary;
+        public required LayerRate[] OnceRates;
+        public required (int Col, int Row)[][] SkillOffsets;
+        public required LayerRate[] Rates;
         public required PlacementRole Role;
         public required double Power;
         public double WavePower;
@@ -104,11 +119,24 @@ public sealed partial class PlacementPlanner
         public required bool Around4;
         public required bool BenchOk;
         public required bool SkillBlock;
-        /// <summary>Own stacking from the profile: covenant (named covenants) / self (own covenants) / other.</summary>
-        public required string StackKind;
+        public required bool StacksSelf;
         public required string[] StackCovenants;
         public required double StackPerRound;
         public required double StackAmount;
+    }
+
+    private static LayerRate[] RatesFor(string text)
+    {
+        var rates = new List<LayerRate>();
+        foreach (var group in text.Split('，'))
+        {
+            double value = Number(AmountPattern, group);
+            if (value == 0) continue;
+            double limit = Number(CapPattern, group);
+            foreach (Match match in NamedCovenant.Matches(group))
+                rates.Add(new(match.Groups[1].Value, value, limit, limit > 0 ? limit * 0.75 : value));
+        }
+        return [.. rates];
     }
 
     private OpInfo? BuildInfo(PlacementCandidate c, PlacementMode mode)
@@ -118,15 +146,23 @@ public sealed partial class PlacementPlanner
         if (range is null) return null;
         var variant = c.IsElite && op.Elite.Traits.Count > 0 ? op.Elite : op.Normal;
         string trait = string.Join(" ", variant.Traits.Select(t => t.TraitDescription));
-        double cap = Number(CapPattern, trait);
-        double amount = Number(AmountPattern, trait, 1);
-        if (amount <= 0) amount = 1;
+        // Amounts, targets and caps belong to the selected trait. The shared stack profile only models normal form.
+        int battleStart = trait.IndexOf("<战斗中>", StringComparison.Ordinal);
+        string recurring = !trait.Contains("<获得时>") ? trait : battleStart >= 0 ? trait[battleStart..] : "";
+        bool battle = recurring.Contains("<战斗中>");
+        double cap = Number(CapPattern, recurring);
+        double amount = Number(AmountPattern, recurring, Number(ConversionAmount, recurring));
         bool once = trait.Contains("<获得时>");
         var skill = c.IsElite ? p.EliteSkill ?? p.NormalSkill : p.NormalSkill;
         int casts = skill is null || skill.SpType == "被动" || skill.SpCost == 0 ? 0
             : skill.SpCost <= 8 ? 7 : skill.SpCost <= 20 ? 4 : skill.SpCost <= 40 ? 2 : 1;
-        double selfFront = SelfFrontOverrides.TryGetValue(c.Name, out var sf) ? sf
-            : SelfFrontPattern.IsMatch(trait) ? Number(SelfFrontAmount, trait) : 0;
+        double selfFront = trait.Contains("身前一格干员已激活") ? amount : 0;
+        if (trait.Contains("身前一格干员已激活的盟约叠加")) selfFront = trait.Contains("价格2倍") ? 6 : 3;
+        bool temporary = trait.Contains("临时层数+");
+        bool roundEnd = trait.Contains("<休整期结束时>");
+        string[] named = NamedCovenant.Matches(recurring).Select(m => m.Groups[1].Value).Distinct().ToArray();
+        double perRound = cap > 0 ? cap * 0.75 : amount;
+        var skillRange = p.RangeFor(c.IsElite, duringSkill: true);
         var offsets = Faces.Select(f => range.Offsets(f).ToArray()).ToArray();
         var info = new OpInfo
         {
@@ -136,26 +172,38 @@ public sealed partial class PlacementPlanner
             Melee = p.IsMelee,
             Block = p.BlockCount,
             Offsets = offsets,
-            SkillRange = p.RangeFor(c.IsElite, duringSkill: true),
+            SkillRange = skillRange,
+            SkillOffsets = Faces.Select(f => skillRange?.Offsets(f).ToArray() ?? []).ToArray(),
+            RangeScale = amount / Math.Max(1, Number(AmountPattern, op.Normal.Traits.FirstOrDefault()?.TraitDescription ?? "", 1)),
+            NeedsRow = trait.Contains("若同一行"),
+            Boost = Number(CapBoost, trait),
+            ExtraPerEvent = Number(ExtraAmount, trait),
+            FrontDistance = trait.Contains("身前两格") ? 2 : 1,
+            AuraScale = trait.Contains("每叠加10层") ? 2 : 1,
+            Battle = battle,
+            RoundEnd = roundEnd,
+            Temporary = temporary,
+            OnceRates = once ? RatesFor(battleStart < 0 ? trait : trait[..battleStart]) : [],
+            Rates = RatesFor(recurring),
             Covenants = [.. op.CoreCovenants, .. op.AdditionalCovenants],
             Tier = op.Tier,
             Healer = p.IsHealer || p.Profession == "医疗",
             Trait = trait,
             Cap = cap,
-            StacksLayers = !once && Regex.IsMatch(trait, @"层数\+\d|叠加"),
+            StacksLayers = battle && amount > 0 && !temporary,
             OnceAmount = once ? Number(OncePattern, trait) : 0,
-            TriggersPerRound = cap > 0 ? cap / amount : trait.Contains("<战斗中>") ? 4 : 1,
+            TriggersPerRound = cap > 0 && amount > 0 ? cap / amount : 1,
             SkillCasts = casts,
             SelfFront = selfFront,
-            SelfBack = SelfBack.GetValueOrDefault(c.Name),
+            SelfBack = trait.Contains("身后一格干员已激活") ? amount : 0,
             KillRange = trait.Contains("攻击范围内每有一名敌人") && trait.Contains("层数"),
             Around4 = trait.Contains("周围四格"),
             BenchOk = trait.Contains("整备区也生效"),
             SkillBlock = c.Name != "帕拉斯" && skill is not null && SkillBlockPattern.IsMatch(skill.Description),
-            StackKind = p.Stack?.Kind ?? "",
-            StackCovenants = [.. p.Stack?.Covenants ?? []],
-            StackPerRound = p.Stack?.PerRound ?? 0,
-            StackAmount = p.Stack?.Amount ?? 0,
+            StacksSelf = recurring.Contains("自身已激活"),
+            StackCovenants = named,
+            StackPerRound = perRound,
+            StackAmount = amount,
         };
         info.WavePower = info.DamagePower = info.Power;
         if (_samples.GetDamage(c.Name) is { } sampled)
@@ -173,7 +221,7 @@ public sealed partial class PlacementPlanner
         if (p.Profession == "重装") return PlacementRole.Tank;
         if (p.Profession == "医疗" || p.IsHealer) return PlacementRole.Support;
         bool positional = i.SelfFront > 0 || i.SelfBack > 0 || PositionalStackers.Contains(i.Name);
-        bool stacker = positional || p.Stack is { } s && s.Kind != "once" && !string.IsNullOrEmpty(s.Kind) && s.PerRound >= 3;
+        bool stacker = positional || (i.StacksSelf || i.StackCovenants.Length > 0 && i.StackAmount > 0) && i.StackPerRound >= 3;
         if (stacker && (tier <= 3 || p.Profession is "辅助" or "先锋") && i.Name != "凛御银灰") return PlacementRole.Stacker;
         if (p.Profession == "辅助") return PlacementRole.Support;
         return PlacementRole.Damage;

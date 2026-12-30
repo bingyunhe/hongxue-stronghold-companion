@@ -339,14 +339,7 @@ public sealed class PassiveRunTimelineRecorder(RunEffectCatalog catalog)
             units.Add(new(unit?.OperatorName ?? "未知干员", unit?.IsElite ?? false, slot.Col, slot.Row)
             {
                 Equipment = piece.Equipment.AsSpan().ToArray(),
-                Facing = slot.Row < 0 ? null : piece.Direction switch
-                {
-                    0 => Facing.Up,
-                    1 => Facing.Right,
-                    2 => Facing.Down,
-                    3 => Facing.Left,
-                    _ => null
-                }
+                Facing = slot.Row < 0 ? null : PassiveChessCatalog.FacingOf(piece)
             });
         }
         row.Units = [.. units];

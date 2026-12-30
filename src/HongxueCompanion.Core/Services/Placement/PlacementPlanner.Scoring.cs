@@ -6,14 +6,18 @@ public sealed partial class PlacementPlanner
 {
     private sealed partial class Job
     {
-        private sealed class Breakdown
+        private int _evaluations;
+
+        // Search reuses one buffer. Wave refinement retains a separate reference for its constraints.
+        private sealed class Breakdown(BoardInfo board)
         {
-            public double Combat, Stack, Activation, Total;
+            public double Combat, Stack, Total;
             public double WaveCoverage;
             public int DamageCount, Covered;
-            public required Dictionary<BoardCell, double> Contact;
-            public double[] BlockTotal = [];
-            public int?[] BlockAt = [];
+            public readonly double[] Contact = new double[board.Size];
+            public bool HasContact;
+            public readonly double[] BlockTotal = new double[board.Routes.Length];
+            public readonly int?[] BlockAt = new int?[board.Routes.Length];
             public bool TilePenalty;
             public bool OnSlowTile;
             public List<string> Healers = [];
@@ -22,58 +26,75 @@ public sealed partial class PlacementPlanner
         }
 
         private Breakdown Evaluate(Dictionary<string, (BoardCell Cell, Facing Facing)> pl,
-            Dictionary<string, List<string>>? notes)
+            Dictionary<string, List<string>>? notes, Breakdown? retained = null)
         {
-            void Note(string n, string text) { if (notes is not null) notes[n].Add(text); }
+            _evaluations++;
             var cov = Covenants(pl.Keys);
-            var at = new Dictionary<BoardCell, string>();
-            foreach (var (n, v) in pl) at[v.Cell] = n;
-            double comb = 0, stk = 0;
-            var dwell = new Dictionary<BoardCell, double>();
-            var kz = new Dictionary<BoardCell, double>();
-            var blockNames = new HashSet<string>();
+            var bd = retained ?? _scratch;
+            bd.Cov = cov;
+            bd.HasContact = bd.TilePenalty = bd.OnSlowTile = bd.HealerCoversLine = false;
+            bd.DamageCount = bd.Covered = 0;
+            bd.Healers.Clear();
+            var kz = bd.Contact;
+            var dwell = _dwell;
+            var at = _occupants;
+            Array.Clear(kz);
+            Array.Clear(dwell);
+            Array.Clear(at);
+            Array.Clear(_blockers);
+            Array.Clear(_idle);
+            Array.Clear(_healed);
+            Array.Clear(bd.BlockTotal);
+            foreach (var (n, v) in pl) at[Board.Slot(v.Cell)] = n;
+            double comb = 0;
             int routes = Board.Routes.Length;
-            var blockIdx = new int?[routes];
-            var bd = new Breakdown { Contact = kz, Cov = cov, BlockTotal = new double[routes], BlockAt = blockIdx };
+            var blockIdx = bd.BlockAt;
 
-            int? LayRoute(BoardCell[] rt, Dictionary<BoardCell, int> index, double rw, string label)
+            int? LayRoute(BoardCell[] rt, double rw, int route)
             {
-                var idx = pl.Where(kv => index.ContainsKey(kv.Value.Cell))
-                    .Select(kv => (J: index[kv.Value.Cell], N: kv.Key)).OrderBy(x => x.J).ThenBy(x => x.N, StringComparer.Ordinal).ToList();
-                if (idx.Count == 0)
+                int b = 0;
+                while (b < rt.Length && at[Board.Slot(rt[b])] is null) b++;
+                if (b == rt.Length)
                 {
                     comb -= 40 * rw;
-                    foreach (var c in rt) dwell[c] = dwell.GetValueOrDefault(c) + 0.15 * rw;
+                    foreach (var c in rt) dwell[Board.Slot(c)] += 0.15 * rw;
                     return null;
                 }
-                var (b, first) = idx[0];
-                blockNames.Add(first);
+                string first = at[Board.Slot(rt[b])]!;
+                _blockers[Board.Slot(rt[b])] = true;
+                bd.HasContact = true;
                 for (int j = 0; j < rt.Length; j++)
                 {
-                    var c = rt[j];
+                    int c = Board.Slot(rt[j]);
                     double w = j <= b ? 0.15 + (b - j) switch { 0 => 1.9, 1 => 1.2, 2 => 0.6, _ => 0 } : 0.12;
-                    dwell[c] = dwell.GetValueOrDefault(c) + w * rw;
-                    if (j <= b && b - j <= 2) kz[c] = kz.GetValueOrDefault(c) + (b - j) switch { 0 => 2.0, 1 => 1.2, _ => 0.5 } * rw;
+                    dwell[c] += w * rw;
+                    if (j <= b && b - j <= 2) kz[c] += (b - j) switch { 0 => 2.0, 1 => 1.2, _ => 0.5 } * rw;
                 }
                 var I = Info[first];
                 var t = I.Melee || I.Role == PlacementRole.Support ? I.Role : PlacementRole.Support;
                 double frontBonus = t switch { PlacementRole.Tank => 25, PlacementRole.Damage => 6, PlacementRole.Stacker => 3, _ => -15 };
                 comb += rw * (frontBonus + Math.Min(I.Block, 3) * 1.5 + 1.2 * Math.Min(rt.Length - 1 - b, 5));
-                foreach (var (_, m) in idx.Skip(1)) comb += 0.35 * Info[m].Block * rw;
-                Note(first, $"{label}拦截点（离保护点 {rt.Length - 1 - b} 格）");
+                for (int j = b + 1; j < rt.Length; j++)
+                    if (at[Board.Slot(rt[j])] is { } m && Array.IndexOf(rt, rt[j]) == j)
+                        comb += 0.35 * Info[m].Block * rw;
+                if (notes is not null)
+                {
+                    string label = route < 0 ? "D6 传送" : RouteLabel(route);
+                    notes[first].Add($"{label}拦截点（离保护点 {rt.Length - 1 - b} 格）");
+                }
                 return b;
             }
 
             for (int k = 0; k < routes; k++)
-                blockIdx[k] = LayRoute(Board.Routes[k], Board.RouteIndex[k], RW(k), RouteLabel(k));
+                blockIdx[k] = LayRoute(Board.Routes[k], RW(k), k);
             for (int e = 0; e < Board.Extra.Length; e++)
             {
-                LayRoute(Board.Extra[e], Board.ExtraIndex[e], 0.6, "D6 传送");
+                LayRoute(Board.Extra[e], 0.6, -1);
                 foreach (var (n, v) in pl)
                     if (Math.Max(Math.Abs(v.Cell.Col - 3), Math.Abs(v.Cell.Row - 3)) <= 1)
                     {
                         comb -= Info[n].Role == PlacementRole.Tank ? 2 : 4;
-                        Note(n, "在 D6 传送点周围，会周期性受伤");
+                        notes?[n].Add("在 D6 传送点周围，会周期性受伤");
                     }
             }
 
@@ -87,32 +108,26 @@ public sealed partial class PlacementPlanner
                     {
                         if (!Board.Special.Contains(rt[j]) || b is not null && j > b) continue;
                         if (tile.Kind == TileKind.EnemyBuff) { comb -= tile.EnemyPenalty * RW(k); bd.TilePenalty = true; }
-                        if (tile.Kind == TileKind.Slow) dwell[rt[j]] = dwell.GetValueOrDefault(rt[j]) * 1.4;
+                        if (tile.Kind == TileKind.Slow) dwell[Board.Slot(rt[j])] *= 1.4;
                     }
                 }
 
             // Once every approach has a blocker, other melee units can fight from the flank.
             bool held = _boss == null && routes > 0;
             for (int k = 0; k < routes && held; k++)
-                held = blockIdx[k] is int b && Info[at[Board.Routes[k][b]]] is { Melee: true, Block: >= 2 };
+                held = blockIdx[k] is int b && Info[at[Board.Slot(Board.Routes[k][b])]!] is { Melee: true, Block: >= 2 };
 
             foreach (var (n, v) in pl)
             {
                 var I = Info[n];
-                if (!held && I.Role == PlacementRole.Tank && !Board.OnMainRoute(v.Cell) && !Board.ExtraIndex.Any(d => d.ContainsKey(v.Cell)))
+                if (!held && I.Role == PlacementRole.Tank && !Board.OnMainRoute(v.Cell) && !Board.OnExtraRoute(v.Cell))
                     comb -= 12;
                 // Depth: tanks in front, melee next, ranged at the back.
                 (int Dist, int Route, int J)? best = null;
                 for (int k = 0; k < routes; k++)
                 {
                     if (blockIdx[k] is null) continue;
-                    var rt = Board.Routes[k];
-                    int dist = int.MaxValue, jj = 0;
-                    for (int j = 0; j < rt.Length; j++)
-                    {
-                        int d = Math.Max(Math.Abs(v.Cell.Col - rt[j].Col), Math.Abs(v.Cell.Row - rt[j].Row));
-                        if (d < dist) { dist = d; jj = j; }
-                    }
+                    var (dist, jj) = Board.Nearest[k, Board.Slot(v.Cell)];
                     if (dist <= 2 && (best is null || dist < best.Value.Dist)) best = (dist, k, jj);
                 }
                 if (best is { } bb)
@@ -121,29 +136,29 @@ public sealed partial class PlacementPlanner
                     double rw = RW(bb.Route);
                     if (_boss is { IsStationary: true } && I.Role == PlacementRole.Damage && ahead > 0) rw *= 0.1;
                     if (!I.Melee && ahead > 0) comb -= 6 * ahead * rw;
-                    else if (I.Role == PlacementRole.Damage && ahead > 0 && !blockNames.Contains(n)) comb -= 3 * ahead * rw;
+                    else if (I.Role == PlacementRole.Damage && ahead > 0 && !_blockers[Board.Slot(v.Cell)]) comb -= 3 * ahead * rw;
                     if (!I.Melee && ahead <= -1) comb += 1.5 * rw;
                 }
                 if (Board.Tile is { Kind: TileKind.Slow } && Board.Special.Contains(v.Cell)) bd.OnSlowTile = true;
             }
 
             // Damage: time enemies spend in range × damage power × tile buff.
-            List<string>? idleFlanks = null;
             foreach (var (n, v) in pl)
             {
                 var I = Info[n];
                 double c = 0, contact = 0;
-                bool ranged = !I.Melee && !I.Healer && kz.Count > 0;
+                bool ranged = !I.Melee && !I.Healer && bd.HasContact;
                 bool melee = held && I.Melee;
                 foreach (var (dx, dy) in I.Offsets[(int)v.Facing])
                 {
                     var cell = new BoardCell(v.Cell.Col + dx, v.Cell.Row + dy);
-                    c += dwell.GetValueOrDefault(cell);
-                    if (ranged || melee) contact += kz.GetValueOrDefault(cell);
+                    int slot = Board.Slot(cell);
+                    c += dwell[slot];
+                    if (ranged || melee) contact += kz[slot];
                     // In combat and stacking modes keep ranged fire on the blocker
                     // before any later wave-based tie-break. Heat must not change roster selection.
                     if (held && ranged && _options.Mode != PlacementMode.Balanced &&
-                        at.TryGetValue(cell, out var target) && blockNames.Contains(target)) contact += 1;
+                        _blockers[slot]) contact += 1;
                 }
                 // Once the line holds, enemies rarely reach the route behind it.
                 if (ranged) c = contact > 0 ? c + 1.5 * contact : c * 0.2;
@@ -151,10 +166,10 @@ public sealed partial class PlacementPlanner
                 {
                     // Facing the approach is useful only when the unit can engage.
                     var (fx, fy) = PlacementCells.Vector(v.Facing);
-                    comb += kz.GetValueOrDefault(new(v.Cell.Col + fx, v.Cell.Row + fy));
+                    comb += kz[Board.Slot(new(v.Cell.Col + fx, v.Cell.Row + fy))];
                     comb += Math.Min(contact, 2) * (1 + I.DamagePower);
                 }
-                else if (melee && contact == 0 && !blockNames.Contains(n))
+                else if (melee && contact == 0 && !_blockers[Board.Slot(v.Cell)])
                 {
                     // A shared tile can be second contact on one route and a fallback on another.
                     int? behind = null;
@@ -162,43 +177,50 @@ public sealed partial class PlacementPlanner
                         if (Board.RouteIndex[k].TryGetValue(v.Cell, out int j))
                             behind = Math.Min(behind ?? int.MaxValue, j - blockIdx[k]!.Value);
                     if (behind > 2) comb -= 3;
-                    else if (behind is null && !Board.ExtraIndex.Any(d => d.ContainsKey(v.Cell)))
-                        (idleFlanks ??= []).Add(n);
+                    else if (behind is null && !Board.OnExtraRoute(v.Cell))
+                        _idle[I.Index] = true;
                 }
                 var (mult, txt) = TileMultiplier(I, v.Cell, v.Facing);
-                if (txt is not null) Note(n, txt);
-                if (txt is not null && Board.Tile is { Drain: true } && blockNames.Contains(n)) comb -= 4;
+                if (txt is not null) notes?[n].Add(txt);
+                if (txt is not null && Board.Tile is { Drain: true } && _blockers[Board.Slot(v.Cell)]) comb -= 4;
                 comb += 2.2 * I.DamagePower * c * mult;
-                if (c > 0 && I.Role == PlacementRole.Damage) Note(n, $"输出区覆盖 {c * mult:0.0}");
+                if (c > 0 && I.Role == PlacementRole.Damage) notes?[n].Add($"输出区覆盖 {c * mult:0.0}");
             }
 
             // Healers: cover whoever holds the line; a second healer on the same person adds less.
-            var healed = new Dictionary<string, List<string>>();
             foreach (var (n, v) in pl)
             {
                 var I = Info[n];
                 if (!I.Healer) continue;
-                var cells = I.Offsets[(int)v.Facing].Select(o => new BoardCell(v.Cell.Col + o.Col, v.Cell.Row + o.Row)).ToHashSet();
-                var hit = pl.Where(kv => cells.Contains(kv.Value.Cell) && Board.OnMainRoute(kv.Value.Cell)).Select(kv => kv.Key).ToList();
-                foreach (var m in hit)
+                bd.Healers.Add(n);
+                List<string>? names = notes is null ? null : [];
+                foreach (var (dx, dy) in I.Offsets[(int)v.Facing])
                 {
-                    if (!healed.TryGetValue(m, out var list)) healed[m] = list = [];
-                    list.Add(n);
+                    var cell = new BoardCell(v.Cell.Col + dx, v.Cell.Row + dy);
+                    int slot = Board.Slot(cell);
+                    if (at[slot] is not { } m || !Board.OnMainRoute(cell)) continue;
+                    _idle[I.Index] = false;
+                    _healed[Info[m].Index]++;
+                    names?.Add(m);
                 }
-                if (hit.Count > 0) Note(n, "奶到 " + string.Join("、", hit));
-                // A healing defender may reach allies only while its skill is active.
-                if (idleFlanks?.Contains(n) == true && (hit.Count > 0 ||
-                    I.SkillRange?.Offsets(v.Facing).Any(d =>
-                        at.TryGetValue(new(v.Cell.Col + d.Col, v.Cell.Row + d.Row), out var ally) && ally != n) == true))
-                    idleFlanks.Remove(n);
+                if (names is { Count: > 0 }) notes![n].Add("奶到 " + string.Join("、", pl.Keys.Where(names.Contains)));
+                if (!_idle[I.Index]) continue;
+                foreach (var (dx, dy) in I.SkillOffsets[(int)v.Facing])
+                    if (at[Board.Slot(new(v.Cell.Col + dx, v.Cell.Row + dy))] is { } ally && ally != n)
+                    {
+                        _idle[I.Index] = false;
+                        break;
+                    }
             }
-            foreach (var (m, hs) in healed)
-                comb += (blockNames.Contains(m) ? 9 : 3) * (1 + 0.25 * (hs.Count - 1));
-            // Composition: keep at least one healer on the field when the pool has one, and make it reach
-            // whoever holds a line (a healer that heals nobody blocking is close to no healer).
-            bd.Healers = pl.Keys.Where(n => Info[n].Healer).ToList();
-            bd.HealerCoversLine = healed.Keys.Any(blockNames.Contains);
-            if (bd.Healers.Count == 0 && _pool.Any(n => Info[n].Healer)) comb -= 45;
+            foreach (var (m, pos) in pl)
+            {
+                int count = _healed[Info[m].Index];
+                if (count == 0) continue;
+                bool blocking = _blockers[Board.Slot(pos.Cell)];
+                bd.HealerCoversLine |= blocking;
+                comb += (blocking ? 9 : 3) * (1 + 0.25 * (count - 1));
+            }
+            if (bd.Healers.Count == 0 && _hasHealer) comb -= 45;
             else if (bd.Healers.Count > 0 && !bd.HealerCoversLine) comb -= _singleHealer ? 30 : 12;
 
             // Block count at each block point and the two cells behind it.
@@ -207,18 +229,18 @@ public sealed partial class PlacementPlanner
                 if (blockIdx[k] is not int b) continue;
                 var rt = Board.Routes[k];
                 double total = 0;
-                var who = new List<string>();
+                List<string>? who = notes is null ? null : [];
                 for (int j = b; j < Math.Min(b + 3, rt.Length); j++)
                 {
-                    if (!at.TryGetValue(rt[j], out var m)) continue;
+                    if (at[Board.Slot(rt[j])] is not { } m) continue;
                     double bl = Info[m].Block * (Info[m].Melee ? 1 : 0.5);
                     total += bl;
-                    who.Add($"{m}{bl:0.#}");
+                    who?.Add($"{m}{bl:0.#}");
                 }
                 bd.BlockTotal[k] = total;
                 if (total < BlockNeed) comb -= 10 * (BlockNeed - total) * RW(k);
-                if (at.TryGetValue(rt[b], out var firstName))
-                    Note(firstName, $"{RouteLabel(k)}阻挡 {total:0.#}/{BlockNeed:0}（{string.Join("、", who)}）");
+                if (who is not null && at[Board.Slot(rt[b])] is { } firstName)
+                    notes?[firstName].Add($"{RouteLabel(k)}阻挡 {total:0.#}/{BlockNeed:0}（{string.Join("、", who)}）");
             }
 
             // Second contact: 1–2 cells behind a block point is where enemies go next when it breaks.
@@ -226,156 +248,29 @@ public sealed partial class PlacementPlanner
             {
                 if (blockIdx[k] is not int b) continue;
                 var rt = Board.Routes[k];
-                foreach (int j in new[] { b + 1, b + 2 })
+                for (int j = b + 1; j <= b + 2; j++)
                 {
-                    if (j >= rt.Length || !at.TryGetValue(rt[j], out var m)) continue;
+                    if (j >= rt.Length || at[Board.Slot(rt[j])] is not { } m) continue;
                     var I = Info[m];
                     double w = RW(k) * (j == b + 1 ? 1.0 : 0.6);
-                    if (I.SkillBlock) { comb += 3 * w; Note(m, "第二接敌位（技能可阻挡，能顶前排）"); }
+                    if (I.SkillBlock) { comb += 3 * w; notes?[m].Add("第二接敌位（技能可阻挡，能顶前排）"); }
                     else if (I.Role == PlacementRole.Support || !I.Melee && I.Role != PlacementRole.Tank)
-                    { comb -= 8 * w; Note(m, "站在第二接敌位，前排被突破就会先挨打"); }
+                    { comb -= 8 * w; notes?[m].Add("站在第二接敌位，前排被突破就会先挨打"); }
                     else if (I.Melee && I.Role is PlacementRole.Damage or PlacementRole.Tank)
-                    { comb += 5 * w * (I.Role == PlacementRole.Damage ? I.Power : 0.6); Note(m, "第二接敌位（补位 + 输出）"); }
+                    { comb += 5 * w * (I.Role == PlacementRole.Damage ? I.Power : 0.6); notes?[m].Add("第二接敌位（补位 + 输出）"); }
                 }
             }
 
-            // Positional traits.
-            bool agile = cov.Active.Contains("灵巧");
-            IEnumerable<string> Act(string n) => Info[n].Covenants.Where(cov.Active.Contains);
-            foreach (var (n, v) in pl)
-            {
-                var I = Info[n];
-                double combatBefore = comb, stackBefore = stk;
-                if (agile && I.Covenants.Contains("灵巧"))
-                {
-                    var nb = pl.Where(kv => kv.Key != n && Manhattan(kv.Value.Cell, v.Cell) == 1).Select(kv => kv.Key).ToList();
-                    comb += nb.Sum(m => 3 * Affinity(Stat.Aspd, Info[m].Role) * Info[m].Power);
-                    if (nb.Count > 0) Note(n, "灵巧光环（周围四格攻速）：" + string.Join("、", nb));
-                }
-                string nm = I.Name;
-                var (fx, fy) = PlacementCells.Vector(v.Facing);
-                at.TryGetValue(new BoardCell(v.Cell.Col + fx, v.Cell.Row + fy), out var front);
-                at.TryGetValue(new BoardCell(v.Cell.Col - fx, v.Cell.Row - fy), out var back);
-                if (I.SelfFront > 0 && front is not null)
-                {
-                    var tg = Act(front).ToList();
-                    stk += I.SelfFront * cov.Lv(tg);
-                    Note(n, $"身前 {front}：{(tg.Count > 0 ? string.Join("、", tg) : "无已激活盟约")} 各 +{I.SelfFront:0.#} 层/回合");
-                }
-                if (I.SelfBack > 0 && back is not null)
-                {
-                    var tg = Act(back).ToList();
-                    stk += I.SelfBack * cov.Lv(tg);
-                    Note(n, $"身后 {back}：{(tg.Count > 0 ? string.Join("、", tg) : "无已激活盟约")} 各 +{I.SelfBack:0.#} 层");
-                }
-                if (nm == "帕拉斯" && front is not null && Info[front].Melee)
-                {
-                    comb += 6 + (blockNames.Contains(front) ? 4 : 0);
-                    Note(n, $"技能：身前 {front} 阻挡 +1、攻击 / 防御提升");
-                }
-                if (nm == "凛御银灰")
-                {
-                    if (front is not null && Info[front].Covenants.Any(c => c is "谢拉格" or "灵巧") && Info[front].Cap > 0)
-                    {
-                        stk += Info[front].Cap * 0.75 * 0.8 * cov.Lv(Act(front));
-                        Note(n, $"身前 {front} 叠层上限 {Info[front].Cap:0.#}→{Info[front].Cap * 1.75:0.#}");
-                    }
-                    else Note(n, "身前没有带上限的谢拉格 / 灵巧叠层干员，特质没用上");
-                }
-                if (nm == "Mon3tr")
-                {
-                    var tg = pl.Where(kv => kv.Key != n && Chebyshev(kv.Value.Cell, v.Cell) == 1 && Info[kv.Key].Cap > 0).Select(kv => kv.Key).ToList();
-                    stk += tg.Sum(m => Info[m].Cap * 0.3 * 0.8 * cov.Lv(Act(m)));
-                    if (tg.Count > 0) Note(n, "周围八格 " + string.Join("、", tg) + " 叠层上限 +30%");
-                }
-                if (nm == "阿米娅" && front is not null && Info[front].StacksLayers)
-                {
-                    stk += Info[front].TriggersPerRound * cov.Lv(Act(front)) * 0.8;
-                    Note(n, $"身前 {front} 每次叠层额外 +1");
-                }
-                if (nm == "华法琳" && front is not null)
-                {
-                    int k = Math.Min(7, Info[front].SkillCasts);
-                    stk += k * cov.Lv(Act(front));
-                    Note(n, $"身前 {front} 开技能叠层（约 {k} 次/回合）");
-                }
-                if (nm == "铃兰" && front is not null && Info[front].OnceAmount > 0)
-                {
-                    stk += Info[front].OnceAmount * cov.Lv(Act(front));
-                    Note(n, $"身前 {front} 每回合重复触发“获得时”");
-                }
-                if (nm == "塞雷娅" && front is not null && Info[front].Trait.Contains("休整期结束时"))
-                {
-                    // The copy behaves as if 塞雷娅 had the trait: "自身" / "身前一格" / "同一行" are hers.
-                    double copied = RoundEndValue(Info[front], n, v.Cell, v.Facing, pl, at, cov);
-                    stk += copied;
-                    Note(n, $"复制身前 {front} 的休整期结束时特质（叠层价值约 {copied:0.#}）");
-                }
-                if (nm == "浊心斯卡蒂")
-                {
-                    var cells = I.Offsets[(int)v.Facing].Select(o => new BoardCell(v.Cell.Col + o.Col, v.Cell.Row + o.Row)).ToHashSet();
-                    int k = pl.Count(kv => kv.Key != n && cells.Contains(kv.Value.Cell));
-                    stk += 2 * Math.Min(k, 10) * cov.Lv(["阿戈尔"]);
-                    Note(n, $"范围内 {k} 名友方（每人 +2 阿戈尔）");
-                }
-                if (I.Around4)
-                {
-                    var nb = pl.Where(kv => kv.Key != n && Manhattan(kv.Value.Cell, v.Cell) == 1 && Info[kv.Key].Role == PlacementRole.Damage)
-                        .Select(kv => kv.Key).ToList();
-                    comb += nb.Sum(m => 3 * Info[m].Power);
-                    if (nb.Count > 0) Note(n, "周围四格增益 " + string.Join("、", nb));
-                }
-                if (RowOfThree.Contains(nm) || nm == "罗比菈塔")
-                {
-                    int rowCount = pl.Count(kv => kv.Value.Cell.Row == v.Cell.Row);
-                    if (nm == "罗比菈塔")
-                    {
-                        stk += 2 * rowCount * cov.Lv(new[] { "坚守", "助力" }.Where(cov.Active.Contains));
-                        if (rowCount == 1) stackBefore = stk; // Her own layer does not require a flank.
-                        Note(n, $"同一行 {rowCount} 人");
-                    }
-                    else if (rowCount >= 3) { stk += 12; Note(n, $"同一行 {rowCount} 人，触发"); }
-                    else Note(n, $"同一行只有 {rowCount} 人，未触发");
-                }
-                // Only a realised positional benefit can justify leaving the route without contact.
-                if (idleFlanks?.Contains(n) == true && comb == combatBefore && stk == stackBefore)
-                    comb -= 12;
-                if (I.KillRange)
-                {
-                    double c = 0;
-                    foreach (var (dx, dy) in I.Offsets[(int)v.Facing]) c += kz.GetValueOrDefault(new BoardCell(v.Cell.Col + dx, v.Cell.Row + dy));
-                    stk += 1.8 * c;
-                    Note(n, $"范围内击倒 / 控制叠层：罩住拦截点及前方 1~2 格（{c:0.0}）");
-                }
-            }
-
-            // Operators' own stacking (not tied to where they stand); matters for choosing who goes on the field.
-            foreach (var (n, v) in pl)
-            {
-                var I = Info[n];
-                if (I.KillRange || I.SelfFront > 0 || I.SelfBack > 0 || I.Name == "罗比菈塔" || I.StackKind is not ("covenant" or "self")) continue;
-                double own = I.Trait.Contains("休整期结束时") ? RoundEndValue(I, n, v.Cell, v.Facing, pl, at, cov)
-                    : I.StackPerRound * cov.Lv(I.StackKind == "self" ? Act(n) : I.StackCovenants.Where(cov.Active.Contains));
-                stk += own;
-                if (own > 0 && I.Name == "涤火杰西卡") Note(n, $"按满层估算：场上 {pl.Count} 人都带装备，维多利亚 / 坚守各 +{2 * pl.Count} 层");
-            }
-
-            // Activating covenants is worth something in itself; bench-effective operators still stack.
-            double activation = 0;
-            foreach (var c in cov.Active)
-            {
-                bool core = _owner._covenants.TryGetValue(c, out var ci) && ci.BondType == "SEASON";
-                activation += core ? 14 : 7;
-                if (core && cov.Counts.GetValueOrDefault(c) >= 6) activation += 30;
-            }
-            double maxLv = cov.LayerValue.Values.DefaultIfEmpty(0).Max();
-            foreach (var n in _pool.Where(n => !pl.ContainsKey(n)))
-                if (Info[n].BenchOk) stk += 6 * maxLv;
-
+            double stk = ScoreTraits(pl, cov, kz, notes, ref comb);
             bd.Combat = comb;
             bd.Stack = stk;
-            bd.Activation = activation;
-            bd.Total = comb + activation + _options.StackWeight * stk;
+            bd.Total = comb + cov.Activation + _options.StackWeight * stk;
+            if (_options.MinimizeMoves)
+                foreach (var (key, live) in _options.Live)
+                {
+                    if (!pl.TryGetValue(key, out var pos) || pos.Cell != live.Cell) bd.Total -= 4;
+                    else if (live.Facing is { } facing && facing != pos.Facing) bd.Total -= 0.6;
+                }
             return bd;
         }
 
