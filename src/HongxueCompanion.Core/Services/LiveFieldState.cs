@@ -5,6 +5,7 @@ namespace HongxueCompanion.Core.Services;
 
 public sealed record LiveUnit(FieldMark Mark, long Id, string? Name, string? Purchase, bool Final, bool Manual)
 {
+    public Facing? Facing { get; internal init; }
     public bool IsElite { get; internal init; }
     public bool Passive { get; internal init; }
     public IReadOnlyList<ushort> Equipment { get; internal init; } = [];

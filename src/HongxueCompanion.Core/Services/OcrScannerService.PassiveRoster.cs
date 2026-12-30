@@ -62,11 +62,22 @@ public partial class OcrScannerService
                 uncertain.Add(slot);
                 continue;
             }
-            units.Add(PassiveUnit(slot, op.OperatorName, op.IsElite, false) with { Equipment = piece.Equipment.AsSpan().ToArray() });
+            units.Add(PassiveUnit(slot, op.OperatorName, op.IsElite, false) with
+            {
+                Equipment = piece.Equipment.AsSpan().ToArray(),
+                Facing = slot.Bench ? null : PassiveChessCatalog.FacingOf(piece)
+            });
         }
         foreach (var edit in _passiveEdits.Values)
-            if (edit != null) units.Add(edit with { Equipment = next.Roster.FirstOrDefault(p =>
-                PassiveChessCatalog.Slot(p) == edit.Mark.Slot).Equipment.AsSpan().ToArray() });
+        {
+            if (edit == null) continue;
+            var piece = next.Roster.FirstOrDefault(p => PassiveChessCatalog.Slot(p) == edit.Mark.Slot);
+            units.Add(edit with
+            {
+                Equipment = piece.Equipment.AsSpan().ToArray(),
+                Facing = edit.Mark.Slot.Bench || piece == default ? null : PassiveChessCatalog.FacingOf(piece)
+            });
+        }
         return SetPassiveRoster(units, round, [.. uncertain]) with { FirstPassive = first };
     }
 
@@ -114,7 +125,7 @@ public partial class OcrScannerService
                 !ReferenceEquals(roster.Units.FirstOrDefault(u => u.Mark.Slot == slot), target)) return false;
             var units = roster.Units.Where(u => u.Mark.Slot != slot).ToList();
             var edit = name == null ? null : PassiveUnit(slot, name, target?.Name == name && target.IsElite, true)
-                with { Equipment = target?.Equipment ?? [] };
+                with { Equipment = target?.Equipment ?? [], Facing = target?.Facing };
             _passiveEdits[slot] = edit;
             if (edit != null) units.Add(edit);
             ownership = SetPassiveRoster(units, frame.Round, [.. frame.UncertainSlots.Where(s => s != slot)])

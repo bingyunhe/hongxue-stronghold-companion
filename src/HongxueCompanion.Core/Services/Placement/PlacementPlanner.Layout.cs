@@ -12,9 +12,9 @@ public sealed partial class PlacementPlanner
 
         public double LayoutScore(Dictionary<string, (BoardCell Cell, Facing Facing)> pl) => Layout(pl, null).Total;
 
-        private Breakdown Layout(Dictionary<string, (BoardCell Cell, Facing Facing)> pl, Dictionary<string, List<string>>? notes)
+        private Breakdown Layout(Dictionary<string, (BoardCell Cell, Facing Facing)> pl, Dictionary<string, List<string>>? notes, Breakdown? retained = null)
         {
-            var result = Evaluate(pl, notes);
+            var result = Evaluate(pl, notes, retained);
             if (_wave.IsDefault) return result;
             double exposure = 0;
             foreach (var (key, pos) in pl)
@@ -41,12 +41,12 @@ public sealed partial class PlacementPlanner
                     continue;
                 }
                 double visits = 0;
-                bool checkContact = _options.WaveRound < 14 && !unit.Melee && !unit.Healer && result.Contact.Count > 0;
+                bool checkContact = _options.WaveRound < 14 && !unit.Melee && !unit.Healer && result.HasContact;
                 foreach (var (dx, dy) in unit.Offsets[(int)pos.Facing])
                 {
                     var cell = new BoardCell(pos.Cell.Col + dx, pos.Cell.Row + dy);
                     if (PlacementSampleProvider.WaveIndex(cell.Col, cell.Row) is int j)
-                        visits += _wave[j] / 255.0 * (checkContact && !result.Contact.ContainsKey(cell) ? 0.2 : 1);
+                        visits += _wave[j] / 255.0 * (checkContact && result.Contact[Board.Slot(cell)] == 0 ? 0.2 : 1);
                 }
                 exposure += unit.WavePower * visits * TileMultiplier(unit, pos.Cell, pos.Facing).Mult;
                 if (_boss is not null && unit.Role == PlacementRole.Damage)

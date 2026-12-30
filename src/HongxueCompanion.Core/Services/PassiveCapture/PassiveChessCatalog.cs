@@ -44,6 +44,15 @@ internal static class PassiveChessCatalog
         return null;
     }
 
+    internal static Models.Facing? FacingOf(Piece piece) => piece.Direction switch
+    {
+        0 => Models.Facing.Up,
+        1 => Models.Facing.Right,
+        2 => Models.Facing.Down,
+        3 => Models.Facing.Left,
+        _ => null
+    };
+
     internal static FieldSlot? Slot(Piece piece)
     {
         if (piece.BenchIndex is int col) return col is >= 0 and <= 9 ? new(9 - col, -1) : null;

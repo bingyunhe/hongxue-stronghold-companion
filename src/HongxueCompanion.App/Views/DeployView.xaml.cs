@@ -35,7 +35,7 @@ public partial class DeployView : UserControl
     private static readonly Brush PinBrush = Frozen(Color.FromRgb(0xE8, 0xC0, 0x60));
 
     private IReadOnlyDictionary<string, Operator> _operators = new Dictionary<string, Operator>();
-    private PlacementPlanner? _planner;
+    private IPlacementPlanService? _planner;
     private GarrisonBoardData? _board;
     private GarrisonRoundRouteStore? _roundRouteStore;
     private int? _routeRound;
@@ -127,6 +127,7 @@ public partial class DeployView : UserControl
         _roster = new(null, null, []);
         _recommendationRoster = null;
         _frozenCandidates = null;
+        MinimizeMoves.IsChecked = false;
         _tracking!.StartNewRun();
         SetStatus(null);
         OnMapChanged();
@@ -136,10 +137,11 @@ public partial class DeployView : UserControl
 
     public void Initialize(IReadOnlyDictionary<string, Operator> operators, IEnumerable<CovenantInfo> covenants,
         GarrisonBoardData? board, TrackingViewModel tracking, SettingsManager settings, DeployPoolState state, bool showInGame,
-        GarrisonRoundRouteStore? roundRoutes = null, IPlacementSampleProvider? samples = null)
+        GarrisonRoundRouteStore? roundRoutes = null, IPlacementSampleProvider? samples = null,
+        IPlacementPlanService? planning = null)
     {
         _operators = operators;
-        _planner = samples == null ? new(operators, covenants) : new(operators, covenants, samples);
+        _planner = planning ?? (samples == null ? new PlacementPlanner(operators, covenants) : new PlacementPlanner(operators, covenants, samples));
         _board = board;
         _roundRouteStore = roundRoutes;
         _tracking = tracking;
@@ -166,10 +168,18 @@ public partial class DeployView : UserControl
         _operators = data.Operators.GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First());
         _planner = new PlacementPlanner(_operators, data.Covenants, data.PlacementSamples);
         _planCts?.Cancel();
+        _plan = _recommended = null;
+        _working = [];
+        _recommendedPool = [];
+        _frozenCandidates = null;
+        _dirty = false;
         _board = data.BoardData;
+        _lastSeen = (_recognized?.Map ?? _lastSeen) is { } previous ? _board.Find(previous.Id) : null;
+        _recognized = null;
+        _routeMap = null;
         _automaticMap = _automaticMap == null ? null : _board.Find(_automaticMap.Id);
-        _lastSeen = _lastSeen == null ? null : _board.Find(_lastSeen.Id);
         _roundRouteStore = data.RoundRoutes;
+        PublishPlan();
         if (!_ready) return;
         _liveScanner?.SetReviewExclusions(PersonalScannerExclusions(), _runExcluded);
         BuildMapChoices();
@@ -282,6 +292,7 @@ public partial class DeployView : UserControl
             if (!bossRound) _recognizedBossSide = null;
             if (bossRound || IsBossRound(_routeMode, _routeRound)) _lastPos.Clear();
         }
+        bool liveRoundChanged = _routeRound != round && DisplayRoster.Units.Count > 0;
         _routeRound = round;
         _routeMode = mode;
         _routeEnemies = enemies;
@@ -302,7 +313,7 @@ public partial class DeployView : UserControl
         if (_shownPage == Page.Main) DrawBoard();
         else RefreshBoardRoutes();
         if (ShowingLive) return;
-        if (_state.Mode == PlacementMode.Balanced &&
+        if (!liveRoundChanged && _state.Mode == PlacementMode.Balanced &&
             (previousWave < 14 && PlacementWave < 14 || previousWave == PlacementWave && previousBoss == PlacementBoss)) return;
         UpdateWavePlan();
     }
@@ -339,6 +350,7 @@ public partial class DeployView : UserControl
         _plan = _recommended = null;
         _working = [];
         RefreshAll();
+        PublishPlan();
         ScheduleReplan();
     }
 
@@ -358,7 +370,13 @@ public partial class DeployView : UserControl
         }
         if (e.PropertyName == nameof(TrackingViewModel.TrackedOperators)) HookTracking();
         if (e.PropertyName is nameof(TrackingViewModel.TrackedOperators) or nameof(TrackingViewModel.TerminalLevel) or nameof(TrackingViewModel.SelectedStageChoice))
-            Dispatcher.BeginInvoke(() => { RefreshAll(); ScheduleReplan(); });
+            InvalidateTracking();
+    }
+
+    private void InvalidateTracking()
+    {
+        if (Dispatcher.CheckAccess()) _planCts?.Cancel();
+        Dispatcher.BeginInvoke(() => { RefreshAll(); ScheduleReplan(); });
     }
 
     private NotifyCollectionChangedEventHandler? _trackingHandler;
@@ -368,7 +386,7 @@ public partial class DeployView : UserControl
     {
         if (_hooked is not null && _trackingHandler is not null) _hooked.CollectionChanged -= _trackingHandler;
         _hooked = _tracking?.TrackedOperators;
-        _trackingHandler = (_, _) => { if (!_applyingField && _tracking?.StageTargetsUpdating != true) Dispatcher.BeginInvoke(() => { RefreshAll(); ScheduleReplan(); }); };
+        _trackingHandler = (_, _) => { if (!_applyingField && _tracking?.StageTargetsUpdating != true) InvalidateTracking(); };
         if (_hooked is not null) _hooked.CollectionChanged += _trackingHandler;
     }
 
@@ -385,9 +403,11 @@ public partial class DeployView : UserControl
         DeployPoolBuilder.Build(_tracking?.DisplayOperators ?? [], _operators, _state, _poolBans ?? _runExcluded);
 
     /// <summary>Owned operators; a duplicated operator gives one candidate per copy (keys 冻河, 冻河#2…).</summary>
-    private List<PlacementCandidate> Candidates() => _frozenCandidates ?? _state.Owned.Distinct().Where(_operators.ContainsKey)
-        .SelectMany(name => Enumerable.Range(0, _state.CountOf(name))
-            .Select(copy => new PlacementCandidate(name, _state.IsElite(name), copy))).ToList();
+    private List<PlacementCandidate> Candidates() =>
+        _frozenCandidates ?? PlacementPlanRequest.Candidates(_state, _operators, PlanningRoster, CurrentMap?.Id, _routeRound);
+
+    private bool IsEliteCopy(string key) =>
+        _recommendedPool.FirstOrDefault(c => c.Key == key)?.IsElite ?? _state.IsElite(NameOf(key));
 
     private static string NameOf(string key) => PlacementKeys.NameOf(key);
     /// <summary>Display name of a key: 冻河#2 → 冻河②.</summary>
@@ -408,6 +428,7 @@ public partial class DeployView : UserControl
     private void ScheduleReplan()
     {
         if (!_ready) return;
+        _planCts?.Cancel();
         _replanTimer.Stop();
         _replanTimer.Start();
     }
@@ -425,26 +446,28 @@ public partial class DeployView : UserControl
         }
     }
 
-    private PlacementOptions Options() => new()
-    {
-        FieldCount = _state.FieldCount,
-        Mode = _state.Mode,
-        Pins = new Dictionary<string, PlacementPin>(_pins),
-        PreferredMembers = _tracking?.CurrentMapLineup is { } source && _state.MapLineupId == source.Id
-            ? _tracking.TrackedOperators.SelectMany(e => e.Origins.Where(o => o.LineupId == source.Id && o.StageId == source.SelectedStageId)
-                .Select((_, copy) => PlacementKeys.Of(e.Name, copy))).ToHashSet() : null,
-        WaveRound = PlacementWave,
-        BossName = PlacementBoss,
-        RoundRoutes = _state.Mode != PlacementMode.Balanced && _routeEnemies?.IsPartial == false && CurrentMap is { } map
-            ? RoundRoutesFor(map) : null,
-    };
+    private LiveRoster PlanningRoster =>
+        DisplayRoster.Observations.LastOrDefault() is { } frame && _liveScanner?.IsCurrentOwnership(frame) == false
+            ? new(null, null, []) : DisplayRoster;
 
-    private async Task ReplanAsync()
+    private PlacementPlanRequest Request(GarrisonMap map) => PlacementPlanRequest.Create(map, Candidates(),
+        _state, _pins, _tracking?.CurrentMapLineup, _tracking?.TrackedOperators ?? [], PlanningRoster,
+        MinimizeMoves.IsChecked == true, _routeRound, PlacementWave, PlacementBoss,
+        _state.Mode != PlacementMode.Balanced && _routeEnemies?.IsPartial == false ? RoundRoutesFor(map) : null);
+
+    private void OnMinimizeMovesChanged(object sender, RoutedEventArgs e)
     {
+        if (!_ready || ShowingLive) return;
+        ScheduleReplan();
+    }
+
+    internal async Task ReplanAsync()
+    {
+        _replanTimer.Stop();
         _planCts?.Cancel();
         var map = CurrentMap;
-        var pool = Candidates();
-        if (_planner is not { } planner || map is null || pool.Count == 0)
+        var request = map is null ? null : Request(map);
+        if (_planner is not { } planner || request is null || request.Pool.Count == 0)
         {
             _plan = _recommended = null;
             _recommendedPool = [];
@@ -453,32 +476,45 @@ public partial class DeployView : UserControl
             PublishPlan();
             return;
         }
-        foreach (var key in _pins.Keys.Where(k => !pool.Any(c => c.Key == k)).ToList()) _pins.Remove(key);
+        foreach (var key in _pins.Keys.Except(request.Options.Pins.Keys).ToArray()) _pins.Remove(key);
         var cts = _planCts = new CancellationTokenSource();
-        var options = Options();
         SetStatus("正在计算站位…");
         SetComputing(true);
         RecomputeButton.IsEnabled = false;
         try
         {
-            var plan = await Task.Run(() => planner.Plan(map, pool, options, cts.Token), cts.Token);
-            if (cts.IsCancellationRequested) return;
+            var plan = await Task.Run(() => planner.Plan(request, cts.Token), cts.Token);
+            if (cts.IsCancellationRequested || _planCts != cts || planner != _planner) return;
+            if (!ReferenceEquals(CurrentMap, request.Map) || !request.Pool.SequenceEqual(Candidates()) ||
+                request.Options.Live.Count > 0 && PlanningRoster.Units.Count == 0)
+            {
+                ScheduleReplan();
+                return;
+            }
             _recommended = _plan = plan;
-            _recommendedPool = pool;
+            _recommendedPool = request.Pool;
             _working = plan.Placed.ToDictionary(p => p.Key, p => (p.Cell, p.Facing));
             _dirty = false;
             if (_selected is not null && plan.Find(_selected) is null) _selected = null;
             SetStatus(null);
         }
-        catch (OperationCanceledException) { return; }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
+            if (cts.IsCancellationRequested || _planCts != cts) return;
             Core.AppLogger.Warn("Deploy", $"Placement planning failed: {ex.Message}");
             SetStatus("站位计算出错：" + ex.Message);
         }
         finally
         {
-            if (_planCts == cts) { RecomputeButton.IsEnabled = true; SetComputing(false); }
+            if (_planCts == cts)
+            {
+                _planCts = null;
+                if (cts.IsCancellationRequested) SetStatus(null);
+                RecomputeButton.IsEnabled = true;
+                SetComputing(false);
+            }
+            cts.Dispose();
         }
         RefreshAll();
         PublishPlan();
@@ -487,7 +523,10 @@ public partial class DeployView : UserControl
     private void Reevaluate()
     {
         if (_planner is null || CurrentMap is not { } map) return;
-        _plan = _planner.Evaluate(map, Candidates(), _working, Options());
+        _planCts?.Cancel();
+        var request = Request(map);
+        _plan = _planner.Evaluate(map, request.Pool, _working, request.Options);
+        if (!_dirty) _recommended = _plan;
         RefreshAll();
         PublishPlan();
     }
@@ -554,11 +593,46 @@ public partial class DeployView : UserControl
         if (page == Page.NoMap) { RefreshNoMap(); return; }
         RefreshHeader();
         DrawBoard();
+        RefreshPlacementSummary();
         if (ShowingLive) { RefreshLiveRows(); return; }
         BenchRow.Columns = 2;
         RefreshBench();
         RefreshPlanList();
         RefreshDetail();
+    }
+
+    private void RefreshPlacementSummary()
+    {
+        var plan = ShowingLive ? null : _plan;
+        bool hasLive = !ShowingLive && CurrentMap is { } map && Request(map).Options.Live.Count > 0;
+        MoveCard.Visibility = hasLive ? Visibility.Visible : Visibility.Collapsed;
+        if (hasLive)
+        {
+            var moves = plan?.Moves;
+            MoveSummary.Text = moves is null ? "正在匹配实况站位…" :
+                $"换格或下场 {moves.Relocations.Count} 人 · 仅转向 {moves.Turns.Count} 人";
+            var details = new List<string>();
+            if (moves != null)
+            {
+                foreach (var move in moves.Relocations)
+                    details.Add(Display(move.Key) + "→" + (move.To is { } cell ? PlacementCells.Code(cell) : "整备区"));
+                foreach (var turn in moves.Turns)
+                    details.Add(Display(turn.Key) + PlacementCells.FacingText(DisplayFacing(turn.Facing!.Value)));
+                if (moves.UnknownFacings > 0) details.Add($"{moves.UnknownFacings} 人朝向未知，未计转向");
+            }
+            MoveDetails.Text = details.Count > 0 ? string.Join("、", details) : "开启后，收益接近时优先保留实况站位";
+        }
+        bool unassigned = plan?.UnassignedLayers.Count > 0;
+        LayerCard.Visibility = plan?.Layers.Count > 0 || unassigned ? Visibility.Visible : Visibility.Collapsed;
+        ConditionalLayers.Visibility = unassigned ? Visibility.Visible : Visibility.Collapsed;
+        ConditionalLayers.Text = unassigned ? "待定 · " + string.Join("、", plan!.UnassignedLayers.Select(c =>
+            $"{Display(c.Source)} +{c.Layers:0.##}（{c.Condition}）")) : "";
+        LayerRows.ItemsSource = plan?.Layers.Select(row => new
+        {
+            row.Name, Amount = $"+{row.Layers:0.##}",
+            Sources = string.Join("、", row.Contributions.GroupBy(c => (c.Source, c.Condition))
+                .Select(g => $"{Display(g.Key.Source)} +{g.Sum(c => c.Layers):0.##}（{g.Key.Condition}）"))
+        }).ToArray();
     }
 
     private void RefreshHeader()
@@ -912,7 +986,7 @@ public partial class DeployView : UserControl
                 Place(new Rectangle { Width = S - 8, Height = S - 8, Stroke = accentBorder, StrokeDashArray = [2, 2], RadiusX = 2, RadiusY = 2, IsHitTestVisible = false },
                     CellX(cell.Col) + 4, CellY(cell.Row) + 4);
             }
-            if (_operators.GetValueOrDefault(NameOf(sel))?.Profile?.RangeFor(_state.IsElite(NameOf(sel))) is { } range)
+            if (_operators.GetValueOrDefault(NameOf(sel))?.Profile?.RangeFor(IsEliteCopy(sel)) is { } range)
                 foreach (var (dx, dy) in range.Offsets(sv.Facing))
                 {
                     var c = new BoardCell(sv.Cell.Col + dx, sv.Cell.Row + dy);
@@ -1215,7 +1289,7 @@ public partial class DeployView : UserControl
                 dock.Children.Add(pin);
             }
             var body = new StackPanel { ClipToBounds = true, Margin = new Thickness(6, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
-            body.Children.Add(Text(Display(p.Key) + (_state.IsElite(p.Name) ? " · 精" : ""), 11, "TextPrimaryBrush", bold: true));
+            body.Children.Add(Text(Display(p.Key) + (IsEliteCopy(p.Key) ? " · 精" : ""), 11, "TextPrimaryBrush", bold: true));
             if (opData is not null)
             {
                 var covenants = Text("", 9.5, "TextSecondaryBrush");
@@ -1275,7 +1349,7 @@ public partial class DeployView : UserControl
             Child = new TextBlock { Text = PlacementRoleText.Of(p.Role), FontSize = 9, Foreground = RoleBrush(p.Role) },
         });
         if (op?.Profile is { } prof)
-            line1.Children.Add(Text($"{prof.Profession} · {op.Tier} 阶" + (_state.IsElite(NameOf(sel)) ? " · 精锐" : ""), 10, "TextSecondaryBrush", margin: new Thickness(6, 0, 0, 0)));
+            line1.Children.Add(Text($"{prof.Profession} · {op.Tier} 阶" + (IsEliteCopy(sel) ? " · 精锐" : ""), 10, "TextSecondaryBrush", margin: new Thickness(6, 0, 0, 0)));
         titles.Children.Add(line1);
         string where = $"{PlacementCells.Code(v.Cell)} · {PlacementCells.FacingText(DisplayFacing(v.Facing))}";
         titles.Children.Add(Text(moved ? $"拖到 {where} · 推荐位置是 {rec!.CellCode}" : where + (_pins.ContainsKey(sel) ? " · 已固定" : ""),
@@ -1307,7 +1381,8 @@ public partial class DeployView : UserControl
 
         if (_planner is not null && CurrentMap is { } map)
         {
-            var alts = _planner.Alternatives(map, Candidates(), _working, sel, Options());
+            var request = Request(map);
+            var alts = _planner.Alternatives(map, request.Pool, _working, sel, request.Options);
             if (alts.Count > 0)
             {
                 DetailBody.Children.Add(Text("其他位置", 11, "TextPrimaryBrush", bold: true, margin: new Thickness(0, 10, 0, 2)));
@@ -1411,10 +1486,8 @@ public partial class DeployView : UserControl
             return;
         }
         _working = _recommended.Placed.ToDictionary(p => p.Key, p => (p.Cell, p.Facing));
-        _plan = _recommended;
         _dirty = false;
-        RefreshAll();
-        PublishPlan();
+        Reevaluate();
     }
 
     // ── Dragging on the mini board ─────────────────────────────────────────
@@ -1498,7 +1571,7 @@ public partial class DeployView : UserControl
         if (_suppressSelection || !_ready || ModeList.SelectedIndex < 0) return;
         HideCorrection();
         if (!ShowingLive) _returnMode = null;
-        if (ShowingLive) _frozenCandidates = null;
+        if (ShowingLive) { _frozenCandidates = null; _replanTimer.Stop(); }
         _recommendationRoster = ShowingLive ? null : _recommendationRoster ?? _roster;
         _planCts?.Cancel();
         FieldCountList.IsEnabled = !ShowingLive;

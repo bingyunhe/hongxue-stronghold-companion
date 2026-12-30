@@ -77,7 +77,8 @@ public partial class DeployView
             return;
         }
         bool passive = roster.Observations.LastOrDefault()?.Passive == true;
-        if (_recommendationRoster is not null && !passive)
+        bool leavingPassive = !passive && _recommendationRoster?.Observations.LastOrDefault()?.Passive == true;
+        if (_recommendationRoster is not null && !passive && !explicitRead && !leavingPassive)
         {
             _roster = roster;
             RefreshOperatorSync();
@@ -85,14 +86,30 @@ public partial class DeployView
         }
         var previousMap = CurrentMap?.Id;
         var previous = _ready && !ShowingLive ? Candidates() : null;
+        var previousLive = previous != null && CurrentMap is { } mapBefore
+            ? PlacementPlanRequest.ReadLive(mapBefore, DisplayRoster, _routeRound, previous.Select(c => c.Key).ToHashSet()) : null;
         _roster = roster;
         if (passive) _frozenCandidates = null;
-        if (_ready && !ShowingLive && (passive || IsVisible && roster.Units.Count > 0))
+        if (_ready && !ShowingLive && (passive || explicitRead || leavingPassive || IsVisible && roster.Units.Count > 0))
             _recommendationRoster = roster;
         if (previous is not null && (previousMap != CurrentMap?.Id || !previous.SequenceEqual(Candidates())))
         {
             _planCts?.Cancel();
             ScheduleReplan();
+        }
+        else if (previousLive != null && CurrentMap is { } current)
+        {
+            var live = Request(current).Options.Live;
+            if (live.Count != previousLive.Count || live.Any(p => !previousLive.TryGetValue(p.Key, out var old) || p.Value != old))
+            {
+                if (MinimizeMoves.IsChecked == true || _planCts != null || _plan == null ||
+                    !_recommendedPool.SequenceEqual(Candidates()))
+                {
+                    RefreshPlacementSummary();
+                    ScheduleReplan();
+                }
+                else Reevaluate();
+            }
         }
         if (_ready && ShowingLive && _shownPage == Page.Main)
         {

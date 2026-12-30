@@ -11,6 +11,8 @@ public sealed record PlacementOptions
     /// <summary>Operators the player fixed by hand.</summary>
     public IReadOnlyDictionary<string, PlacementPin> Pins { get; init; } = new Dictionary<string, PlacementPin>();
     public IReadOnlySet<string>? PreferredMembers { get; init; }
+    public IReadOnlyDictionary<string, LivePlacement> Live { get; init; } = new Dictionary<string, LivePlacement>();
+    public bool MinimizeMoves { get; init; }
     public int Seed { get; init; } = 1;
     public int Iterations { get; init; } = 5000;
     public int Restarts { get; init; } = 5;
@@ -43,8 +45,11 @@ public sealed record PlacementOptions
 /// </list>
 /// 阿戈尔's devour and the snow map's stealth cells are not modelled.
 /// </summary>
-public sealed partial class PlacementPlanner
+public sealed partial class PlacementPlanner : IPlacementPlanService
 {
+    public PlacementPlan Plan(PlacementPlanRequest request, CancellationToken cancellation) =>
+        Plan(request.Map, request.Pool, request.Options, cancellation);
+
     private readonly IReadOnlyDictionary<string, Operator> _operators;
     private readonly IReadOnlyDictionary<string, CovenantInfo> _covenants;
     private readonly IPlacementSampleProvider _samples;

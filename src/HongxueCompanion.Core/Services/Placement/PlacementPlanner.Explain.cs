@@ -16,6 +16,7 @@ public sealed partial class PlacementPlanner
         public PlacementPlan Explain(Dictionary<string, (BoardCell Cell, Facing Facing)> pl)
         {
             var notes = pl.Keys.ToDictionary(k => k, _ => new List<string>());
+            _ledger = [];
             var bd = Layout(pl, notes);
             var placed = pl.OrderBy(kv => Order(kv.Key, kv.Value.Cell))
                 .Select(kv => new PlacedOperator(Info[kv.Key].Name, kv.Value.Cell, kv.Value.Facing, Info[kv.Key].Role,
@@ -61,6 +62,12 @@ public sealed partial class PlacementPlanner
 
             return new PlacementPlan
             {
+                Layers = _ledger.Select(pair => new CovenantLayers(pair.Key, pair.Value.Sum(x => x.Layers), pair.Value))
+                    .OrderByDescending(x => x.Layers).ThenBy(x => x.Name, StringComparer.Ordinal).ToArray(),
+                UnassignedLayers = _unassigned,
+                Moves = DescribeMoves(pl),
+                CompoundGain = _compoundGain,
+                EvaluationCount = _evaluations,
                 Map = Board.Map,
                 Placed = placed,
                 Bench = bench,
@@ -70,6 +77,21 @@ public sealed partial class PlacementPlanner
                 Stacking = Math.Round(bd.Stack, 1),
                 Total = Math.Round(bd.Total, 1),
             };
+        }
+
+        private PlacementMoves? DescribeMoves(Dictionary<string, (BoardCell Cell, Facing Facing)> pl)
+        {
+            if (_options.Live.Count == 0) return null;
+            List<PlacementChange> moved = [], turned = [];
+            int unknown = 0;
+            foreach (var (key, live) in _options.Live)
+            {
+                if (!pl.TryGetValue(key, out var pos)) moved.Add(new(key, live.Cell, null, null));
+                else if (pos.Cell != live.Cell) moved.Add(new(key, live.Cell, pos.Cell, pos.Facing));
+                else if (live.Facing is null) unknown++;
+                else if (pos.Facing != live.Facing) turned.Add(new(key, live.Cell, pos.Cell, pos.Facing));
+            }
+            return new(moved, turned, unknown);
         }
 
         /// <summary>List order: lower route front to back, then upper route, then everyone else.</summary>

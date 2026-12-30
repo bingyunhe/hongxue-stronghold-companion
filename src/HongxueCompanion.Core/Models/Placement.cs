@@ -52,6 +52,14 @@ public sealed record PlacementAlternative(BoardCell Cell, Facing Facing, double 
     public string CellCode => PlacementCells.Code(Cell);
 }
 
+public readonly record struct LivePlacement(BoardCell Cell, Facing? Facing, bool? Equipped = null);
+public sealed record PlacementChange(string Key, BoardCell From, BoardCell? To, Facing? Facing);
+public sealed record PlacementMoves(IReadOnlyList<PlacementChange> Relocations,
+    IReadOnlyList<PlacementChange> Turns, int UnknownFacings);
+
+public sealed record LayerContribution(string Source, double Layers, string Condition);
+public sealed record CovenantLayers(string Name, double Layers, IReadOnlyList<LayerContribution> Contributions);
+
 public sealed class PlacementPlan
 {
     public required GarrisonMap Map { get; init; }
@@ -59,6 +67,11 @@ public sealed class PlacementPlan
     public required IReadOnlyList<BenchedOperator> Bench { get; init; }
     public required IReadOnlyList<string> ActiveCovenants { get; init; }
     public required IReadOnlyList<PlacementCheck> Checks { get; init; }
+    public PlacementMoves? Moves { get; init; }
+    public IReadOnlyList<CovenantLayers> Layers { get; init; } = [];
+    public IReadOnlyList<LayerContribution> UnassignedLayers { get; init; } = [];
+    internal double CompoundGain { get; init; }
+    internal int EvaluationCount { get; init; }
     public double Combat { get; init; }
     public double Stacking { get; init; }
     public double Total { get; init; }
