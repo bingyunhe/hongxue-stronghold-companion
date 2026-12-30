@@ -96,14 +96,31 @@ public sealed class LineupRoutePlanner
     [ThreadStatic] private static IReadOnlyList<string>? _mech;
 
     public PlannedRoute Plan(RouteRequest request, CancellationToken cancellationToken = default)
+        => PlanCore(request, cancellationToken, null);
+
+    internal PlannedRoute UpdateStage(RouteRequest request, PlannedRoute route, int index,
+        IReadOnlyList<CovenantPlaceholder> choices)
+    {
+        var stages = route.Stages.ToArray();
+        var stage = stages[index];
+        var names = LineupPlaceholderReducer.Replace(stage.Operators.Select(o => o.Name), stage.Placeholders, choices);
+        stages[index] = stage with
+        {
+            Operators = stage.Operators.Select((op, i) => op with { Name = names[i] }).ToArray(),
+            Placeholders = choices
+        };
+        return PlanCore(request, default, stages);
+    }
+
+    private PlannedRoute PlanCore(RouteRequest request, CancellationToken cancellationToken, RouteStage[]? existing)
     {
         _pith = request.Final.HasPith;
         _mech = request.Final.MechCovenants;
-        try { return PlanCore(request, cancellationToken); }
+        try { return BuildRoute(request, cancellationToken, existing); }
         finally { _pith = false; _mech = null; }
     }
 
-    private PlannedRoute PlanCore(RouteRequest request, CancellationToken cancellationToken)
+    private PlannedRoute BuildRoute(RouteRequest request, CancellationToken cancellationToken, RouteStage[]? existing)
     {
         var goals = request.Goals.Count > 0 ? request.Goals : request.Final.Goals;
         var finalNames = request.Final.Operators.Select(o => o.Name).ToHashSet(StringComparer.Ordinal);
@@ -115,61 +132,78 @@ public sealed class LineupRoutePlanner
             .ToHashSet(StringComparer.Ordinal);
         // A stacking stage fields as many people as the boss lineup; 暴躁铁皮 / Pith take one place in every stage.
         var piece = PlannerStrategies.PiecePlaces(request.Final.Strategy);
-        var stageDefs = request.Stages.Select(d =>
+        var stageDefs = existing?.Where(s => !s.IsFinal).Select(s => s.Definition).ToList() ?? request.Stages.Select(d =>
         {
             var def = d.Stacking ? d with { People = request.Final.People } : d;
             return def with { People = Math.Max(1, def.People - piece) };
         }).ToList();
-        request = new RouteRequest
-        {
-            Final = request.Final, Goals = request.Goals, BannedCovenants = request.BannedCovenants,
-            BannedOperators = request.BannedOperators, ExcludeMixedBannedOperators = request.ExcludeMixedBannedOperators,
-            Stages = stageDefs
-        };
-        var stageCount = request.Stages.Count;
+        var stageCount = stageDefs.Count;
         // Earlier layers accumulate for more rounds: 开局 1.3 … 四本 0.85 with the default four stages.
         double StageWeight(int s) => 0.7 + 0.15 * (stageCount - s);
         // A 先小后大 stage builds its own 小盟约; every other stage (and 后期 叠层) builds the route's goals.
         IReadOnlyList<PlannerGoal> StageGoals(RouteStageDefinition def) => def.Stacking || def.SmallGoals is null ? goals : def.SmallGoals;
-        var pool = _operators.Where(o => o.IsAvailableForPlanning)
-            .Where(o => !request.BannedOperators.Contains(o.Name))
+        var pool = _operators.Where(o => o.RequiredStrategyId.Length == 0 && o.IsAvailableForPlanning)
+            .Where(o => !request.BannedOperators.Contains(o.Name) && !CovenantBanRules.HasMissingCovenant(o, request.MissingCovenants))
             .Where(o => !request.ExcludeMixedBannedOperators || !_planner.IsExcludedByBans(o, request.BannedCovenants))
             .ToList();
 
         // Backwards: 成型阵容 → 后期 → 中期 → 前期 → 开局.
-        var teams = new List<string>[request.Stages.Count];
+        var teams = existing?.Where(s => !s.IsFinal).Select(s => s.Operators.Select(o => o.Name).ToList()).ToArray()
+            ?? new List<string>[stageCount];
         HashSet<string> OtherCustoms(int stage) => teams.Where((team, index) => index != stage && team != null)
             .SelectMany(team => team).Concat(finalNames).Where(n => _byName.TryGetValue(n, out var op) && op.IsCustom)
             .ToHashSet(StringComparer.Ordinal);
         IReadOnlySet<string> next = finalNames;
-        for (var s = request.Stages.Count - 1; s >= 0; s--)
+        for (var s = stageCount - 1; existing == null && s >= 0; s--)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var team = SolveStage(request.Stages[s], pool, StageGoals(request.Stages[s]), next, finalNames, previous: null, teams[s], finalActive, StageWeight(s),
-                request.Stages[s].Stacking ? finalTransforms : NoTransforms, OtherCustoms(s));
+            var team = SolveStage(stageDefs[s], pool, StageGoals(stageDefs[s]), next, finalNames, previous: null, teams[s], finalActive, StageWeight(s),
+                stageDefs[s].Stacking ? finalTransforms : NoTransforms, OtherCustoms(s));
             teams[s] = team;
             // A stacking stage is a detour before the boss: earlier stages still head for the boss lineup.
-            if (!request.Stages[s].Stacking) next = team.ToHashSet(StringComparer.Ordinal);
+            if (!stageDefs[s].Stacking) next = team.ToHashSet(StringComparer.Ordinal);
         }
 
         // Then forwards: re-solve each stage knowing the previous one, so the route does not sell what it
         // just built or let a target covenant shrink again (开局 3 莱塔尼亚 → 前期 1 would be a bad route).
-        for (var s = 0; s < request.Stages.Count; s++)
+        for (var s = 0; existing == null && s < stageCount; s++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var after = s + 1 < request.Stages.Count && !request.Stages[s + 1].Stacking
+            var after = s + 1 < stageCount && !stageDefs[s + 1].Stacking
                 ? teams[s + 1].ToHashSet(StringComparer.Ordinal) : finalNames;
             var before = s > 0 ? teams[s - 1] : null;
-            teams[s] = SolveStage(request.Stages[s], pool, StageGoals(request.Stages[s]), after, finalNames, before, teams[s], finalActive, StageWeight(s),
-                request.Stages[s].Stacking ? finalTransforms : NoTransforms, OtherCustoms(s));
+            teams[s] = SolveStage(stageDefs[s], pool, StageGoals(stageDefs[s]), after, finalNames, before, teams[s], finalActive, StageWeight(s),
+                stageDefs[s].Stacking ? finalTransforms : NoTransforms, OtherCustoms(s));
+        }
+
+        var locked = request.Final.Operators.Where(o => o.IsLocked || o.TransformedCovenant != null).Select(o => o.Name)
+            .Concat(request.Final.Placeholders.Where(p => p.IsSelected).Select(p => p.Representative)).ToHashSet();
+        IReadOnlyList<CovenantPlaceholder> Choices(int index, RouteStageDefinition def, List<RouteOperator> ops,
+            IReadOnlyDictionary<string, string> transforms, IReadOnlyList<PlannerGoal> targets)
+        {
+            var reserved = teams.Where((_, i) => i != index).SelectMany(team => team)
+                .Concat(index == stageCount ? [] : finalNames).Distinct().Where(n => _byName.ContainsKey(n))
+                .Select(n => _byName[n]).Where(o => o.IsCustom).ToArray();
+            var names = ops.Select(o => o.Name).ToArray();
+            if (existing != null)
+                return LineupPlaceholderReducer.Refresh(existing[index].Placeholders, names, pool, def, reserved);
+            var members = ops.Select(o => new PlannedOperator(o.Name, o.TransformedCovenant, o.Covenants)
+            {
+                IsLocked = locked.Contains(o.Name), IsHarmony = _opCovenants[o.Name].Harmony
+            }).ToArray();
+            var counts = Count(names, transforms);
+            if (request.Final.Strategy == PlannerStrategy.Mech)
+                counts[LineupPlanner.MechCovenant] = counts.GetValueOrDefault(LineupPlanner.MechCovenant) + 1;
+            return LineupPlaceholderReducer.Reduce(members, counts, targets.Concat(def.Required),
+                pool, _covenants.Values, _pith, def, reserved);
         }
 
         // Forwards: annotate roles, new arrivals and replacements.
         var stages = new List<RouteStage>();
         IReadOnlySet<string> previous = new HashSet<string>();
-        for (var s = 0; s < request.Stages.Count; s++)
+        for (var s = 0; s < stageCount; s++)
         {
-            var def = request.Stages[s];
+            var def = stageDefs[s];
             var team = teams[s];
             var ops = team.Select(n => _byName[n])
                 .OrderBy(o => finalNames.Contains(o.Name) ? 0 : 1).ThenByDescending(o => o.Tier).ThenBy(o => o.Name, StringComparer.Ordinal)
@@ -189,6 +223,7 @@ public sealed class LineupRoutePlanner
             stages.Add(new RouteStage(def, ops, Status(team, stageTransforms, shownGoals))
             {
                 Summary = summary,
+                Placeholders = Choices(s, def, ops, stageTransforms, stageGoals),
                 Removed = previous.Where(n => !team.Contains(n)).Order(StringComparer.Ordinal).ToList()
             });
             previous = team.ToHashSet(StringComparer.Ordinal);
@@ -206,6 +241,7 @@ public sealed class LineupRoutePlanner
         stages.Add(new RouteStage(finalDef, finalOps, Status(finalTeam, transforms, goals))
         {
             Summary = Summarize(finalTeam, transforms, goals, finalDef.TerminalLevel, finalActive),
+            Placeholders = Choices(stageCount, finalDef, finalOps, transforms, goals),
             Removed = previous.Where(n => !finalNames.Contains(n)).Order(StringComparer.Ordinal).ToList(),
             IsFinal = true
         });

@@ -2256,7 +2256,7 @@ public partial class SidePanelWindow : Window
         PlannerVm = new LineupPlannerViewModel(_lineupPlanner, _allOperators, BanVm, LineupVm.Calculator.EquipmentRules)
         {
             CurrentTerminalLevel = TrackingVm.TerminalLevel,
-            TrackedOperatorsProvider = () => TrackingVm.TrackedOperators.Where(e => e.IsStageActive).Select(e => e.Name).ToList(),
+            TrackedOperatorsProvider = () => TrackingVm.TrackedOperators.Where(e => e.IsStageActive && !e.IsPlaceholderAlternative).Select(e => e.Name).ToList(),
             RunOnUiThread = action =>
             {
                 if (Dispatcher.CheckAccess()) action();

@@ -134,7 +134,7 @@ public partial class LineupEditorViewModel : ObservableObject
             AutoRouteContext = LineupPlannerViewModel.FormatAutoRouteContext(plan, conditions);
             const string prefix = "推荐理由：";
             var reason = plan.Candidate.StyleReason.Trim();
-            AutoRouteSource = new(plan.Candidate.MainCovenant, AutoPlanStyles.Name(plan.Style), $"{conditions.People} 人",
+            AutoRouteSource = new(plan.Candidate.MainCovenant, plan.Candidate.StyleName(plan.Style), $"{conditions.People} 人",
                 $"策略：{LineupPlannerViewModel.StrategyName(conditions.Strategy)}",
                 reason.StartsWith(prefix, StringComparison.Ordinal) ? reason[prefix.Length..].TrimStart() : reason,
                 Array.AsReadOnly(conditions.BannedCovenants), Array.AsReadOnly(conditions.BannedOperators),

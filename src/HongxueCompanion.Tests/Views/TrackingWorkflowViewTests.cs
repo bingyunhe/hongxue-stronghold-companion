@@ -20,6 +20,62 @@ namespace HongxueCompanion.Tests.Views;
 [Collection("WPF")]
 public sealed class TrackingWorkflowViewTests(WpfTestHost ui)
 {
+    [Fact, Trait("Layer", "ThemeMatrix")]
+    public Task PlaceholderProgressAndSatisfaction() => ui.RunAsync(() =>
+    {
+        var pool = new DeployPoolState { Owned = ["折光"] };
+        var vm = new TrackingViewModel();
+        vm.SetDeployPool(pool);
+        string[] names = ["折光", "车尔尼", "黑键"];
+        var lineup = new Lineup { Slots = [new() { OperatorName = names[0] }, new() { OperatorName = names[1] }] };
+        lineup.TrackingPlaceholders["final"] = [new(names[0], "莱塔尼亚", names), new(names[1], "莱塔尼亚", names)];
+        vm.TrackLineup(lineup);
+        var view = new TrackingView { DataContext = vm };
+        view.SetOperators(names.Select(n => new Operator { Name = n, Tier = 4 }).ToArray());
+        view.CompletionFilterList.SelectedIndex = 2;
+        var host = new Window { Content = view, Width = 280, Height = 600, WindowStyle = WindowStyle.None,
+            ResizeMode = ResizeMode.NoResize, ShowActivated = false, ShowInTaskbar = false, Left = -20000, Top = -20000 };
+        var ratios = new Dictionary<string, double>();
+        try
+        {
+            host.Show();
+            foreach (var width in new[] { 280, 310, 400 })
+            foreach (var theme in new[] { GameShopTheme.Closure, GameShopTheme.Terminal, GameShopTheme.Ursus })
+            foreach (var night in new[] { false, true })
+            foreach (var complete in new[] { false, true })
+            {
+                host.Width = width;
+                ThemeManager.Apply(theme, night);
+                pool.SetOwned(names[1], complete);
+                vm.SyncDeployPool();
+                view.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                view.UpdateLayout();
+                Assert.InRange(view.ActualWidth, width - 1, width + 1);
+                var cell = Descendants<Border>(view.FinalCells).Single(b => b.Name == "cell" && b.DataContext is TrackedCell { Name: "黑键" });
+                UiVisualAssertions.EnsureVisibleForContrast(cell);
+                var label = Descendants<TextBlock>(cell).Single(t => t.Name == "PlaceholderLabel");
+                Assert.Equal(complete ? "任意·莱塔尼亚 2/2" : "任意·莱塔尼亚 1/2", label.Text);
+                Assert.Equal(1, cell.Opacity);
+                Assert.Same(view.FindResource(complete ? "SectionBackgroundBrush" : "CardBackgroundBrush"), cell.Background);
+                var status = Assert.Single(Descendants<Button>(cell), b => Equals(b.Content, complete ? "已满足" : "待获取"));
+                var probe = new TextBlock { Text = label.Text, FontFamily = label.FontFamily, FontSize = label.FontSize, TextWrapping = TextWrapping.Wrap };
+                probe.Measure(new Size(label.ActualWidth, double.PositiveInfinity));
+                Assert.True(label.ActualHeight >= probe.DesiredSize.Height - 0.5);
+                Assert.True(label.TranslatePoint(new Point(label.ActualWidth, 0), cell).X <= status.TranslatePoint(default, cell).X);
+                foreach (var b in Descendants<Button>(cell).Where(b => b.IsVisible))
+                    Assert.InRange(b.TranslatePoint(new Point(b.ActualWidth, 0), view).X, 0, view.ActualWidth);
+                var key = $"tracking-{theme}-{(night ? "dark" : "light")}-{width}-{(complete ? "done" : "open")}";
+                var image = new RenderTargetBitmap((int)view.ActualWidth, (int)view.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                image.Render(view);
+                UiVisualAssertions.SaveOptional(image, Path.Combine(TestOutput.Directory, "placeholder-tracking", key + ".png"));
+                UiVisualAssertions.VerifyContrast(ratios, key + "-label", image, label, view, label.Foreground, new(-2, label.ActualHeight / 2));
+                UiVisualAssertions.VerifyContrast(ratios, key + "-status", image, status, view, status.Foreground, new(3, 12));
+            }
+            File.WriteAllText(Path.Combine(TestOutput.Directory, "contrast-tracking-placeholders.json"), System.Text.Json.JsonSerializer.Serialize(ratios));
+        }
+        finally { host.Close(); ThemeManager.Apply(GameShopTheme.Terminal, true); }
+    }, nameof(PlaceholderProgressAndSatisfaction), timeoutSeconds: 90);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

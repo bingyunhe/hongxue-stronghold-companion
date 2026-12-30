@@ -109,6 +109,18 @@ public class TrackingEntry
     public List<TrackingOrigin> Origins { get; set; } = [];
 
     [JsonIgnore]
+    public string PlaceholderProgress { get; internal set; } = "";
+
+    [JsonIgnore]
+    public bool PlaceholderSatisfied { get; internal set; }
+
+    [JsonIgnore]
+    public bool IsPlaceholderAlternative { get; internal set; }
+
+    [JsonIgnore]
+    public bool IsComplete => IsAcquired || PlaceholderSatisfied && !AlwaysTrack;
+
+    [JsonIgnore]
     public bool IsStageActive { get; set; } = true;
 
     [JsonIgnore]

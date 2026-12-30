@@ -54,7 +54,7 @@ public partial class TrackingViewModel : ObservableObject
     private TrackingEntry MergeOrigins(TrackingEntry entry, List<TrackingOrigin> origins, bool allStages = false)
     {
         var allOrigins = origins;
-        var active = origins.Where(o => allStages || o.StageId.Length == 0 || _trackedLineups.Any(l => l.Id == o.LineupId && l.SelectedStageId == o.StageId)).ToList();
+        var active = origins.Where(o => allStages || IsActiveOrigin(o)).ToList();
         bool stageActive = active.Count > 0;
         if (stageActive) origins = active;
 
@@ -75,21 +75,9 @@ public partial class TrackingViewModel : ObservableObject
             .Select(g => new CandidateEquipment { Name = g.Key, IsPriority = g.Any(c => c.IsPriority) }).ToList();
         merged.Stages = preferred.Role == TrackingRole.Final ? "" : string.Join(" · ", origins.Select(o => o.Stages).Where(s => s.Length > 0).Distinct());
         merged.ExpiresAt = merged.Role == TrackingRole.Final || origins.Any(o => o.ExpiresAt == 0) ? 0 : origins.Max(o => o.ExpiresAt);
+        if (entry.PlaceholderProgress.Length > 0 || allOrigins.Any(o => o.Placeholder != null))
+            SetPlaceholderProgress(merged, allStages);
         return merged;
-    }
-
-    private void MergeIndependentTarget(TrackingEntry entry)
-    {
-        var existing = TrackedOperators.FirstOrDefault(e => e.Name == entry.Name);
-        var origins = existing?.Origins.Where(o => !o.IsRoute).ToList() ?? [];
-        if (existing is { Origins.Count: 0 }) origins.Add(TrackingOrigin.From(existing, ""));
-        if (entry.Role == TrackingRole.Transition && existing is not null)
-            origins.AddRange(existing.Origins.Where(o => o.IsRoute && o.Role == TrackingRole.Final));
-        origins.Add(TrackingOrigin.From(entry, "") with { IsRoute = true });
-        var merged = MergeOrigins(entry, origins);
-        merged.IsExpired = merged.ExpiredAt(TerminalLevel);
-        if (existing is null) TrackedOperators.Add(merged);
-        else TrackedOperators[TrackedOperators.IndexOf(existing)] = merged;
     }
 
     [ObservableProperty]
@@ -251,6 +239,7 @@ public partial class TrackingViewModel : ObservableObject
             if (e.IsExpired == expired) continue;
             TrackedOperators[i] = Copy(e, expired);
         }
+        if (!StageTargetsUpdating && TrackedOperators.Any(e => e.Origins.Any(o => o.Placeholder != null))) SyncDeployPool();
         OnPropertyChanged(nameof(ActiveEntries));
     }
 
@@ -259,6 +248,8 @@ public partial class TrackingViewModel : ObservableObject
         Name = e.Name, Type = e.Type, TransformedCovenant = e.TransformedCovenant, Equipments = [.. e.Equipments],
         CandidateEquipments = [.. e.CandidateEquipments.Select(c => c.Clone())], EquipmentKind = e.EquipmentKind,
         IsElite = e.IsElite, AlwaysTrack = e.AlwaysTrack, IsManual = e.IsManual, Role = e.Role, Stages = e.Stages, ExpiresAt = e.ExpiresAt, IsExpired = expired,
+        PlaceholderProgress = e.PlaceholderProgress, PlaceholderSatisfied = e.PlaceholderSatisfied,
+        IsPlaceholderAlternative = e.IsPlaceholderAlternative,
         IsAcquired = e.IsAcquired, IsStageActive = e.IsStageActive, Origins = [.. e.Origins]
     };
 
@@ -294,14 +285,14 @@ public partial class TrackingViewModel : ObservableObject
 
     private (int Operators, int Equipment) ApplyLineupTargets(Lineup lineup, bool preserveCompletion, bool keepOthers)
     {
-        var previousOperators = TrackedOperators.Where(e => keepOthers && !e.IsAcquired).Select(e => e.Name).ToHashSet();
+        var previousOperators = TrackedOperators.Where(e => keepOthers && !e.IsComplete).Select(e => e.Name).ToHashSet();
         var previousEquipment = TrackedEquipment.Where(e => keepOthers && !e.IsAcquired).Select(e => e.Name).ToHashSet();
         UpdateTrackingSources(() =>
         {
             if (!keepOthers) ClearTrackingTargets();
             SetLineupTargets(lineup, preserveCompletion);
         }, scanIfEmpty: true);
-        return (TrackedOperators.Count(e => !e.IsAcquired && !previousOperators.Contains(e.Name)),
+        return (TrackedOperators.Count(e => !e.IsComplete && !previousOperators.Contains(e.Name)),
             TrackedEquipment.Count(e => !e.IsAcquired && !previousEquipment.Contains(e.Name)));
     }
 
@@ -324,20 +315,22 @@ public partial class TrackingViewModel : ObservableObject
             UpgradeReminders = [.. lineup.UpgradeReminders], UpgradeNotificationsEnabled = lineup.UpgradeNotificationsEnabled
         });
         _stageLineupId = lineup.Id;
-        foreach (var group in stageSlots.SelectMany(stage => stage.Slots.Where(slot => slot.OperatorName.Length > 0)
-            .Select(slot => (Slot: slot, Stage: stage))).GroupBy(p => p.Slot.OperatorName))
+        var targets = stageSlots.SelectMany(stage => ExpandTargets(
+            stage.Slots.Where(slot => slot.OperatorName.Length > 0).Select(slot =>
+                (slot.OperatorName, new TrackingOrigin { LineupId = lineup.Id, StageId = stage.Id,
+                    Role = stage.IsFinal ? TrackingRole.Final : TrackingRole.Transition, Stages = stage.IsFinal ? "" : stage.Name,
+                    IsElite = slot.IsElite, AlwaysTrack = slot.AlwaysTrack,
+                    TransformedCovenant = slot.TransformedCovenant, Equipments = [.. slot.Equipments],
+                    CandidateEquipments = slot.CandidateEquipments.Where(c => !slot.Equipments.Contains(c.Name)).Select(c => c.Clone()).ToList() })),
+            lineup.TrackingPlaceholders.GetValueOrDefault(stage.Id)));
+        foreach (var group in targets.GroupBy(t => t.Name))
         {
             var existing = TrackedOperators.FirstOrDefault(e => e.Name == group.Key);
             var entry = preserveCompletion && oldEntries.TryGetValue(group.Key, out var previous) ? previous
                 : new TrackingEntry { Name = group.Key, Type = TrackingType.Operator };
             var origins = existing is null ? new List<TrackingOrigin>() : existing.Origins.Count > 0
                 ? existing.Origins.ToList() : [TrackingOrigin.From(existing, "")];
-            foreach (var (slot, stage) in group)
-                origins.Add(new TrackingOrigin { LineupId = lineup.Id, StageId = stage.Id,
-                    Role = stage.IsFinal ? TrackingRole.Final : TrackingRole.Transition, Stages = stage.IsFinal ? "" : stage.Name,
-                    IsElite = slot.IsElite, AlwaysTrack = slot.AlwaysTrack,
-                    TransformedCovenant = slot.TransformedCovenant, Equipments = [.. slot.Equipments],
-                    CandidateEquipments = slot.CandidateEquipments.Where(c => !slot.Equipments.Contains(c.Name)).Select(c => c.Clone()).ToList() });
+            origins.AddRange(group.Select(t => t.Origin));
             var merged = MergeOrigins(entry, origins);
             if (existing is null) TrackedOperators.Add(merged);
             else TrackedOperators[TrackedOperators.IndexOf(existing)] = merged;
@@ -371,51 +364,45 @@ public partial class TrackingViewModel : ObservableObject
 
     private (int Final, int Transition) TrackRouteTargets(PlannedRoute route, RouteStage finalStage, LineupEquipmentService? equipmentRules)
     {
-        var transforms = finalStage.Operators.ToDictionary(o => o.Name, o => o.TransformedCovenant ?? "", StringComparer.Ordinal);
-        int newFinal = 0, newTransition = 0;
-        foreach (var op in finalStage.Operators)
+        IEnumerable<(string Name, TrackingOrigin Origin)> StageTargets(RouteStage stage, int index)
         {
-            var existing = TrackedOperators.FirstOrDefault(e => e.Name == op.Name);
-            var entry = new TrackingEntry { Name = op.Name, Type = TrackingType.Operator, Role = TrackingRole.Final };
-            // A planned transformation is tracked as its equipment (变形同构体 + the covenant's job-change gear).
-            var covenant = transforms[op.Name];
-            if (covenant.Length > 0 && equipmentRules?.CanTransformInto(covenant) == true)
-                entry.Equipments = [LineupEquipmentService.Shapeshifter, equipmentRules.EquipmentFor(covenant)];
-            else if (covenant.Length > 0)
-                entry.TransformedCovenant = covenant;
-            if (existing is null) newFinal++;
-            MergeIndependentTarget(entry);
+            var final = ReferenceEquals(stage, finalStage);
+            var expiresAt = final ? 0 : route.ExpiresAt(index);
+            var targets = stage.Operators.Select(op =>
+            {
+                var covenant = final ? op.TransformedCovenant : null;
+                var equipment = !string.IsNullOrEmpty(covenant) && equipmentRules?.CanTransformInto(covenant) == true;
+                return (op.Name, new TrackingOrigin
+                {
+                    IsRoute = true, Role = final ? TrackingRole.Final : TrackingRole.Transition,
+                    Stages = final ? "" : stage.Definition.Name, ExpiresAt = expiresAt,
+                    TransformedCovenant = equipment ? null : covenant,
+                    Equipments = equipment ? [LineupEquipmentService.Shapeshifter, equipmentRules!.EquipmentFor(covenant!)] : []
+                });
+            });
+            return ExpandTargets(targets, route.TrackAllPlaceholders ? stage.Placeholders : null);
         }
 
-        // Transition operators in route order (开局 first), with the stages that use them. Operators only used
-        // by stages that are already behind the current terminal level are not tracked at all.
-        var transitionStages = new Dictionary<string, (List<string> Stages, int ExpiresAt)>(StringComparer.Ordinal);
-        for (var i = 0; i < route.Stages.Count; i++)
+        int newFinal = 0, newTransition = 0;
+        var targets = route.Stages.SelectMany(StageTargets).OrderBy(t => t.Origin.Role).GroupBy(t => t.Name);
+        foreach (var group in targets)
         {
-            var stage = route.Stages[i];
-            if (ReferenceEquals(stage, finalStage)) continue;
-            var expiresAt = route.ExpiresAt(i);
-            foreach (var op in stage.Operators.Where(o => !transforms.ContainsKey(o.Name)))
+            var existing = TrackedOperators.FirstOrDefault(e => e.Name == group.Key);
+            var final = group.Any(t => t.Origin.Role == TrackingRole.Final);
+            var origins = existing?.Origins.Where(o => !o.IsRoute || !final && o.Role == TrackingRole.Final
+                || route.TrackAllPlaceholders && o.Placeholder == null).ToList() ?? [];
+            if (existing is { Origins.Count: 0 }) origins.Add(TrackingOrigin.From(existing, ""));
+            var added = group.Select(t => t.Origin).Where(o => !final || route.TrackAllPlaceholders || o.Role == TrackingRole.Final).ToList();
+            if (added.All(o => o.ExpiresAt > 0 && TerminalLevel >= o.ExpiresAt)) continue;
+            origins.AddRange(added);
+            var entry = MergeOrigins(new TrackingEntry { Name = group.Key }, origins);
+            entry.IsExpired = entry.ExpiredAt(TerminalLevel);
+            if (existing != null) TrackedOperators[TrackedOperators.IndexOf(existing)] = entry;
+            else
             {
-                if (!transitionStages.TryGetValue(op.Name, out var info)) info = ([], -1);
-                info.Stages.Add(stage.Definition.Name);
-                // Kept as long as its latest stage is (0 = never expires wins).
-                var at = info.ExpiresAt == 0 || expiresAt == 0 ? 0 : Math.Max(info.ExpiresAt, expiresAt);
-                transitionStages[op.Name] = (info.Stages, at);
+                if (final) newFinal++; else newTransition++;
+                TrackedOperators.Add(entry);
             }
-        }
-        var level = TerminalLevel;
-        foreach (var (name, (stages, expiresAt)) in transitionStages)
-        {
-            var existing = TrackedOperators.FirstOrDefault(e => e.Name == name);
-            var entry = new TrackingEntry
-            {
-                Name = name, Type = TrackingType.Operator, Role = TrackingRole.Transition,
-                Stages = string.Join(" · ", stages), ExpiresAt = expiresAt
-            };
-            if (entry.ExpiredAt(level)) continue;
-            if (existing is null) newTransition++;
-            MergeIndependentTarget(entry);
         }
         RefreshEquipmentRequirements();
         SyncDeployPool();
@@ -433,9 +420,8 @@ public partial class TrackingViewModel : ObservableObject
         }
         if (type == TrackingType.Operator && existing.Origins.Count > 0 && existing.Origins.All(o => o.LineupId.Length > 0 || o.IsRoute))
         {
-            var manual = Copy(existing, existing.IsExpired);
-            manual.Origins = [.. existing.Origins, TrackingOrigin.From(existing, "")];
-            manual.IsManual = true;
+            var manual = MergeOrigins(existing, [.. existing.Origins, TrackingOrigin.From(existing, "")]);
+            manual.IsExpired = manual.ExpiredAt(TerminalLevel);
             entries[entries.IndexOf(existing)] = manual;
             existing = manual;
         }
@@ -485,14 +471,38 @@ public partial class TrackingViewModel : ObservableObject
     }
 
     public string OperatorProgress(TrackingEntry entry) => entry.IsExpired ? "已过期"
-        : entry.AlwaysTrack ? "持续追踪" : entry.IsAcquired ? "已完成"
+        : entry.AlwaysTrack ? "持续追踪" : entry.IsAcquired ? "已完成" : entry.PlaceholderSatisfied ? "已满足"
         : entry.IsElite && _deployPool?.IsOwned(entry.Name) == true ? "待精锐" : "待获取";
 
     public void SyncDeployPool()
     {
-        if (_deployPool is null) return;
-        foreach (var entry in TrackedOperators.ToList())
-            SetOperatorAcquired(entry.Name, MeetsOperatorTarget(entry));
+        CountOwnedPlaceholders();
+        bool changed = false;
+        var updating = StageTargetsUpdating;
+        StageTargetsUpdating = true;
+        try
+        {
+            for (int i = 0; i < TrackedOperators.Count; i++)
+            {
+                var entry = TrackedOperators[i];
+                bool acquired = _deployPool == null ? entry.IsAcquired : MeetsOperatorTarget(entry);
+                if (entry.IsAcquired == acquired && !entry.Origins.Any(o => o.Placeholder != null)) continue;
+                var updated = Copy(entry, entry.IsExpired);
+                updated.IsAcquired = acquired;
+                SetPlaceholderProgress(updated, false);
+                if (entry.IsAcquired == acquired && entry.PlaceholderProgress == updated.PlaceholderProgress
+                    && entry.PlaceholderSatisfied == updated.PlaceholderSatisfied
+                    && entry.IsPlaceholderAlternative == updated.IsPlaceholderAlternative) continue;
+                TrackedOperators[i] = updated;
+                changed = true;
+            }
+        }
+        finally { StageTargetsUpdating = updating; }
+        if (changed && !updating)
+        {
+            OnPropertyChanged(nameof(TrackedOperators));
+            SourcesChanged?.Invoke(false);
+        }
         OnPropertyChanged(nameof(OperatorProgress));
     }
 
@@ -533,6 +543,7 @@ public partial class TrackingViewModel : ObservableObject
         if (opEntry != null)
         {
             TrackedOperators.Remove(opEntry);
+            if (opEntry.Origins.Any(o => o.Placeholder != null)) SyncDeployPool();
             NotifySourcesChanged();
             RefreshEquipmentRequirements();
             return;
@@ -676,7 +687,7 @@ public partial class TrackingViewModel : ObservableObject
 
     public bool IsTracked(string name)
     {
-        return TrackedOperators.Any(e => e.Name == name && e.IsStageActive && !e.IsAcquired)
+        return TrackedOperators.Any(e => e.Name == name && e.IsStageActive && !e.IsComplete)
             || TrackedEquipment.Any(e => e.Name == name && e.IsStageActive && !e.IsAcquired);
     }
 

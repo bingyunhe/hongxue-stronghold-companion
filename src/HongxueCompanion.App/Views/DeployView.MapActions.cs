@@ -360,7 +360,8 @@ public partial class DeployView
         Line($"{choice.Source} · {choice.Lineup.Name}", true);
         if (_tracking!.CurrentMapLineup is { } current)
         {
-            var targets = _tracking.TrackedOperators.SelectMany(e => e.Origins.Where(o => o.LineupId == current.Id && o.Role == TrackingRole.Final)
+            var targets = _tracking.TrackedOperators.SelectMany(e => e.Origins.Where(o => o.LineupId == current.Id
+                    && o.Role == TrackingRole.Final && o.Placeholder?.IsRepresentative != false)
                 .Select(_ => e.Name)).ToArray();
             int before = targets.GroupBy(n => n).Sum(g => Math.Min(g.Count(), _state.CountOf(g.Key)));
             int oldMissing = targets.Length - before;

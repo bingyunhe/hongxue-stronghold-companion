@@ -19,8 +19,10 @@ public class LineupPlannerAutoTests
         var operators = new List<Operator>();
         for (var i = 1; i <= 8; i++) operators.Add(Op($"炎{i}", (i - 1) % 6 + 1, ["炎"]));
         for (var i = 1; i <= 8; i++) operators.Add(Op($"维{i}", (i - 1) % 6 + 1, ["维多利亚"]));
-        operators.Add(Op("炎突", 2, ["炎"], ["突袭"]));
-        operators.Add(Op("维突", 3, ["维多利亚"], ["突袭"]));
+        operators.Add(Op("炎突", 2, ["炎"], ["突袭", "精准"]));
+        operators.Add(Op("维突", 3, ["维多利亚"], ["突袭", "精准"]));
+        operators.Add(Op("炎精", 3, ["炎"], ["精准"]));
+        operators.Add(Op("维精", 3, ["维多利亚"], ["精准"]));
         operators.Add(Op("突1", 1, extra: ["突袭"]));
         operators.Add(Op("精1", 1, extra: ["精准"]));
         operators.Add(Op("精2", 2, extra: ["精准"]));

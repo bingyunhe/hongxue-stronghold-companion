@@ -83,6 +83,36 @@ public sealed class LineupPlanner
     public PlannerResult Plan(PlannerRequest request, CancellationToken cancellationToken = default,
         int maxResultsPerVariant = 3, int maxNodes = 40000)
     {
+        var pool = Candidates(request);
+        var result = Search(request, pool, cancellationToken, maxResultsPerVariant, maxNodes);
+        if (result.Variants.Count == 0) return result;
+        return new PlannerResult
+        {
+            CandidateCount = result.CandidateCount,
+            Variants = result.Variants.Select(v => v with
+            {
+                Lineups = v.Lineups.Select(l => LineupPlaceholderReducer.Reduce(l, pool, _covenants)).ToArray()
+            }).ToArray()
+        };
+    }
+
+    private List<Operator> Candidates(PlannerRequest request) => _operators.Where(o => o.IsAvailableForPlanning)
+        .Where(o => !request.BannedOperators.Contains(o.Name) && !CovenantBanRules.HasMissingCovenant(o, request.MissingCovenants))
+        .Where(o => !request.ExcludeMixedBannedOperators || !IsExcludedByBans(o, request.BannedCovenants))
+        .ToList();
+
+    internal PlannedLineup UpdateMembers(PlannedLineup lineup, PlannerRequest request,
+        IReadOnlyList<CovenantPlaceholder> choices)
+    {
+        var pool = Candidates(request);
+        var ctx = new SearchContext(this, request, pool, [], _covenants, [], 0, 0, default);
+        return ctx.UpdateMembers(lineup, choices);
+    }
+
+    // Automatic planning reduces just the winner, after ranking all search alternatives.
+    internal PlannerResult Search(PlannerRequest request, List<Operator> candidates, CancellationToken cancellationToken,
+        int maxResultsPerVariant, int maxNodes = 40000)
+    {
         if (request.Goals.Count == 0) return new PlannerResult();
         // A banned additional covenant removes coreless operators when all their additional covenants are banned; the rest can still
         // reach its activation count, so only banned core covenants are rejected as targets.
@@ -92,10 +122,6 @@ public sealed class LineupPlanner
         if (bannedGoal is not null) return new PlannerResult { Error = $"核心盟约“{bannedGoal.Name}”本局已被 Ban。" };
         if (request.LockedOperators.Count > MaxLockedOperators) return new PlannerResult { Error = $"必带干员不能超过 {MaxLockedOperators} 人。" };
 
-        var candidates = _operators.Where(o => o.IsAvailableForPlanning)
-            .Where(o => !request.BannedOperators.Contains(o.Name) && !CovenantBanRules.HasMissingCovenant(o, request.MissingCovenants))
-            .Where(o => !request.ExcludeMixedBannedOperators || !IsExcludedByBans(o, request.BannedCovenants))
-            .ToList();
         var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < candidates.Count; i++) indexByName.TryAdd(candidates[i].Name, i);
 
@@ -308,6 +334,32 @@ public sealed class LineupPlanner
                 team.ForcedTransforms <= first.ForcedTransforms && team.FreeSlots <= first.FreeSlots;
             if (!_found.Any(Alternative) && ranked.FirstOrDefault(Alternative) is { } alternative)
                 _found[^1] = alternative;
+        }
+
+        public PlannedLineup UpdateMembers(PlannedLineup final, IReadOnlyList<CovenantPlaceholder> choices)
+        {
+            var names = LineupPlaceholderReducer.Replace(final.Operators.Select(o => o.Name), final.Placeholders, choices);
+            var team = names.Select(n => _ops.FindIndex(o => o.Name == n)).ToArray();
+            var transforms = new Dictionary<int, string>();
+            var members = final.Operators.ToArray();
+            for (var i = 0; i < team.Length; i++)
+            {
+                var index = team[i];
+                if (members[i].TransformedCovenant is { } transform) transforms[index] = transform;
+                if (members[i].Name != names[i])
+                    members[i] = new(names[i], null, [.. _native[index]]) { IsHarmony = _harmony[index], IconPath = _ops[index].IconPath };
+            }
+            var (counts, bonus) = Count(team, transforms, final.MechCovenants);
+            var (score, levels) = Score(counts);
+            _requireHealer = _healerData;
+            var updated = final with
+            {
+                Operators = members, Counts = counts, HarmonyBonus = bonus, AdditionalScore = score,
+                AdditionalCovenants = levels, MissingHealer = !HasHealer(team, counts),
+                Placeholders = LineupPlaceholderReducer.Refresh(choices, names, _ops)
+            };
+            _requireHealer &= !updated.MissingHealer;
+            return updated with { Substitutes = _request.IncludeSubstitutes ? FindSubstitutes(updated) : [] };
         }
 
         private List<LineupSubstitute> FindSubstitutes(PlannedLineup final)

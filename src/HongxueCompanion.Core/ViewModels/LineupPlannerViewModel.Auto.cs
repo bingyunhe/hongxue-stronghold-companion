@@ -13,21 +13,25 @@ public sealed class AutoStyleChoice(AutoPlanItem plan, AutoPlanStyle style, bool
     public AutoPlanItem Plan { get; } = plan;
     public AutoPlanStyle Style { get; } = style;
     public bool IsRecommended { get; } = isRecommended;
-    public string Name => AutoPlanStyles.Name(Style);
+    public string Name => Plan.Source.StyleName(Style);
     /// <summary>Short enough for two buttons side by side on the narrowest panel.</summary>
     public string Label => IsRecommended ? $"{Name} · 推荐" : $"{Name} ›";
-    public string Hint => AutoPlanStyles.Description(Style) + (IsRecommended ? $"\n推荐理由：{Plan.Source.StyleReason}" : "")
+    public string Hint => Plan.Source.StyleHint(Style) + (IsRecommended ? $"\n推荐理由：{Plan.Source.StyleReason}" : "")
         + (Plan.Source.RouteComparison is { } replay ? $"\n{replay.Detail(Style)}" : "");
 }
 
 /// <summary>A 本家 on the 自动 page: its 成型阵容 lineup, where its stackers sit and the two ways to play it.</summary>
-public sealed class AutoPlanItem
+public sealed partial class AutoPlanItem : ObservableObject
 {
+    [ObservableProperty] private bool _isExpanded;
+    [RelayCommand] private void ToggleExpanded() => IsExpanded = !IsExpanded;
+
     public AutoPlanItem(AutoPlanCandidate source, int rank, PlannerLineupItem lineup)
     {
         Source = source;
         Rank = rank;
         Lineup = lineup;
+        Formation = lineup.Formation;
         var other = source.RecommendedStyle == AutoPlanStyle.SmallFirst ? AutoPlanStyle.CoreFirst : AutoPlanStyle.SmallFirst;
         Styles = [new AutoStyleChoice(this, source.RecommendedStyle, true), new AutoStyleChoice(this, other, false)];
     }
@@ -39,10 +43,18 @@ public sealed class AutoPlanItem
     public bool IsFirst => Rank == 1;
     public string MainCovenant => Source.MainCovenant;
     /// <summary>“炎 6”: the 本家 and the people the 成型阵容 lineup gives it.</summary>
-    public string Title => $"{Source.MainCovenant} {Source.MainGoal.Count}";
+    public string Title => !Source.MainGoal.IsCore
+        ? $"附加盟约主轴 · {MainCovenant}＋{Source.SmallGoals.FirstOrDefault()?.Name}"
+        : Source.MainGoal.Level == 1 ? $"{MainCovenant} · {Source.MainGoal.Count} 核心混搭"
+        : $"{MainCovenant} {Source.MainGoal.Count}";
     public string Subtitle { get; init; } = "";
+    public string CompactTitle => Source.MainGoal.IsCore ? Title : $"{MainCovenant}＋{Source.SmallGoals[0].Name}";
+    public string ScoreText => $"{Source.Final.People} 人 · {Source.Score:0.#} 分";
+    public IReadOnlyList<object> Formation { get; }
     public IReadOnlyList<PlannerGoalPill> Covenants => Lineup.Goals;
     public IReadOnlyList<PlannerOperatorItem> Operators => Lineup.Operators;
+    public IEnumerable<PlannerOperatorItem> VisibleOperators => Lineup.VisibleOperators;
+    public IReadOnlyList<PlannerPlaceholderItem> Placeholders => Lineup.Placeholders;
     public PlannerStrategyPiece? StrategyPiece => Lineup.StrategyPiece;
     public bool HasStrategyPiece => StrategyPiece is not null;
     /// <summary>“叠层手：折光 Ⅱ · 黑键 Ⅳ · 纯烬艾雅法拉 Ⅴ”.</summary>
@@ -129,7 +141,7 @@ public partial class LineupPlannerViewModel
 
     internal static string FormatAutoRouteContext(AutoPlanRoute plan, AutoRouteConditions conditions)
     {
-        return $"生成背景：{plan.Candidate.MainCovenant} · {AutoPlanStyles.Name(plan.Style)} · {conditions.People}人 · {StrategyName(conditions.Strategy)}\n"
+        return $"生成背景：{plan.Candidate.MainCovenant} · {plan.Candidate.StyleName(plan.Style)} · {conditions.People}人 · {StrategyName(conditions.Strategy)}\n"
             + $"推荐理由：{plan.Candidate.StyleReason}\n"
             + $"当时禁用盟约：{(conditions.BannedCovenants.Length == 0 ? "无" : string.Join("、", conditions.BannedCovenants))}；"
             + $"禁用干员：{(conditions.BannedOperators.Length == 0 ? "无" : string.Join("、", conditions.BannedOperators))}"
@@ -179,6 +191,8 @@ public partial class LineupPlannerViewModel
                 && (!op.IsAvailableForPlanning || CovenantBanRules.HasMissingCovenant(op, _banVm.MissingCovenants) || archive.Conditions.ExcludeMixedBannedOperators && _planner.IsExcludedByBans(op, banned)))
             .ToList();
         if (banned.Contains(plan.Candidate.MainCovenant)) issues.Add($"本局禁用主盟约{plan.Candidate.MainCovenant}");
+        if (!plan.Candidate.MainGoal.IsCore && plan.Candidate.Final.Goals.Skip(1).FirstOrDefault(g => banned.Contains(g.Name)) is { } partner)
+            issues.Add($"本局禁用搭档盟约{partner.Name}");
         if (unavailable.Count > 0) issues.Add($"本局不可用人选：{string.Join("、", unavailable)}");
         _savedAutoBlocked = issues.Count > 0;
         AutoRouteNotice = _savedAutoBlocked ? string.Join("；", issues) + "。以下为原路线参考，请修补或重新生成后使用"
@@ -192,10 +206,15 @@ public partial class LineupPlannerViewModel
 
     public void SetAutoRunState(AutoPlanRunState state)
     {
-        var poolChanged = _autoRunState.TerminalLevel != state.TerminalLevel || (_autoRunState.Owned is null
-            ? state.Owned is not null : state.Owned is null || !_autoRunState.Owned.SetEquals(state.Owned));
+        var ownedChanged = _autoRunState.Owned is null ? state.Owned is not null :
+            state.Owned is null || !_autoRunState.Owned.SetEquals(state.Owned);
+        var poolChanged = _autoRunState.TerminalLevel != state.TerminalLevel || ownedChanged;
         if (!poolChanged && _autoRunState.Economy == state.Economy) return;
         _autoRunState = state;
+        if (ownedChanged)
+            foreach (var card in AutoPlans.SelectMany(p => p.Placeholders).Concat(VisibleLineups.SelectMany(l => l.Placeholders))
+                .Concat(RouteStages.SelectMany(s => s.Placeholders)))
+                card.RefreshOwned(state.Owned);
         if (poolChanged)
             foreach (var item in VisibleLineups)
                 item.RefreshSubstitutions(_operatorByName, state);
@@ -295,6 +314,7 @@ public partial class LineupPlannerViewModel
     private void NotifyPlanningPage()
     {
         OnPropertyChanged(nameof(SaveRouteLabel));
+        OnPropertyChanged(nameof(HasRoutePlaceholders));
         OnPropertyChanged(nameof(ShowGoals));
         OnPropertyChanged(nameof(ShowRouteView));
         OnPropertyChanged(nameof(ShowResultList));
@@ -362,8 +382,9 @@ public partial class LineupPlannerViewModel
             _autoRequest = request;
             _unrankedCandidates = result.Candidates;
             RankAutoPlans();
+            var count = AutoPlans.Any(p => !p.Source.MainGoal.IsCore) ? $"{AutoPlans.Count} 套阵容" : $"{AutoPlans.Count} 个主盟约";
             AutoStatusText = result.Error ?? (AutoPlans.Count > 0
-                ? $"{AutoPlans.Count} 个主盟约可选 · {watch.Elapsed.TotalSeconds:0.0} 秒"
+                ? $"{count}可选 · {watch.Elapsed.TotalSeconds:0.0} 秒"
                 : result.SearchLimited ? "搜索受限，暂未找到候选；不代表无解" : "当前条件下没有找到可用候选");
             if (request.LockedOperators.Count > 0) AutoStatusText += $" · 必带 {request.LockedOperators.Count} 人";
             if (result.SearchLimited && AutoPlans.Count > 0) AutoStatusText += " · 搜索受限";
@@ -381,9 +402,9 @@ public partial class LineupPlannerViewModel
         var cts = new CancellationTokenSource(); _routeCts = cts;
         _routeItem = new PlannerLineupItem { Source = candidate.Final, Title = choice.Plan.Title,
             Operators = choice.Plan.Operators, Goals = choice.Plan.Covenants, StrategyPiece = choice.Plan.StrategyPiece,
-            LineupName = $"自动 {candidate.MainCovenant} {choice.Name}" };
+            LineupName = $"自动 {choice.Plan.Title} {choice.Name}" };
         RouteFromAuto = true; ShowRoute = true; IsRouteBusy = true;
-        RouteTitle = $"{candidate.MainCovenant} · {choice.Name}";
+        RouteTitle = $"{choice.Plan.Title} · {choice.Name}";
         RouteSubtitle = $"{candidate.Final.People} 人 · 运营建议供参考";
         var request = _autoRequest!;
         try
@@ -398,6 +419,7 @@ public partial class LineupPlannerViewModel
                 RouteSteps.Add(new() { Name = item.ShortTitle, Number = index + 1, HasLine = index < plan.Route.Stages.Count - 1, Stage = item });
             }
             _currentRoute = plan.Route;
+            OnPropertyChanged(nameof(HasRoutePlaceholders));
             _currentAutoRoute = plan;
             _currentAutoConditions = new([.. request.BannedCovenants], [.. request.BannedOperators], [.. request.LockedOperators],
                 [.. request.TransformAllowed], request.People, request.Strategy, request.MechElite, request.ExcludeMixedBannedOperators);
@@ -413,7 +435,8 @@ public partial class LineupPlannerViewModel
     private AutoPlanItem BuildAutoItem(AutoPlanCandidate candidate, int rank, string bossNote)
     {
         var final = candidate.Final;
-        var subtitle = $"{final.People} 人" + (final.Transforms > 0 ? $" · {final.Transforms} 转" : "") + $" · 附加 {final.AdditionalScore} 分";
+        var additional = final.AdditionalScore + final.Goals.Where(g => !g.IsCore).Sum(g => g.Level == 2 ? 3 : 1);
+        var subtitle = $"{final.People} 人" + (final.Transforms > 0 ? $" · {final.Transforms} 转" : "") + $" · 附加 {additional} 分";
         var stackers = candidate.Stackers.Count == 0 ? "没有专属叠层手"
             : "叠层手：" + string.Join(" · ", candidate.Stackers.Select(s => $"{s.Name} {RomanOf(s.Tier)}"));
         return new AutoPlanItem(candidate, rank, BuildItem(final, rank - 1))

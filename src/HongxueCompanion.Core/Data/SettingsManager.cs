@@ -819,7 +819,9 @@ public class SettingsManager
             || state.Entries is null || state.Lineups is null || state.Lineups.Any(l => l is null || string.IsNullOrEmpty(l.Id))
             || state.Lineups.Select(l => l.Id).Distinct().Count() != state.Lineups.Count
             || state.Entries.Any(e => e is null || e.Origins is null || e.Equipments is null
-                || e.Origins.Any(o => o is null || o.LineupId is null || o.Equipments is null)))
+                || e.Origins.Any(o => o is null || o.LineupId is null || o.Equipments is null
+                    || o.Placeholder is { } p && (string.IsNullOrWhiteSpace(p.GroupKey) || string.IsNullOrWhiteSpace(p.Label)
+                        || p.RequiredCount <= 0))))
             throw new JsonException("追踪来源配置无效");
         if (state.Lineups.Any(l => TerminalUpgradeReminder.DataError(l.UpgradeReminders).Length > 0)
             || state.UpgradeReminderProgress is null

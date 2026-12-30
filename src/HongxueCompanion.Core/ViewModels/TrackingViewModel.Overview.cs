@@ -27,7 +27,7 @@ public partial class TrackingViewModel
         }).ToList() : TrackedOperators.Where(e => e.IsStageActive).ToList();
 
     public List<TrackingEntry> ShopTrackingEntries => ShowAllStages
-        ? [.. DisplayOperators, .. TrackedEquipment.Where(e => e.IsStageActive && !e.IsExpired)]
+        ? [.. DisplayOperators.Where(e => !e.ExpiredAt(TerminalLevel)), .. TrackedEquipment.Where(e => e.IsStageActive && !e.IsExpired)]
         : [.. ActiveEntries];
 
     public IReadOnlyList<TrackingEntry> DisplayEquipment
