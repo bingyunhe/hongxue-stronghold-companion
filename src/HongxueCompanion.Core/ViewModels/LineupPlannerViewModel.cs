@@ -212,6 +212,11 @@ public sealed partial class PlannerLineupItem : ObservableObject
         SelectedSubstitution = SubstitutionOptions.FirstOrDefault(c => c.Swap == previous) ?? SubstitutionOptions.FirstOrDefault();
     }
     public IReadOnlyList<PlannerOperatorItem> Operators { get; init; } = [];
+    public IReadOnlyList<PlannerPlaceholderItem> Placeholders { get; init; } = [];
+    public bool HasUnboundPlaceholders => Placeholders.Any(p => !p.Slot.IsSelected);
+    public IReadOnlyList<object> Formation => PlannerPlaceholderItem.Formation(Operators, Placeholders, o => o.Name);
+    public IEnumerable<PlannerOperatorItem> VisibleOperators => Operators.Where(o =>
+        !Placeholders.Any(p => !p.Slot.IsSelected && p.Slot.Representative == o.Name));
     public IReadOnlyList<PlannerGoalPill> Goals { get; init; } = [];
     public string LineupName { get; init; } = "";
     /// <summary>Repair mode: who replaces whom, e.g. 「塔露拉、冻河 → 伊桑、霜叶」.</summary>
@@ -348,6 +353,10 @@ public sealed partial class RouteStageItem : ObservableObject
     public bool IsFinal { get; init; }
     public bool IsStacking { get; init; }
     public IReadOnlyList<RouteOperatorItem> Operators { get; init; } = [];
+    public IReadOnlyList<PlannerPlaceholderItem> Placeholders { get; init; } = [];
+    public IReadOnlyList<object> Formation => PlannerPlaceholderItem.Formation(Operators, Placeholders, o => o.Name);
+    public IEnumerable<RouteOperatorItem> VisibleOperators => Operators.Where(o =>
+        !Placeholders.Any(p => !p.Slot.IsSelected && p.Slot.Representative == o.Name));
     public IReadOnlyList<RouteCovenantPill> Covenants { get; init; } = [];
     public IReadOnlyList<RouteChip> Conditions { get; init; } = [];
     public IReadOnlyList<RouteChip> Roles { get; init; } = [];
@@ -861,6 +870,8 @@ public partial class LineupPlannerViewModel : ObservableObject
     {
         if (item is null) return;
         var lineup = IsRepairing ? Repaired(item) : item.ToLineup(_equipmentRules);
+        if (lineup != null && TrackAllPlaceholders && item.HasUnboundPlaceholders)
+            lineup.TrackingPlaceholders["final"] = item.Source.Placeholders;
         if (lineup is not null) TrackRequested?.Invoke(lineup);
     }
 
@@ -1042,8 +1053,10 @@ public partial class LineupPlannerViewModel : ObservableObject
     private void TrackRoute()
     {
         if (_currentRoute is null || _savedAutoBlocked) return;
-        if (RouteFromAuto) TrackRequested?.Invoke(_savedAutoSource ?? BuildRouteLineup());
-        else TrackRouteRequested?.Invoke(_currentRoute);
+        var expand = TrackAllPlaceholders && HasRoutePlaceholders;
+        if (RouteFromAuto) TrackRequested?.Invoke(_savedAutoSource ?? BuildRouteLineup(expand));
+        else TrackRouteRequested?.Invoke(expand
+            ? new PlannedRoute { Stages = _currentRoute.Stages, TrackAllPlaceholders = true } : _currentRoute);
     }
 
     private bool CanTrackRoute() => _currentRoute is not null && !_savedAutoBlocked;
@@ -1058,13 +1071,14 @@ public partial class LineupPlannerViewModel : ObservableObject
         SaveRequested?.Invoke(BuildRouteLineup());
     }
 
-    private Lineup BuildRouteLineup()
+    private Lineup BuildRouteLineup(bool trackAll = false)
     {
         var lineup = _routeItem!.ToLineup(_equipmentRules);
         lineup.Name = _savedAutoSource is { } saved ? $"{saved.Name} 副本" : $"{_routeItem!.LineupName} 路线";
         lineup.EditorStages = [new() { Id = "final", Name = RouteStages.Single(s => s.IsFinal).Title, IsFinal = true, Slots = lineup.Slots,
             StartRound = (_currentRoute!.Stages.Count - 1) * 3 + 1, EndRound = _currentRoute!.Stages.Count * 3 }];
         var visibleStages = RouteStages.Where(s => !s.IsFinal).ToList();
+        if (trackAll) lineup.TrackingPlaceholders["final"] = _currentRoute.Stages.Single(s => s.IsFinal).Placeholders;
         foreach (var (stage, index) in _currentRoute!.Stages.Where(s => !s.IsFinal).Select((s, i) => (s, i)))
         {
             var slots = stage.Operators.Select(o => new LineupSlot { OperatorName = o.Name,
@@ -1074,7 +1088,9 @@ public partial class LineupPlannerViewModel : ObservableObject
                     : _routeItem.Source with { MechCovenants = [] }, _equipmentRules)).ToList();
             if (index == 1) lineup.EarlySlots = slots;
             if (index == 2) lineup.MidSlots = slots;
-            lineup.EditorStages.Add(new() { Id = index switch { 1 => "early", 2 => "mid", _ => $"route-{index}" },
+            var id = index switch { 1 => "early", 2 => "mid", _ => $"route-{index}" };
+            if (trackAll) lineup.TrackingPlaceholders[id] = stage.Placeholders;
+            lineup.EditorStages.Add(new() { Id = id,
                 Name = visibleStages[index].Title, Slots = slots, StartRound = index * 3 + 1, EndRound = (index + 1) * 3,
                 ActiveCovenants = stage.Covenants.Where(c => c.Level > 0).Select(c => c.Name).ToList(),
                 OperationIdea = RouteFromAuto ? "" : $"终端 {stage.Definition.TerminalLevel} · {stage.Definition.People} 人"
@@ -1111,6 +1127,7 @@ public partial class LineupPlannerViewModel : ObservableObject
         {
             Final = item.Source,
             Goals = item.Source.Goals,
+            MissingCovenants = _banVm.MissingCovenants.ToHashSet(),
             BannedCovenants = bannedCovenants,
             BannedOperators = new HashSet<string>(_banVm.BannedNames, StringComparer.Ordinal)
         };
@@ -1130,6 +1147,7 @@ public partial class LineupPlannerViewModel : ObservableObject
             }
             RefreshRouteProgress(expandCurrent: true);
             _currentRoute = route;
+            OnPropertyChanged(nameof(HasRoutePlaceholders));
             TrackRouteCommand.NotifyCanExecuteChanged();
             SaveRouteCommand.NotifyCanExecuteChanged();
         }
@@ -1211,6 +1229,7 @@ public partial class LineupPlannerViewModel : ObservableObject
                 ? $"终端 {advice.Levels[0].TerminalLevel}–{advice.Levels[^1].TerminalLevel}" : $"终端 {def.TerminalLevel}",
             IsFinal = stage.IsFinal, IsStacking = def.Stacking, ExpiresAt = expiresAt,
             Operators = ops, Covenants = pills, Conditions = conditions, Roles = roles,
+            Placeholders = _savedAutoSource == null ? BuildPlaceholders(stage.Placeholders, def.MaxTier) : [],
             ChangeText = stage.Removed.Count == 0 ? "" : $"换下 {string.Join("、", stage.Removed)}",
             WarningText = string.Join("；", sum.Warnings),
             // Pith is there all run; 暴躁铁皮's transformations are done by 后期 (叠层)
@@ -1431,6 +1450,7 @@ public partial class LineupPlannerViewModel : ObservableObject
         return new PlannerLineupItem
         {
             Source = lineup,
+            Placeholders = RepairSource == null ? BuildPlaceholders(lineup.Placeholders) : [],
             Rank = index + 1,
             IsExpanded = index == 0,
             Title = $"方案 {index + 1}",

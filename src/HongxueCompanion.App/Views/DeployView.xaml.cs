@@ -648,7 +648,8 @@ public partial class DeployView : UserControl
         MapSourceText.Text = manual ? "手动" : stale ? "上次识别" : "自动识别地图";
         MapSourceDot.Fill = (Brush)FindResource(manual ? "TextSecondaryBrush" : stale ? "WarningBrush" : "SuccessBrush");
         MapThumb.Source = map is null ? null : Thumbnail(map.Id);
-        var finals = _tracking?.TrackedOperators.Where(e => e.IsStageActive && e.Type == TrackingType.Operator && (!e.IsTransition || _tracking.StageChoices.Count > 0)).ToList() ?? [];
+        var finals = _tracking?.TrackedOperators.Where(e => e.IsStageActive && !e.IsPlaceholderAlternative
+            && e.Type == TrackingType.Operator && (!e.IsTransition || _tracking.StageChoices.Count > 0)).ToList() ?? [];
         var covs = finals.Select(e => _operators.GetValueOrDefault(e.Name)).Where(o => o is not null)
             .SelectMany(o => o!.CoreCovenants.Concat(o.AdditionalCovenants))
             .GroupBy(c => c).OrderByDescending(g => g.Count()).Take(2).Select(g => $"{g.Key} {g.Count()}");
@@ -2028,7 +2029,7 @@ public partial class DeployView : UserControl
     private void OnOwnCurrentStage(object sender, RoutedEventArgs e)
     {
         int level = _tracking?.TerminalLevel ?? 0;
-        foreach (var entry in _tracking?.TrackedOperators.Where(t => t.IsStageActive && t.Type == TrackingType.Operator) ?? [])
+        foreach (var entry in _tracking?.TrackedOperators.Where(t => t.IsStageActive && !t.IsPlaceholderAlternative && t.Type == TrackingType.Operator) ?? [])
             if (!entry.ExpiredAt(level) && !_state.IsOwned(entry.Name) && CanChooseOperator(entry.Name)) SetManualCount(entry.Name, 1);
         if (_locatedSearch is { } name) ClearLocatedSearchAfterAcquisition(name);
         _tracking?.SyncDeployPool();

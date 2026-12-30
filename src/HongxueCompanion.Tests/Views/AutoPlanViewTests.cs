@@ -17,7 +17,7 @@ namespace HongxueCompanion.Tests.Views;
 
 /// <summary>规划 tab, 自动 page: candidate cards and the route with 抓位 / 升本 advice, on the real season data.</summary>
 [Collection("WPF")]
-public sealed class AutoPlanViewTests(WpfTestHost ui)
+public sealed partial class AutoPlanViewTests(WpfTestHost ui)
 {
     [Fact]
     public Task SavedRouteEditor() => ui.RunAsync(() =>
@@ -180,6 +180,20 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
     {
         var vm = CreatePlanner().Planner;
         var view = new LineupPlannerView { DataContext = vm };
+        // Each unbound slot takes the place of one portrait. Verify the mixed strip first,
+        // then exercise the original exact portrait / badge assertions on the fully bound team.
+        void BindDefaults(Func<IReadOnlyList<PlannerPlaceholderItem>> slots, Func<int> portraitCount, int expected)
+        {
+            var count = slots().Count(s => !s.Slot.IsSelected);
+            Assert.Equal(expected, portraitCount() + count);
+            for (var i = 0; i < count; i++)
+            {
+                var slot = slots().First(s => !s.Slot.IsSelected);
+                vm.ChoosePlaceholder(slot, slot.Slot.Representative);
+            }
+            Pump();
+            Assert.Equal(expected, portraitCount());
+        }
         var host = new Window
         {
             Content = view, Width = 376, Height = Math.Min(600, SystemParameters.WorkArea.Height), WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
@@ -210,7 +224,7 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
             Assert.InRange(view.ActualWidth, 375, 377);
             Assert.NotEmpty(vm.AutoPlans);
             Assert.Null(view.AutoTabButton.FocusVisualStyle);
-            var nine = Descendants<TextBlock>(view).Single(t => t.Text == "9 人阵容");
+            var nine = Descendants<TextBlock>(view.StrategyHeader).Single(t => t.Text == "9 人");
             Assert.True(nine.IsVisible);
             Assert.True(nine.TranslatePoint(new Point(0, nine.ActualHeight), view).Y < view.AutoPlanScroll.TranslatePoint(new Point(), view).Y);
             Assert.Equal(new Thickness(1), view.AutoLockSearchBox.BorderThickness);
@@ -226,16 +240,18 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
             var pills = Descendants<Border>(view.AutoPlansList).Where(b => b.Name == "pill").ToArray();
             Assert.NotEmpty(pills);
             Assert.All(pills, pill => Assert.Equal(((PlannerGoalPill)pill.DataContext).Name, PanelToolTip.GetCovenant(pill)));
+            BindDefaults(() => vm.AutoPlans[0].Placeholders, () => vm.AutoPlans[0].VisibleOperators.Count(), 9);
             var card = (ContentPresenter)view.AutoPlansList.ItemContainerGenerator.ContainerFromIndex(0);
             var portraits = Descendants<Avatar>(card).Where(a => a.Name == "av").Select(a => (Grid)a.Parent).ToArray();
             Assert.Equal(9, portraits.Length);
-            AvatarStripAssertions.Check(portraits, 9);
+            AvatarStripAssertions.Check(portraits, 9, 34, 1);
 
             Complete(vm.PlanAutoRouteAsync(vm.AutoPlans[0].Styles[0]));
             vm.CurrentTerminalLevel = 2;
             var step = vm.RouteSteps.Single(s => s.IsCurrent);
             vm.SelectRouteStepCommand.Execute(step);
             Pump();
+            BindDefaults(() => vm.RouteStages[0].Placeholders, () => vm.RouteStages[0].VisibleOperators.Count(), step.Stage!.Operators.Count);
             var route = Descendants<ItemsControl>(view.RouteStagesList)
                 .Single(c => c.IsVisible && c.ItemTemplate == view.FindResource("RouteOperatorTemplate"));
             route.BringIntoView();
@@ -286,13 +302,14 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
             Complete(vm.PendingSearch!);
             view.PlannerNavigationButton.Command.Execute(null);
             Pump();
+            BindDefaults(() => vm.VisibleLineups[0].Placeholders, () => vm.VisibleLineups[0].VisibleOperators.Count(), vm.VisibleLineups[0].Operators.Count);
             var lineup = vm.VisibleLineups.First();
             lineup.IsExpanded = false;
             Pump();
             var strip = Descendants<ItemsControl>(view).First(c => c.Name == "avatars" && c.IsVisible);
             strip.BringIntoView();
             Capture("results");
-            AvatarStripAssertions.Check(Descendants<Avatar>(strip).Select(a => (Grid)a.Parent).ToArray(), lineup.Operators.Count);
+            AvatarStripAssertions.Check(Descendants<Avatar>(strip).Select(a => (Grid)a.Parent).ToArray(), lineup.Operators.Count, 34, 1);
 
             lineup.ToggleExpandedCommand.Execute(null);
             Pump();
@@ -366,6 +383,7 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
                 });
         });
         vm.SetBossContext("假想敌：茧", 20);
+        vm.AutoPlans.First(p => p.BossNote.Contains("局通关")).IsExpanded = true;
         Render(vm, 280, "boss-matchup", view =>
         {
             var note = Descendants<TextBlock>(view).First(t => t.DataContext is AutoPlanItem p
@@ -593,6 +611,10 @@ public sealed class AutoPlanViewTests(WpfTestHost ui)
         });
         vm.IsActive = true;
         bans.SetCovenantBans(covenants.Where(c => c.BondType == "SEASON").Select(c => c.Name));
+        Complete(vm.PendingAutoPlan!);
+        Assert.InRange(vm.AutoPlans.Count, 2, 3);
+        Assert.All(vm.AutoPlans, p => Assert.False(p.Source.MainGoal.IsCore));
+        bans.SetCovenantBans(covenants.Select(c => c.Name));
         Complete(vm.PendingAutoPlan!);
         vm.AutoPlans.Should().BeEmpty();
         Render(vm, 280, "empty", view =>

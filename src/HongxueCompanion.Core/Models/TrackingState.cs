@@ -23,9 +23,14 @@ public sealed record TrackedLineup(string Id, string Name, bool Highlighted = tr
     public bool UpgradeNotificationsEnabled { get; init; }
 }
 
+public sealed record TrackingPlaceholder(string GroupKey, string Label, int RequiredCount, bool IsRepresentative);
+
 /// <summary>An empty LineupId records an independent target; older unassociated targets remain independent.</summary>
 public sealed record TrackingOrigin
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TrackingPlaceholder? Placeholder { get; init; }
+
     public string LineupId { get; init; } = "";
     public string StageId { get; init; } = "";
     public bool IsRoute { get; init; }

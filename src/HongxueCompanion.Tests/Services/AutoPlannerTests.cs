@@ -6,10 +6,201 @@ using FluentAssertions;
 
 namespace HongxueCompanion.Tests.Services;
 
-/// <summary>自动规划: one candidate per core covenant, each playable 先小后大 or 先大后小.</summary>
-public class AutoPlannerTests
+/// <summary>Core tiers, additional axes and both route styles.</summary>
+public class AutoPlannerTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Fact, Trait("Layer", "Benchmark")]
+    public async Task RealPoolPlanLatency()
+    {
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var operators = await data.LoadOperatorsAsync();
+        var (covenants, _) = await data.LoadCovenantsAsync();
+        var solver = new LineupPlanner(operators, covenants);
+        var planner = new AutoPlanner(solver, new LineupRoutePlanner(operators, covenants), operators);
+        var request = new AutoPlanRequest { TransformAllowed = solver.DefaultTransformAllowed() };
+        var result = planner.Plan(request);
+        var timings = new List<double>();
+        for (var i = 0; i < 11; i++)
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            result = planner.Plan(request);
+            timings.Add(timer.Elapsed.TotalMilliseconds);
+        }
+        output.WriteLine($"Median {timings.Order().ElementAt(5):F1} ms, samples {string.Join(", ", timings.Select(t => t.ToString("F1")))}");
+        foreach (var plan in result.Candidates)
+            output.WriteLine($"{plan.MainCovenant} {plan.MainGoal.Count} {plan.Score} {string.Join(",", plan.SmallGoals.Select(g => g.Name + g.Level))}");
+        timings.Order().ElementAt(5).Should().BeLessThan(1000);
+    }
+
     private static CovenantInfo Core(string name) => new() { Name = name, BondType = "SEASON", ActivateCount = 3 };
+
+    [Fact]
+    public async Task RealPoolStrongSixLeadsWithoutCrowdingOutAdditionalAxes()
+    {
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var ops = await data.LoadOperatorsAsync();
+        var (covenants, _) = await data.LoadCovenantsAsync();
+        var solver = new LineupPlanner(ops, covenants);
+        var routes = new LineupRoutePlanner(ops, covenants);
+        var planner = new AutoPlanner(solver, routes, ops);
+        var plans = planner.Plan(new() { TransformAllowed = solver.DefaultTransformAllowed() }).Candidates;
+        var available = ops.Where(o => o.RequiredStrategyId.Length == 0).GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First());
+        var known = covenants.Select(c => c.Name).ToHashSet();
+        output.WriteLine("| 排名 | 主轴 | 阶数 | 羁绊 | 叠层 | 转职 | 缺奶 | 空位 | 总分 | 核心 | 附加盟约 |");
+        output.WriteLine("|---:|---|---|---:|---:|---:|---:|---:|---:|---|---|");
+        int rank = 0;
+        foreach (var plan in plans)
+        {
+            var team = plan.Final;
+            var active = covenants.Where(c => !LineupPlanner.NoAdditionalScore.Contains(c.Name)
+                && team.Counts.GetValueOrDefault(c.Name) >= LineupPlanner.CreateGoal(c, 1).Count).ToArray();
+            var cores = active.Where(c => c.BondType == "SEASON").ToArray();
+            var extras = active.Where(c => c.BondType != "SEASON").ToArray();
+            bool Second(CovenantInfo c) => c.BondType == "SEASON" ? team.Counts[c.Name] >= 6
+                : LineupPlanner.PeopleSecond.Contains(c.Name) && team.Counts[c.Name] >= 3;
+            string Labels(CovenantInfo[] list) => string.Join("、", list.OrderByDescending(Second)
+                .Select(c => c.Name + (Second(c) ? "Ⅱ" : "Ⅰ")));
+            int seconds = extras.Count(Second);
+            var points = cores.Sum(c => Second(c) ? 60 : 20) + 10 * (extras.Length - seconds)
+                + (seconds switch { 0 => 0, 1 => 28, 2 => 50, _ => 64 + 8 * (seconds - 3) });
+            var layers = routes.StackLayers(team.Operators.Select(o => available[o.Name]).ToArray(), team.Counts, known)
+                .Values.Sum(l => l.Final);
+            int transforms = -6 * team.Transforms, healer = team.MissingHealer ? -25 : 0, empty = -10 * team.FreeSlots;
+            var name = string.Join(" + ", team.Goals.Select(g => g.Name));
+            output.WriteLine($"| {++rank} | {name} | {(plan.MainGoal.Level == 2 ? "Ⅱ" : "Ⅰ")} | {points} | {layers:0.###} | {transforms} | {healer} | {empty} | {plan.Score:0.###} | {Labels(cores)} | {Labels(extras)} |");
+            Assert.Equal(points + layers + transforms + healer + empty, plan.Score, 8);
+        }
+        Assert.True(plans[0].HasCoreSample);
+        Assert.Contains(plans[0].SmallGoals, g => g.Level == 2);
+        var axes = plans.Where(p => !p.MainGoal.IsCore).ToArray();
+        Assert.InRange(axes.Length, 2, 3);
+        var strong = plans.Where(p => p.HasCoreSample && p.SmallGoals.Any(g => g.Level == 2)).Take(2).ToArray();
+        Assert.Equal(2, strong.Length);
+        Assert.All(strong, p => Assert.True(p.Score > axes.Max(axis => axis.Score)));
+        Assert.All(axes, axis => Assert.True(axis.Score > plans.Where(p => p.HasCoreSample).Min(p => p.Score)));
+    }
+
+    [Theory]
+    [InlineData(0, 60)]
+    [InlineData(1, 88)]
+    [InlineData(2, 110)]
+    [InlineData(3, 124)]
+    [InlineData(4, 132)]
+    [InlineData(5, 140)]
+    public void EndgameDiminishesOnlyActivatedPeopleSeconds(int count, int expected)
+    {
+        string[] extra = [.. LineupPlanner.PeopleSecond.Take(count), "奇迹", "未激活"];
+        CovenantInfo[] definitions = [Core("炎"), .. extra.Select(n => Extra(n, n == "未激活" ? 4 : 2))];
+        var ops = Enumerable.Range(1, 6).Select(i => Op($"炎{i}", i, ["炎"], i <= 3 ? extra : [],
+            profession: i == 1 ? "医疗" : "近卫")).ToList();
+        var planner = new AutoPlanner(new(ops, definitions), new(ops, definitions), ops);
+        var six = Assert.Single(planner.Plan(new() { People = 6 }).Candidates, p => p.MainGoal.IsCore);
+        Assert.Equal(expected, six.Score);
+    }
+
+    [Fact]
+    public void MixedTeamCanBeatAnAvailableSixPersonCoreWithoutClaimingItIsImpossible()
+    {
+        var ops = Enumerable.Range(1, 6).Select(i => Op($"炎{i}", i, ["炎"], profession: i == 1 ? "医疗" : "近卫")).ToList();
+        ops.AddRange(Enumerable.Range(1, 3).Select(i => Op($"援{i}", i, extra: ["坚守", "助力"])));
+        CovenantInfo[] definitions = [Core("炎"), Extra("坚守"), Extra("助力")];
+        var solver = new LineupPlanner(ops, definitions);
+        var planner = new AutoPlanner(solver, new(ops, definitions), ops);
+        var six = solver.Solve(new() { Goals = [LineupPlanner.CreateGoal(definitions[0], 2)],
+            TransformOptions = [0], PeopleOptions = [6] });
+        Assert.NotEmpty(six);
+        Assert.All(six, team => Assert.Empty(team.AdditionalCovenants));
+        var mixed = Assert.Single(planner.Plan(new() { People = 6 }).Candidates, c => c.MainGoal.IsCore);
+        Assert.Equal(70, mixed.Score);
+        Assert.Equal(1, mixed.MainGoal.Level);
+        Assert.True(mixed.SmallGoals.Count(g => g.Level == 2) >= 2);
+        Assert.DoesNotContain(mixed.Notes, n => n.Contains("只凑得到"));
+        Assert.Null(mixed.RouteComparison);
+        var rank = BossCovenantRanking.Rank([mixed], "假想敌：茧", 8).Single();
+        Assert.Null(rank.Preference);
+        Assert.DoesNotContain("SP8", rank.Note);
+        Assert.Contains("综合评估", rank.Note);
+        Assert.DoesNotContain("本家", mixed.StyleReason + rank.Note);
+        foreach (var style in Enum.GetValues<AutoPlanStyle>())
+        {
+            Assert.DoesNotContain("本家", mixed.StyleHint(style));
+            var route = planner.PlanRoute(mixed, style, new() { People = 6 });
+            Assert.Equal(5, route.Advice.Count);
+            Assert.All(route.Advice.SelectMany(a => a.Levels), l =>
+                Assert.DoesNotContain("本家", l.Focus + l.PurchaseText + l.UpgradeText));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task AdditionalAxesAreDistinctAndRemainPlayableWithoutCores(bool banCores, bool restrictExtras)
+    {
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var ops = await data.LoadOperatorsAsync();
+        var (covenants, _) = await data.LoadCovenantsAsync();
+        var bans = new BanViewModel();
+        var banned = covenants.Where(c => banCores && c.BondType == "SEASON").Select(c => c.Name).ToHashSet();
+        if (restrictExtras) banned.Add("坚守");
+        bans.SetCovenantBans(banned, restrictExtras ? new HashSet<string> { "精准" } : null);
+        var solver = new LineupPlanner(ops, covenants);
+        var vm = new LineupPlannerViewModel(solver, ops, bans, EquipmentTestData.Rules) { IsActive = true, DebounceMilliseconds = 0 };
+        vm.ShowAutoPageCommand.Execute(null);
+        await vm.PendingAutoPlan!;
+        vm.SetBossContext("假想敌：茧", 8);
+        var axes = vm.AutoPlans.Where(p => !p.Source.MainGoal.IsCore).ToArray();
+        Assert.InRange(axes.Length, 2, 3);
+        if (banCores) Assert.Equal(axes.Length, vm.AutoPlans.Count);
+        var tracking = new TrackingViewModel();
+        Lineup? saved = null;
+        vm.TrackRequested += l => tracking.TrackLineup(l);
+        vm.SaveRequested += l => saved = l;
+        foreach (var axis in axes)
+        {
+            Assert.Contains("附加盟约主轴", axis.Title);
+            Assert.Contains("终局不含 6 人核心", axis.Note);
+            Assert.Contains("综合评估", axis.Note);
+            Assert.DoesNotContain("本家", axis.Note + axis.StyleReason);
+            Assert.DoesNotContain("SP8", axis.Note + axis.StyleReason);
+            Assert.Null(axis.Source.RouteComparison);
+            Assert.Equal(2, axis.Source.Final.Goals.Count);
+            Assert.All(axis.Source.Final.Goals, g =>
+            {
+                Assert.True(LineupPlanner.PeopleSecond.Contains(g.Name));
+                Assert.DoesNotContain(g.Name, banned);
+                if (restrictExtras) Assert.NotEqual("精准", g.Name);
+                Assert.Equal(2, g.Level);
+                Assert.True(axis.Source.Final.Counts[g.Name] >= 3);
+            });
+            Assert.Equal(0, axis.Source.Final.FreeSlots);
+            Assert.NotEmpty(axis.Placeholders);
+            var names = axis.Operators.Select(o => o.Name).ToHashSet();
+            Assert.All(vm.AutoPlans.Where(p => p != axis), other =>
+                Assert.True(other.Operators.Count(o => names.Contains(o.Name)) * 4 < names.Count * 3));
+            foreach (var style in axis.Styles)
+            {
+                await vm.PlanAutoRouteAsync(style);
+                Assert.Equal(5, vm.RouteStages.Count);
+                vm.TrackAllPlaceholders = true;
+                vm.TrackRouteCommand.Execute(null);
+                Assert.Contains(tracking.DisplayOperators, e => e.PlaceholderProgress.Length > 0);
+                vm.SaveRouteCommand.Execute(null);
+                var restored = System.Text.Json.JsonSerializer.Deserialize<Lineup>(System.Text.Json.JsonSerializer.Serialize(saved))!;
+                var plan = restored.AutoRoute!.Plan;
+                Assert.Equal(5, plan.Advice.Count);
+                Assert.All(plan.Advice.SelectMany(a => a.Levels), l =>
+                    Assert.DoesNotContain("本家", l.Focus + l.PurchaseText + l.UpgradeText));
+                Assert.All(plan.Candidate.Final.Goals, g => Assert.Contains(plan.Route.Stages[^1].Covenants,
+                    c => c.Name == g.Name && c.Count >= 3));
+                var fresh = new LineupPlannerViewModel(solver, ops, bans, EquipmentTestData.Rules) { IsActive = true };
+                Assert.Null(fresh.OpenSavedAutoRoute(restored));
+                Assert.True(fresh.TrackRouteCommand.CanExecute(null));
+                Assert.Equal(5, fresh.RouteStages.Count);
+                vm.CloseRouteCommand.Execute(null);
+            }
+        }
+    }
     private static CovenantInfo Extra(string name, int count = 2) => new() { Name = name, BondType = "REGULAR", ActivateCount = count };
 
     private static Operator Op(string name, int tier, string[]? core = null, string[]? extra = null, string profession = "近卫",
@@ -67,7 +258,7 @@ public class AutoPlannerTests
     public void PlanAfterAllCoresWereBannedRestoresOnlyTheReleasedCore()
     {
         var planner = Planner();
-        var banned = new HashSet<string> { "炎", "维多利亚" };
+        var banned = new HashSet<string> { "炎", "维多利亚", "坚守" };
         var request = new AutoPlanRequest { BannedCovenants = banned };
         var result = planner.Plan(request);
         result.Candidates.Should().BeEmpty();
@@ -110,7 +301,7 @@ public class AutoPlannerTests
     [Fact]
     public void Plan_OffersEveryAvailableCoreCovenantAtSixPeople()
     {
-        var result = Planner().Plan(new AutoPlanRequest());
+        var result = Planner().Plan(SixCoreRequest);
 
         result.Error.Should().BeNull();
         result.Candidates.Select(c => c.MainCovenant).Should().BeEquivalentTo("炎", "维多利亚");
@@ -149,7 +340,7 @@ public class AutoPlannerTests
     {
         var result = Planner().Plan(new AutoPlanRequest
         {
-            BannedCovenants = new HashSet<string> { "炎" },
+            BannedCovenants = new HashSet<string> { "炎", "坚守" },
             BannedOperators = new HashSet<string> { "维7" }
         });
 
@@ -241,7 +432,7 @@ public class AutoPlannerTests
     public void Route_HasTheFiveStagesAndEndsInTheCandidateLineup(AutoPlanStyle style)
     {
         var planner = Planner();
-        var request = new AutoPlanRequest();
+        var request = SixCoreRequest;
         var fire = planner.Plan(request).Candidates.Single(c => c.MainCovenant == "炎");
 
         var plan = planner.PlanRoute(fire, style, request);
@@ -259,7 +450,7 @@ public class AutoPlannerTests
     public void Route_CoreFirstBuildsTheMainCovenantFromTheOpening_SmallFirstWaitsForFive()
     {
         var planner = Planner();
-        var request = new AutoPlanRequest();
+        var request = SixCoreRequest;
         var fire = planner.Plan(request).Candidates.Single(c => c.MainCovenant == "炎");
 
         var coreFirst = planner.PlanRoute(fire, AutoPlanStyle.CoreFirst, request);
@@ -276,6 +467,12 @@ public class AutoPlannerTests
         foreach (var name in new[] { "开局", "前期", "中期" })
             Stage(smallFirst, name).Covenants.Should().Contain(c => !c.IsCore && c.Level > 0, name);
     }
+
+    // Both supporting covenants can activate early, but neither has a third holder for Ⅱ.
+    private static AutoPlanRequest SixCoreRequest => new()
+    {
+        BannedOperators = new HashSet<string> { "精3", "盾3", "炎8", "维6", "奶2" }
+    };
 
     [Theory]
     [InlineData(AutoPlanStyle.SmallFirst)]

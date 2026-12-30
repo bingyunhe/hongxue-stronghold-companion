@@ -44,7 +44,9 @@ public class MapPivotRankingTests
         var library = new LineupViewModel(new LineupStore(Path.GetTempPath(), calc.EquipmentRules), calc);
         Lineup Team(string reserve) => new() { Name = reserve, Slots = names.Select(n =>
             new LineupSlot { OperatorName = n, IsReserve = n == reserve }).ToList() };
-        library.LoadLineups([Team("余"), Team("赤刃明霄陈")]);
+        var mixed = Team("混搭");
+        mixed.Slots = mixed.Slots.Take(3).ToList();
+        library.LoadLineups([Team("余"), Team("赤刃明霄陈"), mixed]);
         var vm = new LineupPlannerViewModel(new(ops, covenants), ops, new(), calc.EquipmentRules);
         vm.SetBossContext("假想敌：茧", 8);
         var ranked = await vm.FindMapPivotsAsync(library, names.Take(7).ToDictionary(n => n, _ => 1),
@@ -54,6 +56,9 @@ public class MapPivotRankingTests
         Assert.Contains("SP8 规程 8", saved["余"].Replay);
         Assert.NotNull(saved["余"].ReplayCoverage);
         Assert.Contains("SP8 (V3.1.1) 规程 11/14", saved["赤刃明霄陈"].Replay);
+        Assert.DoesNotContain("SP8 (V3.1.1", saved["混搭"].Replay);
+        Assert.Null(saved["混搭"].ReplayCoverage);
+        Assert.Equal(0, saved["混搭"].BossPreference);
     }
 
     [Fact]

@@ -7,6 +7,79 @@ namespace HongxueCompanion.Tests.ViewModels;
 
 public class TrackingWorkflowTests
 {
+    [Theory]
+    [InlineData(1, "炎")]
+    [InlineData(2, "炎")]
+    [InlineData(2, null)]
+    public void PlaceholderGroupsCountDistinctNamesAndResumeOnSale(int required, string? covenant)
+    {
+        string[] names = ["甲", "乙", "丙"];
+        var lineup = new Lineup { Slots = names.Take(required).Select(n => new LineupSlot { OperatorName = n }).ToList() };
+        lineup.TrackingPlaceholders["final"] = names.Take(required).Select(n => new CovenantPlaceholder(n, covenant, names)).ToList();
+        var pool = new DeployPoolState();
+        var vm = new TrackingViewModel();
+        vm.SetDeployPool(pool);
+        vm.TrackLineup(lineup);
+        var label = covenant == null ? "任意补位" : $"任意·{covenant}";
+        var shop = names.Append(label).Select(n => new ShopItem { Name = n }).ToList();
+        void Check(int count, params string[] expected)
+        {
+            vm.SyncDeployPool();
+            Assert.Equal(3, vm.TrackedOperators.Count);
+            Assert.All(vm.TrackedOperators, e =>
+            {
+                Assert.Equal($"{label} {count}/{required}", e.PlaceholderProgress);
+                Assert.Equal(pool.IsOwned(e.Name), e.IsAcquired);
+                Assert.Equal(count >= required, e.PlaceholderSatisfied);
+                Assert.Equal(expected.Contains(e.Name), vm.IsTracked(e.Name));
+            });
+            Core.GameState.GameStateUpdater.UpdateShopTracking(shop, vm.ShopTrackingEntries);
+            Assert.Equal(expected, shop.Where(i => i.IsTracked).Select(i => i.Name));
+        }
+        Check(0, names);
+        pool.SetCount("甲", 3);
+        if (required == 2)
+        {
+            Check(1, "乙", "丙");
+            pool.SetOwned("乙", true);
+        }
+        Check(required);
+        var json = System.Text.Json.JsonSerializer.Serialize(vm.CaptureState());
+        vm = new TrackingViewModel { ShowAllStages = true };
+        vm.SetDeployPool(pool);
+        vm.LoadState(System.Text.Json.JsonSerializer.Deserialize<TrackingState>(json)!);
+        vm.ShowAllStages = true;
+        Check(required);
+        pool.SetOwned("甲", false);
+        Check(required - 1, required == 1 ? names : ["甲", "丙"]);
+        vm.StartNewRun();
+        Check(0, names);
+    }
+
+    [Fact]
+    public void FixedAndOverlappingOriginsRemainActiveUntilEveryApplicableGroupIsSatisfied()
+    {
+        var vm = new TrackingViewModel { TrackMultipleLineups = true };
+        var pool = new DeployPoolState { Owned = ["甲"] };
+        vm.SetDeployPool(pool);
+        var lineup = new Lineup { Slots = [new() { OperatorName = "甲" }, new() { OperatorName = "乙" }] };
+        lineup.TrackingPlaceholders["final"] = [new("甲", "炎", ["甲", "丙", "丁"]), new("乙", "精准", ["乙", "丙"])];
+        vm.TrackLineup(lineup);
+        Assert.True(vm.IsTracked("丙"));
+        Assert.False(vm.IsTracked("丁"));
+        var fixedTeam = new Lineup { Slots = [new() { OperatorName = "丁" }] };
+        vm.TrackLineup(fixedTeam);
+        Assert.True(vm.IsTracked("丁"));
+        pool.SetOwned("乙", true);
+        vm.SyncDeployPool();
+        Assert.False(vm.IsTracked("丙"));
+        Assert.True(vm.IsTracked("丁"));
+        vm.UntrackLineup(fixedTeam.Id);
+        Assert.False(vm.IsTracked("丁"));
+        vm.AddTracking("丁", TrackingType.Operator);
+        Assert.True(vm.IsTracked("丁"));
+    }
+
     [Fact]
     public void DirectLineupKeepsPhaseRequirementsSeparateWithoutGuessingExpiry()
     {

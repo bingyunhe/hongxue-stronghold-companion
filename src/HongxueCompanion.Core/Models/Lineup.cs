@@ -94,6 +94,9 @@ public class TargetCovenant
 
 public class Lineup
 {
+    [JsonIgnore]
+    internal Dictionary<string, IReadOnlyList<CovenantPlaceholder>> TrackingPlaceholders { get; } = [];
+
     internal void ValidateMembersAndStages()
     {
         static bool InvalidSlots(List<LineupSlot> slots) =>

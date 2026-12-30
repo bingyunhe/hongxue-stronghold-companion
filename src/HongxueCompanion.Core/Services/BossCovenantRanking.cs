@@ -57,6 +57,11 @@ internal static class BossCovenantRanking
         for (int i = 0; i < entries.Length; i++)
         {
             var candidate = candidates[i];
+            if (!candidate.HasCoreSample)
+            {
+                entries[i] = new(candidate, "按羁绊、叠层、转职和奶位综合评估，暂无对应胜率样本");
+                continue;
+            }
             if (candidate.Final.Strategy != PlannerStrategy.Other) continue;
             bool includeCoreCustom = HasCoreCustomSample(candidate.MainCovenant, candidate.Final.Operators.Select(o => o.Name));
             var (note, preference) = Match(candidate.MainCovenant, boss, level, includeCoreCustom);

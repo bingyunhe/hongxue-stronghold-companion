@@ -53,11 +53,12 @@ public class CoreCustomPlanningTests(Xunit.Abstractions.ITestOutputHelper output
         }
         var expected = Pair.Where(n => (n == Chen ? chen : hoshi) && !banned.Contains(n)).ToArray();
         var candidates = auto.Plan(request).Candidates;
-        var other = candidates.Where(c => c.MainCovenant != "炎").ToList();
+        var other = candidates.Where(c => c.MainGoal.IsCore && c.MainCovenant != "炎").ToList();
         Assert.Equal(9, other.Count);
+        Assert.InRange(candidates.Count(c => !c.MainGoal.IsCore), 2, 3);
         static string Signature(AutoPlanCandidate c) =>
             $"{c.MainCovenant} {c.Score} {c.Final.Transforms} {string.Join(',', c.Final.Operators.Select(o => o.Name))}";
-        Assert.Equal(original.Where(c => c.MainCovenant != "炎").Select(Signature), other.Select(Signature));
+        Assert.Equal(original.Where(c => c.MainGoal.IsCore && c.MainCovenant != "炎").Select(Signature), other.Select(Signature));
         if (expected.Length == 0) Assert.Equal(original.Select(Signature), candidates.Select(Signature));
         var yan = candidates.Single(c => c.MainCovenant == "炎");
         Assert.Equal(2, yan.MainGoal.Level);

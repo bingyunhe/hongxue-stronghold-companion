@@ -37,18 +37,18 @@ internal static class AvatarStripAssertions
         Assert.True(tier.TranslatePoint(new Point(tier.ActualWidth, 0), row).X <= row.ActualWidth + 0.5);
     }
 
-    public static void Check(FrameworkElement[] items, int columns)
+    public static void Check(FrameworkElement[] items, int columns, int size = 32, int gap = 4)
     {
         var panel = Assert.IsType<WrapPanel>(VisualTreeHelper.GetParent(VisualTreeHelper.GetParent(items[0])));
         Assert.Equal(items.Length, panel.Children.Count);
         for (int i = 0; i < items.Length; i++)
         {
             var item = items[i];
-            Assert.Equal(new Size(32, 32), item.RenderSize);
-            Assert.Equal(new Thickness(0, 0, 4, 4), item.Margin);
+            Assert.Equal(new Size(size, size), item.RenderSize);
+            Assert.Equal(new Thickness(0, 0, gap, gap), item.Margin);
             var position = item.TranslatePoint(new Point(), panel);
-            Assert.Equal(i % columns * 36, position.X, 0.1);
-            Assert.Equal(i / columns * 36, position.Y, 0.1);
+            Assert.Equal(i % columns * (size + gap), position.X, 0.1);
+            Assert.Equal(i / columns * (size + gap), position.Y, 0.1);
             Assert.True(position.X + item.ActualWidth <= panel.ActualWidth + 0.1);
         }
     }

@@ -119,7 +119,8 @@ public partial class LineupPlannerViewModel
                 string replay = scarce.HasValue
                     ? $"SP8 回放 · {missing[Array.IndexOf(rate, scarce)]}在 {terminal} 本及以前的历史购买比例 {scarce:P1}"
                     : missing.Count == 0 ? "目标人员已齐" : "当前缺卡暂无同终端的购买回放";
-                var main = library.Calculator.Compute(new Lineup { Slots = slots, Strategies = lineup.Strategies }).Where(c => c.BondType == "SEASON" && c.Activated)
+                var main = library.Calculator.Compute(new Lineup { Slots = slots, Strategies = lineup.Strategies })
+                    .Where(c => c.BondType == "SEASON" && c.Activated && c.Count >= 6)
                     .OrderByDescending(c => lineup.TargetCovenants.Any(t => t.Name == c.Name)).ThenByDescending(c => c.Count)
                     .FirstOrDefault()?.Name;
                 int bossPreference = 0;

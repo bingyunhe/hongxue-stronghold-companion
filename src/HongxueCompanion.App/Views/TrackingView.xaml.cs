@@ -127,17 +127,17 @@ public partial class TrackingView : UserControl
         var equipment = _vm?.DisplayEquipment ?? [];
         var all = operators.Concat(equipment).Where(e => !e.IsExpired).ToList();
         var filter = CompletionFilterList.SelectedIndex;
-        bool Match(TrackingEntry entry) => filter == 2 || entry.IsAcquired == (filter == 1);
+        bool Match(TrackingEntry entry) => filter == 2 || entry.IsComplete == (filter == 1);
         var equipmentShown = equipment.Where(Match).ToList();
         EquipmentCells.ItemsSource = equipmentShown;
         EquipmentCount.Text = $"{equipmentShown.Count} 件";
-        ProgressSummary.Text = $"待完成 {all.Count(e => !e.IsAcquired)} · 已完成 {all.Count(e => e.IsAcquired)}";
+        ProgressSummary.Text = $"待完成 {all.Count(e => !e.IsComplete)} · 已完成 {all.Count(e => e.IsComplete)}";
         ClearAllButton.Visibility = _vm?.TrackedOperators.Count > 0 || _vm?.TrackedEquipment.Any(e => e.IsManual || e.IsStageActive) == true
             ? Visibility.Visible : Visibility.Hidden;
 
         var lineup = new Lineup
         {
-            Slots = currentOperators.Where(e => stages || e.Role == TrackingRole.Final).Select(e => new LineupSlot
+            Slots = currentOperators.Where(e => !e.IsPlaceholderAlternative && (stages || e.Role == TrackingRole.Final)).Select(e => new LineupSlot
             {
                 OperatorName = e.Name, Equipments = e.Equipments, IsElite = e.IsElite
             }).ToList()
@@ -399,6 +399,9 @@ public sealed record TrackedCell(string Name, TrackedCellKind Kind, string Sub, 
 {
     /// <summary>Marked 已获取: kept on the list, no longer starred in the shop.</summary>
     public bool IsAcquired { get; init; }
+    public string PlaceholderProgress { get; init; } = "";
+    public bool HasPlaceholder => PlaceholderProgress.Length > 0;
+    public bool PlaceholderSatisfied { get; init; }
     public bool AlwaysTrack { get; init; }
     public string Progress { get; init; } = "";
     public ShopPoolOdds? Odds { get; init; }
@@ -426,6 +429,7 @@ public sealed record TrackedCell(string Name, TrackedCellKind Kind, string Sub, 
         if (cell.HasTransform) sub += $" · 转职 {cell.TransformedCovenant}";
         var odds = pool?.Odds.GetValueOrDefault(entry.Name);
         return cell with { Stage = stage, Sub = sub, IsAcquired = entry.IsAcquired, AlwaysTrack = entry.AlwaysTrack, Odds = odds,
+            PlaceholderProgress = entry.PlaceholderProgress, PlaceholderSatisfied = entry.PlaceholderSatisfied && !entry.AlwaysTrack,
             PoolLabel = pool == null ? null : odds?.Badge ?? "本局未入池" };
     }
 }

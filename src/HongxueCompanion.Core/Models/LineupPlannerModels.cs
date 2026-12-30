@@ -79,6 +79,15 @@ public sealed record PlannedOperator(string Name, string? TransformedCovenant, I
 
 public sealed record CovenantCountChange(CovenantInfo Covenant, int Before, int After);
 
+/// <summary>Transient choices for one real member. The representative is always safe to save.</summary>
+public sealed record CovenantPlaceholder(string Representative, string? RequiredCovenant, IReadOnlyList<string> Candidates)
+{
+    public string DefaultName { get; init; } = Representative;
+    internal IReadOnlyDictionary<string, string> Reassignments { get; init; } = new Dictionary<string, string>();
+    public bool IsSelected { get; init; }
+    public string Label => RequiredCovenant is null ? "任意补位" : $"任意·{RequiredCovenant}";
+}
+
 public sealed record LineupSubstitute(string Missing, string StandIn, int AdditionalScore)
 {
     public IReadOnlyList<CovenantCountChange> Changes { get; init; } = [];
@@ -94,6 +103,8 @@ public sealed record PlannedLineup(int People, int Transforms, IReadOnlyList<Pla
     public IReadOnlyList<PlannerGoal> Goals { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<LineupSubstitute> Substitutes { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<CovenantPlaceholder> Placeholders { get; init; } = [];
     /// <summary>Only nonzero when the available candidate pool cannot fill the requested size.</summary>
     public int FreeSlots => Math.Max(0, People - PlannerStrategies.PiecePlaces(Strategy) - Operators.Count);
     /// <summary>Score from non-target additional covenants: level I = 1, auto-confirmed level II = 3.</summary>

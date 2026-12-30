@@ -101,6 +101,9 @@
                             <TextBlock x:Name="sub" Grid.Column="1" Margin="6,0,4,0" Text="{Binding Sub}" FontSize="10.5" VerticalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondaryBrush}" />
                         </Grid>
+                        <TextBlock x:Name="PlaceholderLabel" Text="{Binding PlaceholderProgress}" TextWrapping="Wrap"
+                                   Visibility="{Binding HasPlaceholder, Converter={StaticResource DetailsBoolToVis}}"
+                                   Margin="0,2,0,0" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" />
                         <TextBlock x:Name="PoolBadge" Text="{Binding PoolLabel}" ToolTip="{Binding Odds.Details}" TextWrapping="Wrap"
                                    ToolTipService.InitialShowDelay="200" ToolTipService.ShowDuration="60000"
                                    HorizontalAlignment="Left" Margin="0,2,0,0" Padding="5,1" FontSize="11" FontWeight="SemiBold"
@@ -155,6 +158,18 @@
                     <Setter TargetName="sub" Property="Foreground" Value="{DynamicResource SuccessTextBrush}" />
                     <Setter TargetName="cell" Property="BorderBrush" Value="{DynamicResource SuccessBorderBrush}" />
                     <Setter TargetName="cell" Property="Opacity" Value="0.7" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding HasPlaceholder}" Value="True">
+                    <Setter TargetName="cell" Property="Opacity" Value="1" />
+                    <Setter TargetName="sub" Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding PlaceholderSatisfied}" Value="True">
+                    <Setter TargetName="ring" Property="Opacity" Value="0.55" />
+                    <Setter TargetName="roleStripe" Property="Background" Value="{DynamicResource BorderBrush}" />
+                    <Setter TargetName="cell" Property="Background" Value="{DynamicResource SectionBackgroundBrush}" />
+                    <Setter TargetName="cell" Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+                    <Setter TargetName="stage" Property="Background" Value="{DynamicResource NeutralTintBrush}" />
+                    <Setter TargetName="stageName" Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>

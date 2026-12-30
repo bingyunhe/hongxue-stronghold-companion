@@ -8,6 +8,17 @@ using HongxueCompanion.Core.Services;
 
 namespace HongxueCompanion.App.Views;
 
+public sealed class FormationTemplateSelector : DataTemplateSelector
+{
+    public override DataTemplate SelectTemplate(object item, DependencyObject container)
+        => (DataTemplate)((FrameworkElement)container).FindResource(item switch
+        {
+            PlannerPlaceholderItem => "PlaceholderTile",
+            RouteOperatorItem => "RouteMiniTemplate",
+            _ => "PlannedAvatarTemplate"
+        });
+}
+
 /// <summary>规划 tab. All state lives in <see cref="LineupPlannerViewModel"/>.</summary>
 public partial class LineupPlannerView : UserControl
 {
@@ -21,6 +32,34 @@ public partial class LineupPlannerView : UserControl
             if (e.NewValue is LineupPlannerViewModel vm) vm.RouteStageFocusRequested += OnRouteStageFocus;
             SyncActive();
         };
+    }
+
+    private void OnPlaceholderOpening(object sender, ToolTipEventArgs e)
+    {
+        e.Handled = true;
+        var target = (FrameworkElement)sender;
+        if (target.ContextMenu?.IsOpen != true)
+            ((HoverDetails)target.ToolTip).Open(target, target.DataContext, (DataTemplate)FindResource("PlaceholderDetails"));
+    }
+
+    private void OnChoosePlaceholder(object sender, RoutedEventArgs e)
+    {
+        HoverDetails.Current?.Close();
+        var button = (Button)sender;
+        button.ContextMenu.PlacementTarget = button;
+        button.ContextMenu.IsOpen = true;
+        if (button.ContextMenu.Template.FindName("choicesScroll", button.ContextMenu) is ScrollViewer scroll)
+            scroll.ScrollToTop();
+    }
+
+    private void OnPlaceholderSelected(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContextMenu { DataContext: PlannerPlaceholderItem item } menu
+            && e.OriginalSource is MenuItem { DataContext: PlaceholderOption option })
+        {
+            menu.IsOpen = false;
+            Vm?.ChoosePlaceholder(item, option.Name);
+        }
     }
 
     private void OnOperatorDetailsOpening(object sender, ToolTipEventArgs e)

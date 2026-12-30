@@ -60,9 +60,26 @@ public sealed class AutoPlanRequest
 /// <summary>An operator that stacks layers on the plan's 本家 every round (normal version, estimated).</summary>
 public sealed record AutoPlanStacker(string Name, int Tier, string IconPath, double LayersPerRound);
 
-/// <summary>One 本家 the run could be built around, with the 成型阵容 lineup found for it.</summary>
-public sealed class AutoPlanCandidate
+/// <summary>A core covenant or a pair of three-person additional covenants.</summary>
+public sealed record AutoPlanCandidate
 {
+    internal bool HasCoreSample => MainGoal is { IsCore: true, Level: 2, Count: 6 }
+        && (!Final.Counts.TryGetValue(MainCovenant, out int count) || count >= 6);
+    internal bool IsCoreMix => MainGoal is { IsCore: true, Level: 1 } && SmallGoals.Count > 0;
+
+    internal string StyleName(AutoPlanStyle style) => MainGoal.IsCore ? AutoPlanStyles.Name(style)
+        : style == AutoPlanStyle.CoreFirst ? "主轴优先" : "搭档优先";
+
+    internal string StyleHint(AutoPlanStyle style)
+    {
+        if (IsCoreMix) return style == AutoPlanStyle.CoreFirst
+            ? $"先凑{MainCovenant} {MainGoal.Count} 人，再补附加盟约"
+            : $"先用附加盟约过渡，再补{MainCovenant} {MainGoal.Count} 人";
+        if (MainGoal.IsCore) return AutoPlanStyles.Description(style);
+        return style == AutoPlanStyle.CoreFirst ? $"先激活{MainCovenant}并补到 Ⅱ 级，再补齐其他附加盟约"
+            : $"前期用其他附加盟约过渡，五本再补{MainCovenant} Ⅱ";
+    }
+
     internal PlannerReplayEvidence.Comparison? RouteComparison { get; init; }
     public required string MainCovenant { get; init; }
     /// <summary>The 成型阵容 lineup: the 本家 at <see cref="MainGoal"/> plus the best 小盟约 the free places allow.</summary>

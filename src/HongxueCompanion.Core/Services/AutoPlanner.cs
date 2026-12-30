@@ -3,12 +3,7 @@ using HongxueCompanion.Core.Models;
 namespace HongxueCompanion.Core.Services;
 
 /// <summary>
-/// 自动规划: proposes one plan per core covenant that is available this run, and plays each of them one of two ways.
-/// <para>
-/// <see cref="Plan"/> finds, for every 本家 (main core covenant), the 成型阵容 lineup with the best 小盟约 and says
-/// where its stackers sit: a 本家 that already stacks well below 五本 suits 先大后小, one whose stackers only show
-/// up at 五本 and above suits 先小后大. The player picks the 本家 and the style.
-/// </para>
+/// 自动规划: compare core tiers and pairs of verifiable additional covenants.
 /// <para>Routes reuse the existing five stages; advice is qualitative and never estimates upgrade rounds.</para>
 /// </summary>
 public sealed class AutoPlanner
@@ -22,12 +17,15 @@ public sealed class AutoPlanner
     private const int MaxReserve = 6;
     /// <summary>成型阵容 lineups compared per 本家 (the planner returns the first ones it finds, ranked by 小盟约).</summary>
     private const int FinalChoices = 16;
+    private const int PairChoices = 4;
+    private const int PairNodeBudget = 256;
 
     private readonly LineupPlanner _planner;
     private readonly LineupRoutePlanner _routePlanner;
     private readonly IReadOnlyList<Operator> _operators;
     private readonly Dictionary<string, Operator> _byName;
     private readonly Dictionary<string, CovenantInfo> _covenants;
+    private readonly HashSet<string> _knownCovenants;
 
     public AutoPlanner(LineupPlanner planner, LineupRoutePlanner routePlanner, IEnumerable<Operator> operators)
     {
@@ -37,9 +35,8 @@ public sealed class AutoPlanner
         _byName = _operators.Where(o => o.RequiredStrategyId.Length == 0)
             .GroupBy(o => o.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         _covenants = planner.Covenants.GroupBy(c => c.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        _knownCovenants = _covenants.Keys.ToHashSet();
     }
-
-    // ── Candidates: one 本家 each ───────────────────────────────────────────
 
     public AutoPlanResult Plan(AutoPlanRequest request, CancellationToken cancellationToken = default)
     {
@@ -47,38 +44,82 @@ public sealed class AutoPlanner
             .Where(o => !request.BannedOperators.Contains(o.Name) && !CovenantBanRules.HasMissingCovenant(o, request.MissingCovenants))
             .Where(o => !request.ExcludeMixedBannedOperators || !_planner.IsExcludedByBans(o, request.BannedCovenants))
             .ToList();
-        var cores = _planner.Covenants.Where(c => c.BondType == "SEASON" && !request.BannedCovenants.Contains(c.Name)).ToList();
-        // Each 本家 is an independent search over read-only data.
-        var built = new (AutoPlanCandidate? Candidate, string? Error, bool Limited)[cores.Count];
-        Parallel.For(0, cores.Count, new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 2 },
-            i => built[i] = BuildCandidate(cores[i], pool, request, cancellationToken));
+        var available = _planner.Covenants.Where(c => !request.BannedCovenants.Contains(c.Name)
+            && !request.MissingCovenants.Contains(c.Name)).ToList();
+        var cores = available.Where(c => c.BondType == "SEASON").ToList();
+        var extras = available.Where(c => c.BondType != "SEASON" && LineupPlanner.PeopleSecond.Contains(c.Name))
+            .Select(c => LineupPlanner.CreateGoal(c, 2)).ToList();
+        // At most 15 unordered pairs. Search both tiers of a core in the same worker.
+        var pairs = extras.SelectMany((a, i) => extras.Skip(i + 1).Select(b => new[] { a, b })).ToList();
+        var built = new (AutoPlanCandidate? Candidate, string? Error, bool Limited)[cores.Count + pairs.Count];
+        Parallel.For(0, built.Length, new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 2 },
+            i => built[i] = BuildCandidate(i < cores.Count ? cores[i] : null,
+                i < cores.Count ? [] : pairs[i - cores.Count], pool, request, cancellationToken));
 
-        var candidates = built.Where(b => b.Candidate is not null).Select(b => b.Candidate!)
-            .OrderByDescending(c => c.Score).ThenBy(c => c.MainCovenant, StringComparer.Ordinal).ToList();
-        // An error is the same for every 本家 (a locked operator that is banned, too many locked operators).
-        return new AutoPlanResult { Candidates = candidates, Error = candidates.Count == 0 ? built.FirstOrDefault(b => b.Error is not null).Error : null, SearchLimited = built.Any(b => b.Limited) };
+        var candidates = new List<AutoPlanCandidate>();
+        var axes = new List<AutoPlanCandidate>();
+        foreach (var item in built)
+        {
+            if (item.Candidate is not { } candidate) continue;
+            if (candidate.MainGoal.IsCore) candidates.Add(candidate);
+            else axes.Add(candidate);
+        }
+        var goalSets = new HashSet<string>();
+        foreach (var axis in axes.OrderByDescending(c => c.Score))
+        {
+            var names = axis.Final.Operators.Select(o => o.Name).ToHashSet();
+            if (candidates.Any(c => c.Final.Operators.Count(o => names.Contains(o.Name)) * 4 >= names.Count * 3)) continue;
+            if (!goalSets.Add(string.Join(",", axis.Goals.Where(g => g.Level == 2).Select(g => g.Name).Order(StringComparer.Ordinal)))) continue;
+            candidates.Add(axis);
+            if (goalSets.Count == 3) break;
+        }
+        return new AutoPlanResult
+        {
+            Candidates = candidates.OrderByDescending(c => c.Score).ThenBy(c => c.MainCovenant, StringComparer.Ordinal)
+                .Select(c => c with { Final = LineupPlaceholderReducer.Reduce(c.Final, pool, _planner.Covenants) }).ToList(),
+            Error = candidates.Count == 0 ? built.FirstOrDefault(b => b.Error is not null).Error : null,
+            SearchLimited = built.Any(b => b.Limited)
+        };
     }
 
-    private (AutoPlanCandidate? Candidate, string? Error, bool Limited) BuildCandidate(CovenantInfo covenant, List<Operator> pool,
-        AutoPlanRequest request, CancellationToken cancellationToken)
+    private double Score(PlannedLineup team)
     {
-        bool limited = false;
-        var name = covenant.Name;
-        var transformOrder = PlannerStrategies.TransformOptions(request.Strategy).Order().ToArray();
-
-        // Ⅱ with as few transformations as possible, then Ⅰ.
-        PlannedLineup? final = null;
-        PlannerGoal? goal = null;
-        foreach (var level in new[] { 2, 1 })
+        // Endgame values differ from the breakpoints used to compare transition stages.
+        int points = 0, additionalSeconds = 0;
+        foreach (var (name, count) in team.Counts)
         {
-            var levelGoal = LineupPlanner.CreateGoal(covenant, level);
-            if (goal is not null && levelGoal.Count == goal.Count) break; // no Ⅱ: Ⅰ was just tried
-            goal = levelGoal;
-            foreach (var transforms in transformOrder)
+            var covenant = _covenants[name];
+            var core = covenant.BondType == "SEASON";
+            if (LineupPlanner.NoAdditionalScore.Contains(name) || count < (covenant.ActivateCount ?? (core ? 3 : 2))) continue;
+            if (core) points += count >= 6 ? 60 : 20;
+            else if (count >= 3 && LineupPlanner.PeopleSecond.Contains(name))
+                points += ++additionalSeconds switch { 1 => 28, 2 => 22, 3 => 14, _ => 8 };
+            else points += 10;
+        }
+        var members = team.Operators.Select(o => _byName[o.Name]).ToArray();
+        var layers = _routePlanner.StackLayers(members, team.Counts, _knownCovenants);
+        return points + layers.Values.Sum(l => l.Final)
+            - 6 * team.Transforms - (team.MissingHealer ? 25 : 0) - 10 * team.FreeSlots;
+    }
+
+    private (AutoPlanCandidate? Candidate, string? Error, bool Limited) BuildCandidate(CovenantInfo? core,
+        PlannerGoal[] pair, List<Operator> pool, AutoPlanRequest request, CancellationToken cancellationToken)
+    {
+        bool limited = false, reachedSecond = false;
+        PlannedLineup? final = null;
+        double score = double.NegativeInfinity;
+        var custom = core == null ? [] : BossCovenantRanking.CoreCustomOperators(core.Name)
+            .Where(n => !request.LockedOperators.Contains(n) && pool.Any(o => o.IsCustom && o.Name == n && o.CoreCovenants.Contains(core.Name)))
+            .ToArray();
+        PlannerGoal[][] targets = core == null ? [pair] :
+            [[LineupPlanner.CreateGoal(core, 2)], [LineupPlanner.CreateGoal(core, 1)]];
+        foreach (var goals in targets)
+        {
+            foreach (var transforms in PlannerStrategies.TransformOptions(request.Strategy))
             {
-                var result = _planner.Plan(new PlannerRequest
+                var result = _planner.Search(new PlannerRequest
                 {
-                    Goals = [levelGoal],
+                    Goals = goals,
                     BannedCovenants = request.BannedCovenants,
                     MissingCovenants = request.MissingCovenants,
                     BannedOperators = request.BannedOperators,
@@ -89,26 +130,33 @@ public sealed class AutoPlanner
                     TransformOptions = [transforms],
                     Strategy = request.Strategy,
                     MechElite = request.MechElite
-                }, cancellationToken, maxResultsPerVariant: FinalChoices);
+                }, pool, cancellationToken, core == null ? PairChoices : FinalChoices, core == null ? PairNodeBudget : 40000);
                 limited |= result.Variants.Any(v => v.SearchLimited);
                 if (result.Error is not null) return (null, result.Error, limited);
-                final = result.AllLineups.Where(l => l.ForcedTransforms == 0)
+                var eligible = result.AllLineups.Where(l => l.ForcedTransforms == 0)
+                    .Where(l => core == null
+                        ? !l.Counts.Any(p => p.Value >= 6 && _covenants[p.Key].BondType == "SEASON")
+                        : goals[0].Level == 2 || l.Counts[core.Name] < 6).ToList();
+                var team = eligible
                     .OrderBy(l => l.MissingHealer).ThenBy(l => l.FreeSlots)
                     .ThenByDescending(l => l.AdditionalScore)
-                    // Same 小盟约: the higher-tier lineup is the stronger boss lineup.
-                    .ThenByDescending(l => l.Operators.Sum(o => _byName.TryGetValue(o.Name, out var op) ? op.Tier : 0))
-                    .FirstOrDefault();
-                if (final is null) continue;
-                var core = BossCovenantRanking.CoreCustomOperators(name)
-                    .Where(n => !request.LockedOperators.Contains(n) && pool.Any(o => o.IsCustom && o.Name == n && o.CoreCovenants.Contains(name)))
-                    .ToArray();
-                final = _planner.BestCoreTeam(result.AllLineups, final, core) ?? final;
-                break;
+                    .ThenByDescending(l => l.Operators.Sum(o => _byName[o.Name].Tier)).FirstOrDefault();
+                if (team == null) continue;
+                if (custom.Length > 0) team = _planner.BestCoreTeam(eligible, team, custom) ?? team;
+                if (core != null && goals[0].Level == 2) reachedSecond = true;
+                var value = Score(team);
+                if (value > score)
+                {
+                    final = team;
+                    score = value;
+                }
+                break; // Fewest transformations for this target only.
             }
-            if (final is not null) break;
         }
-        if (final is null || goal is null) return (null, null, limited);
-
+        if (final == null) return (null, null, limited);
+        var goal = final.Goals[0];
+        var name = goal.Name;
+        var covenant = _covenants[name];
         var finalCustom = final.Operators.Select(o => _byName.GetValueOrDefault(o.Name)).OfType<Operator>()
             .Where(o => o.IsCustom).ToHashSet();
         IEnumerable<Operator> WithinCarryLimit(IEnumerable<Operator> ordered)
@@ -137,32 +185,37 @@ public sealed class AutoPlanner
         var earlyLayers = early.Sum(s => s.LayersPerRound);
         var lateLayers = late.Sum(s => s.LayersPerRound);
         // Pith's 调和 piece counts as one more holder of every core covenant that is present.
-        var need = Math.Max(1, (covenant.ActivateCount ?? 3) - (request.Strategy == PlannerStrategy.Pith ? 1 : 0));
+        var need = Math.Max(1, LineupPlanner.CreateGoal(covenant, 1).Count - (goal.IsCore && request.Strategy == PlannerStrategy.Pith ? 1 : 0));
         var activation = Enumerable.Range(1, TerminalLevelTracker.MaxLevel).FirstOrDefault(l => holders.Count(o => o.Tier <= l) >= need);
 
-        var (style, reason) = RecommendStyle(name, need, activation, early, late, earlyLayers, lateLayers);
+        var (style, reason) = goal.IsCore
+            ? RecommendStyle(name, need, activation, early, late, earlyLayers, lateLayers)
+            : activation is > 0 and <= 3
+                ? (AutoPlanStyle.CoreFirst, $"前三本可激活{name}，先凑{name} Ⅱ，再补{pair[1].Name} Ⅱ")
+                : (AutoPlanStyle.SmallFirst, $"低阶{name}人选少，先用{pair[1].Name}过渡，再补齐两条附加盟约 Ⅱ");
 
-        var smalls = final.AdditionalCovenants
+        var smalls = final.Goals.Skip(1).Concat(final.AdditionalCovenants
             .Where(kv => _covenants.ContainsKey(kv.Key))
             .Select(kv => LineupPlanner.CreateGoal(_covenants[kv.Key], kv.Value >= 3 ? 2 : 1))
-            .OrderByDescending(g => g.Level).ThenBy(g => g.Name, StringComparer.Ordinal).ToList();
+            .OrderByDescending(g => g.Level).ThenBy(g => g.Name, StringComparer.Ordinal)).ToList();
 
         var notes = new List<string>();
+        if (!goal.IsCore) notes.Add("多附加盟约拼搭，终局不含 6 人核心");
+        if (goal.IsCore && goal.Level == 1 && smalls.Any(g => g.Level == 2))
+            reason = $"保留{name} {goal.Count} 人，优先凑{string.Join("、", smalls.Where(g => g.Level == 2).Select(g => g.Name + " Ⅱ"))}。{reason}";
         if (limited) notes.Add("搜索受限，仅展示当前已找到的候选");
-        if (!limited && goal.Level < 2 && LineupPlanner.HasSecondLevel(covenant)) notes.Add($"{name} 只凑得到 {goal.Count} 人");
+        if (!limited && !reachedSecond && goal.Level < 2 && LineupPlanner.HasSecondLevel(covenant)) notes.Add($"{name} 只凑得到 {goal.Count} 人");
         if (final.Transforms - final.ForcedTransforms > 0) notes.Add($"需要 {final.Transforms - final.ForcedTransforms} 次转职");
-        if (final.MissingHealer) notes.Add("成型阵容阵容没有奶位");
+        if (final.MissingHealer) notes.Add("成型阵容没有奶位");
         if (final.FreeSlots > 0) notes.Add($"可用干员不够，空 {final.FreeSlots} 个位置");
 
-        var score = (goal.Level == 2 ? 40 : 0) + 10 * final.AdditionalScore + lateLayers + 0.5 * earlyLayers
-                    - 6 * final.Transforms - (final.MissingHealer ? 25 : 0) - 10 * final.FreeSlots;
         return (new AutoPlanCandidate
         {
             MainCovenant = name, Final = final, MainGoal = goal, SmallGoals = smalls, Goals = [goal, .. smalls],
             Stackers = stackers, EarlyLayers = Math.Round(earlyLayers, 1), LateLayers = Math.Round(lateLayers, 1),
             ActivationLevel = activation, Holders = holders.Count,
             RecommendedStyle = style, StyleReason = reason, Score = score, Notes = notes,
-            RouteComparison = PlannerReplayEvidence.Compare(name, final)
+            RouteComparison = goal.IsCore && goal.Level == 2 ? PlannerReplayEvidence.Compare(name, final) : null
         }, null, limited);
     }
 
@@ -177,11 +230,11 @@ public sealed class AutoPlanner
                 : $"低阶{name}干员不够，{activation} 本才凑得齐 {need} 人：前期先靠小盟约过渡");
         if (lateLayers <= 0)
             return activation <= 2
-                ? (AutoPlanStyle.CoreFirst, $"{name}没有专属叠层手，二本就能凑齐 {need} 人：先激活本家")
+                ? (AutoPlanStyle.CoreFirst, $"{name}没有专属叠层手，二本就能凑齐 {need} 人，建议尽早激活")
                 : (AutoPlanStyle.SmallFirst, $"{name}没有专属叠层手，三本才凑得齐 {need} 人：前期先靠小盟约过渡");
         if (earlyLayers >= EarlyShareForCoreFirst * lateLayers)
             return (AutoPlanStyle.CoreFirst,
-                $"四本前就能给{name}每回合叠约 {earlyLayers:0.#} 层（{Names(early)}），开局先激活本家一路叠");
+                $"四本前就能给{name}每回合叠约 {earlyLayers:0.#} 层（{Names(early)}），开局先激活{name}持续叠层");
         var lateOnly = late.Where(s => s.Tier >= StackerLevel).ToList();
         return (AutoPlanStyle.SmallFirst, lateOnly.Count > 0
             ? $"{name}的叠层主力在五本以后（{Names(lateOnly)}），四本前每回合只有约 {earlyLayers:0.#} 层：前期先靠小盟约过渡"
@@ -217,6 +270,15 @@ public sealed class AutoPlanner
     public static IReadOnlyList<RouteStageDefinition> Stages(AutoPlanStyle style, AutoPlanCandidate candidate)
     {
         var small = style == AutoPlanStyle.SmallFirst ? candidate.SmallGoals : null;
+        if (!candidate.MainGoal.IsCore)
+        {
+            var first = style == AutoPlanStyle.CoreFirst ? candidate.MainGoal : candidate.SmallGoals[0];
+            return RouteStageDefinition.Defaults.Select(d => d.Stacking ? d : d with
+            {
+                SmallGoals = candidate.Goals,
+                Required = [first]
+            }).ToList();
+        }
         IReadOnlyList<PlannerGoal> main = [candidate.MainGoal];
         // 先大后小 pushes the 本家 as far as each shop allows; 先小后大 only asks for it once the stackers are there.
         IReadOnlyList<PlannerGoal> early = style == AutoPlanStyle.CoreFirst ? main : [];
@@ -230,20 +292,13 @@ public sealed class AutoPlanner
     public AutoPlanRoute PlanRoute(AutoPlanCandidate candidate, AutoPlanStyle style, AutoPlanRequest request,
         CancellationToken cancellationToken = default)
     {
-        var banned = request.BannedOperators;
-        if (request.MissingCovenants.Count > 0)
-        {
-            var excluded = new HashSet<string>(banned, StringComparer.Ordinal);
-            foreach (var op in _operators)
-                if (CovenantBanRules.HasMissingCovenant(op, request.MissingCovenants)) excluded.Add(op.Name);
-            banned = excluded;
-        }
         var route = _routePlanner.Plan(new RouteRequest
         {
             Final = candidate.Final,
             Goals = candidate.Goals,
             BannedCovenants = request.BannedCovenants,
-            BannedOperators = banned,
+            BannedOperators = request.BannedOperators,
+            MissingCovenants = request.MissingCovenants,
             ExcludeMixedBannedOperators = request.ExcludeMixedBannedOperators,
             Stages = Stages(style, candidate)
         }, cancellationToken);
@@ -286,7 +341,7 @@ public sealed class AutoPlanner
                 var team = (level == stage.Definition.TerminalLevel ? stage.Operators
                     : endgame.Where(o => o.Tier <= level).Concat(stage.Operators).DistinctBy(o => o.Name))
                     .Where(o => o.Tier <= level).ToList();
-                var goals = stage.Definition.SmallGoals is not null && level < StackerLevel
+                var goals = !candidate.MainGoal.IsCore ? candidate.Goals : stage.Definition.SmallGoals is not null && level < StackerLevel
                     ? candidate.SmallGoals : stage.Definition.Stacking ? candidate.Goals : [candidate.MainGoal];
                 var owned = state.Owned;
                 var priorities = new List<(RouteOperator Op, string Reason, bool Key)>();
@@ -295,21 +350,22 @@ public sealed class AutoPlanner
                     var reasons = new List<string>();
                     foreach (var goal in goals.Where(g => op.Covenants.Contains(g.Name)))
                     {
-                        var needed = Math.Max(1, (_covenants[goal.Name].ActivateCount ?? 3)
+                        var needed = !goal.IsCore ? goal.Count : Math.Max(1, (_covenants[goal.Name].ActivateCount ?? 3)
                             - (candidate.Final.HasPith && _covenants[goal.Name].BondType == "SEASON" ? 1 : 0));
                         var have = team.Count(o => owned?.Contains(o.Name) == true && o.Covenants.Contains(goal.Name));
-                        if (have < needed) reasons.Add($"补{goal.Name}激活人选");
+                        if (have < needed) reasons.Add(!goal.IsCore && goal.Level == 2 ? $"补{goal.Name} Ⅱ" : $"补{goal.Name}激活人选");
                     }
                     if (op.IsTank && !team.Any(o => o.IsTank && owned?.Contains(o.Name) == true)) reasons.Add("补盾位");
                     if (level >= LineupRoutePlanner.HealerFromTerminal && op.IsHealer
                         && !team.Any(o => o.IsHealer && owned?.Contains(o.Name) == true)) reasons.Add("补奶位");
                     if (candidate.Stackers.Any(s => s.Name == op.Name)
-                        && !candidate.Stackers.Any(s => s.Tier <= level && owned?.Contains(s.Name) == true)) reasons.Add("启动本家叠层");
+                        && !candidate.Stackers.Any(s => s.Tier <= level && owned?.Contains(s.Name) == true))
+                        reasons.Add(candidate.MainGoal.IsCore && !candidate.IsCoreMix ? "启动本家叠层" : $"启动{candidate.MainCovenant}叠层");
                     priorities.Add((op, reasons.Count > 0 ? string.Join("、", reasons) : "顺手补强", reasons.Count > 0));
                 }
                 var keys = priorities.Where(p => p.Key && owned?.Contains(p.Op.Name) != true).Select(p => p.Op.Name).ToList();
                 var pace = level == TerminalLevelTracker.MaxLevel ? AutoPlanPace.Max
-                    : style == AutoPlanStyle.SmallFirst && level < StackerLevel ? AutoPlanPace.Rush
+                    : candidate.MainGoal.IsCore && style == AutoPlanStyle.SmallFirst && level < StackerLevel ? AutoPlanPace.Rush
                     : keys.Count > 0 ? AutoPlanPace.Stay : AutoPlanPace.Steady;
                 var purchase = string.Join("\n", priorities.OrderByDescending(p => p.Key)
                     .ThenBy(p => owned?.Contains(p.Op.Name) == true).ThenBy(p => p.Op.Tier)
@@ -322,12 +378,13 @@ public sealed class AutoPlanner
                     .Select(x => new AutoPlanPick(x.Op.Name, x.Op.Tier, x.Op.IconPath,
                         x.Op.Role == RouteOperatorRole.Final, StageTitle(x.Stage))).ToList();
                 var focus = level == StackerLevel
-                    ? $"五本：补{candidate.MainCovenant}激活人选和本家叠层手；有六阶需求时再准备升六本"
+                    ? candidate.HasCoreSample ? $"五本：补{candidate.MainCovenant}激活人选和本家叠层手；有六阶需求时再准备升六本"
+                        : $"五本：核对{candidate.MainCovenant} {candidate.MainGoal.Count} 人和附加盟约档位，按缺口补奶位与叠层"
                     : Focus(stage, style, candidate);
                 var upgrade = pace switch
                 {
                     AutoPlanPace.Max => "满本：核对上场盟约，按缺口补叠层与成型阵容；同作用人选不必全部买齐",
-                    AutoPlanPace.Rush => $"若当前阵容能稳住战斗，准备升 {level + 1} 本；本家的卡见到就留，不为凑齐理想阵容反复刷新",
+                    AutoPlanPace.Rush => $"若当前阵容能稳住战斗，准备升 {level + 1} 本，{candidate.MainCovenant}的卡见到就留，不为凑齐理想阵容反复刷新",
                     AutoPlanPace.Stay => $"若关键作用尚缺，优先补 {string.Join("、", keys)}；同作用人选可替代，不必全部买齐。作用齐备且能稳住战斗后升 {level + 1} 本",
                     _ => $"本级计划关键候选均已记录获取；仍须核对实际上场、功能位与盟约。能稳住战斗后升 {level + 1} 本，本级无法补齐的目标留待升本，其他增强牌顺手拿"
                 };
@@ -373,10 +430,17 @@ public sealed class AutoPlanner
                 ? $"叠层：成型阵容盟约保持激活，每回合约叠 {stage.Summary.FinalLayers:0.#} 层"
                 : "叠层：成型阵容盟约保持激活，尽量多上叠层手";
         var smalls = ActiveGoals(stage, c => !c.IsCore);
+        if (!candidate.MainGoal.IsCore)
+            return $"先凑{def.Required.FirstOrDefault()?.Name ?? main} Ⅱ，主轴 {mainText}"
+                + (smalls.Length > 0 ? $"；已激活：{smalls}" : "");
+        if (candidate.IsCoreMix)
+            return def.SmallGoals is not null
+                ? $"先用附加盟约过渡，再补{mainText}" + (smalls.Length > 0 ? $"，已激活{smalls}" : "")
+                : $"先凑{mainText}，再补附加盟约";
         if (def.SmallGoals is not null)
             return (smalls.Length > 0 ? $"小盟约过渡：{smalls}" : "小盟约过渡") + $"；本家 {mainText}，不专门搜";
         if (style == AutoPlanStyle.SmallFirst)
-            return $"本家成型：{mainText}，五阶叠层手上场";
+            return $"本家成型：{mainText}，按缺口补叠层手";
         return def.TerminalLevel >= StackerLevel
             ? $"补小盟约、换高阶卡：{mainText}" + (smalls.Length > 0 ? $"，{smalls}" : "")
             : $"凑本家：{mainText}" + (stage.Summary.FinalLayers > 0 ? $"，每回合约叠 {stage.Summary.FinalLayers:0.#} 层" : "");

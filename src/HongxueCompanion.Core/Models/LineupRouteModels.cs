@@ -62,6 +62,7 @@ public sealed class RouteRequest
 {
     /// <summary>The 成型阵容 lineup the route leads to (normally a planner result).</summary>
     public required PlannedLineup Final { get; init; }
+    public IReadOnlySet<string> MissingCovenants { get; init; } = new HashSet<string>();
     public IReadOnlyList<PlannerGoal> Goals { get; init; } = [];
     public IReadOnlySet<string> BannedCovenants { get; init; } = new HashSet<string>();
     public IReadOnlySet<string> BannedOperators { get; init; } = new HashSet<string>();
@@ -108,6 +109,8 @@ public sealed record RouteStage(RouteStageDefinition Definition, IReadOnlyList<R
     IReadOnlyList<RouteCovenantStatus> Covenants)
 {
     public RouteStageSummary Summary { get; init; } = new(0, 0, 0, false, 0, []);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<CovenantPlaceholder> Placeholders { get; init; } = [];
     /// <summary>Operators of the previous stage that are no longer used here.</summary>
     public IReadOnlyList<string> Removed { get; init; } = [];
     public bool IsFinal { get; init; }
@@ -115,6 +118,9 @@ public sealed record RouteStage(RouteStageDefinition Definition, IReadOnlyList<R
 
 public sealed class PlannedRoute
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool TrackAllPlaceholders { get; init; }
+
     public IReadOnlyList<RouteStage> Stages { get; init; } = [];
 
     /// <summary>
