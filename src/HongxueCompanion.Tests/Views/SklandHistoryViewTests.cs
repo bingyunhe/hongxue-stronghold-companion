@@ -138,6 +138,8 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         var panel = fixture.Panel;
         var view = panel.HistoryView;
         var root = (FrameworkElement)panel.Content;
+        // Prevent the desktop pointer from retargeting the shared popup during synthetic hover.
+        view.IsHitTestVisible = false;
         var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "history-boss"));
         var contrasts = new Dictionary<string, double>();
         panel.Height = Math.Min(600, SystemParameters.WorkArea.Height);
@@ -176,6 +178,8 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         faces[1].RaiseEvent(args);
         Pump(tip);
         Assert.True(tip.IsOpen);
+        Assert.Same(faces[1], tip.PlacementTarget);
+        Assert.Same(view.FindResource("HistoryBossDetails"), tip.ContentTemplate);
         var title = Assert.Single(Descendants<TextBlock>(tip), t => t.Name == "BossTitle");
         Assert.Equal(names[1], title.Text);
         Assert.Equal("假想敌：胄", Assert.IsType<BossDetails>(tip.Content).Boss.Name);

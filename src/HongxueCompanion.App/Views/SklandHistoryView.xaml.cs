@@ -473,7 +473,7 @@ public partial class SklandHistoryView : UserControl
             PlannerCovenantItem => "ScrollableCovenantDetails",
             BossDetails => "HistoryBossDetails",
             _ => "CovenantNameOnly"
-        }));
+        }), note: entry.IsHidden ? "隐秘" : null);
     }
 
     private sealed record IconEntry(string Name, string? IconPath, object? Details = null, string Badge = "", bool IsHidden = false);
@@ -529,14 +529,13 @@ public partial class SklandHistoryView : UserControl
             Bosses = record.Bosses.Select(boss =>
             {
                 var model = SklandHistoryService.FindBoss(boss.Id, bosses);
+                var details = model == null ? null : new BossDetails(model);
+                details?.Health.SelectHistoryDifficulty(SklandSeasonStatistics.Difficulty(record));
                 var name = model?.Name ?? record.Names?.Bosses.GetValueOrDefault(boss.Id) ?? "未知首领";
                 var state = boss.IsKilled ? "已击杀" : "未击杀";
                 var isHidden = SklandSeasonStatistics.IsHiddenBoss(boss);
                 if (isHidden) hidden.Add($"{name}（{state}）");
-                var displayName = isHidden ? "隐秘 · " + name : name;
-                var details = model == null ? null : new BossDetails(model, displayName);
-                details?.Health.SelectHistoryDifficulty(SklandSeasonStatistics.Difficulty(record));
-                return new IconEntry(displayName, model?.IconPath, details, state, isHidden);
+                return new IconEntry(isHidden ? "隐秘 · " + name : name, model?.IconPath, details, state, isHidden);
             }).OrderBy(b => b.IsHidden).ToArray();
             HiddenBossText = hidden.Count == 0 ? "" : "隐秘 Boss：" + string.Join("、", hidden);
             if (record.TrophyBadge.Length > 0)

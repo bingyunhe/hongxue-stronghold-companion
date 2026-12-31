@@ -465,7 +465,8 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
                 Assert.Equal(banned ? 0.45 : 1, face.Opacity);
                 Assert.Equal(9 + i % 5 * 52, face.TranslatePoint(default, panel).X, 0.1);
                 var tier = Assert.Single(slot.Children.OfType<Border>(), b => b.Name != "BanMark");
-                Assert.Equal(new Point(), tier.TranslatePoint(default, face));
+                Assert.Equal(new Vector(), VisualTreeHelper.GetOffset(face));
+                Assert.Equal(new Vector(), VisualTreeHelper.GetOffset(tier));
                 Assert.Equal(13, tier.ActualHeight);
                 Assert.InRange(tier.ActualWidth, 14, face.ActualWidth);
                 Assert.False(tier.IsHitTestVisible);
@@ -479,8 +480,10 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
                 var mark = Assert.Single(slot.Children.OfType<Border>(), b => b.Name == "BanMark");
                 Assert.Equal(banned, mark.IsVisible);
                 if (!banned) continue;
-                Assert.Equal(new Point(0, 34), mark.TranslatePoint(new Point(0, mark.ActualHeight), face));
-                Assert.True(mark.TranslatePoint(default, face).Y >= tier.ActualHeight);
+                var offset = VisualTreeHelper.GetOffset(mark);
+                Assert.Equal(0, offset.X);
+                Assert.Equal(face.ActualHeight, offset.Y + mark.ActualHeight, 6);
+                Assert.True(offset.Y >= tier.ActualHeight);
                 var text = Assert.IsType<TextBlock>(mark.Child);
                 Assert.Equal("已禁", text.Text);
                 UiVisualAssertions.VerifyContrast(ratios, "ban", image, mark, root, text.Foreground, new(1, 5));
