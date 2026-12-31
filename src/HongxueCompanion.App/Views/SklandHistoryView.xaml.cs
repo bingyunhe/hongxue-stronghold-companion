@@ -473,7 +473,7 @@ public partial class SklandHistoryView : UserControl
             PlannerCovenantItem => "ScrollableCovenantDetails",
             BossDetails => "HistoryBossDetails",
             _ => "CovenantNameOnly"
-        }));
+        }), note: entry.IsHidden ? "隐秘" : null);
     }
 
     private sealed record IconEntry(string Name, string? IconPath, object? Details = null, string Badge = "", bool IsHidden = false);
@@ -533,9 +533,10 @@ public partial class SklandHistoryView : UserControl
                 details?.Health.SelectHistoryDifficulty(SklandSeasonStatistics.Difficulty(record));
                 var name = model?.Name ?? record.Names?.Bosses.GetValueOrDefault(boss.Id) ?? "未知首领";
                 var state = boss.IsKilled ? "已击杀" : "未击杀";
-                if (boss.IsHidden) hidden.Add($"{name}（{state}）");
-                return new IconEntry(boss.IsHidden ? "隐秘 · " + name : name, model?.IconPath, details, state, boss.IsHidden);
-            }).ToArray();
+                var isHidden = SklandSeasonStatistics.IsHiddenBoss(boss);
+                if (isHidden) hidden.Add($"{name}（{state}）");
+                return new IconEntry(isHidden ? "隐秘 · " + name : name, model?.IconPath, details, state, isHidden);
+            }).OrderBy(b => b.IsHidden).ToArray();
             HiddenBossText = hidden.Count == 0 ? "" : "隐秘 Boss：" + string.Join("、", hidden);
             if (record.TrophyBadge.Length > 0)
                 TrophyChange = $"{record.TrophyBefore} → {record.TrophyAfter} ({record.TrophyBadge})";

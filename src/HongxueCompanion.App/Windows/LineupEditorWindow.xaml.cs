@@ -89,7 +89,7 @@ public partial class LineupEditorWindow : Window
             var strategy = _strategies.FirstOrDefault(s => s.Id == slot.StrategyId);
             StrategyTabIcons.Children.Add(new Controls.Avatar
             {
-                Width = 22, Height = 22, Small = true, Margin = new Thickness(0, 0, -3, 0),
+                Width = Controls.AvatarSizes.Sm, Height = Controls.AvatarSizes.Sm, Small = true, Margin = new Thickness(0, 0, -3, 0),
                 Text = strategy?.Name ?? slot.StrategyId, Source = strategy?.IconPath
             });
         }
@@ -362,7 +362,7 @@ public partial class LineupEditorWindow : Window
         header.ColumnDefinitions.Add(new ColumnDefinition());
 
         var avatarBox = new Grid { Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Top, Cursor = Cursors.Hand, ToolTip = "点击更换干员" };
-        var avatar = new Controls.Avatar { Width = 46, Height = 46, Text = slot.OperatorName, Source = op?.IconPath ?? $"icons/operators/{slot.OperatorName}.png" };
+        var avatar = new Controls.Avatar { Width = Controls.AvatarSizes.Xl, Height = Controls.AvatarSizes.Xl, Text = slot.OperatorName, Source = op?.IconPath ?? $"icons/operators/{slot.OperatorName}.png" };
         if (isCore) avatar.SetResourceReference(Controls.Avatar.RingProperty, "EliteBrush");
         avatarBox.Children.Add(avatar);
         avatarBox.MouseLeftButtonUp += (_, _) => PickOperator(slotIndex);
@@ -506,7 +506,7 @@ public partial class LineupEditorWindow : Window
         else
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(new Controls.Avatar { Width = 18, Height = 18, Small = true, Margin = new Thickness(-3, 0, 4, 0), Text = name,
+            row.Children.Add(new Controls.Avatar { Width = Controls.AvatarSizes.Xs, Height = Controls.AvatarSizes.Xs, Small = true, Margin = new Thickness(-3, 0, 4, 0), Text = name,
                 Source = _vm.AllEquipment.FirstOrDefault(e => e.Name == name)?.IconPath });
             row.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             content = row;
@@ -568,7 +568,7 @@ public partial class LineupEditorWindow : Window
         var dock = new DockPanel();
         var avatar = new Controls.Avatar
         {
-            Width = 52, Height = 52, Text = slot.OperatorName, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Top,
+            Width = Controls.AvatarSizes.Xl, Height = Controls.AvatarSizes.Xl, Text = slot.OperatorName, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Top,
             Source = _vm.AllOperators.FirstOrDefault(o => o.Name == slot.OperatorName)?.IconPath
         };
         avatar.SetResourceReference(Controls.Avatar.RingProperty, "EliteBrush");
@@ -645,13 +645,13 @@ public partial class LineupEditorWindow : Window
         foreach (var candidate in slot.CandidateEquipments)
         {
             var name = candidate.Name;
-            var box = new Grid { Width = 26, Height = 24, Margin = new Thickness(0, 0, 4, 0) };
+            var box = new Grid { Width = Controls.AvatarSizes.Sm, Height = Controls.AvatarSizes.Sm, Margin = new Thickness(0, 0, 4, 0) };
             var frame = new Border { BorderThickness = new Thickness(1) };
             frame.SetResourceReference(Border.CornerRadiusProperty, "DotCornerRadius");
             frame.SetResourceReference(Border.BorderBrushProperty, candidate.IsPriority ? "EliteBrush" : "BorderBrush");
             if (candidate.IsPriority) frame.SetResourceReference(Border.BackgroundProperty, "EliteTintBrush");
             box.Children.Add(frame);
-            box.Children.Add(new Controls.Avatar { Width = 18, Height = 18, Small = true, Text = name,
+            box.Children.Add(new Controls.Avatar { Width = Controls.AvatarSizes.Xs, Height = Controls.AvatarSizes.Xs, Small = true, Text = name,
                 Source = _vm.AllEquipment.FirstOrDefault(e => e.Name == name)?.IconPath });
             if (candidate.IsPriority)
             {
@@ -758,7 +758,7 @@ public partial class LineupEditorWindow : Window
             var strategy = _strategies.FirstOrDefault(s => s.Id == slot.StrategyId);
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             row.MouseLeftButtonUp += (_, _) => PickStrategies();
-            var icon = new Controls.Avatar { Width = 30, Height = 30, Small = true, Text = strategy?.Name ?? slot.StrategyId, Source = strategy?.IconPath, Margin = new Thickness(0, 0, 8, 0) };
+            var icon = new Controls.Avatar { Width = Controls.AvatarSizes.Md, Height = Controls.AvatarSizes.Md, Text = strategy?.Name ?? slot.StrategyId, Source = strategy?.IconPath, Margin = new Thickness(0, 0, 8, 0) };
             DockPanel.SetDock(icon, Dock.Left);
             row.Children.Add(icon);
             if (StrategyTagText(slot) is { } tag)

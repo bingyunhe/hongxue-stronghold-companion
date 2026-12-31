@@ -80,7 +80,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <controls:Avatar x:Name="ring" Width="34" Height="34" VerticalAlignment="Center"
+                    <controls:Avatar x:Name="ring" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" VerticalAlignment="Center"
                                      Text="{Binding Name}" Source="{Binding IconPath}" Ring="{DynamicResource FinalBrush}" />
                     <StackPanel Grid.Column="1" Margin="8,5,2,5" VerticalAlignment="Center">
                         <DockPanel HorizontalAlignment="Left">

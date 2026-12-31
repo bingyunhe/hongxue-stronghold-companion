@@ -53,7 +53,7 @@ public sealed record SklandReport(HistoryTotals Totals, int? Trophies, int? Like
                 var model = SklandHistoryService.FindBoss(b.Id, bosses);
                 return new ReportBoss(model?.Name ?? row.Names?.Bosses.GetValueOrDefault(b.Id) ?? b.Id,
                     model?.IconPath, SklandSeasonStatistics.IsHiddenBoss(b));
-            }).ToArray();
+            }).OrderBy(b => b.IsHidden).ToArray();
             highlight = new(row.Success, row.DifficultyLabel, row.PassRound, StrategyName(row),
                 best.Bond == null ? null : new(catalogue.CovenantName(row, best.Bond.Id), best.Bond.Layer, 1),
                 killed, squad, row.PlayedAt?.LocalDateTime, row.CoinSpent, row.Kills, row.SyncCnt);

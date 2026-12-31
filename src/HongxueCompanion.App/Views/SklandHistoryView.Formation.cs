@@ -190,19 +190,13 @@ public partial class SklandHistoryView
         Border Tile(RunUnit? unit)
         {
             var tile = new Border { Width = size - 2, Height = size - 2, Background = ColorFor("SectionBackgroundBrush"),
-                BorderBrush = ColorFor(unit?.Elite == true ? "EliteBrush" : "LineBrush"),
                 BorderThickness = new Thickness(unit?.Elite == true ? 2 : 1) };
+            tile.SetResourceReference(Border.BorderBrushProperty, unit?.Elite == true ? "EliteBrush" : "LineBrush");
             if (unit == null) return tile;
             var op = service!.FindOperator(record, unit.Name);
             var portrait = new Avatar { Source = op?.IconPath, Text = unit.Name };
             var facing = unit.Row >= 0 ? unit.Facing : null;
             if (stage != null && facing is { } original) facing = DeployView.StageFacing(original, side);
-            if (unit.Elite)
-                portrait.Badge = new TextBlock { Text = "★", FontSize = facing.HasValue ? 9 : 11,
-                    LineHeight = facing.HasValue ? 9 : double.NaN, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-                    Foreground = ColorFor("EliteTextBrush"),
-                    Background = ColorFor("CardBackgroundBrush"), HorizontalAlignment = HorizontalAlignment.Left,
-                    VerticalAlignment = VerticalAlignment.Top };
             var layers = new Grid { Children = { portrait } };
             if (unit.Equipment.Length > 0)
             {
@@ -210,7 +204,8 @@ public partial class SklandHistoryView
                 var badges = EquipmentVisual.BadgeStrip(unit.Equipment, Lookup,
                     facing is Facing.Right or Facing.Down or Facing.Left ? 9 : 13,
                     facing == Facing.Down ? Orientation.Vertical : Orientation.Horizontal);
-                if (facing.HasValue && !unit.Elite) badges.Margin = new Thickness(1);
+                // 边框计入 2 DIP 总内缩，避免精锐格装备条挤到朝向箭头。
+                if (facing.HasValue) badges.Margin = new Thickness(2 - tile.BorderThickness.Left);
                 layers.Children.Add(badges);
             }
             string tip = unit.Name + (unit.Elite ? " · 精锐" : "");

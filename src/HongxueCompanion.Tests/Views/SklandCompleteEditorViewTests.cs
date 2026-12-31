@@ -103,7 +103,7 @@ public sealed class SklandCompleteEditorViewTests(WpfTestHost ui)
                 Assert.Equal(VerticalAlignment.Center, t.VerticalAlignment);
             });
             Capture(editor, $"{theme}-{night}-editor");
-            var slots = Descendants<Avatar>(editor.LineupPage).Where(a => a.Width == 46 && a.IsVisible).ToArray();
+            var slots = Descendants<Avatar>(editor.LineupPage).Where(a => a.Width == 44 && a.IsVisible).ToArray();
             Assert.NotEmpty(slots);
             Assert.Contains(slots, a => a.Ring == editor.FindResource("EliteBrush"));
             Assert.All(slots, avatar =>

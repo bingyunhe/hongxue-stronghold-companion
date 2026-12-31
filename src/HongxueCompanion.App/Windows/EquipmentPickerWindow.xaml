@@ -71,7 +71,7 @@
                                     <Border x:Name="chip" Height="24" Margin="0,2,5,2" Padding="4,0,8,0" BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}"
                                             Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}">
                                         <StackPanel Orientation="Horizontal">
-                                            <controls:Avatar Width="16" Height="16" Small="True" Margin="0,0,5,0" Text="{Binding Name}" Source="{Binding IconPath}" />
+                                            <controls:Avatar Width="{StaticResource AvatarSizeXs}" Height="{StaticResource AvatarSizeXs}" Small="True" Margin="0,0,5,0" Text="{Binding Name}" Source="{Binding IconPath}" />
                                             <TextBlock x:Name="text" Text="{Binding PickedText}" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
                                         </StackPanel>
                                     </Border>
@@ -150,7 +150,7 @@
                                     <Button x:Name="star" DockPanel.Dock="Right" Width="30" Height="30" Margin="6,0,-4,0" VerticalAlignment="Center"
                                             Style="{StaticResource RowIconButton}" Tag="{StaticResource IconStar}" Click="OnStarClick"
                                             ToolTip="设为优先" Visibility="Collapsed" />
-                                    <controls:Avatar DockPanel.Dock="Left" Width="38" Height="38" Margin="0,0,10,0" VerticalAlignment="Center" Small="True"
+                                    <controls:Avatar DockPanel.Dock="Left" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="0,0,10,0" VerticalAlignment="Center"
                                                      Text="{Binding Name}" Source="{Binding IconPath}" />
                                     <StackPanel VerticalAlignment="Center">
                                         <StackPanel Orientation="Horizontal">

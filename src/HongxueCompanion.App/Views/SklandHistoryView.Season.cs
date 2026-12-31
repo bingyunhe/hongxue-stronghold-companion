@@ -162,7 +162,7 @@ public partial class SklandHistoryView
 
     private void OnCareerBadgeLayout(object sender, RoutedEventArgs e)
     {
-        const double tile = 36;
+        const double tile = Controls.AvatarSizes.Lg;
         var gap = -CareerBadges.Margin.Right;
         var width = CareerBadgePanel.ActualWidth;
         var perRow = width > 0 ? Math.Max(1, (int)Math.Floor((width + gap) / (tile + gap))) : 8;

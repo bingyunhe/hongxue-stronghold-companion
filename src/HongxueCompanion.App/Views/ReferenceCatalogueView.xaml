@@ -11,12 +11,14 @@
         <ItemsPanelTemplate x:Key="AidGrid"><WrapPanel Width="260"/></ItemsPanelTemplate>
         <DataTemplate x:Key="AidTile">
                 <StackPanel Width="52" Background="Transparent" controls:PanelToolTip.OperatorPreview="{Binding}" Margin="0,0,0,6">
-                    <Grid Width="40" Height="34">
-                        <controls:Avatar x:Name="AidPortrait" Width="32" Height="32" Text="{Binding Name}" Source="{Binding IconPath}" />
-                        <Border Background="{DynamicResource AccentSolidBrush}" CornerRadius="3" MinWidth="14"
-                                VerticalAlignment="Bottom" HorizontalAlignment="Right">
-                            <TextBlock Text="{Binding Tier}" TextAlignment="Center" FontSize="10"
-                                       Foreground="{DynamicResource OnAccentBrush}" />
+                    <Grid Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}">
+                        <controls:Avatar x:Name="AidPortrait" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Text="{Binding Name}" Source="{Binding IconPath}" />
+                        <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0" CornerRadius="0"
+                                MinWidth="14" Height="13" Padding="2,0" BorderThickness="0" IsHitTestVisible="False"
+                                Background="{DynamicResource TierAvatarBackgroundBrush}">
+                            <TextBlock Text="{Binding Tier, Converter={StaticResource DetailsTierToRoman}}"
+                                       Style="{StaticResource TierAvatarText}" FontSize="9" FontWeight="Bold"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <Border x:Name="BanMark" Background="{DynamicResource CardBackgroundBrush}" Visibility="Collapsed"
                                 VerticalAlignment="Bottom" HorizontalAlignment="Left" CornerRadius="3" Padding="2,0">
@@ -166,9 +168,9 @@
             </Setter.Value></Setter>
         </Style>
         <DataTemplate x:Key="ReferenceIcon">
-            <Border x:Name="Frame" Width="36" Height="36" CornerRadius="6" Background="{DynamicResource SectionBackgroundBrush}">
+            <Border x:Name="Frame" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" CornerRadius="6" Background="{DynamicResource SectionBackgroundBrush}">
                 <Grid>
-                    <Grid.Clip><RectangleGeometry Rect="0,0,36,36" RadiusX="6" RadiusY="6" /></Grid.Clip>
+                    <Grid.Clip><RectangleGeometry Rect="0,0,34,34" RadiusX="6" RadiusY="6" /></Grid.Clip>
                     <Image x:Name="Portrait" Source="{Binding Icon, Converter={StaticResource DetailsLocalImage}}" Stretch="UniformToFill" />
                     <controls:CovenantIcon x:Name="Covenant" Visibility="Collapsed" Margin="4" />
                     <TextBlock x:Name="Kind" Visibility="Collapsed" Text="{Binding Subtitle}" FontSize="12" FontWeight="SemiBold"

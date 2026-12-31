@@ -205,7 +205,7 @@ public partial class SidePanelWindow
                 {
                     var member = _allOperators.FirstOrDefault(o => o.IsCustom && o.Name == outgoing.Name);
                     var label = new StackPanel { Orientation = Orientation.Horizontal };
-                    label.Children.Add(new Avatar { Text = outgoing.Name, Source = member?.IconPath, Width = 24, Height = 24 });
+                    label.Children.Add(new Avatar { Text = outgoing.Name, Source = member?.IconPath, Width = AvatarSizes.Sm, Height = AvatarSizes.Sm, Small = true });
                     label.Children.Add(new TextBlock { Text = outgoing.Name, Margin = new Thickness(6,0,0,0), VerticalAlignment = VerticalAlignment.Center });
                     var item = new MenuItem { Header = label, Tag = outgoing.Name };
                     System.Windows.Automation.AutomationProperties.SetName(item, outgoing.Name);

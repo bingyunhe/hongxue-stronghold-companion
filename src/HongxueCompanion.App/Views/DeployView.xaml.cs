@@ -1199,7 +1199,7 @@ public partial class DeployView : UserControl
             var row = new DockPanel { Margin = new Thickness(0, 2, 6, 2), Background = Brushes.Transparent,
                 ContextMenu = new ContextMenu() };
             AddPlanSaleItem(row.ContextMenu, b.Name);
-            row.Children.Add(new Avatar { Width = 18, Height = 18, Text = b.Name, Source = _operators.GetValueOrDefault(NameOf(b.Name))?.IconPath, Small = true, Opacity = 0.9 });
+            row.Children.Add(new Avatar { Width = AvatarSizes.Xs, Height = AvatarSizes.Xs, Text = b.Name, Source = _operators.GetValueOrDefault(NameOf(b.Name))?.IconPath, Small = true, Opacity = 0.9 });
             row.Children.Add(Text(Display(b.Name), 11, "TextPrimaryBrush", margin: new Thickness(6, 0, 4, 0)));
             if (b.Note.Length > 0)
                 row.Children.Add(new Border
@@ -1274,7 +1274,7 @@ public partial class DeployView : UserControl
             grid.Children.Add(new Rectangle { Width = 3, Fill = brush, HorizontalAlignment = HorizontalAlignment.Left });
             var dock = new DockPanel { Margin = new Thickness(9, 0, 6, 0) };
             var opData = _operators.GetValueOrDefault(p.Name);
-            dock.Children.Add(new Avatar { Width = 24, Height = 24, Text = p.Name, Source = opData?.IconPath, Small = true, VerticalAlignment = VerticalAlignment.Center });
+            dock.Children.Add(new Avatar { Width = AvatarSizes.Sm, Height = AvatarSizes.Sm, Text = p.Name, Source = opData?.IconPath, Small = true, VerticalAlignment = VerticalAlignment.Center });
             var tag = new Border
             {
                 Background = Tint(brush, 0.14), CornerRadius = new CornerRadius(3), Padding = new Thickness(4, 0, 4, 0),
@@ -1331,7 +1331,7 @@ public partial class DeployView : UserControl
         bool moved = _dirty && rec is not null && (rec.Cell != v.Cell || rec.Facing != v.Facing);
 
         var head = new DockPanel();
-        head.Children.Add(new Avatar { Width = 36, Height = 36, Text = p.Name, Source = op?.IconPath, Ring = RoleBrush(p.Role) });
+        head.Children.Add(new Avatar { Width = AvatarSizes.Lg, Height = AvatarSizes.Lg, Text = p.Name, Source = op?.IconPath, Ring = RoleBrush(p.Role) });
         if (_dirty && _recommended is not null && _plan is not null)
         {
             double delta = Math.Round(_plan.Total - _recommended.Total, 1);
@@ -1851,7 +1851,7 @@ public partial class DeployView : UserControl
         frame.Child = dock;
         dock.Children.Add(new Avatar
         {
-            Width = 28, Height = 28, Text = item.Name, Source = item.Operator?.IconPath,
+            Width = AvatarSizes.Md, Height = AvatarSizes.Md, Text = item.Name, Source = item.Operator?.IconPath,
             PhotoOpacity = item.Owned ? 1 : 0.55
         });
         if (item.Removable)

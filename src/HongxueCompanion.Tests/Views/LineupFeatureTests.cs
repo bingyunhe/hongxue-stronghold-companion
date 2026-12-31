@@ -472,9 +472,15 @@ public sealed class LineupFeatureTests(WpfTestHost ui)
             WaitUntil(() => view.IsEnabled);
             Assert.Same(rows[1], vm.Lineups[0]);
             Assert.Equal(vm.Lineups.Select(l => l.Id), Task.Run(store.LoadAllAsync).GetAwaiter().GetResult().Select(l => l.Id));
-            panel.Width = 300;
-            Pump();
-            AvatarStripAssertions.Check(Portraits(), 7);
+            foreach (var (width, columns) in new[] { (280, 6), (300, 7), (310, 7), (400, 9) })
+            {
+                panel.Width = width;
+                Pump();
+                Assert.Equal(width, surface.ActualWidth, 1);
+                AvatarStripAssertions.Check(Portraits(), columns);
+                Assert.Equal(0, view.ListScroll.ScrollableWidth);
+                Save(surface, $"{theme}-{night}-{width}-lineup");
+            }
             panel.Width = 420;
             Pump();
             AvatarStripAssertions.Check(Portraits(), 9);

@@ -356,7 +356,7 @@ public sealed class TrackingWorkflowViewTests(WpfTestHost ui)
         Assert.Single(goals.Select(t => t.TranslatePoint(new Point(), root).X).Distinct());
         void CheckTiers(FrameworkElement scope, bool ringed)
         {
-            var avatars = Descendants<Avatar>(scope).Where(a => a.IsVisible && a.Width == (ringed ? 34 : 28)).ToArray();
+            var avatars = Descendants<Avatar>(scope).Where(a => a.IsVisible && a.Width == (ringed ? 34 : 30)).ToArray();
             Assert.NotEmpty(avatars);
             foreach (var avatar in avatars)
             {

@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using HongxueCompanion.App.Controls;
 
 namespace HongxueCompanion.Tests.Views;
 
@@ -42,6 +43,73 @@ public sealed class UiDesignGuardTests
             .Select(path => Path.GetRelativePath(AppRoot(), path).Replace('\\', '/'))
             .Where(file => !file.StartsWith("obj/") && !file.StartsWith("bin/") &&
                 file != "Resources/Logo.xaml" && Path.GetDirectoryName(file) != Path.Combine("Resources", "Themes"));
+
+    [Fact]
+    public void AvatarResourcesMatchCodeAndDesignSizes()
+    {
+        var resources = XDocument.Load(Path.Combine(AppRoot(), "Resources", "Styles.xaml")).Root!.Elements()
+            .Where(e => ((string?)e.Attribute(Key))?.StartsWith("AvatarSize") == true)
+            .ToDictionary(e => (string)e.Attribute(Key)!, e => (double)e);
+        Assert.Equal(5, resources.Count);
+        Assert.Equal(new double[] { 20, 24, 30, 34, 44 },
+            new[] { AvatarSizes.Xs, AvatarSizes.Sm, AvatarSizes.Md, AvatarSizes.Lg, AvatarSizes.Xl });
+        Assert.Equal(AvatarSizes.Xs, resources["AvatarSizeXs"]);
+        Assert.Equal(AvatarSizes.Sm, resources["AvatarSizeSm"]);
+        Assert.Equal(AvatarSizes.Md, resources["AvatarSizeMd"]);
+        Assert.Equal(AvatarSizes.Lg, resources["AvatarSizeLg"]);
+        Assert.Equal(AvatarSizes.Xl, resources["AvatarSizeXl"]);
+    }
+
+    [Fact]
+    public void FixedAvatarsUseSquareDesignSizes()
+    {
+        var errors = new List<string>();
+        foreach (var file in Sources("*.xaml"))
+        {
+            var document = XDocument.Load(Path.Combine(AppRoot(), file), LoadOptions.SetLineInfo);
+            foreach (var avatar in document.Descendants().Where(e => e.Name.LocalName == "Avatar"))
+            {
+                // A stretched portrait takes its size from the surrounding slot.
+                var slot = avatar.Attributes().Any(a => a.Name.LocalName is "Width" or "Height") ? avatar : avatar.Parent!;
+                var width = (string?)slot.Attribute("Width");
+                var height = (string?)slot.Attribute("Height");
+                // Game shop overlay samples and the export poster use their own pixel grids.
+                if (file == "Views/ShopMarkerSettingsCard.xaml" && width == "48" && height == "48" &&
+                    (string?)avatar.Attribute("Text") is "鸿雪" or "折光" or "不屈弹射器") continue;
+                if (file == "Windows/SklandReportWindow.xaml" && width == "38" && height == "38" &&
+                    avatar.Ancestors().Any(e => (string?)e.Attribute(Key.Namespace + "Name") == "TopOperators")) continue;
+                Check(file, ((IXmlLineInfo)avatar).LineNumber, width, height);
+            }
+        }
+
+        foreach (var file in Sources("*.cs"))
+        {
+            var source = File.ReadAllText(Path.Combine(AppRoot(), file));
+            // Ignore braces and assignments in strings and comments, preserving line numbers.
+            source = Regex.Replace(source, """ "(?:\\.|[^"\\])*" | //[^\n]* | /\*[\s\S]*?\*/ """,
+                m => new string('\n', m.Value.Count(c => c == '\n')), RegexOptions.IgnorePatternWhitespace);
+            foreach (Match match in Regex.Matches(source, @"\bnew\s+(?:\w+\.)*Avatar\s*(?:\(\s*\))?\s*\{([^}]*)\}"))
+            {
+                var body = match.Groups[1].Value;
+                string Read(string name) => Regex.Match(body, $@"\b{name}\s*=\s*([^,]+)").Groups[1].Value.Trim();
+                var width = Read("Width");
+                var height = Read("Height");
+                // Only the board and live bench stretch to the cell. Fixed avatars in these files still pass through Check.
+                if (width == "" && height == "" && (file, Read("Text")) is
+                    ("Views/DeployView.xaml.cs", "p.Name") or ("Views/DeployView.LiveField.cs", "name") or
+                    ("Views/SklandHistoryView.Formation.cs", "unit.Name")) continue;
+                Check(file, source.AsSpan(0, match.Index).Count('\n') + 1, width, height);
+            }
+        }
+        Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
+
+        void Check(string file, int line, string? width, string? height)
+        {
+            if (width != null && width == height && Regex.IsMatch(width,
+                @"^(?:20|24|30|34|44|\{StaticResource AvatarSize(?:Xs|Sm|Md|Lg|Xl)\}|(?:Controls\.)?AvatarSizes\.(?:Xs|Sm|Md|Lg|Xl))$")) return;
+            errors.Add($"{file}:{line} 头像尺寸 {width} × {height}，请使用同档 AvatarSize 资源或 AvatarSizes 常量");
+        }
+    }
 
     private static readonly Regex StaticKey = new(
         """\{(?:\w+:)?StaticResource(?:Extension)?\s+(?:ResourceKey\s*=\s*)?['"]?([\w.]+)""");
@@ -191,7 +259,7 @@ public sealed class UiDesignGuardTests
             ("#2B2044", 1), ("#3D2C6B", 1), ("#2A345C", 1), ("#211936", 1), ("#34255C", 1), ("#1E2847", 1),
             ("#EAFAF7", 1), ("#EEF6FF", 1), ("#F5EEFF", 1), ("#2E5EEAD4", 1), ("#297DD3FC", 1),
             ("#33C4B5FD", 1), ("#24FFFFFF", 1), ("#38FFFFFF", 1), ("#17FFFFFF", 1), ("#1FFFFFFF", 1),
-            ("#F8F6FC", 3), ("#86EFAC", 1), ("#FBBF24", 3), ("#302100", 2), ("#158049", 1), ("White", 3),
+            ("#F8F6FC", 3), ("#86EFAC", 1), ("White", 2),
             ("#E3DFF4", 5));
         return colors;
     }

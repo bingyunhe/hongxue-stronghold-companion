@@ -105,6 +105,63 @@ public sealed class EditorRedesignViewTests(WpfTestHost ui)
     }, $"{nameof(PickerSourceFiltersAndReset)}-{theme}-{night}");
 
     [Fact]
+    public Task PickerTierLabelsFollowThemeAndCustomSelection() => ui.RunAsync(() =>
+    {
+        var data = new JsonDataStore(Path.Combine(AppContext.BaseDirectory, "data"));
+        var operators = data.LoadOperatorsAsync().GetAwaiter().GetResult();
+        var custom = data.LoadCustomOperatorsAsync().GetAwaiter().GetResult();
+        var chosen = custom[0];
+        chosen.SetRosterEntry(new(chosen.Name, 6));
+        var rows = Enumerable.Range(1, 6).Select(tier => operators.First(o => o.Tier == tier)).ToList();
+        rows.AddRange([chosen, custom[1]]);
+        var picker = new OperatorPickerWindow(rows, rows[4].Name, new HashSet<string>(), includeUnselectedCustom: true)
+            { Width = 800, Height = 560 };
+        Run(picker, true, () =>
+        {
+            var content = (FrameworkElement)picker.Content;
+            var output = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "picker-tier"));
+            string[] names = ["Ⅰ 阶", "Ⅱ 阶", "Ⅲ 阶", "Ⅳ 阶", "Ⅴ 阶", "Ⅵ 阶", "自选"];
+            foreach (var theme in Enum.GetValues<GameShopTheme>())
+            foreach (var night in new[] { false, true })
+            {
+                ThemeManager.Apply(theme, night);
+                Pump();
+                var contrast = new Dictionary<string, double>();
+                var labels = Descendants<TextBlock>(picker.OperatorsList).Where(t => t.Name == "tierLabel").ToArray();
+                Assert.Equal(8, labels.Length);
+                var missing = Assert.Single(labels, t => t.DataContext == custom[1]);
+                Assert.Equal(Visibility.Collapsed, missing.Visibility);
+                Assert.Single(Descendants<Border>(picker.OperatorsList), b => b.Name == "unselectedBadge" && b.IsVisible && b.DataContext == custom[1]);
+                var cards = Descendants<Border>(picker.OperatorsList).Where(b => b.Name == "row").ToArray();
+                Assert.Equal(8, cards.Length);
+                Assert.Same(picker.FindResource("AccentSoftBrush"), cards.Single(b => b.DataContext == rows[4]).Background);
+                Save(picker, $"picker-tier-{theme}-{night}");
+                foreach (var background in new[] { "CardBackgroundBrush", "CardHoverBrush", "AccentSoftBrush" })
+                {
+                    // 离屏窗口无指针，统一铺设各行状态的底色以检查全部等阶。
+                    foreach (var card in cards) card.SetResourceReference(Border.BackgroundProperty, background);
+                    Pump();
+                    var image = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth), (int)Math.Ceiling(content.ActualHeight),
+                        96, 96, PixelFormats.Pbgra32);
+                    image.Render(content);
+                    UiVisualAssertions.SaveOptional(image, Path.Combine(output.FullName, $"{theme}-{night}-{background}.png"));
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        var label = Assert.Single(labels, t => t.DataContext == rows[i]);
+                        Assert.True(label.IsVisible);
+                        Assert.Equal(names[i], label.Text);
+                        var brush = i switch { 4 => "EliteTextBrush", 6 => "AccentBrush", _ => $"Tier{i + 1}Brush" };
+                        Assert.Same(picker.FindResource(brush), label.Foreground);
+                        UiVisualAssertions.VerifyContrast(contrast, $"{background}-{names[i]}", image, label, content, label.Foreground, new Point(1, 1));
+                    }
+                }
+                foreach (var card in cards) card.ClearValue(Border.BackgroundProperty);
+                File.WriteAllText(Path.Combine(output.FullName, $"contrast-{theme}-{night}.json"), System.Text.Json.JsonSerializer.Serialize(contrast));
+            }
+        });
+    }, nameof(PickerTierLabelsFollowThemeAndCustomSelection));
+
+    [Fact]
     public Task PickerSourcesRespectRunCandidatesAndCovenants() => ui.RunAsync(() =>
     {
         var regular = new Operator { Name = "默认", CoreCovenants = ["炎"] };

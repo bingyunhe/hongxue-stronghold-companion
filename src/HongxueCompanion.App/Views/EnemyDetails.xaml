@@ -20,7 +20,7 @@
                 <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
                         <DockPanel>
-                            <controls:Avatar Width="44" Height="44" Source="{Binding IconPath}" Text="{Binding Name}" Margin="0,0,10,0"/>
+                            <controls:Avatar Width="{StaticResource AvatarSizeXl}" Height="{StaticResource AvatarSizeXl}" Source="{Binding IconPath}" Text="{Binding Name}" Margin="0,0,10,0"/>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                 <controls:VersionChangeBadge Category="敌人" EntryName="{Binding Name}"/>
@@ -59,7 +59,7 @@
                 <ScrollViewer Style="{StaticResource SidePanelScrollViewer}" MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
                         <DockPanel>
-                            <controls:Avatar Width="44" Height="44" Source="{Binding Entries[0].Icon}" Text="{Binding Entries[0].Title}" Margin="0,0,10,0"/>
+                            <controls:Avatar Width="{StaticResource AvatarSizeXl}" Height="{StaticResource AvatarSizeXl}" Source="{Binding Entries[0].Icon}" Text="{Binding Entries[0].Title}" Margin="0,0,10,0"/>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="{Binding Entries[0].Title}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                 <controls:VersionChangeBadge Category="机变" EntryName="{Binding Entries[0].Title}"/>

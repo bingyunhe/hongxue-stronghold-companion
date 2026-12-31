@@ -7,6 +7,15 @@ using HongxueCompanion.App.Converters;
 
 namespace HongxueCompanion.App.Controls;
 
+public static class AvatarSizes
+{
+    public const double Xs = 20;
+    public const double Sm = 24;
+    public const double Md = 30;
+    public const double Lg = 34;
+    public const double Xl = 44;
+}
+
 /// <summary>
 /// Operator / enemy portrait as a square (radius from the theme's <c>AvatarCornerRadius</c>), with the
 /// first character as a placeholder and an optional 2px ring drawn just outside (solid or dashed).
@@ -41,7 +50,7 @@ public sealed class Avatar : Grid
     public bool RingDashed { get => (bool)GetValue(RingDashedProperty); set => SetValue(RingDashedProperty, value); }
     public CornerRadius CornerRadius { get => (CornerRadius)GetValue(CornerRadiusProperty); set => SetValue(CornerRadiusProperty, value); }
 
-    /// <summary>Uses the smaller radius (for avatars under ~24px).</summary>
+    /// <summary>Uses the smaller radius (for avatars up to 24 DIP).</summary>
     public bool Small { get => (bool)GetValue(SmallProperty); set => SetValue(SmallProperty, value); }
 
     public UIElement? Badge

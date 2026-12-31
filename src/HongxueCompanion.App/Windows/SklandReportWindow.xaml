@@ -56,31 +56,22 @@
             <StackPanel Orientation="Horizontal"/>
         </ItemsPanelTemplate>
         <DataTemplate x:Key="SquadSlot">
-            <Grid Width="34" Height="34" Margin="0,0,5,0" ToolTip="{Binding Name}">
+            <Grid Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="0,0,5,0" ToolTip="{Binding Name}">
                 <controls:Avatar Source="{Binding IconPath}" Text="{Binding Name}" CornerRadius="0"/>
-                <Border x:Name="Elite" Visibility="Collapsed" BorderBrush="{DynamicResource EliteBrush}" BorderThickness="1.5" CornerRadius="0">
-                    <TextBlock Text="精" FontSize="9" FontWeight="Bold" Padding="2,0" VerticalAlignment="Top"
-                               HorizontalAlignment="Right" Background="#FBBF24" Foreground="#302100"/>
-                </Border>
+                <Border x:Name="Elite" Visibility="Collapsed" BorderBrush="{DynamicResource EliteBrush}" BorderThickness="2" CornerRadius="0"/>
             </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsElite}" Value="True"><Setter TargetName="Elite" Property="Visibility" Value="Visible"/></DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
         <DataTemplate x:Key="DefeatedBoss">
-            <Grid Width="24" Height="24" Margin="6,0,3,0" ToolTip="{Binding Name}">
+            <Grid Width="{StaticResource AvatarSizeSm}" Height="{StaticResource AvatarSizeSm}" Margin="6,0,3,0" ToolTip="{Binding Name}">
                 <controls:Avatar Source="{Binding IconPath}" Text="{Binding Name}" CornerRadius="0"/>
-                <Border x:Name="HiddenBoss" Visibility="Collapsed" BorderBrush="{DynamicResource EliteBrush}" BorderThickness="1">
-                    <TextBlock Text="隐" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="-3,-3,0,0"
-                               FontWeight="Bold" FontSize="9" Padding="1,0" Background="#FBBF24" Foreground="#302100"/>
-                </Border>
-                <Border CornerRadius="5" Background="#158049" VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="0,0,-3,-2">
-                    <TextBlock Text="✓" FontSize="10" FontWeight="Bold" Foreground="White" Padding="1,0"/>
+                <Border x:Name="BossFrame" Style="{StaticResource HistoryBossFrame}"/>
+                <Border x:Name="Killed" Style="{StaticResource HistoryBossKilled}">
+                    <TextBlock Text="✓" TextAlignment="Center" LineHeight="9" LineStackingStrategy="BlockLineHeight"/>
                 </Border>
             </Grid>
-            <DataTemplate.Triggers>
-                <DataTrigger Binding="{Binding IsHidden}" Value="True"><Setter TargetName="HiddenBoss" Property="Visibility" Value="Visible"/></DataTrigger>
-            </DataTemplate.Triggers>
         </DataTemplate>
         <Style x:Key="SectionMark" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource AccentSolidBrush}"/>
@@ -198,7 +189,7 @@
                                 <UniformGrid x:Name="Metrics" Columns="4" Margin="-4,0">
                                     <Border Style="{StaticResource Kpi}">
                                         <StackPanel>
-                                            <TextBlock x:Name="Trophies" Style="{StaticResource KpiValue}" Foreground="#FBBF24"/>
+                                            <TextBlock x:Name="Trophies" Style="{StaticResource KpiValue}" Foreground="{DynamicResource TierAvatar5Brush}"/>
                                             <TextBlock Text="累计奖杯" Foreground="#E3DFF4"/>
                                             <TextBlock x:Name="Likes" Style="{StaticResource KpiDetail}"/>
                                         </StackPanel>
@@ -249,7 +240,7 @@
                                         <TextBlock Text="本命策略" Style="{StaticResource Note}" FontWeight="SemiBold"/>
                                     </DockPanel>
                                     <DockPanel Margin="0,6">
-                                        <controls:Avatar x:Name="StrategyIcon" Width="24" Height="24" Margin="0,0,6,0" CornerRadius="0"/>
+                                        <controls:Avatar Small="True" x:Name="StrategyIcon" Width="{StaticResource AvatarSizeSm}" Height="{StaticResource AvatarSizeSm}" Margin="0,0,6,0" CornerRadius="0"/>
                                         <TextBlock x:Name="StrategyName" Style="{StaticResource Heading}" FontSize="14" TextWrapping="Wrap"/>
                                     </DockPanel>
                                     <TextBlock x:Name="StrategyNote" Style="{StaticResource Note}"/>

@@ -106,6 +106,16 @@ public sealed class SklandImportViewTests(WpfTestHost ui)
             var portraits = Descendants<Grid>(cards[0]).Where(g => Equals(g.Tag, "Operator")).ToArray();
             Assert.Equal(9, portraits.Length);
             AvatarStripAssertions.Check(portraits, 9);
+            foreach (var (width, columns) in new[] { (280, 6), (310, 7) })
+            {
+                panel.Width = width;
+                Capture($"square-{width}");
+                Assert.Equal(width, ((FrameworkElement)panel.Content).ActualWidth, 1);
+                AvatarStripAssertions.Check(portraits, columns);
+                Assert.Equal(0, view.ListScroll.ScrollableWidth);
+            }
+            panel.Width = 376;
+            panel.UpdateLayout();
             Assert.All(portraits, p => Assert.All(Descendants<Border>(p), b => Assert.Equal(new CornerRadius(0), b.CornerRadius)));
             Assert.DoesNotContain(Descendants<Border>(view.Cards), b => b.Name == "TierBadge");
             Assert.DoesNotContain(Descendants<TextBlock>(view.Cards), t => t.Name == "TierText");

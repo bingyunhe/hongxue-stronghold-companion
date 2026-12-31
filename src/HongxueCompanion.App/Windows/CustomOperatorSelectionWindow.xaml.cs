@@ -41,7 +41,7 @@ public partial class CustomOperatorSelectionWindow : Window
             PanelToolTip.AppendNames(covenants, op.CoreCovenants.Concat(op.AdditionalCovenants), " · ");
             covenants.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
             var body = new DockPanel();
-            var avatar = new Avatar { Width = 30, Height = 30, Text = op.Name, Source = op.IconPath, Margin = new Thickness(0, 0, 8, 0) };
+            var avatar = new Avatar { Width = AvatarSizes.Md, Height = AvatarSizes.Md, Text = op.Name, Source = op.IconPath, Margin = new Thickness(0, 0, 8, 0) };
             DockPanel.SetDock(avatar, Dock.Left);
             var badge = new ContentPresenter { ContentTemplate = (DataTemplate)FindResource("TrackingTierBadge") };
             DockPanel.SetDock(badge, Dock.Left);

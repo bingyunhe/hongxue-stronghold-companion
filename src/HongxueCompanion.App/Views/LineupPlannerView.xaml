@@ -215,7 +215,7 @@
         </Style>
         <DataTemplate x:Key="OptionOperator">
             <DockPanel x:Name="row" Margin="0,2">
-                <controls:Avatar Width="30" Height="30" Source="{Binding IconPath}" Text="{Binding DisplayName}" />
+                <controls:Avatar Width="{StaticResource AvatarSizeMd}" Height="{StaticResource AvatarSizeMd}" Source="{Binding IconPath}" Text="{Binding DisplayName}" />
                 <TextBlock x:Name="optionTier" Style="{StaticResource OperatorNameTier}" FontSize="12"
                            Margin="6,0,4,0" VerticalAlignment="Center" />
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -358,7 +358,7 @@
                     </Style>
                 </Border.Style>
                 <StackPanel Orientation="Horizontal">
-                    <controls:Avatar Width="20" Height="20" Margin="0,0,5,0" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
+                    <controls:Avatar Width="{StaticResource AvatarSizeXs}" Height="{StaticResource AvatarSizeXs}" Margin="0,0,5,0" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
                     <TextBlock Text="{Binding Name}" FontSize="11" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
                     <TextBlock Text="已 Ban" FontSize="10" Margin="4,0,0,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource WarningTextBrush}"
@@ -417,7 +417,7 @@
                                             </Style>
                                         </Button.Style>
                                         <StackPanel Orientation="Horizontal">
-                                            <controls:Avatar Width="18" Height="18" Margin="0,0,5,0" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
+                                            <controls:Avatar Width="{StaticResource AvatarSizeXs}" Height="{StaticResource AvatarSizeXs}" Margin="0,0,5,0" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
                                             <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
                                             <TextBlock Text="策略已包含" Margin="5,0,0,0" FontSize="10" VerticalAlignment="Center"
                                                        Foreground="{DynamicResource TextSecondaryBrush}">
@@ -558,10 +558,10 @@
         <!-- Collapsed card: one small avatar per slot -->
         <views:FormationTemplateSelector x:Key="FormationSelector" />
         <DataTemplate x:Key="PlannedAvatarTemplate" DataType="{x:Type vm:PlannerOperatorItem}">
-            <Grid x:Name="frame" Width="34" Height="34" HorizontalAlignment="Center" Margin="0,0,1,1" Background="Transparent" Tag="{Binding Operator}"
+            <Grid x:Name="frame" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" HorizontalAlignment="Center" Margin="0,0,1,1" Background="Transparent" Tag="{Binding Operator}"
                   ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.IsEnabled="{Binding HasDetails}"
                   ToolTipService.InitialShowDelay="0" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
-                <controls:Avatar x:Name="av" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
+                <controls:Avatar x:Name="av" Text="{Binding Name}" Source="{Binding IconPath}" />
                 <Border x:Name="badge" Style="{StaticResource PlannedBadge}">
                     <TextBlock x:Name="badgeText" FontSize="8" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
@@ -601,8 +601,8 @@
             <DockPanel Margin="0,0,8,7" Background="Transparent" Tag="{Binding Operator}"
                        ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.IsEnabled="{Binding HasDetails}"
                        ToolTipService.InitialShowDelay="0" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
-                <controls:Avatar x:Name="av" DockPanel.Dock="Left" Width="30" Height="30" Margin="0,0,7,0" VerticalAlignment="Center"
-                                 Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
+                <controls:Avatar x:Name="av" DockPanel.Dock="Left" Width="{StaticResource AvatarSizeMd}" Height="{StaticResource AvatarSizeMd}" Margin="0,0,7,0" VerticalAlignment="Center"
+                                 Text="{Binding Name}" Source="{Binding IconPath}" />
                 <StackPanel VerticalAlignment="Center">
                     <DockPanel HorizontalAlignment="Left">
                         <Border x:Name="badge" DockPanel.Dock="Right" Style="{StaticResource PlannedBadge}" Margin="4,0,0,0" VerticalAlignment="Center">
@@ -691,8 +691,8 @@
             <Border CornerRadius="{DynamicResource RowCornerRadius}" BorderThickness="1" Padding="6,5,8,5"
                     Background="{DynamicResource EliteTintBrush}" BorderBrush="{DynamicResource EliteBrush}">
                 <DockPanel>
-                    <Grid DockPanel.Dock="Left" Width="30" Height="30" Margin="0,0,9,0">
-                        <controls:Avatar Small="True" Text="{Binding Initial}" Source="{Binding IconPath}" />
+                    <Grid DockPanel.Dock="Left" Width="{StaticResource AvatarSizeMd}" Height="{StaticResource AvatarSizeMd}" Margin="0,0,9,0">
+                        <controls:Avatar Text="{Binding Initial}" Source="{Binding IconPath}" />
                         <Border Style="{StaticResource PlannedBadge}" Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
                                 Background="{DynamicResource EliteBrush}" Margin="0,0,-8,-3">
                             <TextBlock Text="{Binding Badge}" FontSize="8" FontWeight="Bold" Foreground="{DynamicResource OnAccentBrush}"
@@ -904,7 +904,7 @@
             <StackPanel Margin="0,0,0,8" Background="Transparent" Tag="{Binding Operator}"
                         ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.IsEnabled="{Binding HasDetails}"
                         ToolTipService.InitialShowDelay="0" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
-                <Grid Width="44" Height="44" HorizontalAlignment="Center">
+                <Grid Width="{StaticResource AvatarSizeXl}" Height="{StaticResource AvatarSizeXl}" HorizontalAlignment="Center">
                     <controls:Avatar x:Name="photo" Text="{Binding Name}" Source="{Binding IconPath}"
                                      Ring="{DynamicResource TransitionBrush}" RingDashed="True" />
                     <Border x:Name="tierBadge" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0" CornerRadius="0"
@@ -950,10 +950,10 @@
 
         <!-- Collapsed stage: one row of small avatars -->
         <DataTemplate x:Key="RouteMiniTemplate" DataType="{x:Type vm:RouteOperatorItem}">
-            <Grid Width="34" Height="34" Margin="0,0,1,1" Opacity="0.7" Background="Transparent" Tag="{Binding Operator}"
+            <Grid Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="0,0,1,1" Opacity="0.7" Background="Transparent" Tag="{Binding Operator}"
                   ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnOperatorDetailsOpening" ToolTipService.IsEnabled="{Binding HasDetails}"
                   ToolTipService.InitialShowDelay="0" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
-                <controls:Avatar x:Name="photo" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" />
+                <controls:Avatar x:Name="photo" Text="{Binding Name}" Source="{Binding IconPath}" />
                 <!-- 紧排时框线向内绘制，不侵入相邻头像。 -->
                 <Rectangle x:Name="roleRing" Stroke="{DynamicResource TransitionBrush}" StrokeThickness="2" StrokeDashArray="2 1" />
             </Grid>
@@ -1064,7 +1064,7 @@
                                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                                     <ItemsControl.ItemTemplate><DataTemplate>
                                                         <StackPanel Width="60" Margin="0,5,5,0">
-                                                            <controls:Avatar Source="{Binding IconPath}" Text="{Binding Name}" Width="32" Height="32" />
+                                                            <controls:Avatar Source="{Binding IconPath}" Text="{Binding Name}" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" />
                                                             <TextBlock Text="{Binding Name}" FontSize="10" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
                                                             <TextBlock Text="{Binding NeededAt}" FontSize="9" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                         </StackPanel>
@@ -1200,7 +1200,7 @@
 
         <!-- One recommendation and its two routes -->
         <DataTemplate x:Key="PlaceholderTile">
-            <Button x:Name="slotTile" Width="34" Height="34" Margin="0,0,1,1" Cursor="Hand"
+            <Button x:Name="slotTile" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="0,0,1,1" Cursor="Hand"
                     ToolTip="{StaticResource OperatorDetailsToolTip}" ToolTipOpening="OnPlaceholderOpening"
                     ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000"
                     ContextMenu="{DynamicResource PlaceholderMenu}" Click="OnChoosePlaceholder">
@@ -1499,7 +1499,7 @@
                                 <ItemsControl ItemsSource="{Binding TransferGoalHolders}" DockPanel.Dock="Left" Margin="0,0,6,0">
                                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate><DataTemplate>
-                                        <controls:Avatar Width="26" Height="26" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" ToolTip="{Binding Name}" />
+                                        <controls:Avatar Width="{StaticResource AvatarSizeSm}" Height="{StaticResource AvatarSizeSm}" Small="True" Text="{Binding Name}" Source="{Binding IconPath}" ToolTip="{Binding Name}" />
                                     </DataTemplate></ItemsControl.ItemTemplate>
                                 </ItemsControl>
                                 <TextBlock Text="{Binding TransferGoalDetail}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"

@@ -38,7 +38,7 @@ public partial class EnemyDetails : ContentControl
             chip.SetResourceReference(Border.BackgroundProperty, bounty ? "WarningTintBrush" : "AccentSoftBrush");
         }
         if (!compact)
-            content.Children.Add(new Avatar { Width = 20, Height = 20, Source = icon, Text = name, Small = true, Margin = new Thickness(0, 0, 5, 0) });
+            content.Children.Add(new Avatar { Width = AvatarSizes.Xs, Height = AvatarSizes.Xs, Source = icon, Text = name, Small = true, Margin = new Thickness(0, 0, 5, 0) });
         if (count != null)
         {
             var quantity = new TextBlock { Text = $"×{count}", FontSize = 11, FontWeight = FontWeights.SemiBold };
