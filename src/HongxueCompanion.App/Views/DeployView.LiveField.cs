@@ -209,7 +209,7 @@ public partial class DeployView
             var name = unit.Name ?? "待复核";
             var op = unit.Name == null ? null : _operators.GetValueOrDefault(unit.Name);
             var content = new DockPanel();
-            content.Children.Add(new Avatar { Text = unit.Name ?? "?", Source = op?.IconPath, Width = 24, Height = 24, Small = true });
+            content.Children.Add(new Avatar { Text = unit.Name ?? "?", Source = op?.IconPath, Width = AvatarSizes.Sm, Height = AvatarSizes.Sm, Small = true });
             var location = Text(unit.Mark.Slot.ToString(), 10, "TextSecondaryBrush", margin: new Thickness(3,0,0,0));
             DockPanel.SetDock(location,Dock.Right);
             content.Children.Add(location);

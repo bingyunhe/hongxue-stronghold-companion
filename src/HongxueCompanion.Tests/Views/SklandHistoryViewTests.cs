@@ -80,6 +80,130 @@ public partial class ThemeAndHighlightTests
 [Collection("WPF")]
 public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
 {
+    private static void CheckBossMarkers(FrameworkElement owner, params (bool Hidden, bool Killed)[] expected)
+    {
+        var frames = Descendants<Border>(owner).Where(b => b.Name == "BossFrame").ToArray();
+        Assert.Equal(expected.Length, frames.Length);
+        for (int i = 0; i < frames.Length; i++)
+        {
+            var (hidden, killed) = expected[i];
+            var frame = frames[i];
+            var grid = Assert.IsType<Grid>(frame.Parent);
+            Assert.Equal(new Size(24, 24), frame.RenderSize);
+            Assert.Equal(new CornerRadius(0), frame.CornerRadius);
+            Assert.Equal(new Thickness(hidden ? 2 : 1), frame.BorderThickness);
+            Assert.Same(owner.FindResource(hidden ? "EliteBrush" : "LineBrush"), frame.BorderBrush);
+            Assert.DoesNotContain(Descendants<TextBlock>(grid), t => t.Text == "隐");
+            if (i > 0) Assert.True(frame.TranslatePoint(default, frames[i - 1]).X >= 24);
+            if (owner is Button)
+            {
+                var face = Assert.Single(Descendants<ContentControl>(grid), c => c.Name == "BossPortrait");
+                Assert.Equal(killed ? 1 : 0.5, face.Opacity);
+                Assert.IsType<HoverDetails>(face.ToolTip);
+            }
+            var mark = Assert.Single(Descendants<Border>(grid), b => b.Name == "Killed");
+            Assert.Equal(killed, mark.IsVisible);
+            if (!killed) continue;
+            Assert.Equal(new Size(9, 9), mark.RenderSize);
+            Assert.Equal(new Vector(17, 17), VisualTreeHelper.GetOffset(mark));
+            Assert.Equal(new CornerRadius(4.5), mark.CornerRadius);
+            Assert.Same(owner.FindResource("SuccessTextBrush"), mark.Background);
+            var check = Assert.IsType<TextBlock>(mark.Child);
+            Assert.Equal("✓", check.Text);
+            Assert.Same(owner.FindResource("CardBackgroundBrush"), check.Foreground);
+            AssertWithin(owner, mark);
+        }
+    }
+
+    [Trait("Layer", "ThemeMatrix")]
+    [Theory]
+    [InlineData(GameShopTheme.Terminal, false)]
+    [InlineData(GameShopTheme.Terminal, true)]
+    [InlineData(GameShopTheme.Ursus, false)]
+    [InlineData(GameShopTheme.Ursus, true)]
+    [InlineData(GameShopTheme.Closure, false)]
+    [InlineData(GameShopTheme.Closure, true)]
+    public Task HistoryBossOrderAndBadges(GameShopTheme theme, bool night) => ui.RunAsync(() =>
+    {
+        using var fixture = new SidebarFixture();
+        var rows = fixture.Cache.Read("fixture");
+        var first = rows.Single(r => r.Id == "solo");
+        var second = rows.Single(r => r.Id == "multi");
+        fixture.Cache.MergeAndSave("fixture", [
+            first with { Bosses = [new("boss_1", true, true), new("boss_2", true)] },
+            second with { Bosses = [new("boss_2", true)] },
+            second with { Id = "survivor", EndTime = second.EndTime!.Value.AddMinutes(-1), Bosses = [new("boss_8", false), new("boss_2", true)] }
+        ]);
+        ThemeManager.Apply(theme, night);
+        var panel = fixture.Panel;
+        var view = panel.HistoryView;
+        var root = (FrameworkElement)panel.Content;
+        var folder = Directory.CreateDirectory(Path.Combine(TestOutput.Directory, "history-boss"));
+        var contrasts = new Dictionary<string, double>();
+        panel.Height = Math.Min(600, SystemParameters.WorkArea.Height);
+        fixture.OpenHistory();
+        WaitFor(() => ((FrameworkElement)panel.HistoryTab.Content).Opacity >= 0.999);
+        view.SectionTabs.SelectedIndex = 1;
+        foreach (int width in new[] { 280, 310, 376 })
+        {
+            panel.Width = width;
+            Pump(panel);
+            var cards = MatchCards(view).ToArray();
+            CheckBossMarkers(cards[0], (false, true), (true, true));
+            CheckBossMarkers(cards[1], (false, true));
+            CheckBossMarkers(cards[2], (false, true), (true, false));
+            var image = Render(root, panel.Background, useLayoutBounds: true);
+            SaveOptional(image, Path.Combine(folder.FullName, $"{theme}-{night}-{width}.png"));
+            var mark = Descendants<Border>(cards[0]).First(b => b.Name == "Killed");
+            VerifyContrast(contrasts, $"check-{width}", image, mark, root, ((TextBlock)mark.Child).Foreground, new Point(4, 1));
+            cards[2].BringIntoView();
+            Pump(panel);
+            var survivor = Descendants<Border>(cards[2]).Last(b => b.Name == "BossFrame");
+            Assert.True(new Rect(root.RenderSize).Contains(survivor.TransformToAncestor(root).TransformBounds(new Rect(survivor.RenderSize))));
+            SaveOptional(Render(root, panel.Background, useLayoutBounds: true),
+                Path.Combine(folder.FullName, $"{theme}-{night}-{width}-survivor.png"));
+            cards[0].BringIntoView();
+            Pump(panel);
+        }
+        File.WriteAllText(Path.Combine(folder.FullName, $"contrast-{theme}-{night}.json"), JsonSerializer.Serialize(contrasts));
+        var match = MatchCards(view).First();
+        var faces = Descendants<ContentControl>(match).Where(c => c.Name == "BossPortrait").ToArray();
+        string[] names = ["假想敌：铳", "隐秘 · 假想敌：胄"];
+        Assert.Equal(names, faces.Select(System.Windows.Automation.AutomationProperties.GetName));
+        var tip = Assert.IsType<HoverDetails>(faces[1].ToolTip);
+        var args = (ToolTipEventArgs)Activator.CreateInstance(typeof(ToolTipEventArgs), BindingFlags.Instance | BindingFlags.NonPublic,
+            binder: null, args: [true], culture: null)!;
+        faces[1].RaiseEvent(args);
+        Pump(tip);
+        Assert.True(tip.IsOpen);
+        Assert.Contains(Descendants<TextBlock>(tip), t => t.Text == names[1]);
+        tip.BeginAnimation(UIElement.OpacityProperty, null);
+        SaveOptional(Render(tip, panel.Background), Path.Combine(folder.FullName, $"{theme}-{night}-hover.png"));
+        tip.Close();
+        Click(match);
+        Pump(panel);
+        var states = Descendants<Border>(view.DetailsCard).Where(b => b.Name == "KillState").ToArray();
+        Assert.Equal(faces.Select(c => c.Content), states.Select(b => b.DataContext));
+        SaveOptional(Render(root, panel.Background), Path.Combine(folder.FullName, $"{theme}-{night}-detail.png"));
+    }, $"HistoryBossOrderAndBadges-{theme}-{night}");
+
+    private static void CheckEliteFrame(Border frame)
+    {
+        Assert.Equal(new Thickness(2), frame.BorderThickness);
+        Assert.Equal(new CornerRadius(0), frame.CornerRadius);
+        Assert.Same(frame.FindResource("EliteBrush"), frame.BorderBrush);
+        Assert.DoesNotContain(Descendants<TextBlock>(frame), t => t.Text is "精" or "★");
+    }
+
+    private static void CheckCompactFrames(Border[] slots)
+    {
+        Assert.Equal(8, slots.Length);
+        var elite = slots.Where(slot => slot.BorderBrush == slot.FindResource("EliteBrush")).ToArray();
+        Assert.Equal(2, elite.Length);
+        Assert.All(elite, CheckEliteFrame);
+        Assert.All(slots, slot => Assert.DoesNotContain(Descendants<TextBlock>(slot), t => t.Text is "精" or "★"));
+    }
+
     [Fact]
     public Task OfficialSoloHistoryPromotesAndDisplaysSuspendedRounds() => ui.RunAsync(() =>
     {
@@ -240,6 +364,12 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         CaptureCard(cards[1], "damage");
         CheckFacing(cards[1]);
         CheckBonds();
+        foreach (var theme in new[] { GameShopTheme.Terminal, GameShopTheme.Ursus })
+        {
+            ThemeManager.Apply(theme, night);
+            CaptureCard(cards[1], $"damage-{theme}");
+            CheckFacing(cards[1]);
+        }
         ThemeManager.Apply(GameShopTheme.Closure, !night);
         Pump(panel);
         CheckFacing(cards[1]);
@@ -255,7 +385,7 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         Assert.Empty(Descendants<Avatar>(replayBench.Children[0]));
         Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text.Contains("妖怪 ×2") && l.Text.Contains("漏怪"));
         Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text == "虚线为候选路线");
-        Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text == "★");
+        Assert.DoesNotContain(Descendants<TextBlock>(cards[1]), l => l.Text is "精" or "★");
         Assert.Contains(Descendants<System.Windows.Shapes.Polyline>(cards[1]), line => line.Stroke == view.FindResource("AccentBrush"));
         Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text == "刷店 3 次 · 付费 2 次 · 免费 1 次");
         Assert.Contains(Descendants<TextBlock>(cards[1]), l => l.Text.Contains("维式重锤 → 角峰"));
@@ -690,7 +820,8 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
                     Assert.Equal(3, strip.Children.Count);
                     Assert.Equal(y == 33 ? Orientation.Vertical : Orientation.Horizontal, strip.Orientation);
                 }
-                if (tip.Contains("精锐")) badges.Add(Assert.Single(Descendants<TextBlock>(tile), t => t.Text == "★"));
+                if (tip.Contains("精锐")) CheckEliteFrame(tile);
+                else Assert.Equal(new Thickness(1), tile.BorderThickness);
                 foreach (var badge in badges)
                 {
                     var badgeBounds = badge.TransformToAncestor(tile).TransformBounds(new Rect(badge.RenderSize));
@@ -1001,7 +1132,8 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
                 SeasonId = season, StartTime = end.AddHours(-1), EndTime = end, Success = j % 2 == 0,
                 StrategyId = i % 4 == 0 ? "band_bonus" : "core", ModeLabel = "规程等级 15", PassRound = 15,
                 Operators = squad.Take(8 - i % 7).ToArray(), CoinSpent = 161, Kills = 250, SyncCnt = 9,
-                Bosses = i % 6 == 0 ? [new("boss_1", true, i == 0)] : [],
+                Bosses = i == 0 ? [new("boss_1", true, true), new("boss_2", true), new("boss_3", false)]
+                    : i % 6 == 0 ? [new("boss_1", true)] : [],
                 Covenants = i == 0 ? [new("lethania", 366)] : i % 5 == 0 ? [new("精准", 246)] : [new("ursus", 35)]
             };
         })).ToArray();
@@ -1071,7 +1203,7 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
             for (int i = 0; i < tiles.Length; i++)
             {
                 var tile = tiles[i];
-                Assert.Equal(new Size(36, 36), tile.RenderSize);
+                Assert.Equal(new Size(34, 34), tile.RenderSize);
                 Assert.Equal(new CornerRadius(3), tile.CornerRadius);
                 var master = career.IsMaster(strategies[i].Id);
                 CheckTower(Descendants<Control>(tile).Single(c => c.Name == "Mark"), master);
@@ -1164,8 +1296,12 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
                 Assert.Equal(8, dialog.MatchSquad.Items.Count);
                 Assert.Equal("三连次数 9", dialog.MatchSync.Text);
                 Assert.Equal("规程等级 15", dialog.MatchDifficulty.Text);
-                Assert.Single(Descendants<Border>(dialog.MatchBosses), b => b.Name == "HiddenBoss" && b.IsVisible);
-                Assert.Equal(4, Descendants<Border>(dialog.MatchSquad).Count(b => b.Name == "Elite" && b.IsVisible));
+                Assert.Equal(["假想敌：铳", "假想敌：胄"], dialog.MatchBosses.Items.Cast<ReportBoss>().Select(b => b.Name));
+                CheckBossMarkers(dialog.MatchBosses, (false, true), (true, true));
+                var eliteFrames = Descendants<Border>(dialog.MatchSquad).Where(b => b.Name == "Elite" && b.IsVisible).ToArray();
+                Assert.Equal(4, eliteFrames.Length);
+                Assert.All(eliteFrames, CheckEliteFrame);
+                Assert.DoesNotContain(Descendants<TextBlock>(dialog.MatchSquad), t => t.Text is "精" or "★");
                 Assert.All(Descendants<Avatar>(dialog.ReportBody), icon => Assert.Equal(new CornerRadius(0), icon.CornerRadius));
                 Assert.Equal(112, dialog.ActivityGrid.Children.Count);
                 Assert.Equal(12, dialog.NormalTitles.Items.Count);
@@ -1260,6 +1396,19 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
                     else Assert.Contains(samples, c => c.R > 190 && c.G > 90 && c.B < 40);
                 }
                 SaveOptional(image, Path.Combine(folder, $"share-{theme}.png"));
+                if (badgeCount == 16)
+                {
+                    foreach (var palette in new[] { GameShopTheme.Terminal, GameShopTheme.Ursus })
+                    {
+                        ThemeManager.Apply(palette, night);
+                        Pump(dialog);
+                        Assert.All(eliteFrames, CheckEliteFrame);
+                        CheckBossMarkers(dialog.MatchBosses, (false, true), (true, true));
+                        SaveOptional(dialog.RenderShareImage(), Path.Combine(folder, $"share-{theme}-{palette}.png"));
+                    }
+                    ThemeManager.Apply(GameShopTheme.Closure, night);
+                    Pump(dialog);
+                }
                 dialog.Height = dialog.MinHeight;
                 Pump(dialog);
                 CheckViewport();
@@ -1402,7 +1551,7 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         RenderTargetBitmap Capture(string page)
         {
             Pump(panel);
-            var image = Render(root, panel.Background);
+            var image = Render(root, panel.Background, useLayoutBounds: true);
             SaveOptional(image, Path.Combine(folder.FullName, $"{theme}-{night}-{page}.png"));
             return image;
         }
@@ -1456,7 +1605,7 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         var center = CenterX(faces[0]);
         var strategy = Descendants<Image>(view.Strategies).First();
         var bond = Descendants<CovenantIcon>(view.Bonds).First();
-        Assert.Equal(new Size(22, 22), strategy.RenderSize);
+        Assert.Equal(new Size(24, 24), strategy.RenderSize);
         Assert.Equal(new Size(20, 20), bond.RenderSize);
         Assert.Equal(center, CenterX(strategy), 0.1);
         Assert.Equal(center, CenterX(bond), 0.1);
@@ -1487,19 +1636,19 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         }
         CheckMetrics();
         var pick = Descendants<TextBlock>(view.Operators).Single(t => t.Text == "出场 100%");
-        Assert.Equal(center + 21, Left(pick), 0.1);
+        Assert.Equal(center + AvatarSizes.Md / 2 + 7, Left(pick), 0.1);
         Assert.Contains(Descendants<TextBlock>(view.Operators), t => t.Text == "12 场");
         Assert.Contains(Descendants<TextBlock>(view.Bonds), t => t.Text == "最高 999");
         foreach (var (section, name) in new[] { (view.Strategies, "幻画为真"), (view.Bonds, "乌萨斯"), (view.Operators, "角峰") })
         {
             var label = Descendants<TextBlock>(section).Single(t => t.IsVisible && t.Text == name);
-            Assert.Equal(center + 14 + 7, label.TranslatePoint(new Point(), root).X, 0.1);
+            Assert.Equal(center + AvatarSizes.Md / 2 + 7, label.TranslatePoint(new Point(), root).X, 0.1);
         }
         Assert.All(faces, face =>
         {
             Assert.NotNull(face.Source);
-            Assert.Equal(28, face.ActualWidth, 0.1);
-            Assert.Equal(28, face.ActualHeight, 0.1);
+            Assert.Equal(30, face.ActualWidth, 0.1);
+            Assert.Equal(30, face.ActualHeight, 0.1);
         });
         foreach (var order in new[] { view.StrategyOrder, view.BondOrder, view.OperatorOrder })
         {
@@ -1540,11 +1689,20 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         VerifyContrast(contrasts, "result", records, result, root, result.Foreground, new Point(-2, 1));
         AssertWithin(root, match);
         var slots = Descendants<Border>(match).Where(b => b.Name == "Slot").ToArray();
-        Assert.Equal(8, slots.Length);
+        CheckCompactFrames(slots);
         AvatarStripAssertions.Check(slots, 8);
+        foreach (var (width, columns) in new[] { (280, 6), (310, 7) })
+        {
+            panel.Width = width;
+            Capture($"records-{width}");
+            Assert.Equal(width, root.ActualWidth, 1);
+            AvatarStripAssertions.Check(slots, columns);
+            AssertWithin(root, match);
+        }
+        panel.Width = 376;
+        Pump(panel);
         Assert.All(slots, slot => Assert.Equal(new CornerRadius(0), slot.CornerRadius));
-        Assert.Contains(slots, b => b.BorderThickness == new Thickness(1.5));
-        Assert.Contains(Descendants<Border>(match), b => b.Name == "Elite" && b.IsVisible);
+        CheckCompactFrames(slots);
         Assert.Contains(Descendants<CovenantIcon>(match), icon => icon.Covenant == "乌萨斯");
         Click(Descendants<Button>(match).Single(b => Equals(b.Content, "☆")));
         Pump(panel);
@@ -1553,9 +1711,9 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         Click(match);
         var details = Capture("details");
         var badges = Descendants<Border>(view.DetailsCard).Where(b => b.Name == "Tier" && b.IsVisible).ToArray();
-        var frames = Descendants<Border>(view.DetailsCard).Where(b => b.Name == "Slot" || view.EquipmentIcons.IsAncestorOf(b) && b.Width == 40).ToArray();
+        var frames = Descendants<Border>(view.DetailsCard).Where(b => b.Name == "Slot" || view.EquipmentIcons.IsAncestorOf(b) && b.Width == AvatarSizes.Lg).ToArray();
         Assert.Contains(frames, b => b.Name == "Slot");
-        Assert.Contains(frames, b => b.Width == 40);
+        Assert.Contains(frames, b => view.EquipmentIcons.IsAncestorOf(b) && b.RenderSize == new Size(34, 34));
         Assert.All(frames, b => Assert.Equal(new CornerRadius(0), b.CornerRadius));
         Assert.Contains(badges, b => view.EquipmentIcons.IsAncestorOf(b));
         Assert.Contains(badges, b => !view.EquipmentIcons.IsAncestorOf(b));
@@ -1748,12 +1906,7 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         Assert.True(version.TranslatePoint(new(), trophy).X > trophy.ActualWidth);
         Assert.Same(view.FindResource("EliteTintBrush"), trophy.Background);
         Assert.Equal("奖杯 +12", Assert.IsType<TextBlock>(trophy.Child).Text);
-        var hidden = Descendants<Border>(match).Single(b => b.Name == "HiddenMark" && b.IsVisible);
-        Assert.Same(view.FindResource("EliteBrush"), hidden.Background);
-        Assert.Equal(new CornerRadius(0, 0, 3, 0), hidden.CornerRadius);
-        var mark = Assert.IsType<TextBlock>(hidden.Child);
-        Assert.Equal("隐", mark.Text);
-        Assert.Same(view.FindResource("OnAccentBrush"), mark.Foreground);
+        CheckBossMarkers(match, (true, true));
         var extras = Descendants<StackPanel>(match).Single(s => s.Name == "MatchExtras");
         Assert.True(extras.IsVisible);
         var labels = Descendants<TextBlock>(extras).Where(t => t.IsVisible).Select(t => t.Text).ToArray();
@@ -1769,6 +1922,7 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         AssertIcon(previous, "icons/operators/赤刃明霄陈.png");
         var previousExtras = Descendants<StackPanel>(previous).Single(s => s.Name == "MatchExtras");
         Assert.Equal("隐秘 Boss：“萨米的意志”（未击杀）", Assert.Single(Descendants<TextBlock>(previousExtras), t => t.IsVisible).Text);
+        CheckBossMarkers(previous, (true, false));
         SaveOptional(Render(root, panel.Background), Path.Combine(folder, $"records-{night}.png"));
         Click(match);
         Pump(panel);
@@ -2127,9 +2281,8 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
             var resultInterrupted = Descendants<TextBlock>(secondCard).Single(text => text.Text == "模拟中断");
             var detail = view.DetailsCard;
             var portraits = Descendants<ItemsControl>(firstCard).Single(grid => grid.Items.Count == 8);
-            Assert.Equal(8, Descendants<Border>(portraits).Count(border => border.Name == "Slot"));
+            CheckCompactFrames(Descendants<Border>(portraits).Where(border => border.Name == "Slot").ToArray());
             Assert.DoesNotContain(Descendants<TextBlock>(portraits), text => text.Text == "II" && text.IsVisible);
-            Assert.Contains(Descendants<TextBlock>(portraits), text => text.Text == "精" && text.IsVisible);
             AssertIcon(portraits, "icons/operators/角峰.png");
             Assert.DoesNotContain(Descendants<CovenantIcon>(firstCard), icon => icon.Covenant is "绝技" or "零层");
             var icons = Descendants<CovenantIcon>(firstCard).ToArray();
@@ -2164,8 +2317,7 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
             Assert.Equal(2, slots.Length);
             Assert.All(slots, slot =>
             {
-                Assert.Same(view.FindResource("EliteBrush"), slot.BorderBrush);
-                Assert.Equal(new Thickness(2), slot.BorderThickness);
+                CheckEliteFrame(slot);
                 Assert.InRange(Math.Abs(slot.ActualWidth - slot.ActualHeight), 0, 1);
             });
             var gearSlots = Descendants<ItemsControl>(squad).Where(c => c.Name == "GearSlots").ToArray();

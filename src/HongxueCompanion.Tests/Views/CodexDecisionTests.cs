@@ -246,6 +246,7 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
     [InlineData(GameShopTheme.Closure, false, 340)]
     [InlineData(GameShopTheme.Closure, true, 280)]
     [InlineData(GameShopTheme.Ursus, false, 350)]
+    [InlineData(GameShopTheme.Ursus, true, 310)]
     [InlineData(GameShopTheme.Terminal, false, 340)]
     [InlineData(GameShopTheme.Terminal, true, 340)]
     public Task FiltersAndDetails(GameShopTheme theme, bool night, int width) => ui.RunAsync(() =>
@@ -414,9 +415,12 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
         bans.SetBans([chosen.Name]);
         Pump();
         Assert.DoesNotContain(chosen, view.AidOperators.Items.Cast<Operator>());
+        Assert.Same(chosen, Assert.Single(view.BannedAidOperators.Items.Cast<Operator>()));
         tracking.IsTerminalLevelRestored = true;
         Pump();
         Assert.Equal("全部可选 · 10 人", view.AidHeading.Text);
+        CheckAidTiles(view, theme, night);
+        Capture(view.DetailsCard, "aid-banned");
         tracking.ManualTerminalLevel = 1;
         Pump();
         Assert.Equal("当前 1 本可随机 · 1 人", view.AidHeading.Text);
@@ -435,4 +439,55 @@ public sealed class CodexDecisionTests(WpfTestHost ui)
             else Assert.True(Top(start) < Top(end));
         }
     }, $"codex-decisions-{theme}-{night}");
+
+    private static void CheckAidTiles(ReferenceCatalogueView view, GameShopTheme theme, bool night)
+    {
+        var root = view.DetailsCard;
+        UiVisualAssertions.EnsureVisibleForContrast(view.AidSection, view.DetailsBody);
+        var image = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight),
+            96, 96, PixelFormats.Pbgra32);
+        image.Render(root);
+        var ratios = new Dictionary<string, double>();
+        foreach (var items in new[] { view.AidOperators, view.BannedAidOperators })
+        {
+            bool banned = items == view.BannedAidOperators;
+            var panel = Assert.Single(Descendants<WrapPanel>(items));
+            Assert.Equal(260, panel.ActualWidth);
+            var portraits = Descendants<Avatar>(items).ToArray();
+            Assert.Equal(items.Items.Count, portraits.Length);
+            for (int i = 0; i < portraits.Length; i++)
+            {
+                var face = portraits[i];
+                var op = Assert.IsType<Operator>(face.DataContext);
+                var slot = Assert.IsType<Grid>(face.Parent);
+                Assert.Equal(new Size(34, 34), slot.RenderSize);
+                Assert.Equal(slot.RenderSize, face.RenderSize);
+                Assert.Equal(banned ? 0.45 : 1, face.Opacity);
+                Assert.Equal(9 + i % 5 * 52, face.TranslatePoint(default, panel).X, 0.1);
+                var tier = Assert.Single(slot.Children.OfType<Border>(), b => b.Name != "BanMark");
+                Assert.Equal(new Point(), tier.TranslatePoint(default, face));
+                Assert.Equal(13, tier.ActualHeight);
+                Assert.InRange(tier.ActualWidth, 14, face.ActualWidth);
+                Assert.False(tier.IsHitTestVisible);
+                Assert.Equal(new CornerRadius(0), tier.CornerRadius);
+                Assert.Same(view.FindResource("TierAvatarBackgroundBrush"), tier.Background);
+                var label = Assert.IsType<TextBlock>(tier.Child);
+                Assert.Equal("ⅠⅡⅢⅣⅤⅥ"[op.Tier - 1].ToString(), label.Text);
+                Assert.Same(view.FindResource("TierAvatarText"), label.Style);
+                Assert.Same(view.FindResource($"TierAvatar{op.Tier}Brush"), label.Foreground);
+                UiVisualAssertions.VerifyContrast(ratios, $"tier-{op.Tier}", image, tier, root, label.Foreground, new(1, 1));
+                var mark = Assert.Single(slot.Children.OfType<Border>(), b => b.Name == "BanMark");
+                Assert.Equal(banned, mark.IsVisible);
+                if (!banned) continue;
+                Assert.Equal(new Point(0, 34), mark.TranslatePoint(new Point(0, mark.ActualHeight), face));
+                Assert.True(mark.TranslatePoint(default, face).Y >= tier.ActualHeight);
+                var text = Assert.IsType<TextBlock>(mark.Child);
+                Assert.Equal("已禁", text.Text);
+                UiVisualAssertions.VerifyContrast(ratios, "ban", image, mark, root, text.Foreground, new(1, 5));
+            }
+        }
+        UiVisualAssertions.VerifyContrast(ratios, "heading", image, view.AidHeading, root, view.AidHeading.Foreground, new(-2, 2));
+        File.WriteAllText(Path.Combine(TestOutput.Directory, $"contrast-aid-{theme}-{night}.json"),
+            System.Text.Json.JsonSerializer.Serialize(ratios));
+    }
 }

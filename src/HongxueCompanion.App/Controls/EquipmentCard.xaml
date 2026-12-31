@@ -75,7 +75,7 @@
                                 <Border x:Name="Chip" controls:PanelToolTip.OperatorPreview="{Binding Operator}" Margin="0,5,5,0" Padding="2,2,6,2" CornerRadius="4" BorderThickness="1"
                                         Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}">
                                     <StackPanel Orientation="Horizontal">
-                                        <Image x:Name="Portrait" Width="18" Height="18" Stretch="UniformToFill" Margin="0,0,4,0"
+                                        <Image x:Name="Portrait" Width="{StaticResource AvatarSizeXs}" Height="{StaticResource AvatarSizeXs}" Stretch="UniformToFill" Margin="0,0,4,0"
                                                Source="{Binding Provider.IconPath, Converter={StaticResource DetailsLocalImage}}"/>
                                         <TextBlock x:Name="OperatorName" Text="{Binding Provider.OperatorName}" FontSize="11"
                                                    VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>

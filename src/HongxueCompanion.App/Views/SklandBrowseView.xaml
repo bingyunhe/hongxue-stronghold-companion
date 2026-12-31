@@ -179,7 +179,7 @@
                         Background="{DynamicResource SectionBackgroundBrush}" CornerRadius="9">
                     <TextBlock Text="{Binding SeasonVersion}" FontSize="9.5" Style="{StaticResource GuideSecondary}"/>
                 </Border>
-                <Image DockPanel.Dock="Left" Width="28" Height="28" Margin="0,0,7,0" Tag="Strategy" ToolTip="{StaticResource GuideDetailsTip}"
+                <Image DockPanel.Dock="Left" Width="{StaticResource AvatarSizeMd}" Height="{StaticResource AvatarSizeMd}" Margin="0,0,7,0" Tag="Strategy" ToolTip="{StaticResource GuideDetailsTip}"
                        ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0"
                        ToolTipService.ShowDuration="60000" Source="{Binding Primary.Id, Converter={StaticResource Icon}, ConverterParameter=strategies}"/>
                 <TextBlock Text="{Binding Title}" FontWeight="Bold" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -235,7 +235,7 @@
             <Border CornerRadius="6" Margin="0,2,5,2" Padding="7,2" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
                 <StackPanel Orientation="Horizontal" Background="Transparent" Tag="Equipment" ToolTip="{StaticResource GuideDetailsTip}"
                             ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
-                    <Image Width="19" Height="19" Source="{Binding Converter={StaticResource Icon}, ConverterParameter=equipment}"/>
+                    <Image Width="{StaticResource AvatarSizeXs}" Height="{StaticResource AvatarSizeXs}" Source="{Binding Converter={StaticResource Icon}, ConverterParameter=equipment}"/>
                     <TextBlock Text="{Binding}" VerticalAlignment="Center" Margin="4,0,0,0" FontSize="11"/>
                 </StackPanel>
             </Border>
@@ -321,9 +321,9 @@
                         <Button Style="{StaticResource GuideCard}" Click="OnOpen" AutomationProperties.Name="{Binding Title}"><StackPanel>
                             <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource GuideTitle}" TextElement.FontSize="13"/>
                             <ItemsControl Margin="0,5" DataContext="{Binding Formation}" Loaded="OnCardBondsLoaded" Style="{StaticResource GuideBonds}"/>
-                            <ItemsControl ItemsSource="{Binding Portraits}" ItemsPanel="{StaticResource Flow}" Margin="0,0,-4,0">
+                            <ItemsControl ItemsSource="{Binding Portraits}" ItemsPanel="{StaticResource Flow}" Margin="0,0,-2,0">
                                 <ItemsControl.ItemTemplate><DataTemplate>
-                                    <Grid Width="32" Height="32" Margin="0,0,4,4" Background="Transparent" Tag="Operator" ToolTip="{StaticResource GuideDetailsTip}"
+                                    <Grid Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="0,0,2,2" Background="Transparent" Tag="Operator" ToolTip="{StaticResource GuideDetailsTip}"
                                           ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0" ToolTipService.ShowDuration="60000">
                                         <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource GuideAvatar}"/>
                                     </Grid>
@@ -403,7 +403,7 @@
                                             <StackPanel Orientation="Horizontal" Background="Transparent" Tag="Strategy" ToolTip="{StaticResource GuideDetailsTip}"
                                                         ToolTipOpening="OnDetailsOpening" ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0"
                                                         ToolTipService.ShowDuration="60000" Margin="0,2,5,1">
-                                                <Image Width="18" Height="18" Source="{Binding Id, Converter={StaticResource Icon}, ConverterParameter=strategies}"/>
+                                                <Image Width="{StaticResource AvatarSizeXs}" Height="{StaticResource AvatarSizeXs}" Source="{Binding Id, Converter={StaticResource Icon}, ConverterParameter=strategies}"/>
                                                 <TextBlock Text="{Binding Name}" FontSize="11" VerticalAlignment="Center" Margin="3,0,0,0"/>
                                             </StackPanel>
                                         </DataTemplate></ItemsControl.ItemTemplate>

@@ -27,7 +27,7 @@ internal static class EquipmentVisual
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 2) };
         label.SetResourceReference(TextBlock.ForegroundProperty, "TextSecondaryBrush");
         rack.Children.Add(label);
-        foreach (var id in ids) rack.Children.Add(Item(id, lookup, 19, true));
+        foreach (var id in ids) rack.Children.Add(Item(id, lookup, AvatarSizes.Xs, true));
     }
 
     internal static FrameworkElement Item(ushort id, Func<string, Equipment?> lookup, double size, bool caption)

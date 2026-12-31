@@ -92,7 +92,7 @@
                                     <Border Height="26" Margin="0,2,5,2" Padding="3,0,8,0" BorderThickness="1" CornerRadius="{DynamicResource RowCornerRadius}"
                                             Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}">
                                         <StackPanel Orientation="Horizontal">
-                                            <controls:Avatar Width="20" Height="20" Small="True" Margin="0,0,6,0" Text="{Binding Name}" Source="{Binding IconPath}" />
+                                            <controls:Avatar Width="{StaticResource AvatarSizeXs}" Height="{StaticResource AvatarSizeXs}" Small="True" Margin="0,0,6,0" Text="{Binding Name}" Source="{Binding IconPath}" />
                                             <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}" />
                                             <TextBlock Text="{Binding TagText}" FontSize="10" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource AccentBrush}"
                                                        FontWeight="Bold" />
@@ -156,7 +156,7 @@
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <controls:Avatar Width="44" Height="44" Small="True" Margin="0,0,12,0" VerticalAlignment="Center" Text="{Binding Name}" Source="{Binding IconPath}" />
+                                    <controls:Avatar Width="{StaticResource AvatarSizeXl}" Height="{StaticResource AvatarSizeXl}" Margin="0,0,12,0" VerticalAlignment="Center" Text="{Binding Name}" Source="{Binding IconPath}" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                                         <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextPrimaryBrush}" />
                                         <TextBlock Text="{Binding Initiator}" FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondaryBrush}" />

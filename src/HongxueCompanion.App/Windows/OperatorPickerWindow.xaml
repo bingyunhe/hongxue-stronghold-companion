@@ -173,7 +173,7 @@
                                 <DataTemplate>
                                     <DockPanel>
                                         <Border x:Name="bar" DockPanel.Dock="Left" Width="3" Background="{DynamicResource BorderBrush}" />
-                                        <controls:Avatar x:Name="portrait" DockPanel.Dock="Left" Width="36" Height="36" Margin="9,0,9,0" VerticalAlignment="Center"
+                                        <controls:Avatar x:Name="portrait" DockPanel.Dock="Left" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="9,0,9,0" VerticalAlignment="Center"
                                                          Text="{Binding Name}" Source="{Binding IconPath}" />
                                         <StackPanel x:Name="details" VerticalAlignment="Center" Margin="0,0,10,0">
                                             <DockPanel>
@@ -181,17 +181,10 @@
                                                            DataContext="{Binding Name, Converter={x:Static local:OperatorPickerWindow.EffectOf}}"
                                                            Text="{Binding Text}" Foreground="{DynamicResource TextSecondaryBrush}" />
                                                 <DockPanel HorizontalAlignment="Left">
-                                                    <TextBlock x:Name="tierLabel" DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center" FontFamily="{DynamicResource NumberFontFamily}"
-                                                               FontWeight="Bold" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Text" Value="{Binding Tier, Converter={StaticResource TierToRoman}, StringFormat={}{0} 阶}" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IsCustom}" Value="True"><Setter Property="Text" Value="自选" /></DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
+                                                    <TextBlock x:Name="tierLabel" DockPanel.Dock="Right" Margin="4,0,0,0" Padding="2,0" VerticalAlignment="Center"
+                                                               FontFamily="{DynamicResource NumberFontFamily}" FontWeight="Bold" FontSize="11"
+                                                               Background="{DynamicResource CardBackgroundBrush}"
+                                                               Text="{Binding Tier, Converter={StaticResource TierToRoman}, StringFormat={}{0} 阶}" />
                                                     <Border x:Name="unselectedBadge" DockPanel.Dock="Right" Visibility="Collapsed" Margin="6,0,0,0" VerticalAlignment="Center"
                                                             CornerRadius="5" Padding="6,1" Background="{DynamicResource WarningTintBrush}">
                                                         <TextBlock Text="自选 · 未加入" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource WarningTextBrush}" />
@@ -243,12 +236,34 @@
                                             <Setter TargetName="rowCovenants" Property="Visibility" Value="Collapsed"/>
                                             <Setter TargetName="unavailableReason" Property="Visibility" Value="Visible"/>
                                         </DataTrigger>
-                                        <DataTrigger Binding="{Binding Tier}" Value="1"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier1Brush}" /></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tier}" Value="2"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier2Brush}" /></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tier}" Value="3"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier3Brush}" /></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tier}" Value="4"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier4Brush}" /></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tier}" Value="5"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier5Brush}" /></DataTrigger>
-                                        <DataTrigger Binding="{Binding Tier}" Value="6"><Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier6Brush}" /></DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="1">
+                                            <Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier1Brush}" />
+                                            <Setter TargetName="tierLabel" Property="Foreground" Value="{DynamicResource Tier1Brush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="2">
+                                            <Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier2Brush}" />
+                                            <Setter TargetName="tierLabel" Property="Foreground" Value="{DynamicResource Tier2Brush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="3">
+                                            <Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier3Brush}" />
+                                            <Setter TargetName="tierLabel" Property="Foreground" Value="{DynamicResource Tier3Brush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="4">
+                                            <Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier4Brush}" />
+                                            <Setter TargetName="tierLabel" Property="Foreground" Value="{DynamicResource Tier4Brush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="5">
+                                            <Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier5Brush}" />
+                                            <Setter TargetName="tierLabel" Property="Foreground" Value="{DynamicResource EliteTextBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Tier}" Value="6">
+                                            <Setter TargetName="bar" Property="Background" Value="{DynamicResource Tier6Brush}" />
+                                            <Setter TargetName="tierLabel" Property="Foreground" Value="{DynamicResource Tier6Brush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsCustom}" Value="True">
+                                            <Setter TargetName="tierLabel" Property="Text" Value="自选" />
+                                            <Setter TargetName="tierLabel" Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                        </DataTrigger>
                                         <DataTrigger Binding="{Binding IsUnselectedCustom}" Value="True">
                                             <Setter TargetName="bar" Property="Background" Value="{DynamicResource WarningTextBrush}" />
                                             <Setter TargetName="effect" Property="DockPanel.Dock" Value="Bottom" />

@@ -28,7 +28,7 @@
             </Grid.ColumnDefinitions>
             <Border Style="{StaticResource HoverFadeOverlay}" />
             <Border x:Name="TierRail" Width="3" Margin="0,11" CornerRadius="0,2,2,0" Background="{DynamicResource BorderBrush}" />
-            <controls:Avatar x:Name="Icon" Grid.Column="1" Width="34" Height="34" Margin="7,0,9,0" VerticalAlignment="Center"
+            <controls:Avatar x:Name="Icon" Grid.Column="1" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="7,0,9,0" VerticalAlignment="Center"
                              Text="{Binding Name}" Source="{Binding IconPath}" />
             <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,2,0">
                 <TextBlock x:Name="NameText" Text="{Binding Name}" FontSize="13" FontWeight="Bold" TextTrimming="CharacterEllipsis"

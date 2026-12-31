@@ -89,11 +89,28 @@ public sealed class SklandReportTests
         Assert.Equal(8, match.Squad.Length);
         Assert.True(match.Squad[0].IsElite);
         Assert.Equal(2, match.Bosses.Length);
-        Assert.Equal(new ReportBoss("隐秘", "hidden.png", true), match.Bosses[0]);
+        Assert.Equal(new ReportBoss("boss_2", null, false), match.Bosses[0]);
+        Assert.Equal(new ReportBoss("隐秘", "hidden.png", true), match.Bosses[1]);
         var interrupted = SklandReport.Create([loss, clear with { Success = false }], null, catalogue, []);
         Assert.False(interrupted.Highlight!.Success);
         Assert.Equal(420, interrupted.Highlight.Peak!.Layer);
         Assert.Null(SklandReport.Create([], null, catalogue, []).Highlight);
+    }
+
+    [Fact]
+    public void ReportKeepsSourceOrderWithinEachBossGroupAndOmitsSurvivors()
+    {
+        var catalogue = new SklandHistoryService([], [], [], new CovenantCalculator([], [], new Dictionary<string, string>()),
+            new Dictionary<string, string>());
+        var row = SklandHistoryServiceTests.Row("clear", "SINGLE") with
+        {
+            Success = true, Covenants = [new("ursus", 120)],
+            Bosses = [new("boss_8", true), new("boss_7", true), new("boss_1", true, true),
+                new("boss_3", false), new("boss_2", true), new("boss_10", false, true)]
+        };
+        var bosses = SklandReport.Create([row], null, catalogue, []).Highlight!.Bosses;
+        Assert.Equal(["boss_7", "boss_2", "boss_8", "boss_1"], bosses.Select(b => b.Name));
+        Assert.Equal([false, false, true, true], bosses.Select(b => b.IsHidden));
     }
 
     [Fact]

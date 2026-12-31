@@ -101,7 +101,7 @@
                 <ItemsControl x:Name="BannedOperators" Margin="0,4,0,0" ItemsPanel="{StaticResource PillPanel}" Focusable="False" Visibility="Collapsed">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <controls:Avatar Width="24" Height="24" Small="True" Margin="0,0,4,4" Text="{Binding Name}" Source="{Binding IconPath}"
+                            <controls:Avatar Width="{StaticResource AvatarSizeSm}" Height="{StaticResource AvatarSizeSm}" Small="True" Margin="0,0,4,4" Text="{Binding Name}" Source="{Binding IconPath}"
                                              ToolTip="{Binding Name}" />
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>

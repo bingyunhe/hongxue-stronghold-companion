@@ -82,9 +82,10 @@ git diff -- src/HongxueCompanion.App/Resources/Themes
 
 ### 头像与棋盘
 
-- 干员和装备头像及外环保持正方形。开关、主题单选和匹配模式使用独立的 `ControlSmallCornerRadius`。横向头像条用 `WrapPanel`、32×32 头像、间隔 4，不随容器拉宽变形。
-- 32×32 或 28×28 列表头像上不叠等阶。有横排名字时用 `OperatorNameTier` 与名字底线对齐。仅窄多列竖排或纯图标格可用左上贴边深底等阶标，`Margin="0"`、`CornerRadius="0"`。
-- 棋盘格左上留给精锐 `★`，右下留给 `EquipmentVisual.WithBadges` 装备条，朝向箭头置于对应边中点。冲突时移走等阶标，保留精锐和装备。装饰不截获指针。核对满装备、四向、镜像和边缘格。可参考 [战绩站位](../src/HongxueCompanion.App/Views/SklandHistoryView.Formation.cs) 与 [部署页](../src/HongxueCompanion.App/Views/DeployView.xaml.cs)。
+- 干员和装备头像及外环保持正方形。开关、主题单选和匹配模式使用独立的 `ControlSmallCornerRadius`。固定头像在 XAML 引用 `AvatarSizeXs/Sm/Md/Lg/Xl`，代码引用 `AvatarSizes.Xs/Sm/Md/Lg/Xl`。行内标签用 20，紧凑缩略图用 24，带文字的成员行和统计用 30，主卡片与选择器用 34，详情大图用 44。横向头像条用 `WrapPanel`，阵容、攻略、战绩列表采用 34×34 头像、间隔 2，保持 36 DIP 步长。棋盘、自适应方格、商店遮罩示例和导出海报按各自布局处理。
+- 34×34 或 30×30 列表头像上不叠等阶。有横排名字时用 `OperatorNameTier` 与名字底线对齐。仅窄多列竖排或纯图标格可用左上贴边深底等阶标，`Margin="0"`、`CornerRadius="0"`。
+- 对局列表和详情中的 Boss 先普通、后隐秘，同类保持原顺序。战报海报只展示已击杀的 Boss，顺序一致。列表和海报头像使用 `AvatarSizeSm`（24×24 DIP），普通用 1 DIP `LineBrush` 直角框，隐秘用 2 DIP `EliteBrush` 直角金框，不叠“隐”字。已击杀时右下显示 9×9 DIP 绿勾，未击杀时仅头像内容降至 50% 不透明度，边框保持清晰。
+- 战绩列表、详情阵容、回合回放和战报海报统一用 2 DIP 的 `EliteBrush` 金框表示精锐，不叠精锐角标。部署棋盘格左上留给精锐 `★`，右下留给 `EquipmentVisual.WithBadges` 装备条，朝向箭头置于对应边中点。冲突时移走等阶标，保留精锐和装备。装饰不截获指针。核对满装备、四向、镜像和边缘格。可参考 [战绩站位](../src/HongxueCompanion.App/Views/SklandHistoryView.Formation.cs) 与 [部署页](../src/HongxueCompanion.App/Views/DeployView.xaml.cs)。
 
 ### 悬浮详情、滚轮与焦点
 

@@ -385,7 +385,7 @@ public partial class DeployView
         foreach (var name in choice.Members)
         {
             var stack = new StackPanel { Width = 52, Margin = new Thickness(1, 3, 1, 3) };
-            stack.Children.Add(new Avatar { Text = name, Source = _operators.GetValueOrDefault(name)?.IconPath, Width = 30, Height = 30, Small = true });
+            stack.Children.Add(new Avatar { Text = name, Source = _operators.GetValueOrDefault(name)?.IconPath, Width = AvatarSizes.Md, Height = AvatarSizes.Md });
             stack.Children.Add(Text(name, 10, "TextPrimaryBrush", center: true));
             cards.Children.Add(stack);
         }

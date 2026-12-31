@@ -42,7 +42,7 @@
                                 ToolTipService.InitialShowDelay="250" ToolTipService.BetweenShowDelay="0"
                                 ToolTip="{Binding TooltipName}" ToolTipOpening="OnVariantOpening">
                             <DockPanel>
-                                <controls:Avatar Width="22" Height="22" Small="True" Margin="0,0,6,0"
+                                <controls:Avatar Width="{StaticResource AvatarSizeSm}" Height="{StaticResource AvatarSizeSm}" Small="True" Margin="0,0,6,0"
                                                  Text="{Binding TooltipName}" Source="{Binding IconPath}" />
                                 <TextBlock Text="{Binding TooltipName}" FontSize="11" VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextPrimaryBrush}" />
@@ -365,7 +365,7 @@
                                 <Expander.Header>
                                     <DockPanel LastChildFill="True" HorizontalAlignment="Stretch">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <controls:Avatar Width="32" Height="32" Margin="0,0,10,0" Text="{Binding TypeName}" Source="{Binding TypeIconPath}" />
+                                            <controls:Avatar Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="0,0,10,0" Text="{Binding TypeName}" Source="{Binding TypeIconPath}" />
                                             <TextBlock Text="{Binding TypeName}"
                                                        FontSize="14" FontWeight="SemiBold"
                                                        Foreground="{DynamicResource TextPrimaryBrush}"

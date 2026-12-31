@@ -178,7 +178,7 @@
         </DataTemplate>
         <DataTemplate x:Key="HistoryIconLabel">
             <DockPanel LastChildFill="True">
-                <Image x:Name="LabelImage" DockPanel.Dock="Left" Width="22" Height="22" Margin="0,0,4,0"
+                <Image x:Name="LabelImage" DockPanel.Dock="Left" Width="{StaticResource AvatarSizeSm}" Height="{StaticResource AvatarSizeSm}" Margin="0,0,4,0"
                        Source="{Binding IconPath, Converter={StaticResource HistoryIcon}}"/>
                 <TextBlock Text="{Binding Name}" Style="{StaticResource HistoryText}" FontSize="11" VerticalAlignment="Center"/>
             </DockPanel>
@@ -402,8 +402,8 @@
                     <ContentControl x:Name="Entry" Content="{Binding Icon}" Style="{StaticResource HistoryHover}">
                         <ContentControl.ContentTemplate><DataTemplate>
                             <DockPanel>
-                                <Grid Width="28" Margin="0,0,7,0">
-                                    <Image Width="22" Height="22" Source="{Binding IconPath, Converter={StaticResource HistoryIcon}}"/>
+                                <Grid Width="{StaticResource AvatarSizeMd}" Margin="0,0,7,0">
+                                    <Image Width="{StaticResource AvatarSizeSm}" Height="{StaticResource AvatarSizeSm}" Source="{Binding IconPath, Converter={StaticResource HistoryIcon}}"/>
                                 </Grid>
                                 <TextBlock Text="{Binding Name}" Style="{StaticResource HistoryText}" FontSize="11" VerticalAlignment="Center"/>
                             </DockPanel>
@@ -428,7 +428,7 @@
                     <Setter TargetName="Entry" Property="ToolTip" Value="{x:Null}"/>
                     <Setter TargetName="Entry" Property="ContentTemplate"><Setter.Value><DataTemplate>
                         <DockPanel>
-                            <Grid Width="28" Margin="0,0,7,0">
+                            <Grid Width="{StaticResource AvatarSizeMd}" Margin="0,0,7,0">
                                 <controls:CovenantIcon Covenant="{Binding Name}" Width="20" Height="20"/>
                             </Grid>
                             <TextBlock Text="{Binding Name}" Style="{StaticResource HistoryText}" VerticalAlignment="Center"/>
@@ -655,7 +655,7 @@
                                 <ItemsControl x:Name="CareerBadges" ItemsPanel="{StaticResource HistoryWrap}" Margin="0,0,-6,0">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border x:Name="Tile" Width="36" Height="36" CornerRadius="3" Margin="0,6,6,0"
+                                            <Border x:Name="Tile" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" CornerRadius="3" Margin="0,6,6,0"
                                                     Background="{DynamicResource StrategyTileBrush}" AutomationProperties.Name="{Binding Name}"
                                                     AutomationProperties.HelpText="{Binding ToolTip, ElementName=Mark}"
                                                     BorderThickness="1" BorderBrush="{DynamicResource StrategyTileBorderBrush}">
@@ -828,7 +828,7 @@
                                 </Border>
                                 <TextBlock DockPanel.Dock="Right" Text="{Binding Games}" Margin="0,0,10,0" Style="{StaticResource HistorySecondary}" VerticalAlignment="Center"/>
                                 <ContentPresenter Content="{Binding Icon}" ContentTemplate="{StaticResource CompactPortrait}"
-                                                  Width="28" Height="28" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                  Width="{StaticResource AvatarSizeMd}" Height="{StaticResource AvatarSizeMd}" Margin="0,0,7,0" VerticalAlignment="Center"/>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,4,0">
                                     <TextBlock Text="{Binding Icon.Name}" Style="{StaticResource HistoryText}" FontSize="12" FontWeight="SemiBold"/>
                                     <TextBlock Text="{Binding Pick}" Style="{StaticResource HistorySecondary}"/>
@@ -911,37 +911,32 @@
                             </Grid>
                             <DockPanel Margin="0,5"><ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Bosses}" ItemsPanel="{StaticResource HistoryWrap}">
                                 <ItemsControl.ItemTemplate><DataTemplate>
-                                    <Grid Width="24" Height="24" Margin="3,0">
-                                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CompactPortrait}" Style="{StaticResource HistoryHover}"/>
-                                        <Border x:Name="HiddenMark" Background="{DynamicResource EliteBrush}" CornerRadius="0,0,3,0" Padding="2,0"
-                                                HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False">
-                                            <TextBlock Text="隐" Foreground="{DynamicResource OnAccentBrush}" FontSize="8.5" FontWeight="Bold"/>
-                                        </Border>
-                                        <Border x:Name="Killed" Visibility="Collapsed" Background="{DynamicResource SuccessBrush}"
-                                                Width="12" Height="12" CornerRadius="6" Margin="0,0,-2,-2"
-                                                HorizontalAlignment="Right" VerticalAlignment="Bottom" IsHitTestVisible="False">
-                                            <TextBlock Text="✓" Foreground="{DynamicResource OnAccentBrush}" FontWeight="Bold"
-                                                       FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Grid Width="{StaticResource AvatarSizeSm}" Height="{StaticResource AvatarSizeSm}" Margin="3,0">
+                                        <ContentControl x:Name="BossPortrait" Opacity="0.5" Content="{Binding}"
+                                                        ContentTemplate="{StaticResource CompactPortrait}" Style="{StaticResource HistoryHover}"/>
+                                        <Border x:Name="BossFrame" Style="{StaticResource HistoryBossFrame}"/>
+                                        <Border x:Name="Killed" Style="{StaticResource HistoryBossKilled}" Visibility="Collapsed">
+                                            <TextBlock Text="✓" TextAlignment="Center" LineHeight="9" LineStackingStrategy="BlockLineHeight"/>
                                         </Border>
                                     </Grid>
                                     <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsHidden}" Value="True"><Setter TargetName="HiddenMark" Property="Visibility" Value="Visible"/></DataTrigger>
-                                        <DataTrigger Binding="{Binding Badge}" Value="已击杀"><Setter TargetName="Killed" Property="Visibility" Value="Visible"/></DataTrigger></DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding Badge}" Value="已击杀">
+                                            <Setter TargetName="BossPortrait" Property="Opacity" Value="1"/>
+                                            <Setter TargetName="Killed" Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
                                 </DataTemplate></ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <TextBlock DockPanel.Dock="Left" Text="{Binding Round, StringFormat={}{0} 回合}" Width="48" TextAlignment="Left" TextWrapping="NoWrap"
                                        FontWeight="Bold" FontSize="12" Style="{StaticResource HistoryText}" VerticalAlignment="Center" Margin="0,0,7,0"/>
                             <ContentControl HorizontalAlignment="Left" Content="{Binding Strategy}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryIconLabel}"/></DockPanel>
-                            <ItemsControl ItemsSource="{Binding CompactSlots}" ItemsPanel="{StaticResource HistoryWrap}" Margin="0,0,-4,0" AutomationProperties.Name="八格干员">
+                            <ItemsControl ItemsSource="{Binding CompactSlots}" ItemsPanel="{StaticResource HistoryWrap}" Margin="0,0,-2,0" AutomationProperties.Name="八格干员">
                                 <ItemsControl.ItemTemplate><DataTemplate>
-                                    <Border x:Name="Slot" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="0" Width="32" Height="32" Margin="0,0,4,4">
-                                        <Grid><ContentControl Content="{Binding Portrait}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource CompactPortrait}"/>
-                                            <Border x:Name="Elite" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Background="{DynamicResource EliteBrush}" CornerRadius="0,3,0,3" Padding="2,0" IsHitTestVisible="False">
-                                                <TextBlock Text="精" FontSize="8" FontWeight="Bold" Foreground="{DynamicResource OnAccentBrush}"/></Border></Grid>
+                                    <Border x:Name="Slot" Background="{DynamicResource SectionBackgroundBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="0" Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="0,0,2,2">
+                                        <ContentControl Content="{Binding Portrait}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource CompactPortrait}"/>
                                     </Border>
                                     <DataTemplate.Triggers><DataTrigger Binding="{Binding IsElite}" Value="True">
-                                        <Setter TargetName="Elite" Property="Visibility" Value="Visible"/>
-                                        <Setter TargetName="Slot" Property="BorderThickness" Value="1.5"/>
+                                        <Setter TargetName="Slot" Property="BorderThickness" Value="2"/>
                                         <Setter TargetName="Slot" Property="BorderBrush" Value="{DynamicResource EliteBrush}"/>
                                     </DataTrigger></DataTemplate.Triggers>
                                 </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
@@ -1127,7 +1122,7 @@
                                 </DockPanel>
                                 <ItemsControl x:Name="EquipmentIcons" ItemsSource="{Binding Equipment}" ItemsPanel="{StaticResource HistoryWrap}">
                                     <ItemsControl.ItemTemplate><DataTemplate>
-                                        <Border Width="40" Height="40" Margin="1" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                                        <Border Width="{StaticResource AvatarSizeLg}" Height="{StaticResource AvatarSizeLg}" Margin="1" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
                                                 CornerRadius="0" Background="{DynamicResource SectionBackgroundBrush}">
                                             <ContentControl Content="{Binding}" Style="{StaticResource HistoryHover}" ContentTemplate="{StaticResource HistoryPortrait}"/>
                                         </Border>

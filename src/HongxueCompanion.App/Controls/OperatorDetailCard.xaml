@@ -129,7 +129,7 @@
                         <Button x:Name="CloseButton" Width="20" Height="20" Margin="4,0,0,0" Tag="{StaticResource IconClose}"
                                 Style="{StaticResource RowIconButton}" AutomationProperties.Name="关闭干员详情" />
                     </StackPanel>
-                    <controls:Avatar DockPanel.Dock="Left" Width="44" Height="44" Text="{Binding Name}"
+                    <controls:Avatar DockPanel.Dock="Left" Width="{StaticResource AvatarSizeXl}" Height="{StaticResource AvatarSizeXl}" Text="{Binding Name}"
                                      Source="{Binding IconPath}" Margin="0,0,9,0" VerticalAlignment="Top" />
                     <StackPanel>
                         <WrapPanel>
@@ -263,7 +263,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <DockPanel Margin="0,5,0,0">
-                                                <Image Width="22" Height="22" Style="{StaticResource LoadoutImage}"
+                                                <Image Width="{StaticResource AvatarSizeSm}" Height="{StaticResource AvatarSizeSm}" Style="{StaticResource LoadoutImage}"
                                                        Source="{Binding IconPath, Converter={StaticResource DetailsLocalImage}}" />
                                                 <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                             </DockPanel>
