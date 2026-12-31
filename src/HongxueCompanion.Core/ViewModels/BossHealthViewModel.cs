@@ -9,9 +9,9 @@ public partial class BossHealthViewModel : ObservableObject
     [ObservableProperty]
     private BossPanel? _panel;
 
-    public void SetBoss(BossInfo? boss)
+    public void SetBoss(BossInfo? boss, string? displayName = null)
     {
-        Panel = boss == null ? null : new BossPanel(boss);
+        Panel = boss == null ? null : new BossPanel(boss, displayName);
         SetHealthLevels(boss?.Hp ?? []);
     }
 

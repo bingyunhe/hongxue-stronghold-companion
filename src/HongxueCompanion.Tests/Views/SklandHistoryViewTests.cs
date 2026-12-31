@@ -176,7 +176,9 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
         faces[1].RaiseEvent(args);
         Pump(tip);
         Assert.True(tip.IsOpen);
-        Assert.Contains(Descendants<TextBlock>(tip), t => t.Text == names[1]);
+        var title = Assert.Single(Descendants<TextBlock>(tip), t => t.Name == "BossTitle");
+        Assert.Equal(names[1], title.Text);
+        Assert.Equal("假想敌：胄", Assert.IsType<BossDetails>(tip.Content).Boss.Name);
         tip.BeginAnimation(UIElement.OpacityProperty, null);
         SaveOptional(Render(tip, panel.Background), Path.Combine(folder.FullName, $"{theme}-{night}-hover.png"));
         tip.Close();
@@ -2829,6 +2831,7 @@ public sealed partial class SklandHistoryViewTests(WpfTestHost ui)
             Assert.Same(tip.Content, tip.DataContext);
             if (tip.DataContext is BossDetails boss)
             {
+                Assert.Equal(name, Assert.Single(Descendants<TextBlock>(tip), t => t.Name == "BossTitle").Text);
                 Assert.Equal(6, boss.Health.HistoryBossHp.Count);
                 Assert.False(boss.Health.OtherBossHpExpanded);
                 Assert.Equal(0, Descendants<ScrollViewer>(tip).Single(s => s.Name == "BossDetailsScroll").ScrollableHeight);

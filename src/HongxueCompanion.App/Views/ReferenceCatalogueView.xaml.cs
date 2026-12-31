@@ -14,15 +14,15 @@ using HongxueCompanion.Core.ViewModels;
 
 namespace HongxueCompanion.App.Views;
 
-internal sealed class BossDetails(BossInfo boss)
+internal sealed class BossDetails(BossInfo boss, string? displayName = null)
 {
     public BossInfo Boss { get; } = boss;
-    public BossHealthViewModel Health { get; } = CreateHealth(boss);
+    public BossHealthViewModel Health { get; } = CreateHealth(boss, displayName);
 
-    private static BossHealthViewModel CreateHealth(BossInfo boss)
+    private static BossHealthViewModel CreateHealth(BossInfo boss, string? displayName)
     {
         var health = new BossHealthViewModel();
-        health.SetBoss(boss);
+        health.SetBoss(boss, displayName);
         return health;
     }
 }

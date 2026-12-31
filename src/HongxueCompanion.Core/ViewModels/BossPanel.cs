@@ -8,15 +8,17 @@ public sealed record BossStatCell(string Label, string Value, string? Comparison
 public sealed class BossPanel
 {
     public BossInfo Boss { get; }
+    public string DisplayName { get; }
     public string[] Tags { get; }
     public IReadOnlyList<BossAbility> NormalAbilities { get; }
     public IReadOnlyList<BossAbility> HiddenAbilities { get; }
     public IReadOnlyList<BossStatCell> Cells { get; }
     public bool HasComparison => Cells.Any(cell => cell.Comparison != null);
 
-    public BossPanel(BossInfo boss)
+    public BossPanel(BossInfo boss, string? displayName = null)
     {
         Boss = boss;
+        DisplayName = displayName ?? boss.Name;
         Tags = new[] { boss.EnemyIndex, boss.AttackType == "无" ? "攻击方式：无" : boss.AttackType ?? "",
             EnemyViewModel.FormatDamageTypes(boss.DamageTypes) }.Where(tag => tag.Length > 0).ToArray();
         (NormalAbilities, HiddenAbilities) = TooltipTextFormatter.SplitBossAbilities(boss.AbilityList);

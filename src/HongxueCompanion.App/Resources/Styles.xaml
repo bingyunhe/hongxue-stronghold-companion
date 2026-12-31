@@ -1837,7 +1837,7 @@
                 </Grid>
             </Border>
             <StackPanel>
-                <TextBlock x:Name="BossTitle" Text="{Binding Boss.Name}" FontSize="14.5" Style="{StaticResource StrategyDetailsHeading}" Margin="{DynamicResource BossTitleMargin}"/>
+                <TextBlock x:Name="BossTitle" Text="{Binding DisplayName}" FontSize="14.5" Style="{StaticResource StrategyDetailsHeading}" Margin="{DynamicResource BossTitleMargin}"/>
                 <controls:VersionChangeBadge Category="首领" EntryName="{Binding Boss.Name}"/>
                 <ItemsControl ItemsSource="{Binding Tags}" Focusable="False">
                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -1849,11 +1849,6 @@
                 </ItemsControl>
             </StackPanel>
         </DockPanel>
-        <DataTemplate.Triggers>
-            <DataTrigger Binding="{Binding (controls:PanelToolTip.Note), ElementName=BossTitle}" Value="隐秘">
-                <Setter TargetName="BossTitle" Property="Text" Value="{Binding Boss.Name, StringFormat=隐秘 · {0}}"/>
-            </DataTrigger>
-        </DataTemplate.Triggers>
     </DataTemplate>
     <DataTemplate x:Key="BossDetailsTemplate">
         <Grid TextElement.FontWeight="Normal">
